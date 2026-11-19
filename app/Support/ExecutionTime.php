@@ -29,6 +29,21 @@ class ExecutionTime
         static::apply($seconds);
     }
 
+    /**
+     * Restart the limit only when one is already set (max_execution_time > 0):
+     * a long step that must not IMPOSE a limit where there is none, because
+     * $seconds later the whole process would die in the middle of something
+     * else (Marketing Studio image generation, LF-1558).
+     */
+    public static function extendExisting(int $seconds): void
+    {
+        if ((int) ini_get('max_execution_time') <= 0) {
+            return;
+        }
+
+        static::apply($seconds);
+    }
+
     protected static function isWebRequest(): bool
     {
         return ! app()->runningInConsole() && ! app()->runningUnitTests();

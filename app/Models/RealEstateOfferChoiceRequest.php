@@ -155,10 +155,11 @@ class RealEstateOfferChoiceRequest extends Model
         $offers,
         ?int $consultantId = null
     ): self {
-        self::where('real_estate_process_id', $process->id)
-            ->whereNull('superseded_at')
-            ->update(['superseded_at' => now()]);
-
+        // LF-1841 — the previous list is superseded only once the new email
+        // went out. Superseding first meant an email that did not leave (type
+        // off in Definições de Email, bad address, mail failure) killed the
+        // link the owner already had and dropped a choice he had already
+        // made, with nothing sent in its place.
         $house = $process->resolvedHouse();
 
         $request = self::create([
@@ -170,7 +171,7 @@ class RealEstateOfferChoiceRequest extends Model
         ]);
 
         if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
-            $request->update(['sent_at' => null]);
+            $request->update(['sent_at' => null, 'superseded_at' => now()]);
             Log::warning('Escolha de propostas NÃO pedida — email do proprietário inválido', [
                 'process_id' => $process->id,
             ]);
@@ -194,12 +195,20 @@ class RealEstateOfferChoiceRequest extends Model
         );
 
         if (! $sent) {
-            $request->update(['sent_at' => null]);
+            // Never active: the list the owner already has stays the open one.
+            $request->update(['sent_at' => null, 'superseded_at' => now()]);
             Log::warning('Escolha de propostas: o email do pedido não saiu', [
                 'process_id' => $process->id,
                 'request_id' => $request->id,
             ]);
+
+            return $request->fresh();
         }
+
+        self::where('real_estate_process_id', $process->id)
+            ->whereKeyNot($request->id)
+            ->whereNull('superseded_at')
+            ->update(['superseded_at' => now()]);
 
         return $request->fresh();
     }

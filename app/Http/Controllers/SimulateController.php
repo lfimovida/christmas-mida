@@ -43,6 +43,34 @@ class SimulateController extends Controller
      */
     private const INSURER_UNAVAILABLE_MESSAGE = 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.';
 
+    /** Teto global / limite por IP dos simuladores públicos (não é falha da seguradora). */
+    private const PUBLIC_SIMULATOR_BUSY_MESSAGE = 'Simulador temporariamente indisponível, tente mais tarde ou peça contacto';
+
+    /**
+     * LF-100805 — os quatro simuladores públicos de seguros são anónimos, sem
+     * CSRF, e cada pedido válido chama a Real Vida (que limita o IP do nosso
+     * servidor) e põe uma lead no Centro de Leads. O throttle public-forms é
+     * por IP (20/min); muitos IPs juntos não tinham teto. Este é o teto
+     * global, só dos simuladores PÚBLICOS: os internos (com sessão) não contam
+     * nem são travados.
+     */
+    public const PUBLIC_INSURER_CALLS_PER_HOUR = 120;
+
+    public const PUBLIC_INSURER_CALLS_KEY = 'public-insurance-sim-global';
+
+    /**
+     * Revisões t40/t42 do #1127: sem isto um só IP (20/min no public-forms)
+     * gastava o teto global em ~6 min e bloqueava as simulações públicas de
+     * toda a gente durante até 1 h. Cada IP tem o seu orçamento por hora,
+     * bem abaixo do global; o global fica para muitos IPs juntos.
+     */
+    public const PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR = 10;
+
+    public const PUBLIC_INSURER_CALLS_IP_KEY = 'public-insurance-sim-ip|';
+
+    /** O campo-armadilha, como no simulador de crédito (M-7). */
+    private const HONEYPOT_FIELD = 'website';
+
     /** family_relationships.rv_code for «Cônjuge» (the API's grauParentesco). */
     private const RV_RELATIONSHIP_SPOUSE = 2;
 
@@ -2256,8 +2284,84 @@ class SimulateController extends Controller
     }
 
     // Public POST endpoints
+    /**
+     * LF-100805 — antes de qualquer validação: o honeypot. Responde 200 com o
+     * formato de uma submissão bem-sucedida (sem simulação nem lead), para o
+     * robô não aprender nem o nome do campo nem que foi detetado.
+     */
+    private function publicSimulatorGuard(Request $request, string $label): ?\Illuminate\Http\JsonResponse
+    {
+        $honeypot = $request->input(self::HONEYPOT_FIELD);
+        $tripped = is_array($honeypot) || (is_string($honeypot) && trim($honeypot) !== '');
+
+        if (! $tripped) {
+            return null;
+        }
+
+        Log::info("{$label}: honeypot preenchido — submissão ignorada, sem chamar a seguradora.");
+
+        return response()->json([
+            'success' => true,
+            'data' => null,
+            'simulation_token' => null,
+            'simulation_id' => null,
+        ], 200);
+    }
+
+    /**
+     * Reserva, numa só operação sob lock, uma vaga no teto global e outra no
+     * limite por IP — depois de validar o formulário e antes de chamar a
+     * seguradora. Se algum estiver esgotado recusa sem consumir o outro. O lock
+     * (Cache::lock, suportado pelos stores database/redis/array) evita que dois
+     * pedidos simultâneos passem na última vaga. Sem lock, recusa (fail closed).
+     */
+    private function reservePublicInsurerSlot(Request $request): ?\Illuminate\Http\JsonResponse
+    {
+        $ipKey = self::PUBLIC_INSURER_CALLS_IP_KEY.$request->ip();
+        $reason = null;
+
+        try {
+            Cache::lock(self::PUBLIC_INSURER_CALLS_KEY.':lock', 10)->block(5, function () use ($ipKey, &$reason) {
+                if (RateLimiter::tooManyAttempts($ipKey, self::PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR)) {
+                    $reason = 'ip';
+                } elseif (RateLimiter::tooManyAttempts(self::PUBLIC_INSURER_CALLS_KEY, self::PUBLIC_INSURER_CALLS_PER_HOUR)) {
+                    $reason = 'global';
+                } else {
+                    RateLimiter::hit(self::PUBLIC_INSURER_CALLS_KEY, 3600);
+                    RateLimiter::hit($ipKey, 3600);
+                }
+            });
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
+            $reason = 'lock';
+        }
+
+        if ($reason === null) {
+            return null;
+        }
+
+        if ($reason === 'global') {
+            // Um erro por hora (chega ao GlitchTip), não um por pedido recusado.
+            if (Cache::add(self::PUBLIC_INSURER_CALLS_KEY.':warned', true, 3600)) {
+                Log::error('Simuladores públicos de seguros: teto global atingido ('.self::PUBLIC_INSURER_CALLS_PER_HOUR.'/h) — pedidos recusados até a janela abrir.', [
+                    'rota' => $request->route()?->getName(),
+                ]);
+            }
+        } else {
+            Log::info("Simulador público: pedido recusado sem chamar a seguradora ({$reason}).");
+        }
+
+        return response()->json([
+            'success' => false,
+            'error'   => self::PUBLIC_SIMULATOR_BUSY_MESSAGE,
+        ], 503);
+    }
+
     public function simulateVPPublic(Request $request)
     {
+        if ($blocked = $this->publicSimulatorGuard($request, 'VP Public Simulation')) {
+            return $blocked;
+        }
+
         Log::info("VP Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
@@ -2275,6 +2379,10 @@ class SimulateController extends Controller
 
         if ($validationError = $this->validateVPRequest($request)) {
             return $validationError;
+        }
+
+        if ($busy = $this->reservePublicInsurerSlot($request)) {
+            return $busy;
         }
 
         try {
@@ -2308,6 +2416,10 @@ class SimulateController extends Controller
 
     public function simulateVHPublic(Request $request)
     {
+        if ($blocked = $this->publicSimulatorGuard($request, 'VH Public Simulation')) {
+            return $blocked;
+        }
+
         Log::info("VH Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
@@ -2321,6 +2433,10 @@ class SimulateController extends Controller
                 'success' => false,
                 'error' => $nifError,
             ], 400);
+        }
+
+        if ($busy = $this->reservePublicInsurerSlot($request)) {
+            return $busy;
         }
 
         try {
@@ -2365,6 +2481,10 @@ class SimulateController extends Controller
 
     public function simulateHealthPublic(Request $request)
     {
+        if ($blocked = $this->publicSimulatorGuard($request, 'Health Public Simulation')) {
+            return $blocked;
+        }
+
         Log::info("Health Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
@@ -2382,6 +2502,10 @@ class SimulateController extends Controller
 
         if ($validationError = $this->validateHealthRequest($request)) {
             return $validationError;
+        }
+
+        if ($busy = $this->reservePublicInsurerSlot($request)) {
+            return $busy;
         }
 
         try {
@@ -2412,6 +2536,10 @@ class SimulateController extends Controller
 
     public function simulatePersonalAccidentsPublic(Request $request)
     {
+        if ($blocked = $this->publicSimulatorGuard($request, 'Personal Accidents Public Simulation')) {
+            return $blocked;
+        }
+
         Log::info("Personal Accidents Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // LF-1136 (revisão 05/09) — era o único dos cinco simuladores públicos
@@ -2434,6 +2562,10 @@ class SimulateController extends Controller
         // the insurer's own refusal comes back as a 422 in Portuguese.
         if ($validationError = $this->validatePersonalAccidentsRequest($request)) {
             return $validationError;
+        }
+
+        if ($busy = $this->reservePublicInsurerSlot($request)) {
+            return $busy;
         }
 
         try {
@@ -2482,8 +2614,16 @@ class SimulateController extends Controller
      * LF-100637 — tetos de envio do link: a consulta é um botão anónimo de
      * «enviar email a este endereço». Ultrapassados, a resposta é a mesma e
      * não sai nada.
+     *
+     * LF-100799 — o teto por endereço conta pedidos de QUALQUER pessoa: quem
+     * conhece um email podia gastá-lo e deixar o dono sem link. Passa a 3 por
+     * 2 h (antes 5 por 24 h) e um link usado liberta o endereço. Por cima, no
+     * máximo 6 por 24 h (revisão do #1121: só o teto de 2 h deixava chegar 36
+     * emails não pedidos por dia); um link usado limpa os dois.
      */
-    private const ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY = 5;
+    private const ACCESS_LINK_MAX_PER_ADDRESS = 3;
+    private const ACCESS_LINK_ADDRESS_WINDOW_SECONDS = 7200;
+    private const ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY = 6;
     private const ACCESS_LINK_MAX_PER_IP_PER_HOUR = 20;
     private const ACCESS_LINK_MAX_PER_HOUR = 200;
 
@@ -2600,6 +2740,10 @@ class SimulateController extends Controller
         }
 
         Cache::forget($this->accessLinkCacheKey($hash));
+        // LF-100799: o dono usou o link: os pedidos que gastaram o teto deste
+        // endereço (dele ou de um estranho) deixam de contar.
+        RateLimiter::clear($this->accessLinkAddressKey($email));
+        RateLimiter::clear($this->accessLinkAddressDayKey($email));
 
         $ids = Simulation::where('is_public', true)
             ->where('email', $email)
@@ -2703,6 +2847,18 @@ class SimulateController extends Controller
         return 'public-simulation-access:' . $hash;
     }
 
+    /** LF-100799 — a chave do teto por endereço (envio e libertação usam a mesma). */
+    private function accessLinkAddressKey(string $email): string
+    {
+        return 'public-simulation-access-address:' . hash('sha256', $email);
+    }
+
+    /** LF-100799 — o teto diário por endereço (por cima do de 2 h). */
+    private function accessLinkAddressDayKey(string $email): string
+    {
+        return 'public-simulation-access-address-day:' . hash('sha256', $email);
+    }
+
     private function accessLinkCurrentKey(string $email): string
     {
         return 'public-simulation-access-current:' . hash('sha256', $email);
@@ -2735,14 +2891,18 @@ class SimulateController extends Controller
             }
 
             $caps = [
-                ['public-simulation-access-address:' . hash('sha256', $email), self::ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY, 86400],
+                [$this->accessLinkAddressKey($email), self::ACCESS_LINK_MAX_PER_ADDRESS, self::ACCESS_LINK_ADDRESS_WINDOW_SECONDS],
+                [$this->accessLinkAddressDayKey($email), self::ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY, 86400],
                 ['public-simulation-access-ip:' . $ip, self::ACCESS_LINK_MAX_PER_IP_PER_HOUR, 3600],
                 ['public-simulation-access-global', self::ACCESS_LINK_MAX_PER_HOUR, 3600],
             ];
             foreach ($caps as [$key, $max]) {
                 if (RateLimiter::tooManyAttempts($key, $max)) {
-                    if ($key === 'public-simulation-access-global') {
-                        Log::warning('Public simulation access link: overall hourly cap reached, no links are going out.');
+                    // LF-100799: o teto geral parado é um incidente (ninguém recebe
+                    // links): um error, que o GlitchTip apanha, no máximo um por hora.
+                    if ($key === 'public-simulation-access-global'
+                        && Cache::add('public-simulation-access-global-alerted', true, 3600)) {
+                        Log::error('Public simulation access link: overall hourly cap reached, no links are going out.');
                     }
 
                     return;

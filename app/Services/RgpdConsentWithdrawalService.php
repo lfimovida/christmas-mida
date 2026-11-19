@@ -1651,6 +1651,13 @@ class RgpdConsentWithdrawalService
             ->update([
                 'phone' => self::PURGED_PLACEHOLDER,
                 'body' => self::PURGED_PLACEHOLDER,
+                // LF-1465 — a transcrição de uma nota de voz é texto do cliente.
+                'transcription_status' => null,
+                'transcription_attempt' => null,
+                'transcription_started_at' => null,
+                'transcription_error' => null,
+                'transcription' => null,
+                'transcribed_at' => null,
                 'updated_at' => now(),
             ]);
 
