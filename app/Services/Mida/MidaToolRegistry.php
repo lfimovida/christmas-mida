@@ -1325,7 +1325,17 @@ class MidaToolRegistry
         $details = \App\Models\FundingProposal::whereIn('proposal_id', $rows->pluck('id')->all())
             ->with('accountHolders')->get()->keyBy('proposal_id');
         $seesGc = in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
-        $gcNames = $seesGc ? User::whereIn('id', $rows->pluck('credit_manager_id')->filter()->unique()->all())->pluck('name', 'id') : collect();
+        // Like the screen's gcTeamMap(): a GC is named only while that user still
+        // holds CreditTeamManager or CreditManager (#1491 a1 LOW 1, Francisco).
+        $gcNames = collect();
+        if ($seesGc) {
+            try {
+                $gcNames = User::role(['CreditTeamManager', 'CreditManager'])
+                    ->whereIn('users.id', $rows->pluck('credit_manager_id')->filter()->unique()->all())->pluck('name', 'id');
+            } catch (\Spatie\Permission\Exceptions\RoleDoesNotExist) {
+                $gcNames = collect();
+            }
+        }
 
         $fields = [];
         foreach ($rows as $p) {

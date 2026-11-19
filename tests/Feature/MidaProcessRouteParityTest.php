@@ -189,6 +189,19 @@ class MidaProcessRouteParityTest extends TestCase
     }
 
     /** LF-1862 — a pesquisa encontra pelo titular, como a de /processos, e nunca fora do âmbito. */
+    /** #1491 a1 LOW 1 (Francisco seq 19): like gcTeamMap, a GC who lost the credit role is not named. */
+    public function test_a_credit_manager_who_lost_the_role_is_not_named(): void
+    {
+        $gc = $this->user('CreditManager', ['name' => 'Antiga Gestora Sintética']);
+        $p = $this->process(['credit_manager_id' => $gc->id]);
+        $gc->syncRoles([]);
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $rows = collect($this->runTool('list_processes', [], $this->manager)['processes'])->keyBy('id');
+        $this->assertNull($rows[$p->id]['credit_manager'] ?? null);
+        $this->assertNull($this->runTool('get_process', ['id' => $p->id], $this->manager)['credit_manager'] ?? null);
+    }
+
     public function test_mida_searches_processes_by_holder_name_inside_the_scope(): void
     {
         $director = $this->user('TeamDirector');
