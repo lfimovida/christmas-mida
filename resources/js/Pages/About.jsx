@@ -238,38 +238,29 @@ export default function AboutUsPage() {
                                 </div>
                             </div>
 
-                            {/* Stats Section — LF-1916: números do cliente (19/11); o 4.º bloco
-                                («Até 60%») espera a decisão do André. */}
+                            {/* Stats Section — LF-1916: números do cliente (19/11, redação do André). */}
                             <div className="w-full">
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 md:gap-8">
-                                    <div className="flex flex-col gap-3 sm:gap-4 md:gap-6">
-                                        <StatsContainer
-                                            img="img/about/person.svg"
-                                            firstText="+400"
-                                            secondText="Consultores"
-                                            thirdText="Registados em todo o país"
-                                        />
-                                        <StatsContainer
-                                            img="img/about/graph.svg"
-                                            firstText="+844&nbsp;M€"
-                                            secondText="Em proteção"
-                                            thirdText="Em Portugal"
-                                        />
-                                    </div>
-                                    <div className="flex flex-col gap-3 sm:gap-4 md:gap-6">
-                                        <StatsContainer
-                                            img="img/about/document.svg"
-                                            firstText="+3&nbsp;M€"
-                                            secondText="Protegidos"
-                                            thirdText="Por mês"
-                                        />
-                                        <StatsContainer
-                                            lefText="Até"
-                                            firstText="60%"
-                                            secondText="Redução<br>de Preço"
-                                            thirdText="Comparado a<br>outros bancos"
-                                        />
-                                    </div>
+                                {/* LF-1916 — três blocos numa coluna (André tirou o «Até 60%»):
+                                    a grelha 2×2 ficava coxa com três. */}
+                                <div className="mx-auto flex w-fit flex-col gap-4 sm:gap-6 md:mx-0">
+                                    <StatsContainer
+                                        img="img/about/person.svg"
+                                        firstText="+400"
+                                        secondText="Consultores"
+                                        thirdText="Registados em todo o país"
+                                    />
+                                    <StatsContainer
+                                        img="img/about/document.svg"
+                                        firstText="+3&nbsp;M€"
+                                        secondText="Protegidos"
+                                        thirdText="Por mês"
+                                    />
+                                    <StatsContainer
+                                        img="img/about/graph.svg"
+                                        firstText="+844&nbsp;M€"
+                                        secondText="Em proteção"
+                                        thirdText="Em Portugal"
+                                    />
                                 </div>
                             </div>
                         </div>
