@@ -553,6 +553,84 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->get(route('public.insurance-rgpd.show', ['token' => $insuredConsent->token]))->assertInertia(fn ($page) => $page->where('proposalCancelled', false));
     }
 
+    // ---- W5 (19/11): a cancelled proposal still takes a refusal, which requests the erasure ----
+
+    /** Submitted proposal (holder ≠ 1st insured), then cancelled by the holder's both «Não». */
+    private function contactCancelledProposal(): array
+    {
+        $this->rgpdOn();
+        \App\Models\ProposalStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'insurance-cancelled', 'business_sector_id' => 1]);
+        $this->startWizard(firstInsured: false, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $holder = InsuranceRgpdConsent::whereNotNull('policyholder_id')->sole();
+        $insured = InsuranceRgpdConsent::whereNotNull('insured_person_id')->sole();
+
+        return [$holder, $insured];
+    }
+
+    private function cancelByContact(InsuranceRgpdConsent $holder): void
+    {
+        $this->post(route('public.insurance-rgpd.contact', ['token' => $holder->token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])->assertRedirect();
+        $this->assertTrue(\App\Services\Insurance\ContactPreferences::isCancelled(\App\Models\Proposal::find($holder->proposal_id)), 'premise: cancelled by the contact rule');
+    }
+
+    private function assertErasureRequestedOnce(int $proposalId, string $line): void
+    {
+        $this->assertNotNull(DB::table('insurance_proposals')->where('proposal_id', $proposalId)->value('rgpd_erasure_requested_at'));
+        $this->assertDatabaseHas('proposal_status_histories', ['proposal_id' => $proposalId, 'description' => $line]);
+        $this->assertSame(1, DB::table('proposal_status_histories')->where('proposal_id', $proposalId)->where('description', 'like', 'Cancelada automaticamente%')->count(), 'not cancelled again');
+        \Illuminate\Support\Facades\Notification::assertSentTimes(\App\Notifications\InsuranceRgpdConsentRejectedNotification::class, 1);
+    }
+
+    public function test_after_a_contact_cancel_the_holder_can_still_refuse_and_the_erasure_is_requested(): void
+    {
+        [$holder] = $this->contactCancelledProposal();
+        $this->cancelByContact($holder);
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
+            ->assertInertia(fn ($page) => $page->where('state', 'pending')->where('proposalCancelled', true)->where('erased', false));
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+
+        $this->assertTrue($holder->fresh()->isRejected());
+        $this->assertErasureRequestedOnce($holder->proposal_id, 'Tomador recusou o consentimento RGPD');
+    }
+
+    public function test_after_a_contact_cancel_an_insured_person_can_still_refuse(): void
+    {
+        [$holder, $insured] = $this->contactCancelledProposal();
+        $this->cancelByContact($holder);
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $insured->token]))->assertRedirect();
+
+        $this->assertTrue($insured->fresh()->isRejected());
+        $this->assertErasureRequestedOnce($holder->proposal_id, '1.ª pessoa segura recusou o consentimento RGPD');
+    }
+
+    public function test_a_signed_person_can_withdraw_on_a_cancelled_proposal_and_an_erased_one_takes_nothing(): void
+    {
+        [$holder, $insured] = $this->contactCancelledProposal();
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $insured->token]), ['terms_accepted' => true])->assertRedirect();
+        $this->cancelByContact($holder);
+
+        // The NIF check stays.
+        $this->post(route('public.insurance-rgpd.withdraw', ['token' => $insured->token]), ['nif' => '000000000'])->assertSessionHasErrors('nif');
+        $nif = \App\Models\InsuredPerson::sole()->taxpayer_number;
+        $this->post(route('public.insurance-rgpd.withdraw', ['token' => $insured->token]), ['nif' => $nif])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('withdrawn', $insured->fresh()->state());
+        $this->assertErasureRequestedOnce($holder->proposal_id, '1.ª pessoa segura retirou o consentimento RGPD');
+
+        // Erased: no action left for the holder's pending link.
+        \Spatie\Permission\Models\Role::findOrCreate('CEO', 'web');
+        $ceo = \App\Models\User::factory()->create(['can_access_insurance' => true]);
+        $ceo->assignRole('CEO');
+        $this->actingAs($ceo)->postJson(route('proposal.insurance-rgpd.erase', ['id' => $holder->proposal_id]), ['choice' => 'not_sent'])->assertOk();
+        auth()->logout();
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+        $this->assertTrue($holder->fresh()->isPending());
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
+            ->assertInertia(fn ($page) => $page->where('erased', true)->where('proposalCancelled', true));
+    }
+
     public function test_the_combined_email_says_both_things_and_the_button_label(): void
     {
         $html = view('emails.notifications.insurance-proposal-received-client', ['data' => [

@@ -49,12 +49,16 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     };
 
     // LF-1773 — without a policy, refusing or withdrawing cancels the proposal and erases its data.
-    const erasesOn = (verb) => `Ao ${verb}, a proposta de seguro é cancelada e os seus dados e documentos são apagados.`;
+    const erasesOn = (verb) => (proposalCancelled
+        ? `Ao ${verb}, os seus dados e documentos são apagados.`
+        : `Ao ${verb}, a proposta de seguro é cancelada e os seus dados e documentos são apagados.`);
+    // W5 — a cancelled proposal (no policy, not erased): the person can still refuse, which erases.
+    const canRefuseCancelled = proposalCancelled && !erased && state === "pending";
 
     const reject = async () => {
         if (!(await ask({
             title: "Tem a certeza de que não aceita?",
-            message: `${refusalErases ? erasesOn("não aceitar") : noMoreReads} Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.`,
+            message: `${refusalErases || canRefuseCancelled ? erasesOn("não aceitar") : noMoreReads} Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.`,
             confirmLabel: "Não aceito",
             tone: "danger",
         }))) return;
@@ -65,7 +69,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         e?.preventDefault();
         if (!(await ask({
             title: "Retirar o consentimento?",
-            message: refusalErases ? erasesOn("retirar") : "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
+            message: refusalErases || (proposalCancelled && !erased) ? erasesOn("retirar") : "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
             confirmLabel: "Retirar o consentimento",
             tone: "danger",
         }))) return;
@@ -102,7 +106,14 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             {state === "pending" || erased
                                 ? <h1 className="text-2xl font-black text-black">Proposta cancelada</h1>
                                 : <h2 className="text-xl font-black text-black">Proposta cancelada</h2>}
-                            <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black">A sua proposta de seguro foi cancelada. Não precisa de responder a este pedido.</p>
+                            {canRefuseCancelled ? (
+                                <>
+                                    <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black">A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode recusar o consentimento.</p>
+                                    <Button className="mt-3 w-full" variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy}>Não aceito</Button>
+                                </>
+                            ) : (
+                                <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black">A sua proposta de seguro foi cancelada. Não precisa de responder a este pedido.</p>
+                            )}
                         </div>
                     )}
 

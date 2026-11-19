@@ -318,7 +318,10 @@ class InsuranceRgpdConsentController extends Controller
         if ($this->repeatedAnswer($consent)) {
             return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
         }
-        if ($this->proposalCancelled($consent)) {
+        // W5 (19/11): a cancelled proposal still takes a refusal — it requests
+        // the erasure (no policy) without cancelling again. Only an erased one
+        // (or one whose rows the erasure already anonymised) has nothing left.
+        if (InsuranceRgpdErasure::erasedConsent($consent) || InsuranceRgpdErasure::anonymisedConsent($consent)) {
             return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
         }
         // Both «Não» in the contact answers may cancel the proposal right here:
