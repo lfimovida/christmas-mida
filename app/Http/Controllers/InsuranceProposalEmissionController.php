@@ -1249,7 +1249,14 @@ class InsuranceProposalEmissionController extends Controller
     {
         try {
             $holder = InsuranceProposal::where('proposal_id', $proposal->id)->first()?->policyHolder;
+            // A separate holder's step the consultant left behind (he went back
+            // and answered that the holder is the 1st insured person) is not
+            // this holder: its read is never written onto them.
+            $holderIsFirstInsured = (bool) ($session['steps']['proposal.policyholder-question']['is_first_insured'] ?? false);
             foreach (\App\Support\EmissionCitizenCard::boundReads($session) as $step => $read) {
+                if ($step === 'proposal.policyholder' && $holderIsFirstInsured) {
+                    continue;
+                }
                 $person = $step === 'proposal.policyholder'
                     ? ($holder ? [InsuranceRgpdConsent::PERSON_POLICYHOLDER, (int) $holder->id] : null)
                     : (isset($this->storedInsuredPeopleByStep[$step])
