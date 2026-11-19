@@ -389,4 +389,31 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
                 ->where('titularsForCC.1.front', ['id' => $doc->id, 'purged' => now()->timezone('Europe/Lisbon')->format('d/m/Y')])
                 ->where('ccPurgedLocked', false));
     }
+
+    // ---- re-walk R1: after a contest the team uploads a new copy, which is live ----
+
+    public function test_a_new_upload_in_a_purged_slot_is_a_live_document_with_its_file_on_disk(): void
+    {
+        $declarer = User::factory()->create(['can_access_insurance' => true]);
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $this->markCcRead($diana, $declarer);
+        $doc = $this->ccDocument($proposal, $diana);
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest'])->assertRedirect();
+        $this->assertNotNull($doc->fresh()->purged_at, 'premise: purged by the contest');
+
+        $this->actingAs($this->consultant)->post(route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]), [
+            'file' => \Illuminate\Http\UploadedFile::fake()->create('novo-cc.jpg', 20, 'image/jpeg'),
+            'titular_type' => 'insured_person', 'titular_id' => $diana->insured_person_id, 'document_type' => 'cc', 'side' => 'front',
+        ])->assertSessionHasNoErrors();
+
+        $live = \App\Models\Document::where('proposal_id', $proposal->id)->where('insured_person_id', $diana->insured_person_id)->whereNull('purged_at')->sole();
+        $this->assertSame('novo-cc.jpg', $live->name);
+        $this->assertTrue(Storage::disk('private')->exists($live->path));
+        $this->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('titularsForCC.1.front.id', $live->id)
+                ->where('titularsForCC.1.front.view_url', route('documents.cc.view', $live->id))
+                ->missing('titularsForCC.1.front.purged'));
+    }
 }

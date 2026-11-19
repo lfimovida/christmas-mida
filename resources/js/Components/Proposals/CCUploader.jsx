@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
-import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload } from 'react-icons/md';
+import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdRemoveCircleOutline } from 'react-icons/md';
 import { handleToast, dismissToast } from '@/Components/toast';
 import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
@@ -60,11 +60,20 @@ export default function CCUploader({
     proposalId = null, // If provided, uploads to existing proposal
     titularId = null, // Explicit titular ID for existing proposals
     canDelete = false, // Allow deletion of existing files
+    purgedFront = null, // LF-1773: dd/mm/aaaa when this side's file was erased (RGPD); the slot then takes a new upload
+    purgedBack = null,
     documentType: initialDocumentType = null, // If provided, use this and hide dropdown
     onDocumentTypeChange = null, // Notify the parent when the user picks a document type
     defaultDocumentType = null, // Starting type when the dropdown stays (the type of files already uploaded)
 }) {
     const [documentType, setDocumentType] = useState(initialDocumentType || defaultDocumentType || 'cc'); // Use provided type or default to CC
+    // LF-1773: an erased file reads as removed in its own slot (no size, no links).
+    const purgedLine = (date) => (
+        <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700" data-testid="cc-slot-purged">
+            <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={16} aria-hidden="true" />
+            <span>Apagado (RGPD) a {date}</span>
+        </div>
+    );
     const [frontFile, setFrontFile] = useState(existingFront);
     const [backFile, setBackFile] = useState(existingBack);
     const [singleFile, setSingleFile] = useState(existingFront || existingBack); // For single-side documents
@@ -442,6 +451,7 @@ export default function CCUploader({
                         <label className="text-xs font-semibold text-neutral-800 uppercase">
                             Frente do CC
                         </label>
+                        {!frontFile && purgedFront && purgedLine(purgedFront)}
                         {frontFile ? (
                             <div className="relative border border-green-300 bg-green-50 rounded-lg p-3">
                                 <div className="flex items-center justify-between mb-2">
@@ -573,6 +583,7 @@ export default function CCUploader({
                         <label className="text-xs font-semibold text-neutral-800 uppercase">
                             Verso do CC
                         </label>
+                        {!backFile && purgedBack && purgedLine(purgedBack)}
                         {backFile ? (
                             <div className="relative border border-green-300 bg-green-50 rounded-lg p-3">
                                 <div className="flex items-center justify-between mb-2">
@@ -706,6 +717,7 @@ export default function CCUploader({
                     <label className="text-xs font-semibold text-neutral-800 uppercase">
                         Documento
                     </label>
+                    {!singleFile && purgedFront && purgedLine(purgedFront)}
                     {singleFile ? (
                         <div className="relative border border-green-300 bg-green-50 rounded-lg p-3">
                             <div className="flex items-center justify-between mb-2">

@@ -780,15 +780,21 @@ export default function ReviewInsuranceProposal({
                                                 const live = (doc) => (doc?.purged ? null : doc || null);
                                                 return (
                                                 <div key={`${titular?.type}_${titular?.id}`} className="space-y-2">
-                                                {purged.length > 0 && (
-                                                    <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2" data-testid="insurance-cc-purged">
-                                                        {ccPurgedLocked && <div className="text-sm font-bold text-neutral-900">{titular?.name || 'N/A'}</div>}
-                                                        {purged.map((doc) => (
-                                                            <div key={doc.id} className="flex items-center gap-2 text-sm text-neutral-700">
-                                                                <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={18} aria-hidden="true" />
-                                                                <span>Apagado (RGPD) a {doc.purged}</span>
-                                                            </div>
-                                                        ))}
+                                                {/* Cancelled or erased: the person's block with each removed side, nothing to do. */}
+                                                {ccPurgedLocked && purged.length > 0 && (
+                                                    <div className="rounded-2xl border border-neutral-200 bg-white p-4" data-testid="insurance-cc-purged">
+                                                        <div className="mb-2 text-sm font-bold text-neutral-900">{titular?.name || 'N/A'}</div>
+                                                        <div className="grid gap-2 sm:grid-cols-2">
+                                                            {[["front", titular?.identity_document_type === "cc" ? "Frente do CC" : "Documento"], ["back", "Verso do CC"]].filter(([side]) => titular?.[side]?.purged).map(([side, label]) => (
+                                                                <div key={side} className="flex flex-col gap-2">
+                                                                    <span className="text-xs font-semibold uppercase text-neutral-800">{label}</span>
+                                                                    <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">
+                                                                        <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={16} aria-hidden="true" />
+                                                                        <span>Apagado (RGPD) a {titular[side].purged}</span>
+                                                                    </div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
                                                     </div>
                                                 )}
                                                 {!(ccPurgedLocked && purged.length > 0) && (
@@ -802,6 +808,8 @@ export default function ReviewInsuranceProposal({
                                                     documentType={titular.identity_document_type}
                                                     existingFront={live(titular.front)}
                                                     existingBack={live(titular.back)}
+                                                    purgedFront={titular.front?.purged || null}
+                                                    purgedBack={titular.back?.purged || null}
                                                     canDelete={canEditCC && !policy}
                                                     onUploadSuccess={() => {
                                                         router.reload({ only: ['ccDocuments', 'titularsForCC'] });
