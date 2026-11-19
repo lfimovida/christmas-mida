@@ -186,3 +186,30 @@ test('LF-100716: the widget shows «A Mida quer abrir: <URL>» with «Abrir» an
     assert.match(w, /confirmOpen: \(url\) =>/);
     assert.strictEqual((w.match(/<BrowserOpenConfirm /g) || []).length, 2, 'both widget layouts');
 });
+
+// LF-100715 — escrever num campo, percorrer a página, voltar atrás.
+test('LF-100715: type, scroll and back go to the extension with the step\'s rules; never a submit flag', async () => {
+    const site = { ...action, allow_postback: false, hosts: ['www.fidelidade.pt'] };
+    const f = fakes([
+        { type: 'type', f: 2, text: 'Real Habitação', label: 'Pesquisar', hosts: site.hosts, web: false },
+        { type: 'scroll', direction: 'down', hosts: site.hosts, web: false },
+        { type: 'back', hosts: site.hosts, web: false },
+        { type: 'done', message: 'Feito.' },
+    ]);
+    const statuses = [];
+    await runBrowserTask(site, { post: f.post, send: f.send, onStatus: (t) => statuses.push(t) });
+    assert.deepStrictEqual(f.sent.map((s) => s.type), ['hello', 'start', 'type', 'scroll', 'back', 'stop']);
+    assert.deepStrictEqual(f.sent[2].payload, { f: 2, text: 'Real Habitação', hosts: site.hosts, web: false });
+    assert.deepStrictEqual(f.sent[3].payload, { direction: 'down', hosts: site.hosts, web: false });
+    assert.deepStrictEqual(f.sent[4].payload, { hosts: site.hosts, web: false });
+    assert.ok(statuses.includes('A escrever em «Pesquisar»…'));
+});
+
+test('LF-100715: the observation carries the fields (label and kind only) and the login flag', () => {
+    const obs = observationFrom({ ok: true, result: { url: 'https://x.pt/', links: [], login: true,
+        fields: [{ f: 1, label: 'Pesquisar', type: 'search', value: 'nunca' }] } });
+    assert.deepStrictEqual(obs.fields, [{ f: 1, label: 'Pesquisar', type: 'search' }]);
+    assert.strictEqual(obs.login, true);
+    assert.ok(!JSON.stringify(obs).includes('nunca'), 'a value the extension might send is dropped');
+    assert.strictEqual(observationFrom({ ok: true, result: { url: 'https://x.pt/', links: [], login: 'true' } }).login, false);
+});
