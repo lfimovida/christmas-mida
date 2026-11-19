@@ -3730,12 +3730,15 @@ class MidaToolRegistry
         $lisbon = fn ($at) => $at?->copy()->setTimezone(\App\Models\RealEstateProcess::OFFICE_TIMEZONE)->format('d/m/Y H:i');
 
         if ($action === 'abrir') {
+            // As the Propostas card: outside the advert the public page is closed.
+            $notCollecting = 'O link existe mas NÃO está a recolher propostas: a página só abre enquanto o imóvel estiver anunciado no site.';
             if ($block = $process->offersBlockReason()) {
                 return $this->fail($block);
             }
             if ($open) {
                 return $this->ok(['status' => 'already_open', 'message' => 'O link de propostas já está aberto; nada foi alterado.',
-                    'url' => $open->publicUrl(), 'aberto em' => $lisbon($open->created_at)]);
+                    'url' => $open->publicUrl(), 'aberto em' => $lisbon($open->created_at)]
+                    + ($process->advertises() ? [] : ['note' => $notCollecting]));
             }
             if ($this->isDryRun($args)) {
                 return $this->preview('manage_real_estate_offer_link', [
@@ -3748,18 +3751,17 @@ class MidaToolRegistry
             return $this->invokeController(
                 fn () => $controller->createOfferLink($this->makeRequest([], $user), $process->id),
                 $user,
-                function () use ($process) {
+                function () use ($process, $notCollecting) {
                     $link = \App\Models\RealEstateOfferLink::activeFor($process);
 
                     if (! $link) {
                         return $this->fail('O link de propostas não foi criado.');
                     }
 
-                    // As the Propostas card: outside the advert the public page is closed.
                     return $this->ok($process->advertises()
                         ? ['success' => true, 'message' => 'Link de propostas criado. Partilhe-o no anúncio.', 'url' => $link->publicUrl()]
                         : ['success' => true, 'message' => 'Link de propostas criado.', 'url' => $link->publicUrl(),
-                            'note' => 'O link existe mas NÃO está a recolher propostas: a página só abre enquanto o imóvel estiver anunciado no site.']);
+                            'note' => $notCollecting]);
                 }
             );
         }

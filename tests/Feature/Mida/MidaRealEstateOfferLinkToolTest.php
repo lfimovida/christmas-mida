@@ -176,6 +176,20 @@ class MidaRealEstateOfferLinkToolTest extends TestCase
         $this->assertNotNull(RealEstateOfferLink::activeFor($this->process));
     }
 
+    public function test_an_already_open_link_outside_the_advert_says_the_page_does_not_collect(): void
+    {
+        $link = RealEstateOfferLink::create(['real_estate_process_id' => $this->process->id, 'created_by' => $this->consultant->id]);
+        $this->process->forceFill(['stage' => 'CPCV'])->save();
+        $this->assertFalse($this->process->fresh()->advertises(), 'precondition: no longer advertised');
+
+        [$ok, $data] = $this->tool($this->consultant, ['action' => 'abrir', 'dry_run' => true]);
+
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertSame('already_open', $data['status']);
+        $this->assertSame($link->publicUrl(), $data['url']);
+        $this->assertSame('O link existe mas NÃO está a recolher propostas: a página só abre enquanto o imóvel estiver anunciado no site.', $data['note'] ?? null);
+    }
+
     public function test_an_unknown_action_is_refused(): void
     {
         [$ok, $data] = $this->tool($this->consultant, ['action' => 'apagar', 'dry_run' => false]);
