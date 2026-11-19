@@ -329,15 +329,33 @@ class EmailAiSummarizer
         if ($this->provider->name() === 'fireworks') {
             return ['fireworks', config('services.mida.fireworks.base_url'), $this->configuredModel(), null];
         }
+        // LF-1846 (t40 a1 MED) — any other non-Azure host (mistral,
+        // openai_compatible) keys on its own name + model: a summary made by
+        // one model is never served as another's.
+        if (in_array($this->provider->name(), ['mistral', 'openai_compatible'], true)) {
+            return [$this->provider->name(), config('services.mida.'.$this->provider->name().'.base_url'), $this->configuredModel(), null];
+        }
 
-        return [$this->provider->name(), config('services.mida.azure.endpoint'), config('services.mida.azure.deployment'), config('services.mida.azure.api_version')];
+        // Azure (and any test double) keeps its old key shape; a per-feature
+        // Azure deployment replaces the default one.
+        return [$this->provider->name(), config('services.mida.azure.endpoint'), $this->configuredModel(), config('services.mida.azure.api_version')];
     }
 
     /** The model asked first (FIREWORKS_MODEL or the Azure deployment), stable across fallbacks. */
     private function configuredModel(): string
     {
-        return $this->provider->name() === 'fireworks'
-            ? (string) config('services.mida.fireworks.model')
+        if ($this->provider->name() === 'fireworks') {
+            return (string) config('services.mida.fireworks.model');
+        }
+
+        // LF-1846 — the feature's own model (MIDA_EMAIL_SUMMARY_MODEL) when the provider knows it;
+        // a fallback chain answers with its FIRST leg's model, so the key never moves mid-run.
+        $configured = $this->provider instanceof \App\Services\Mida\MidaFallbackProvider
+            ? $this->provider->legs()[0]
+            : $this->provider;
+
+        return $configured instanceof MidaConfiguredProvider
+            ? $configured->model()
             : (string) config('services.mida.azure.deployment');
     }
 

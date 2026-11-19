@@ -196,6 +196,8 @@ class MidaTurnContextRegressionTest extends TestCase
         $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
         $request = $operation === 'remember' ? 'Atualiza o estilo para respostas detalhadas.' : 'Esquece a preferência de estilo.';
         $confirmation = $operation === 'remember' ? 'Preferência atualizada.' : 'Preferência esquecida.';
+        // LF-100935: a forget the user asked for is confirmed by the server, not by the model's words.
+        $expected = $operation === 'remember' ? $confirmation : 'Esqueci essa preferência.';
         $provider = $this->provider(function ($index, $messages) use ($operation, $confirmation) {
             $serialized = json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             if ($index === 0) {
@@ -228,11 +230,11 @@ class MidaTurnContextRegressionTest extends TestCase
         $this->assertSame(self::V1, $recalled->content);
         $answer = $this->turn($conversation, $user, $request, $stream, $deltas);
         $this->assertSame($request, $conversation->messages()->where('role', 'user')->orderByDesc('id')->first()->content);
-        $this->assertSame($confirmation, $answer->content);
+        $this->assertSame($expected, $answer->content);
         $this->assertSame('Removido', $recalled->fresh()->content);
         $this->assertDatabaseMissing('mida_memories', ['user_id' => $user->id, 'key' => 'resurrection']);
         if ($stream) {
-            $this->assertSame($confirmation, implode('', $deltas));
+            $this->assertSame($expected, implode('', $deltas));
         }
         $this->turn($conversation, $user, 'Qual é o estilo atual?', $stream, $deltas);
         $this->assertCount(4, $provider->requests);

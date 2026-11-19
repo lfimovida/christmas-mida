@@ -84,9 +84,20 @@ class MidaRealEstateOfferDecisionToolTest extends TestCase
         $this->assertSame(0, $this->process->offers()->whereNotNull('accepted_at')->count());
     }
 
-    public function test_dry_run_previews_and_writes_nothing(): void
+    public function test_a_single_name_match_asks_for_the_id_so_the_confirmation_can_write(): void
     {
         [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => 'bruno', 'dry_run' => true]);
+
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertSame('choose_offer', $data['status']);
+        $this->assertSame([$this->bruno->id], array_column($data['offers'], 'id'));
+        $this->assertArrayNotHasKey('preview', $data);
+        $this->assertNull($this->bruno->fresh()->accepted_at);
+    }
+
+    public function test_dry_run_previews_and_writes_nothing(): void
+    {
+        [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => (string) $this->bruno->id, 'dry_run' => true]);
 
         $this->assertTrue($ok, json_encode($data));
         $this->assertTrue($data['dry_run']);
@@ -101,7 +112,7 @@ class MidaRealEstateOfferDecisionToolTest extends TestCase
         $this->assertTrue($ok);
         $this->assertSame('aceite', $this->ana->fresh()->status());
 
-        [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => 'Bruno', 'dry_run' => true]);
+        [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => (string) $this->bruno->id, 'dry_run' => true]);
         $this->assertTrue($ok);
         $this->assertStringContainsString('Ana Compradora SINTETICO', $data['preview']['atenção']);
 
@@ -252,6 +263,10 @@ class MidaRealEstateOfferDecisionToolTest extends TestCase
     {
         $this->bruno->update(['withdrawn_at' => now()]);
         [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => 'Ana', 'dry_run' => true]);
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertSame('choose_offer', $data['status']);
+        $this->assertSame([$this->ana->id], array_column($data['offers'], 'id'));
+        [$ok, $data] = $this->tool($this->consultant, ['decision' => 'aceitar', 'offer' => (string) $this->ana->id, 'dry_run' => true]);
         $this->assertTrue($ok, json_encode($data));
         $this->assertSame('#'.$this->ana->id, $data['preview']['proposta']);
 

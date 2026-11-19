@@ -15,10 +15,14 @@ var log = L.makeLogger(function (s) { console.log(s); });
 var state = { stopped: false, runTabId: null, hosts: [], offHost: false, web: false, allow: [],
   // LF-100714 — when the task started, how many actions it took, paused by the person, its tab group.
   startedAt: 0, actions: 0, paused: false, groupId: null,
+  // LF-100715 — the policy portal's __doPostBack links are the only POSTs a run may send.
+  allowPostback: false,
   // LF-100714 (Vitor, #1168) — pauses so far, and how many there had been when the platform last saw the page.
   pauses: 0, pausesSeen: 0,
   // Vitor (2nd re-test): the open pause's id (from the driver) and the ids already resolved by «Continuar».
-  pauseId: null, resolved: [] };
+  pauseId: null, resolved: [],
+  // #1176 (Vitor 17/11): the pages this run left, most recent last («Voltar» goes back to them).
+  trail: [] };
 var builtIn = L.DEFAULT_HOSTS.slice();
 // LF-100716 — «Permitir a web inteira» (options, off by default).
 var webSwitch = false;
@@ -74,15 +78,55 @@ function fail(code) { return { ok: false, error: code }; }
 /**
  * LF-100716 — whole-web runs: block requests from the run tab to the denylist
  * (declarativeNetRequest session rules, tabIds = the run tab) for as long as
- * the run lasts. tabId null removes them.
+ * the run lasts. LF-100715 (Vitor 17/11) — EVERY run also blocks POST
+ * navigations from the run tab (L.postRule), the policy portal included: only
+ * the worker's own __doPostBack lifts it, for that one navigation
+ * (withPostback). tabId null removes them.
  */
-async function setRunRules(tabId) {
-  if (!chrome.declarativeNetRequest) return;
+function runRules(tabId) {
+  if (tabId === null) return [];
+  return (state.web === true ? L.dnrRules(tabId, state.allow) : []).concat([L.postRule(tabId)]);
+}
+
+/** -> true when Chrome took the rules. Fails closed: no declarativeNetRequest = false (except a removal). */
+async function updateRules(u) {
+  if (!chrome.declarativeNetRequest) return u.addRules.length === 0;
   try {
-    await chrome.declarativeNetRequest.updateSessionRules({
-      removeRuleIds: L.DNR_RULE_IDS, addRules: tabId === null ? [] : L.dnrRules(tabId, state.allow),
-    });
-  } catch (e) { /* rules are a second layer: the host checks still stop the run */ }
+    await chrome.declarativeNetRequest.updateSessionRules(u);
+    return true;
+  } catch (e) {
+    log('rules_failed');
+    return false;
+  }
+}
+
+async function setRunRules(tabId) {
+  return updateRules({ removeRuleIds: L.DNR_RULE_IDS.concat([L.POST_RULE_ID]), addRules: runRules(tabId) });
+}
+
+/**
+ * LF-100715 (Vitor 17/11) — a postback of the policy portal: the POST block is
+ * lifted, the postback fired, and the block put back once that navigation (and
+ * download) ended. Nothing is fired if lifting fails; if putting it back fails
+ * the run stops (fail closed). A run that stopped or lost its tab meanwhile
+ * keeps its rules removed. -> {fired, outcome} | {error}
+ */
+async function withPostback(tabId, target, argument, settle) {
+  if (state.allowPostback !== true) return { error: 'postback_not_allowed' };
+  if (!(await updateRules({ removeRuleIds: [L.POST_RULE_ID], addRules: [] }))) return { error: 'rules_failed' };
+  var fired = false;
+  var outcome;
+  try {
+    fired = await firePostback(tabId, target, argument);
+    outcome = fired ? await settle() : null;
+  } finally {
+    if (!state.stopped && state.runTabId === tabId
+      && !(await updateRules({ removeRuleIds: [L.POST_RULE_ID], addRules: [L.postRule(tabId)] }))) {
+      await doStop();
+      return { error: 'rules_failed' };
+    }
+  }
+  return fired ? { fired: true, outcome: outcome } : { error: 'not_a_link' };
 }
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
@@ -177,6 +221,22 @@ async function endRun(offHost) {
   log('run_ended');
 }
 
+/**
+ * #1176 (Vitor 17/11) — Chrome skips a history entry the page left through a
+ * script navigation without a user gesture (the driver's location.assign), so
+ * chrome.tabs.goBack finds nothing («no_history»). The run remembers the pages
+ * it left itself and «Voltar» opens the last one again.
+ */
+async function rememberLeft(from, res) {
+  var to = res && res.ok && res.result ? res.result.url : null;
+  if (typeof from !== 'string' || typeof to !== 'string' || from === to) return res;
+  if (!Array.isArray(state.trail)) state.trail = [];
+  state.trail.push(from);
+  if (state.trail.length > L.LIMITS.runActions) state.trail.shift();
+  await save();
+  return res;
+}
+
 async function snapshotOf(tabId, ctx) {
   var t = await getTab(tabId);
   if (!t) return fail('no_run_tab');
@@ -210,7 +270,8 @@ async function doStop() {
   log('stopped');
   var t = await getTab(state.runTabId);
   if (t) {
-    try { await callDriver(t.id, function () { return globalThis.__midaDriver && globalThis.__midaDriver.removeOverlay(); }); }
+    // Vitor 17/11: stop() also cancels an action still in its cursor animation (nothing is typed or followed).
+    try { await callDriver(t.id, function () { return globalThis.__midaDriver && (globalThis.__midaDriver.stop ? globalThis.__midaDriver.stop() : globalThis.__midaDriver.removeOverlay()); }); }
     catch (e) { /* tab off-host or gone */ }
   }
 }
@@ -477,24 +538,27 @@ async function handle(cmd) {
     state.pausesSeen = 0;
     state.pauseId = null;
     state.resolved = [];
+    state.trail = [];
     state.startedAt = Date.now();
     state.actions = 1; // the start itself
     state.web = web;
+    state.allowPostback = p.allowPostback === true;
     state.hosts = L.normalizeHostList(p.hosts);
     // LF-100716 (TOConline): the server's explicit allow list, only on the whole web and never over the fixed denylist.
     state.allow = web ? L.allowList(p.allow) : [];
     var existing = await getTab(state.runTabId);
-    var tab;
-    if (web) {
-      // The denylist rules are on the tab BEFORE it loads the first URL (a redirect may fire at once).
-      tab = existing || await chrome.tabs.create({ url: 'about:blank', active: true });
-      await setRunRules(tab.id);
-      tab = await chrome.tabs.update(tab.id, { url: p.url, active: true });
-    } else {
+    // The rules (POST block; denylist on the whole web) are on the tab BEFORE it loads the first
+    // URL, in every mode (Vitor 17/11: a redirect or page script may POST at once). If Chrome
+    // refuses them the site is never opened (fail closed).
+    var tab = existing || await chrome.tabs.create({ url: 'about:blank', active: true });
+    if (!(await setRunRules(tab.id))) {
+      state.stopped = true;
+      await save();
       await setRunRules(null);
-      if (existing) tab = await chrome.tabs.update(existing.id, { url: p.url, active: true });
-      else tab = await chrome.tabs.create({ url: p.url, active: true });
+      if (!existing) { try { await chrome.tabs.remove(tab.id); } catch (e) { /* already closed */ } }
+      return fail('rules_failed');
     }
+    tab = await chrome.tabs.update(tab.id, { url: p.url, active: true });
     state.runTabId = tab.id;
     await save();
     await groupRunTab(tab.id);
@@ -502,8 +566,8 @@ async function handle(cmd) {
   }
 
   if (state.stopped) return fail('stopped_by_user');
-  // A click/fetch names a link of the page the platform last saw; after a pause that page may be gone.
-  var stale = (cmd.type === 'click' || cmd.type === 'fetch') && pausedSinceSnapshot();
+  // A click/fetch/type names a link or field of the page the platform last saw; after a pause that page may be gone.
+  var stale = (cmd.type === 'click' || cmd.type === 'fetch' || cmd.type === 'type') && pausedSinceSnapshot();
   var paused = await waitWhilePaused();
   if (paused) return fail(paused);
   var pausesAtStart = state.pauses;
@@ -523,11 +587,11 @@ async function handle(cmd) {
   if (cmd.type === 'open') {
     if (!L.urlAllowed(p.url, ctx)) return fail('host_not_allowed');
     await chrome.tabs.update(tabId, { url: p.url });
-    return afterLoad(tabId, await waitComplete(tabId, L.LIMITS.loadTimeoutMs), ctx);
+    return rememberLeft(rt.tab.url, await afterLoad(tabId, await waitComplete(tabId, L.LIMITS.loadTimeoutMs), ctx));
   }
 
   // A pause that landed after the checks above, before the driver was called: same rule.
-  if ((cmd.type === 'click' || cmd.type === 'fetch') && state.pauses !== pausesAtStart) {
+  if ((cmd.type === 'click' || cmd.type === 'fetch' || cmd.type === 'type') && state.pauses !== pausesAtStart) {
     await refund();
     return rereadAfterPause(tabId, ctx);
   }
@@ -549,10 +613,12 @@ async function handle(cmd) {
     if (r.kind === 'postback' && pausedSinceSnapshot()) { watch.cancel(); await refund(); return rereadAfterPause(tabId, ctx); }
     if (r.kind === 'postback') {
       if (p.allowPostback !== true) { watch.cancel(); return fail('postback_not_allowed'); }
-      if (!(await firePostback(tabId, r.target, r.argument))) { watch.cancel(); return fail('not_a_link'); }
+      var pb = await withPostback(tabId, r.target, r.argument, function () { watch.arm(); return watch.promise; });
+      if (pb.error) { watch.cancel(); return fail(pb.error); }
+      return rememberLeft(rt.tab.url, await afterLoad(tabId, pb.outcome, ctx));
     }
     watch.arm();
-    return afterLoad(tabId, await watch.promise, ctx);
+    return rememberLeft(rt.tab.url, await afterLoad(tabId, await watch.promise, ctx));
   }
 
   if (cmd.type === 'fetch') {
@@ -565,7 +631,8 @@ async function handle(cmd) {
     if (state.stopped) return fail('stopped_by_user');
     if (pausedSinceSnapshot()) { await refund(); return rereadAfterPause(tabId, ctx); }
 
-    var nav = null;
+    var navOutcome = 'quiet';
+    var out;
     if (target.kind === 'href' && !L.fetchAllowed(target.href, rt.tab.url, ctx.builtIn, ctx.hosts, ctx.web, ctx.allow)) return fail('host_not_allowed');
     var dl = watchDownload(ctx, target.kind === 'href' ? target.href : undefined);
     if (target.kind === 'href') {
@@ -575,22 +642,61 @@ async function handle(cmd) {
         dl.cancel();
         return fail('fetch_failed');
       }
+      out = await dl.promise;
     } else {
       if (p.allowPostback !== true) { dl.cancel(); return fail('postback_not_allowed'); }
-      nav = watchNavigation(tabId);
-      if (!(await firePostback(tabId, target.target, target.argument))) {
-        dl.cancel(); nav.cancel(); return fail('not_a_link');
-      }
-      nav.arm();
+      var nav = watchNavigation(tabId);
+      var fpb = await withPostback(tabId, target.target, target.argument, async function () {
+        nav.arm();
+        var got = await dl.promise;
+        return { download: got, nav: await nav.promise };
+      });
+      if (fpb.error) { dl.cancel(); nav.cancel(); return fail(fpb.error); }
+      out = fpb.outcome.download;
+      navOutcome = fpb.outcome.nav;
     }
-    var out = await dl.promise;
-    var navOutcome = nav ? await nav.promise : 'quiet';
     if (out.error) return fail(out.error === 'cancelled' ? 'download_not_started' : out.error);
     if (out.item.state === 'interrupted') return fail('download_interrupted');
     log('download_complete');
     var snap = await afterLoad(tabId, navOutcome, ctx);
     if (!snap.ok) return snap;
     return { ok: true, result: { download: L.downloadResult(out.item), snapshot: snap.result } };
+  }
+
+  // LF-100715 — type into a field of the last snapshot (never Enter, never submit).
+  if (cmd.type === 'type') {
+    try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
+    var typed = await callDriver(tabId, function (f, text, ctx) { return globalThis.__midaDriver.typeInto(f, text, ctx); }, [p.f, p.text, ctx]);
+    if (typed && typed.error === 'paused') { await refusedByPause(typed); return rereadAfterPause(tabId, ctx); }
+    if (!typed || !typed.ok) return fail((typed && typed.error) || 'field_not_found');
+    if (state.stopped) return fail('stopped_by_user');
+    await sleep(L.LIMITS.typeSettleMs); // a filter-as-you-type list redraws
+    return snapshotOf(tabId, ctx);
+  }
+
+  if (cmd.type === 'scroll') {
+    try { await inject(tabId); } catch (e) { return fail('no_run_tab'); }
+    await callDriver(tabId, function (d) { return globalThis.__midaDriver.scrollPage(d); }, [p.direction]);
+    await sleep(L.LIMITS.typeSettleMs);
+    return snapshotOf(tabId, ctx);
+  }
+
+  if (cmd.type === 'back') {
+    var trail = Array.isArray(state.trail) ? state.trail : [];
+    var prev = null;
+    while (trail.length && prev === null) { var u = trail.pop(); if (u !== rt.tab.url) prev = u; }
+    if (prev !== null) {
+      await save();
+      // Same rule as any navigation of this command: never back onto a host it does not allow.
+      if (!L.urlAllowed(prev, ctx)) return fail('host_not_allowed');
+      await chrome.tabs.update(tabId, { url: prev });
+      return afterLoad(tabId, await waitComplete(tabId, L.LIMITS.loadTimeoutMs), ctx);
+    }
+    // Nothing the run left (e.g. the person browsed during a pause): the tab's own history.
+    var back = watchNavigation(tabId);
+    try { await chrome.tabs.goBack(tabId); } catch (e) { back.cancel(); return fail('no_history'); }
+    back.arm();
+    return afterLoad(tabId, await back.promise, ctx);
   }
 
   return fail('bad_request');
