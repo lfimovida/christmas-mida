@@ -161,11 +161,13 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
     return (
         <div className="rounded-2xl bg-white p-4 sm:p-6 lg:p-8" data-testid="insurance-people-rgpd">
             <h2 className="mb-1 text-xl font-bold uppercase text-primary">{consentOn ? "Consentimento RGPD" : "Dados das pessoas"}</h2>
-            <p className="mb-4 text-sm text-neutral-600">
-                {consentOn
-                    ? "Estado do consentimento de cada pessoa. A leitura automática do CC só fica disponível depois de ela assinar."
-                    : "Corrigir o nome ou a data de nascimento depois de submetida."}
-            </p>
+            {!(consentOn && data?.erased_on) && (
+                <p className="mb-4 text-sm text-neutral-600">
+                    {consentOn
+                        ? "Estado do consentimento de cada pessoa. A leitura automática do CC só fica disponível depois de ela assinar."
+                        : "Corrigir o nome ou a data de nascimento depois de submetida."}
+                </p>
+            )}
 
             {/* U4 — the erasure is done: one line, no anonymised details. */}
             {consentOn && data?.erased_on ? (
@@ -201,7 +203,8 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                                 {consentOn && person.new_reads && (
                                     <div className="mt-1 text-xs text-neutral-800" data-testid="insurance-rgpd-new-reads">Novas leituras automáticas: {person.new_reads === "authorised" ? "autorizadas" : "não autorizadas"}</div>
                                 )}
-                                {consentOn && person.cc_reading_block && person.can_edit && (
+                                {/* The reason only when «Novas leituras automáticas: não autorizadas» does not already say it. */}
+                                {consentOn && person.cc_reading_block && person.can_edit && !(person.new_reads === "not_authorised" && person.emission_read !== "contested") && (
                                     <div className="mt-1 text-xs text-neutral-600">{person.cc_reading_block}</div>
                                 )}
                                 {/* LF-1773 — the wizard read this person's CC on the consultant's declaration. */}

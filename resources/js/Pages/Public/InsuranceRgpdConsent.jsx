@@ -61,9 +61,9 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
     const reject = async () => {
         if (!(await ask({
-            title: "Tem a certeza de que não aceita?",
+            title: canRefuseCancelled ? "Recusar e apagar os seus dados?" : "Tem a certeza de que não aceita?",
             message: `${refusalErases || canRefuseCancelled ? erasesOn("não aceitar") : hasPolicy ? policyKept : noMoreReads} Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.`,
-            confirmLabel: "Não aceito",
+            confirmLabel: canRefuseCancelled ? "Recusar e apagar os meus dados" : "Não aceito",
             cancelLabel: "Voltar",
             tone: "danger",
         }))) return;
@@ -73,9 +73,9 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     const withdraw = async (e) => {
         e?.preventDefault();
         if (!(await ask({
-            title: "Retirar o consentimento?",
+            title: proposalCancelled && !erased && refusalErases ? "Retirar o consentimento e apagar os seus dados?" : "Retirar o consentimento?",
             message: refusalErases || (proposalCancelled && !erased) ? erasesOn("retirar") : hasPolicy ? policyKept : "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
-            confirmLabel: "Retirar o consentimento",
+            confirmLabel: proposalCancelled && !erased && refusalErases ? "Retirar e apagar os meus dados" : "Retirar o consentimento",
             cancelLabel: "Voltar",
             tone: "danger",
         }))) return;
@@ -187,11 +187,11 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             </>)}
 
                             <div className="mt-5 flex flex-col gap-2">
-                                <Button variant="primary" size="lg" type="submit" disabled={processing || busy || !form.terms_accepted || (ccRead && form.cc_read_answer === "")}>{processing || busy ? "A registar…" : "Aceito"}</Button>
+                                <Button variant="primary" size="lg" type="submit" disabled={processing || busy || !form.terms_accepted || (ccRead && form.cc_read_answer === "")} aria-describedby={!form.terms_accepted || (ccRead && form.cc_read_answer === "") ? "insurance_rgpd_accept_hint" : undefined}>{processing || busy ? "A registar…" : "Aceito"}</Button>
                                 <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy}>Não aceito</Button>
                             </div>
                             {(!form.terms_accepted || (ccRead && form.cc_read_answer === "")) && (
-                                <p className="mt-2 text-xs text-neutral-600" data-testid="insurance-rgpd-accept-hint">Marque a autorização obrigatória acima para continuar.</p>
+                                <p id="insurance_rgpd_accept_hint" className="mt-2 text-xs text-neutral-600" data-testid="insurance-rgpd-accept-hint">Marque a autorização obrigatória acima para continuar.</p>
                             )}
                             <p className="mt-4 text-xs text-neutral-600">Pode retirar o consentimento a qualquer momento neste mesmo link.</p>
                         </form>
