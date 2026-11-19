@@ -20,7 +20,8 @@ import { e2eName } from '../../../helpers/test-data.helper';
 const PROCESS_ID = process.env.E2E_WRITE_WA_COMMS_PROCESS_ID?.trim() || '';
 const SIMULATED = 'Simulação — não enviado';
 const REMINDER_SUBJECT = 'Assunto: E2E Comunicações — lembrete de teste';
-const path = () => `/imobiliario/processos/detalhe/${PROCESS_ID}`;
+// LF-1771: o painel vive no separador «Comunicações» do detalhe do imóvel.
+const path = () => `/imobiliario/processos/detalhe/${PROCESS_ID}?tab=comunicacoes`;
 const sendRoute = () => `/whatsapp-equipas/imobiliario/${PROCESS_ID}/mensagens`;
 
 /** POST com a sessão da página (cookie + X-XSRF-TOKEN), como o Inertia faz; sem seguir o redirect. */
