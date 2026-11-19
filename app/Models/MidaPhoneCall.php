@@ -23,6 +23,7 @@ class MidaPhoneCall extends Model
     protected $casts = [
         'verified_at' => 'datetime',
         'ended_at' => 'datetime',
+        'callback_requested_at' => 'datetime',
         'messages' => 'encrypted:array',
         'verify_failures' => 'integer',
         'turns' => 'integer',

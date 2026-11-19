@@ -30,22 +30,15 @@ class MidaPhoneHolderMatcher
             return $none;
         }
 
-        $only = self::allowedProcessIds();
-        if ($only === []) {
-            return $none;
-        }
         $matches = [];
         AccountHolder::with('fundingProposal.proposal')
             ->whereNotNull('phone_number')
             ->where('phone_number', '!=', '')
             ->orderByDesc('id')
-            ->chunk(500, function ($holders) use (&$matches, $e164, $only) {
+            ->chunk(500, function ($holders) use (&$matches, $e164) {
                 foreach ($holders as $holder) {
                     $proposal = $holder->fundingProposal?->proposal;
                     if ($proposal === null || PhoneNumber::toE164($holder->phone_number) !== $e164) {
-                        continue;
-                    }
-                    if ($only !== null && ! in_array((int) $proposal->id, $only, true)) {
                         continue;
                     }
                     $matches[] = $holder;
@@ -77,21 +70,23 @@ class MidaPhoneHolderMatcher
     }
 
     /**
-     * MIDA_PHONE_CLIENT_PROCESS_IDS: which processes are recognised on the phone.
-     * Empty (the default) = none; a list of ids = only those (LF-101089 decision 2:
-     * synthetic DEV processes first); «*» = every process, set by a person once
-     * real clients are signed off.
-     *
-     * @return list<int>|null null = every process
+     * André 19/11 (decision 2): in the test phase only allowlisted numbers take the client path.
+     * MIDA_PHONE_CLIENT_NUMBERS: empty (the default) = none, a list of numbers = only those,
+     * «*» = every number (set by a person once real clients are signed off).
      */
-    public static function allowedProcessIds(): ?array
+    public static function numberAllowed(string $e164): bool
     {
-        $raw = trim((string) config('services.mida.phone_clients.process_ids', ''));
+        $raw = trim((string) config('services.mida.phone_clients.numbers', ''));
         if ($raw === '*') {
-            return null;
+            return true;
+        }
+        foreach (preg_split('/[,;]+/', $raw) ?: [] as $entry) {
+            if (trim($entry) !== '' && PhoneNumber::toE164(trim($entry)) === $e164) {
+                return true;
+            }
         }
 
-        return array_values(array_filter(array_map('intval', preg_split('/[\s,;]+/', $raw) ?: []), fn (int $id) => $id > 0));
+        return false;
     }
 
     /** The last 4 digits of a NIF (digits only), or null when it has fewer than 4. */

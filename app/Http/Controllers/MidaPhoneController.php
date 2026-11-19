@@ -31,8 +31,8 @@ use Throwable;
  * para decidir o passo seguinte. O `call_ref` só serve com o mesmo número que o
  * abriu (caller_hash), dura 2 h e acaba no /end.
  *
- * Desligada por omissão (MIDA_PHONE_CLIENTS_ENABLED); ligada, só reconhece os
- * processos de MIDA_PHONE_CLIENT_PROCESS_IDS («*» = todos).
+ * Desligada por omissão (MIDA_PHONE_CLIENTS_ENABLED); ligada, só atende os
+ * números de MIDA_PHONE_CLIENT_NUMBERS («*» = todos; André 19/11, fase de teste).
  */
 class MidaPhoneController extends Controller
 {
@@ -226,6 +226,10 @@ class MidaPhoneController extends Controller
         // A staff number is the staff path (/mida/channel/inbound with its PIN), never this one.
         if (MidaChannelIdentity::userFor('phone', $account) !== null) {
             return $this->signed($key, $nonce, ['error' => 'staff_number'], 422);
+        }
+        // Test phase (André 19/11): a number off the list is not answered at all (the worker rejects the call).
+        if (! MidaPhoneHolderMatcher::numberAllowed($account)) {
+            return $this->signed($key, $nonce, ['error' => 'not_allowed'], 403);
         }
 
         return [$data, $key, $nonce, $account];

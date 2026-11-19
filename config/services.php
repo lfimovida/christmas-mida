@@ -165,11 +165,11 @@ return [
             'key' => EnvDefault::get('MIDA_CHANNEL_DOORWAY_KEY', ''),
         ],
         // LF-101089 — a Mida ao telefone com clientes (rotas /mida/phone/*, assinadas
-        // com a chave da porta de canais). process_ids: vazio = nenhum processo,
-        // lista de ids = só esses (fase de teste), «*» = todos.
+        // com a chave da porta de canais). numbers: vazio = nenhum número, lista de
+        // números = só esses (fase de teste, André 19/11), «*» = todos.
         'phone_clients' => [
             'enabled' => EnvDefault::get('MIDA_PHONE_CLIENTS_ENABLED', false),
-            'process_ids' => EnvDefault::get('MIDA_PHONE_CLIENT_PROCESS_IDS', ''),
+            'numbers' => EnvDefault::get('MIDA_PHONE_CLIENT_NUMBERS', ''),
             'daily_turns' => EnvDefault::get('MIDA_PHONE_CLIENT_DAILY_TURNS', 60),
             'office_contact' => EnvDefault::get('MIDA_PHONE_OFFICE_CONTACT', ''),
             'retention_days' => EnvDefault::get('MIDA_PHONE_CALL_RETENTION_DAYS', 90),

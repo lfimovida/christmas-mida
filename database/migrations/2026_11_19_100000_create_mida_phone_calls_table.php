@@ -28,6 +28,8 @@ return new class extends Migration
             $table->timestamp('verified_at')->nullable();
             $table->unsignedTinyInteger('verify_failures')->default(0);
             $table->unsignedSmallInteger('turns')->default(0);
+            // André 19/11 decision 3: «call me back» is logged on the process, once per call.
+            $table->timestamp('callback_requested_at')->nullable();
             $table->longText('messages')->nullable();
             $table->timestamp('ended_at')->nullable();
             $table->timestamps();
