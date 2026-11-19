@@ -83,9 +83,7 @@ final class ContactPreferences
             throw ValidationException::withMessages(['contact' => $noneMessage]);
         }
 
-        $refusedBefore = ClientContactConsent::refusedAll($holder);
-
-        ClientContactConsent::record(
+        $record = fn () => ClientContactConsent::record(
             $holder,
             [ClientContactConsent::CHANNEL_EMAIL => $email, ClientContactConsent::CHANNEL_WHATSAPP => $whatsapp],
             ClientContactConsent::SOURCE_CLIENT_PAGE,
@@ -95,7 +93,13 @@ final class ContactPreferences
             $request->userAgent(),
         );
 
-        return ['cancelled' => $none ? self::clientRefusedAll($holder, $refusedBefore) : false];
+        if (! $none) {
+            $record();
+
+            return ['cancelled' => false];
+        }
+
+        return ['cancelled' => self::clientRefusedAll($holder, $record)];
     }
 
     /** The team's «Alterar»: at least one channel, always. */
@@ -117,43 +121,52 @@ final class ContactPreferences
         );
     }
 
+    /** Final proposal states: a proposal in one of them never changes status here. */
+    private const FINAL_STATUSES = ['insurance-cancelled', 'insurance-refused'];
+
     /**
-     * The client confirmed both «Não». Without a policy and not already
-     * cancelled, the proposal is cancelled (system actor, history line), with
-     * the proposal row locked so two confirmations cancel once. With a
-     * policy, nothing is cancelled. The team is told when this changed
-     * something: the cancellation, or — with a policy — the answer turning
-     * into both «Não».
+     * The client confirmed both «Não». One transaction under the proposal row
+     * lock: the answer in force before, the new rows and the cancellation —
+     * so two confirmations at once act (and notify) once, and a failed
+     * cancellation leaves no «Não» recorded. The notice goes after the commit.
+     *
+     *  - no policy, not in a final state (cancelled, refused) → cancelled
+     *    (system actor, history line) and the team is told;
+     *  - a policy → nothing is cancelled; only an ACTIVE policy tells the team
+     *    («a apólice mantém-se»), and only when the answer turns into both
+     *    «Não» (not on a repeat);
+     *  - a final state → nothing changes, nobody is told.
      *
      * @return bool Whether the proposal was cancelled now.
      */
-    private static function clientRefusedAll(Policyholder $holder, bool $refusedBefore): bool
+    private static function clientRefusedAll(Policyholder $holder, callable $record): bool
     {
         $proposalId = $holder->insuranceProposal?->proposal_id;
-        if (! $proposalId) {
-            return false;
-        }
-
         $cancelledStatusId = ProposalStatus::where('slug', 'insurance-cancelled')->value('id');
-        $oldStatusName = null;
 
-        // [cancelled now, policy number or null]
-        [$cancelled, $policyNumber] = DB::transaction(function () use ($proposalId, $cancelledStatusId, &$oldStatusName) {
-            $proposal = Proposal::whereKey($proposalId)->lockForUpdate()->first();
+        // [cancelled now, notice data or null]
+        [$cancelled, $notice] = DB::transaction(function () use ($holder, $record, $proposalId, $cancelledStatusId) {
+            // The lock comes before any read (MariaDB snapshot isolation).
+            $proposal = $proposalId ? Proposal::whereKey($proposalId)->lockForUpdate()->first() : null;
+            $refusedBefore = ClientContactConsent::refusedAll($holder);
+            $record();
+
             if (! $proposal) {
                 return [false, null];
             }
 
-            $policy = Policy::where('proposal_id', $proposal->id)->orderByDesc('id')->first();
-            if ($policy) {
-                return [false, (string) $policy->number];
+            $policies = Policy::where('proposal_id', $proposal->id)->orderByDesc('id')->get();
+            if ($policies->isNotEmpty()) {
+                $active = $policies->first(fn (Policy $policy) => $policy->isActive());
+
+                return [false, $active && ! $refusedBefore ? ['policy_number' => (string) $active->number] : null];
             }
 
-            if (! $cancelledStatusId || (int) $proposal->proposal_status_id === (int) $cancelledStatusId) {
+            $slug = ProposalStatus::whereKey($proposal->proposal_status_id)->value('slug');
+            if (! $cancelledStatusId || in_array($slug, self::FINAL_STATUSES, true)) {
                 return [false, null];
             }
 
-            $oldStatusName = $proposal->status?->name;
             $proposal->proposal_status_id = $cancelledStatusId;
             $proposal->save();
 
@@ -164,12 +177,11 @@ final class ContactPreferences
                 'description' => self::CANCEL_NOTE,
             ]);
 
-            return [true, null];
+            return [true, ['policy_number' => null]];
         });
 
-        $notify = $cancelled || ($policyNumber !== null && ! $refusedBefore);
-        if ($notify && ($proposal = Proposal::find($proposalId))) {
-            self::notifyTeam($proposal, $holder, $cancelled, $policyNumber);
+        if ($notice !== null && ($proposal = Proposal::find($proposalId))) {
+            self::notifyTeam($proposal, $holder, $cancelled, $notice['policy_number']);
         }
 
         if ($cancelled) {
