@@ -111,6 +111,9 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                                     <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black">A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode recusar o consentimento.</p>
                                     <Button className="mt-3 w-full" variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy}>Não aceito</Button>
                                 </>
+                            ) : state === "accepted" && !erased && refusalErases ? (
+                                // R2 — signed, no policy: the withdrawal below still erases.
+                                <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black">A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode retirar o consentimento.</p>
                             ) : (
                                 <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black">A sua proposta de seguro foi cancelada. Não precisa de responder a este pedido.</p>
                             )}

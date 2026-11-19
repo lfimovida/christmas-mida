@@ -612,6 +612,9 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->post(route('public.insurance-rgpd.accept', ['token' => $insured->token]), ['terms_accepted' => true])->assertRedirect();
         $this->cancelByContact($holder);
 
+        // R2: the signed person is offered the withdrawal (the page shows the withdraw-oriented notice).
+        $this->get(route('public.insurance-rgpd.show', ['token' => $insured->token]))
+            ->assertInertia(fn ($page) => $page->where('state', 'accepted')->where('proposalCancelled', true)->where('refusalErases', true)->where('erased', false));
         // The NIF check stays.
         $this->post(route('public.insurance-rgpd.withdraw', ['token' => $insured->token]), ['nif' => '000000000'])->assertSessionHasErrors('nif');
         $nif = \App\Models\InsuredPerson::sole()->taxpayer_number;
