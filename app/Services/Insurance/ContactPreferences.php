@@ -16,6 +16,7 @@ use App\Support\PhoneNumber;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -28,11 +29,26 @@ use Illuminate\Validation\ValidationException;
  */
 final class ContactPreferences
 {
-    /** The RGPD page (formal register). */
-    public const NONE_FORMAL = 'Tem de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, a sua proposta de seguro será cancelada automaticamente.';
+    /**
+     * Both «Não» without the confirmation: what the client is told, per
+     * register and per outcome (the proposal is cancelled, or the client only
+     * stops getting the notices). The pages show the same sentences.
+     */
+    public const NONE_MESSAGES = [
+        'formal' => [
+            'cancels' => 'Tem de escolher pelo menos uma forma de contacto. Se não escolher nenhuma, a sua proposta de seguro será cancelada.',
+            'keeps' => 'Se não escolher nenhuma, deixa de receber por email e WhatsApp os avisos sobre o seu seguro.',
+        ],
+        'informal' => [
+            'cancels' => 'Tens de escolher pelo menos uma forma de contacto. Se não escolheres nenhuma, a tua proposta de seguro será cancelada.',
+            'keeps' => 'Se não escolheres nenhuma, deixas de receber por email e WhatsApp os avisos sobre o teu seguro.',
+        ],
+    ];
 
-    /** The contact page («tu»). */
-    public const NONE_INFORMAL = 'Tens de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, a tua proposta de seguro será cancelada automaticamente.';
+    public const MISSING_MESSAGES = [
+        'formal' => 'Responda às duas perguntas para guardar.',
+        'informal' => 'Responde às duas perguntas para confirmar.',
+    ];
 
     /** The team's «Alterar». */
     public const NONE_TEAM = 'Mantém pelo menos uma forma de contacto. Se o cliente não quer nenhuma, cancela a proposta.';
@@ -58,29 +74,34 @@ final class ContactPreferences
     }
 
     /**
-     * Saves the client's answers from a public page. Both «Não» without
-     * `confirm_none` is refused (422) with $noneMessage, before anything is
-     * recorded.
+     * Saves the client's answers from a public page: `email`, `whatsapp` and
+     * `confirm_none` in $input (the request itself, or the `contact` part of
+     * the RGPD page's «Aceito» / «Não aceito»). Both «Não» without
+     * `confirm_none` is refused (422) before anything is recorded.
      *
+     * @param  array<string, mixed>  $input
      * @param  array<string, string>  $questions  The exact questions the page showed.
+     * @param  'formal'|'informal'  $register
      * @return array{cancelled: bool}
      */
-    public static function saveByClient(Policyholder $holder, Request $request, array $questions, string $noneMessage, string $missingMessage): array
+    public static function saveByClient(Policyholder $holder, array $input, Request $request, array $questions, string $register): array
     {
-        $validated = $request->validate([
+        $missing = self::MISSING_MESSAGES[$register];
+        $validated = Validator::make($input, [
             'email' => ['required', 'boolean'],
             'whatsapp' => ['required', 'boolean'],
             'confirm_none' => ['nullable', 'boolean'],
         ], [
-            'email.required' => $missingMessage,
-            'whatsapp.required' => $missingMessage,
-        ]);
+            'email.required' => $missing,
+            'whatsapp.required' => $missing,
+        ])->validate();
         $email = (bool) $validated['email'];
         $whatsapp = (bool) $validated['whatsapp'];
         $none = ! $email && ! $whatsapp;
 
         if ($none && ! filter_var($validated['confirm_none'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
-            throw ValidationException::withMessages(['contact' => $noneMessage]);
+            $outcome = self::proposalState($holder)['cancellable'] ? 'cancels' : 'keeps';
+            throw ValidationException::withMessages(['contact' => self::NONE_MESSAGES[$register][$outcome]]);
         }
 
         $record = fn () => ClientContactConsent::record(
@@ -102,10 +123,14 @@ final class ContactPreferences
         return ['cancelled' => self::clientRefusedAll($holder, $record)];
     }
 
-    /** The team's «Alterar»: at least one channel, always. */
+    /**
+     * The team's «Alterar»: the team may never SET both «Não». When the
+     * client already chose both (policy case), saving them unchanged records
+     * the team's note.
+     */
     public static function saveByTeam(Policyholder $holder, Request $request, User $user, bool $email, bool $whatsapp, ?string $note): void
     {
-        if (! $email && ! $whatsapp) {
+        if (! $email && ! $whatsapp && ! ClientContactConsent::refusedAll($holder)) {
             throw ValidationException::withMessages(['contact' => self::NONE_TEAM]);
         }
 
@@ -144,19 +169,26 @@ final class ContactPreferences
      * giving up both channels would cancel it, and whether it already is
      * cancelled.
      *
-     * @return array{cancellable: bool, cancelled: bool}
+     * @return array{cancellable: bool, cancelled: bool, policy_active: bool}
      */
     public static function proposalState(Policyholder $holder): array
     {
         $proposal = ($id = $holder->insuranceProposal?->proposal_id) ? Proposal::find($id) : null;
         if ($proposal === null) {
-            return ['cancellable' => false, 'cancelled' => false];
+            return ['cancellable' => false, 'cancelled' => false, 'policy_active' => false];
         }
 
         return [
             'cancellable' => self::cancellable($proposal),
-            'cancelled' => ProposalStatus::whereKey($proposal->proposal_status_id)->value('slug') === 'insurance-cancelled',
+            'cancelled' => self::isCancelled($proposal),
+            // The client already has a policy: the pages speak of «o teu seguro», not «a tua proposta».
+            'policy_active' => Policy::where('proposal_id', $proposal->id)->whereNull('cancel_date')->exists(),
         ];
+    }
+
+    public static function isCancelled(Proposal $proposal): bool
+    {
+        return ProposalStatus::whereKey($proposal->proposal_status_id)->value('slug') === 'insurance-cancelled';
     }
 
     /**

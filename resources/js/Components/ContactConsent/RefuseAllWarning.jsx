@@ -3,32 +3,31 @@ import { Button } from "@/Components/ui/button";
 
 /**
  * LF-1773 (19/11) — the client chose «Não» for both email and WhatsApp: before
- * anything is saved, say that the proposal will be cancelled and ask to
- * confirm. When the proposal cannot be cancelled (a policy, a final status)
- * the page passes the other sentence and «Confirmar». `message` is the page's register (formal on the RGPD page, «tu» on
- * the contact page); the server refuses both «Não» without the confirmation
- * with the same sentence.
+ * anything is saved, say what will happen (the proposal is cancelled, or —
+ * with a policy or a final status — the client only stops getting the
+ * notices) and let them choose. The page passes the sentence and the confirm
+ * label in its register; the server refuses both «Não» without the
+ * confirmation with the same sentence. Focus starts on «Escolher uma forma de
+ * contacto», the safe choice.
  */
-export default function RefuseAllWarning({ id, message, onBack, onConfirm, busy = false, confirmLabel = "Confirmar e cancelar a proposta" }) {
-    const ref = useRef(null);
+export default function RefuseAllWarning({ id, message, onBack, onConfirm, confirmLabel, busy = false }) {
+    const backRef = useRef(null);
 
     useEffect(() => {
-        ref.current?.focus();
+        backRef.current?.focus();
     }, []);
 
     return (
         <div
             id={id}
-            ref={ref}
-            tabIndex={-1}
             role="alert"
-            className="mt-4 rounded-2xl border-2 border-danger bg-surface-negative-subtle px-4 py-4 text-sm text-fg-negative outline-none"
+            className="mt-4 rounded-2xl border-2 border-danger bg-surface-negative-subtle px-4 py-4 text-sm text-fg-negative"
             data-testid="contact-refuse-all-warning"
         >
             <p className="font-bold">{message}</p>
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                <Button type="button" variant="secondary" className="min-h-[44px]" onClick={onBack} disabled={busy}>
-                    Voltar e escolher
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                <Button ref={backRef} type="button" variant="secondary" className="min-h-[44px]" onClick={onBack} disabled={busy}>
+                    Escolher uma forma de contacto
                 </Button>
                 <Button type="button" variant="danger" className="min-h-[44px]" onClick={onConfirm} disabled={busy}>
                     {busy ? "A registar…" : confirmLabel}

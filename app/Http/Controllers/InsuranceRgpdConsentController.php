@@ -79,6 +79,8 @@ class InsuranceRgpdConsentController extends Controller
             // LF-1773 — «Como prefere ser contactado?», on the holder's page
             // only and in every state, independent of the RGPD answer.
             'contact' => $this->contactSection($consent),
+            // LF-1773 — a cancelled proposal: nothing to answer (any person of it).
+            'proposalCancelled' => $this->proposalCancelled($consent),
         ]);
     }
 
@@ -89,6 +91,8 @@ class InsuranceRgpdConsentController extends Controller
         if ($holder === null) {
             return null;
         }
+        // Client pages record both channels together: the newest WhatsApp row tells who answered last.
+        $latest = ClientContactConsent::latestRowsFor($holder)[ClientContactConsent::CHANNEL_WHATSAPP];
 
         return [
             ...ContactPreferences::maskedContact($holder),
@@ -99,6 +103,10 @@ class InsuranceRgpdConsentController extends Controller
             'proposalCancelled' => (bool) session('insurance_rgpd_contact_cancelled', false),
             // Whether both «Não» would cancel the proposal, and whether it already is cancelled.
             'proposalState' => ContactPreferences::proposalState($holder),
+            // The client's last own answer, for the lasting summary («Preferências registadas em …»).
+            'clientAnsweredAt' => $latest?->source === ClientContactConsent::SOURCE_CLIENT_PAGE
+                ? $latest->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i')
+                : null,
         ];
     }
 
@@ -119,13 +127,7 @@ class InsuranceRgpdConsentController extends Controller
         $holder = $this->contactHolder($consent);
         abort_if($holder === null, 404);
 
-        $result = ContactPreferences::saveByClient(
-            $holder,
-            $request,
-            ClientContactConsent::CLIENT_QUESTIONS_FORMAL,
-            ContactPreferences::NONE_FORMAL,
-            'Responda às duas perguntas para guardar.',
-        );
+        $result = ContactPreferences::saveByClient($holder, $request->all(), $request, ClientContactConsent::CLIENT_QUESTIONS_FORMAL, 'formal');
 
         return redirect()
             ->route('public.insurance-rgpd.show', ['token' => $consent->token])
@@ -133,13 +135,52 @@ class InsuranceRgpdConsentController extends Controller
             ->with('insurance_rgpd_contact_cancelled', $result['cancelled']);
     }
 
+    /**
+     * LF-1773 — «Aceito» / «Não aceito» also carry the contact section's
+     * answers when the holder changed them (`contact`), saved through the same
+     * rules as «Guardar preferências», before the RGPD answer.
+     */
+    private function saveContactAlongside(Request $request, InsuranceRgpdConsent $consent): void
+    {
+        $holder = $this->contactHolder($consent);
+        if ($holder === null || ! is_array($request->input('contact'))) {
+            return;
+        }
+
+        $result = ContactPreferences::saveByClient($holder, $request->input('contact'), $request, ClientContactConsent::CLIENT_QUESTIONS_FORMAL, 'formal');
+        session()->flash('insurance_rgpd_contact_saved_at', now()->timezone('Europe/Lisbon')->format('d/m/Y H:i'));
+        session()->flash('insurance_rgpd_contact_cancelled', $result['cancelled']);
+    }
+
+    /**
+     * LF-1773 — the proposal of this request is cancelled: the person no
+     * longer needs to answer (withdrawing a signed consent stays possible).
+     * Behind INSURANCE_CONTACT_CONSENT_ENABLED, like the rest of LF-1773.
+     */
+    private function proposalCancelled(InsuranceRgpdConsent $consent): bool
+    {
+        if (! ClientContactConsent::insuranceEnabled()) {
+            return false;
+        }
+        $proposal = Proposal::find($consent->proposal_id);
+
+        return $proposal !== null && ContactPreferences::isCancelled($proposal);
+    }
+
     public function accept(Request $request, string $token)
     {
         $consent = $this->consentForToken($token);
+        if ($this->proposalCancelled($consent)) {
+            return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+        }
 
         $request->validate(['terms_accepted' => ['accepted']], [
             'terms_accepted.accepted' => 'Tem de aceitar o tratamento dos seus dados para avançar.',
         ]);
+        $this->saveContactAlongside($request, $consent);
+        if ($this->proposalCancelled($consent)) {
+            return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+        }
 
         $accepted = DB::transaction(function () use ($consent, $request) {
             // Leitura corrente com lock: uma recusa que entrou entretanto não é pisada.
@@ -169,6 +210,13 @@ class InsuranceRgpdConsentController extends Controller
     public function reject(Request $request, string $token)
     {
         $consent = $this->consentForToken($token);
+        if ($this->proposalCancelled($consent)) {
+            return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+        }
+        $this->saveContactAlongside($request, $consent);
+        if ($this->proposalCancelled($consent)) {
+            return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+        }
 
         $rejected = $this->recordRejection($consent, $request, withdrawal: false);
         if ($rejected) {

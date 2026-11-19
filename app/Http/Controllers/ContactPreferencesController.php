@@ -55,13 +55,7 @@ class ContactPreferencesController extends Controller
     {
         $holder = $this->find($token);
 
-        $result = ContactPreferences::saveByClient(
-            $holder,
-            $request,
-            ClientContactConsent::CLIENT_QUESTIONS,
-            ContactPreferences::NONE_INFORMAL,
-            'Responde às duas perguntas para confirmar.',
-        );
+        $result = ContactPreferences::saveByClient($holder, $request->all(), $request, ClientContactConsent::CLIENT_QUESTIONS, 'informal');
 
         return redirect()
             ->route('public.contact-preferences.show', ['token' => $token])

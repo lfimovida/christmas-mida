@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useForm } from "@inertiajs/react";
+import { useRef, useState } from "react";
+import { router, useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
 import { Button } from "@/Components/ui/button";
@@ -13,17 +13,31 @@ import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactS
  * withdrawn / rejected (resposta registada). LF-1773: no link do tomador, a
  * secção «Como prefere ser contactado?» em todos os estados (com a flag).
  */
-export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null }) {
+export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false }) {
     const [ask, askDialog] = useAskDialog();
-    const { data: form, setData, post, processing, errors } = useForm({ terms_accepted: false, nif: "" });
+    const { data: form, setData, post, processing, errors, setError } = useForm({ terms_accepted: false, nif: "" });
     const [busy, setBusy] = useState(false);
+    // LF-1773 — «Aceito» / «Não aceito» also send the contact section's changed answers.
+    const contactRef = useRef(null);
+    const withContact = (send) => (contactRef.current ? contactRef.current.prepare(send) : send(null));
+    const postRgpd = (routeName, body) => router.post(route(routeName, { token }), body, {
+        onStart: () => setBusy(true),
+        onError: (serverErrors) => {
+            setError(serverErrors);
+            contactRef.current?.showServerErrors(serverErrors);
+        },
+        onFinish: () => setBusy(false),
+    });
 
     // «19/11/2026, 11:54», as on the proposal detail (no seconds).
     const formatDate = displayDateTime;
 
     const accept = (e) => {
         e.preventDefault();
-        post(route("public.insurance-rgpd.accept", { token }));
+        withContact((contactAnswers) => postRgpd("public.insurance-rgpd.accept", {
+            terms_accepted: form.terms_accepted,
+            ...(contactAnswers ? { contact: contactAnswers } : {}),
+        }));
     };
 
     const reject = async () => {
@@ -33,8 +47,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
             confirmLabel: "Não aceito",
             tone: "danger",
         }))) return;
-        setBusy(true);
-        post(route("public.insurance-rgpd.reject", { token }), { onFinish: () => setBusy(false) });
+        withContact((contactAnswers) => postRgpd("public.insurance-rgpd.reject", contactAnswers ? { contact: contactAnswers } : {}));
     };
 
     const withdraw = async (e) => {
@@ -71,7 +84,18 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                     L<span className="text-accent">&amp;</span>F Seguros
                 </div>
                 <div className="px-5 pb-7 pt-6">
-                    {state === "pending" && (
+                    {/* LF-1773 — the proposal is cancelled: nothing to answer (withdrawing stays possible). */}
+                    {proposalCancelled && (
+                        <div role="status" className="mb-5" data-testid="insurance-rgpd-proposal-cancelled">
+                            {/* The page's heading when nothing else is shown; below it, the other states keep theirs. */}
+                            {state === "pending"
+                                ? <h1 className="text-2xl font-black text-black">Proposta cancelada</h1>
+                                : <h2 className="text-xl font-black text-black">Proposta cancelada</h2>}
+                            <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black">A sua proposta de seguro foi cancelada. Não precisa de responder a este pedido.</p>
+                        </div>
+                    )}
+
+                    {state === "pending" && !proposalCancelled && (
                         <form onSubmit={accept} noValidate>
                             <h1 className="text-2xl font-black text-black">A sua privacidade é importante para nós</h1>
                             <p className="mt-3 text-neutral-700">{clientName ? `Exmo(a). Senhor(a) ${clientName},` : "Exmo(a). Senhor(a),"}</p>
@@ -107,7 +131,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             {errors.terms_accepted && <p className="mt-2 text-xs font-bold text-red-600">{errors.terms_accepted}</p>}
 
                             <div className="mt-5 flex flex-col gap-2">
-                                <Button variant="primary" size="lg" type="submit" disabled={processing || busy || !form.terms_accepted}>{processing ? "A registar…" : "Aceito"}</Button>
+                                <Button variant="primary" size="lg" type="submit" disabled={processing || busy || !form.terms_accepted}>{processing || busy ? "A registar…" : "Aceito"}</Button>
                                 <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy}>Não aceito</Button>
                             </div>
                             <p className="mt-4 text-xs text-neutral-600">Pode retirar o consentimento a qualquer momento neste mesmo link.</p>
@@ -118,7 +142,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         <div>
                             <h1 className="text-2xl font-black text-black">Obrigado{clientName ? `, ${clientName.split(" ")[0]}` : ""}</h1>
                             <p role="status" className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
-                            <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>
+                            {!proposalCancelled && <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>}
                             <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>
                             <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">
                                 <label htmlFor="withdraw_nif" className="mt-2 block text-sm font-semibold text-neutral-900">O seu NIF, para confirmar</label>
@@ -150,7 +174,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         </div>
                     )}
 
-                    {contact && <RgpdPageContactSection token={token} contact={contact} />}
+                    {contact && <RgpdPageContactSection ref={contactRef} token={token} contact={contact} />}
                 </div>
             </main>
         </div>

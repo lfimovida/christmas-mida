@@ -6,10 +6,10 @@ import { Button } from "@/Components/ui/button";
 import YesNoToggle from "@/Components/ContactConsent/YesNoToggle";
 import RefuseAllWarning from "@/Components/ContactConsent/RefuseAllWarning";
 
-// LF-1773 (19/11) — the same sentence the server answers with (ContactPreferences::NONE_INFORMAL).
-const REFUSE_ALL = "Tens de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, a tua proposta de seguro será cancelada automaticamente.";
+// LF-1773 (19/11) — the same sentences the server answers with (ContactPreferences::NONE_MESSAGES, informal).
+const REFUSE_ALL = "Tens de escolher pelo menos uma forma de contacto. Se não escolheres nenhuma, a tua proposta de seguro será cancelada.";
 // When the proposal cannot be cancelled (a policy, a final status): nothing is cancelled.
-const REFUSE_ALL_KEEPS = "Tens de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, deixas de receber por estes canais os avisos sobre o teu seguro.";
+const REFUSE_ALL_KEEPS = "Se não escolheres nenhuma, deixas de receber por email e WhatsApp os avisos sobre o teu seguro.";
 
 const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "—");
 
@@ -56,10 +56,17 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
     const alreadyCancelled = proposalState?.cancelled === true;
     const processing = posting || confirming;
 
+    // After a save: the done state, whose heading takes the focus (never <body>),
+    // even when savedAt reads the same minute as the previous save.
+    const saved = () => {
+        setWarnNone(false);
+        setEditing(false);
+    };
+
     const save = () => {
         post(route("public.contact-preferences.update", { token }), {
             preserveScroll: true,
-            onSuccess: () => setWarnNone(false),
+            onSuccess: saved,
         });
     };
 
@@ -73,7 +80,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
             {
                 preserveScroll: true,
                 onStart: () => setConfirming(true),
-                onSuccess: () => setWarnNone(false),
+                onSuccess: saved,
                 onError: (serverErrors) => setError(serverErrors),
                 onFinish: () => setConfirming(false),
             },
@@ -138,7 +145,8 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                             <p className="mt-4 leading-relaxed text-neutral-700">
                                 {insuranceName ? (
                                     <>
-                                        Na tua proposta de <span className="font-bold text-black">{insuranceName}</span>,{" "}
+                                        {proposalState?.policy_active ? "No teu seguro " : "Na tua proposta de "}
+                                        <span className="font-bold text-black">{insuranceName}</span>,{" "}
                                     </>
                                 ) : null}
                                 {answeredByClient
@@ -178,7 +186,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                                 <RefuseAllWarning
                                     id="contact-refuse-all"
                                     message={cancellable ? REFUSE_ALL : REFUSE_ALL_KEEPS}
-                                    confirmLabel={cancellable ? undefined : "Confirmar"}
+                                    confirmLabel={cancellable ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
                                     onBack={backToChoose}
                                     onConfirm={confirmNone}
                                     busy={processing}
@@ -193,11 +201,14 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                                 do Grupo L&amp;F. Podes mudar esta escolha a qualquer momento, nesta página ou com o teu consultor.
                             </p>
 
-                            <div className="mt-7">
-                                <Button type="submit" size="lg" disabled={processing}>
-                                    {processing ? "A guardar…" : "Confirmar preferências"}
-                                </Button>
-                            </div>
+                            {/* While the warning is open its two buttons are the only way on. */}
+                            {!showWarning && (
+                                <div className="mt-7">
+                                    <Button type="submit" size="lg" disabled={processing}>
+                                        {processing ? "A guardar…" : "Confirmar preferências"}
+                                    </Button>
+                                </div>
+                            )}
                         </form>
                     ) : (
                         <div role="status" className="text-center">
