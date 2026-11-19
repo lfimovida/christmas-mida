@@ -92,7 +92,8 @@ class MidaBrowserJudge
     {
         $system = 'Decide se um pedido feito à Mida, a assistente interna da L&F (LF Seguros: mediação de seguros e intermediação '
             .'de crédito habitação, imobiliário), é útil para o TRABALHO na L&F. A Mida vai abrir, no Chrome da pessoa, '
-            .'páginas web para ler, seguir ligações e descarregar documentos (nunca escreve nem paga). '
+            .'páginas web para ler, seguir ligações, descarregar documentos e escrever um termo de pesquisa num campo de pesquisa '
+            .'(nunca submete formulários, nunca escreve dados pessoais, nunca reserva nem paga). '
             .'Útil (yes): seguros, crédito, imobiliário, bancos, seguradoras, legislação e entidades oficiais, clientes e '
             .'concorrência, fornecedores, contabilidade e finanças da própria L&F (ex.: ir ao TOConline ou a outro programa de '
             .'faturação buscar faturas, recibos ou extratos), e logística de trabalho (ex.: reservar um restaurante para um almoço de trabalho, '

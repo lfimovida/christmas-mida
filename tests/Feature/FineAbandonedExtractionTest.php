@@ -164,7 +164,11 @@ class FineAbandonedExtractionTest extends TestCase
         $this->age($recent, 2);
         $oldPath = $old->stored_path;
 
-        $this->artisan('fines:purge-abandoned')->assertSuccessful();
+        // The applied row never enters the query (NOT EXISTS on bank_fines),
+        // so the in-loop isApplied() race guard counts nothing.
+        $this->artisan('fines:purge-abandoned')
+            ->expectsOutputToContain('kept (applied): 0; failed: 0')
+            ->assertSuccessful();
 
         Storage::disk('private')->assertMissing($oldPath);
         $this->assertSame('abandoned', $old->refresh()->status);
@@ -263,5 +267,38 @@ class FineAbandonedExtractionTest extends TestCase
         \App\Http\Controllers\ProcessManagementController::purgeFines($p);
 
         Storage::disk('private')->assertMissing($e->stored_path);
+    }
+
+    // -- LF-100861: rules no test pinned (audit round 2, mutants on main a824dfb6b) --
+
+    /** Mutant F9 (`raw_response` kept): the daily purge leaves none of the AI's reading of the client's FINE on the row. */
+    public function test_lf100861_the_purge_leaves_no_ai_output_on_the_row(): void
+    {
+        $e = $this->analyse($this->user('CreditManager'), $this->proposal());
+        FineExtraction::whereKey($e->id)->update(['raw_response' => '{"titular":"Ana Cliente","nif":"245678913"}', 'error_message' => 'aviso']);
+        $this->age($e, 25);
+
+        $this->artisan('fines:purge-abandoned')->assertSuccessful();
+
+        $row = \Illuminate\Support\Facades\DB::table('fine_extractions')->where('id', $e->id)->first();
+        $this->assertSame('abandoned', $row->status);
+        foreach (['stored_path', 'extracted', 'confidence', 'mapped', 'scenarios', 'raw_response', 'error_message'] as $column) {
+            $this->assertNull($row->{$column}, "{$column} survived the purge");
+        }
+    }
+
+    /** Mutant F4 (always SUCCESS): a file the disk refuses to delete fails the run, so the scheduler log shows it; the row keeps its path for the next run. */
+    public function test_lf100861_a_file_the_disk_refuses_to_delete_fails_the_purge(): void
+    {
+        $e = $this->analyse($this->user('CreditManager'), $this->proposal());
+        $this->age($e, 25);
+        $path = $e->stored_path;
+
+        $disk = \Mockery::mock(Storage::disk('private'));
+        $disk->shouldReceive('delete')->andReturn(false);
+        Storage::set('private', $disk);
+
+        $this->artisan('fines:purge-abandoned')->assertFailed();
+        $this->assertSame($path, $e->refresh()->stored_path);
     }
 }
