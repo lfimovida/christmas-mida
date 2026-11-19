@@ -44,6 +44,8 @@ class InsuranceRgpdConsent extends Model
         'sent_at' => 'datetime',
         // LF-1773: the emission wizard read this person's CC (when; who declared it in emission_cc_read_by).
         'emission_cc_read_at' => 'datetime',
+        // LF-1773 (D): the person said they did not authorise that reading.
+        'emission_cc_read_contested_at' => 'datetime',
         'signed_at' => 'datetime',
         // LF-1773 (B): the optional automatic CC reading; null on rows signed before the split = accepted.
         'cc_reading_accepted' => 'boolean',
@@ -151,10 +153,27 @@ class InsuranceRgpdConsent extends Model
     /** The reason this person's own answer blocks the automatic CC reading, or null. */
     public function ownCcReadingRefusal(): ?string
     {
-        return $this->declinedCcReading() ? self::CC_READING_DECLINED : null;
+        return match (true) {
+            $this->isSigned() && $this->emission_cc_read_contested_at !== null => self::CC_READ_CONTESTED,
+            $this->declinedCcReading() => self::CC_READING_DECLINED,
+            default => null,
+        };
     }
 
     public const CC_READING_DECLINED = 'Esta pessoa não autorizou a leitura automática do CC.';
+
+    public const CC_READ_CONTESTED = 'Esta pessoa contestou a leitura do CC feita na emissão.';
+
+    /**
+     * LF-1773 (D) — the red alert of the card and the internal email: the
+     * person (the role for who sees no names), the declaring consultant and
+     * the date of the reading.
+     */
+    public static function contestAlert(string $person, ?string $consultant, ?string $date): string
+    {
+        return $person.' diz que não autorizou a leitura do Cartão de Cidadão declarada '.($consultant !== null ? 'por '.$consultant : 'pelo consultor')
+            .($date ? ' a '.$date : '').'. A cópia do CC foi apagada — peçam de novo o documento de identificação.';
+    }
 
     public function isRejected(): bool
     {

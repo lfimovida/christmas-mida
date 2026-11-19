@@ -97,6 +97,7 @@ class InsuranceRgpdConsentController extends Controller
             // holder who is not insured.
             'healthData' => $consent->insured_person_id !== null || $this->holderIsInsured($consent, $proposal),
             'ccReadingDeclined' => $consent->declinedCcReading(),
+            'ccReadContested' => $consent->emission_cc_read_contested_at !== null,
         ]);
     }
 
@@ -222,19 +223,25 @@ class InsuranceRgpdConsentController extends Controller
             return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
         }
 
+        // LF-1773 (D): after a wizard reading, the person confirms or contests it (required).
+        $hadRead = $consent->emission_cc_read_at !== null;
         $request->validate([
             'terms_accepted' => ['accepted'],
             // LF-1773 (B): the optional automatic CC reading (unticked = no).
             'cc_reading' => ['nullable', 'boolean'],
+            'cc_read_answer' => $hadRead ? ['required', 'in:confirm,contest'] : ['prohibited'],
         ], [
             'terms_accepted.accepted' => 'Tem de aceitar o tratamento dos seus dados para avançar.',
+            'cc_read_answer.required' => 'Indique se autorizou a leitura do seu Cartão de Cidadão.',
+            'cc_read_answer.in' => 'Indique se autorizou a leitura do seu Cartão de Cidadão.',
         ]);
+        $contest = $hadRead && $request->input('cc_read_answer') === 'contest';
         $this->saveContactAlongside($request, $consent);
         if ($this->proposalCancelled($consent)) {
             return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
         }
 
-        $accepted = DB::transaction(function () use ($consent, $request) {
+        $accepted = DB::transaction(function () use ($consent, $request, $hadRead, $contest) {
             // Leitura corrente com lock: uma recusa que entrou entretanto não é pisada.
             $fresh = InsuranceRgpdConsent::whereKey($consent->id)->lockForUpdate()->first();
             if (! $fresh || ! $fresh->isPending() || $fresh->superseded_at !== null) {
@@ -242,7 +249,8 @@ class InsuranceRgpdConsentController extends Controller
             }
             $fresh->update([
                 'signed_at' => now(),
-                'cc_reading_accepted' => $request->boolean('cc_reading'),
+                'cc_reading_accepted' => $hadRead ? ! $contest : $request->boolean('cc_reading'),
+                'emission_cc_read_contested_at' => $contest ? now() : null,
                 'signed_ip' => $request->ip(),
                 'signed_user_agent' => substr((string) $request->userAgent(), 0, 255),
             ]);
@@ -254,10 +262,45 @@ class InsuranceRgpdConsentController extends Controller
             $consent->refresh();
             if ($proposal = Proposal::find($consent->proposal_id)) {
                 InsuranceRgpdConsent::logHistory($proposal, null, InsuranceRgpdConsent::roleOf($proposal, $consent).' assinou o consentimento RGPD');
+                if ($contest) {
+                    $this->contestEmissionRead($proposal, $consent);
+                }
             }
         }
 
         return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+    }
+
+    /**
+     * LF-1773 (D) — the person says they did not authorise the emission
+     * wizard's CC reading: their CC copies are purged as in the RGPD erasure
+     * (file deleted with the return value checked, row kept blanked; a refused
+     * delete leaves the row unpurged and logged), a history line by role, and
+     * the declaring consultant and the assigned user are told. The proposal
+     * goes on. Runs once: accept() records only a pending consent.
+     */
+    private function contestEmissionRead(Proposal $proposal, InsuranceRgpdConsent $consent): void
+    {
+        $role = InsuranceRgpdConsent::roleOf($proposal, $consent);
+        InsuranceRgpdConsent::logHistory($proposal, null, $role.' diz que não autorizou a leitura do CC feita na emissão');
+
+        \App\Services\RgpdConsentWithdrawalService::purgeDocumentRows($consent->ccDocuments());
+        if ($consent->ccDocuments()->whereNotNull('path')->exists()) {
+            Log::error('Insurance CC read contested: a CC copy was kept on disk', ['consent_id' => $consent->id]);
+        }
+
+        $read = $consent->emissionCcRead();
+        try {
+            EmailNotificationService::send('insurance_cc_read_contested', [
+                'person' => $consent->client_name,
+                'alert' => InsuranceRgpdConsent::contestAlert((string) ($consent->client_name ?: $role), $read['consultant'] ?? null, $read['date'] ?? null),
+                'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
+                'at_formatted' => $consent->emission_cc_read_contested_at?->timezone('Europe/Lisbon')->format('d-m-Y H:i'),
+                'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
+            ], $proposal);
+        } catch (\Throwable $e) {
+            Log::warning('insurance_cc_read_contested não enviado', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
+        }
     }
 
     public function reject(Request $request, string $token)

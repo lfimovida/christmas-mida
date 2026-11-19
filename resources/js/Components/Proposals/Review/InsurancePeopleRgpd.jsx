@@ -164,6 +164,10 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                                         <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${TONES[badge.tone]}`}>{badge.label}</span>
                                     </div>
                                 )}
+                                {/* LF-1773 (D) — the person contested the emission reading: their CC copy is gone. */}
+                                {consentOn && person.cc_read_contested_alert && (
+                                    <p role="alert" className="mt-2 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900" data-testid="insurance-rgpd-cc-read-contested">{person.cc_read_contested_alert}</p>
+                                )}
                                 {/* LF-1773 (B) — accepted the required purpose, not the optional CC reading. */}
                                 {consentOn && person.cc_reading_declined && (
                                     <div className="mt-1 text-xs font-bold text-neutral-800" data-testid="insurance-rgpd-cc-reading-declined">Aceitou · sem leitura automática do CC</div>

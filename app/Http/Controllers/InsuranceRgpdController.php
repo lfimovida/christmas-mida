@@ -162,6 +162,13 @@ class InsuranceRgpdController extends Controller
                 // LF-1773 (B): accepted without the automatic CC reading.
                 'cc_reading_declined' => $consentOn && (bool) $consent?->declinedCcReading(),
                 'cc_reading_block' => $consentOn ? $consent?->ownCcReadingRefusal() : null,
+                // LF-1773 (D): the red alert when the person contested the emission reading.
+                'cc_read_contested_alert' => $consentOn && $consent?->emission_cc_read_contested_at !== null
+                    ? InsuranceRgpdConsent::contestAlert(
+                        $anonymised ? $person['role'] : ($person['name'] ?: $person['role']),
+                        $anonymised ? null : $consent->emissionCcRead()['consultant'] ?? null,
+                        $anonymised ? null : $consent->emissionCcRead()['date'] ?? null,
+                    ) : null,
                 'can_resend' => $consentOn && $canResendRole && ! $anonymised && in_array($state, ['none', 'pending', 'sent'], true),
                 'can_edit' => $editOn && $canManage,
                 'cc_document_id' => null,

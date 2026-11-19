@@ -175,4 +175,131 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $this->get(route('public.insurance-rgpd.show', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('healthData', false));
     }
+
+    // ---- D: the person contests the emission wizard's CC reading ----
+
+    private function markCcRead(InsuranceRgpdConsent $consent, User $declarer): void
+    {
+        $consent->forceFill(['emission_cc_read_at' => \Carbon\Carbon::create(2026, 11, 19, 10, 0, 0, 'Europe/Lisbon'), 'emission_cc_read_by' => $declarer->id])->save();
+    }
+
+    private function seedContestEmailType(): void
+    {
+        (new \Database\Seeders\EmailNotificationTypesSeeder)->run();
+    }
+
+    public function test_contesting_purges_only_that_persons_cc_copies_and_tells_the_declarer_and_the_assigned_user(): void
+    {
+        $this->seedContestEmailType();
+        $declarer = User::factory()->create(['can_access_insurance' => true, 'name' => 'Rui Declarante']);
+        $declarer->assignRole('Consultant');
+        $assigned = User::factory()->create(['can_access_insurance' => true]);
+        $assigned->assignRole('Consultant');
+        $proposal = $this->proposal();
+        $proposal->forceFill(['assigned_id' => $assigned->id])->save();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $tiago = $this->consentOf($proposal, 'Tiago Tomador');
+        $this->markCcRead($diana, $declarer);
+        $dianaCc = $this->ccDocument($proposal, $diana);
+        $tiagoCc = $this->ccDocument($proposal, $tiago);
+        $status = $proposal->proposal_status_id;
+
+        $this->get(route('public.insurance-rgpd.show', ['token' => $diana->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead.date', '19/11/2026')->where('ccRead.copyKept', true));
+        // The answer is required once there was a reading.
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true])->assertSessionHasErrors('cc_read_answer');
+        $this->assertNull($diana->fresh()->signed_at);
+
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest'])->assertRedirect()->assertSessionHasNoErrors();
+
+        $diana->refresh();
+        $this->assertNotNull($diana->signed_at);
+        $this->assertNotNull($diana->emission_cc_read_contested_at);
+        $this->assertFalse($diana->cc_reading_accepted);
+        // Only Diana's copy: gone from disk, row blanked with the purged date.
+        $this->assertFalse(Storage::disk('private')->exists($dianaCc->path));
+        $row = DB::table('documents')->find($dianaCc->id);
+        $this->assertSame(['Removido', null], [$row->name, $row->path]);
+        $this->assertNotNull($row->purged_at);
+        $this->assertTrue(Storage::disk('private')->exists($tiagoCc->path));
+        $this->assertNull(DB::table('documents')->find($tiagoCc->id)->purged_at);
+        // The proposal goes on; no new status.
+        $this->assertSame($status, $proposal->fresh()->proposal_status_id);
+        $this->assertSame('Diana Primeira', $diana->client_name);
+        $this->assertDatabaseHas('proposal_status_histories', ['proposal_id' => $proposal->id, 'user_id' => null, 'description' => '1.ª pessoa segura diz que não autorizou a leitura do CC feita na emissão']);
+        // Reading blocked for her, with its own reason.
+        $this->assertSame(InsuranceRgpdConsent::CC_READ_CONTESTED, InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
+
+        $alert = 'Diana Primeira diz que não autorizou a leitura do Cartão de Cidadão declarada por Rui Declarante a 19/11/2026. A cópia do CC foi apagada — peçam de novo o documento de identificação.';
+        foreach ([$declarer, $assigned] as $user) {
+            Notification::assertSentTo($user, \App\Notifications\InsuranceCcReadContestedNotification::class, function ($n) use ($alert) {
+                $html = view('emails.notifications.insurance-cc-read-contested', ['data' => $n->logData(), 'relatedModel' => null, 'notifiable' => null])->render();
+                $this->assertStringContainsString($alert, html_entity_decode($html));
+
+                return true;
+            });
+        }
+        Notification::assertNotSentTo($this->consultant, \App\Notifications\InsuranceCcReadContestedNotification::class);
+
+        // The card: the red alert (names for the team, the role for the National Coordinator).
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.people.1.cc_read_contested_alert', $alert)
+                ->where('insuranceRgpd.people.0.cc_read_contested_alert', null));
+        Role::findOrCreate('Coordinator', 'web');
+        $coordinator = User::factory()->create(['can_access_insurance' => true]);
+        $coordinator->assignRole('Coordinator');
+        $this->actingAs($coordinator)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.people.1.cc_read_contested_alert',
+                '1.ª pessoa segura diz que não autorizou a leitura do Cartão de Cidadão declarada pelo consultor. A cópia do CC foi apagada — peçam de novo o documento de identificação.'));
+        auth()->logout();
+
+        // The client's result; a second «Aceito» changes and sends nothing.
+        $this->get(route('public.insurance-rgpd.show', ['token' => $diana->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'accepted')->where('ccReadContested', true));
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest'])->assertRedirect();
+        $this->assertCount(1, Notification::sent($declarer, \App\Notifications\InsuranceCcReadContestedNotification::class));
+        $this->assertSame(1, DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', '%não autorizou a leitura do CC%')->count());
+    }
+
+    public function test_confirming_the_reading_purges_nothing_and_allows_further_reading(): void
+    {
+        $declarer = User::factory()->create(['can_access_insurance' => true]);
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $this->markCcRead($diana, $declarer);
+        $doc = $this->ccDocument($proposal, $diana);
+
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'confirm'])->assertRedirect()->assertSessionHasNoErrors();
+
+        $diana->refresh();
+        $this->assertNull($diana->emission_cc_read_contested_at);
+        $this->assertTrue($diana->cc_reading_accepted);
+        $this->assertTrue(Storage::disk('private')->exists($doc->path));
+        $this->assertNull(InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
+        Notification::assertNothingSentTo($declarer);
+    }
+
+    public function test_without_a_reading_there_is_no_confirm_or_contest_answer(): void
+    {
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+
+        $this->get(route('public.insurance-rgpd.show', ['token' => $diana->token]))->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead', null));
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest'])->assertSessionHasErrors('cc_read_answer');
+        $this->assertNull($diana->fresh()->signed_at);
+    }
+
+    public function test_the_extract_route_refuses_a_contested_and_a_declined_person(): void
+    {
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $doc = $this->ccDocument($proposal, $diana);
+        $diana->forceFill(['signed_at' => now(), 'cc_reading_accepted' => true, 'emission_cc_read_at' => now(), 'emission_cc_read_contested_at' => now()])->save();
+
+        $this->extract($proposal, $diana, $doc)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+        $this->assertSame(InsuranceRgpdConsent::CC_READ_CONTESTED, InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
+
+        $diana->forceFill(['emission_cc_read_contested_at' => null, 'cc_reading_accepted' => false])->save();
+        $this->extract($proposal, $diana, $doc)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+    }
 }

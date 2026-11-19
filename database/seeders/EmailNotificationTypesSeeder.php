@@ -119,6 +119,22 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'creator_id',
                 ],
             ],
+            // LF-1773 (D) — the person contests the emission wizard's CC reading.
+            // The same type lives in the migration 2026_11_19_210000.
+            [
+                'key' => 'insurance_cc_read_contested',
+                'name' => 'Seguros — Pessoa Diz que Não Autorizou a Leitura do CC (Notificação ao Consultor)',
+                'description' => 'Avisa o consultor que declarou a leitura automática do Cartão de Cidadão no assistente de emissão e o responsável da proposta de seguro quando a pessoa diz, na página RGPD, que não a autorizou. A cópia do CC dessa pessoa é apagada.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'emission_cc_read_declarer_id',
+                ],
+            ],
             [
                 'key' => 'new_funding_proposal',
                 'name' => 'Nova Proposta de Financiamento',
@@ -1792,6 +1808,8 @@ class EmailNotificationTypesSeeder extends Seeder
             'insurance_rgpd_consent_rejected',
             // LF-1773: o cliente recusou todas as formas de contacto → criador e responsável
             'insurance_contact_refused_all',
+            // LF-1773 (D): the declaring consultant and the assigned user
+            'insurance_cc_read_contested',
         ];
 
         // LF-100473: keys whose default also notifies the Gestora de Crédito
