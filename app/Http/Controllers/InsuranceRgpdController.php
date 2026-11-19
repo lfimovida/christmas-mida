@@ -144,13 +144,13 @@ class InsuranceRgpdController extends Controller
                 'id' => $person['id'],
                 'role' => $person['role'],
                 'state' => $state,
-                'sent_at' => $anonymised ? null : $consent?->sent_at?->format('d-m-Y H:i'),
-                'signed_at' => $anonymised ? null : $consent?->signed_at?->format('d-m-Y H:i'),
-                'rejected_at' => $anonymised ? null : $consent?->rejected_at?->format('d-m-Y H:i'),
+                'sent_at' => $anonymised ? null : $consent?->sent_at?->format('d/m/Y, H:i'),
+                'signed_at' => $anonymised ? null : $consent?->signed_at?->format('d/m/Y, H:i'),
+                'rejected_at' => $anonymised ? null : $consent?->rejected_at?->format('d/m/Y, H:i'),
                 'name' => $anonymised ? null : $person['name'],
                 'email' => $anonymised ? null : $person['email'],
                 'birth_date' => null,
-                'can_resend' => $consentOn && $canResendRole && ! $anonymised && in_array($state, ['none', 'pending', 'sent'], true),
+                'can_resend' => $consentOn && $canResendRole && ! $anonymised && in_array($state, ['none', 'pending', 'sent', 'email_invalid'], true),
                 'can_edit' => $editOn && $canManage,
                 'cc_document_id' => null,
                 'can_read_cc' => false,
@@ -203,7 +203,9 @@ class InsuranceRgpdController extends Controller
 
         $consent = InsuranceRgpdConsent::dispatchForPerson($proposal, $person, Auth::id());
         if ($consent->sent_at === null) {
-            return $this->reply($request, 'O pedido não saiu: confirme o email da pessoa e as Definições de Email.', 422);
+            return $this->reply($request, $consent->hasValidEmail()
+                ? 'O pedido não saiu: confirme as Configurações de Email.'
+                : 'O pedido não saiu: o email da pessoa é inválido. Corrija o email da pessoa e reenvie.', 422);
         }
         InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD reenviado: '.($person['role'] ?? 'uma pessoa'));
 
@@ -283,7 +285,14 @@ class InsuranceRgpdController extends Controller
                     ? trim(preg_replace('/\s+/u', ' ', (string) $fields[$field]))
                     : \Carbon\Carbon::parse($fields[$field])->format('Y-m-d');
                 $old = $primary->getRawOriginal($field);
-                if (CitizenCardHolderReview::sameValue($field, $old, $new)) {
+                // A correction compares the name exactly (after the whitespace
+                // collapse above): fixing only the capitals is a real change.
+                // sameValue() is case-insensitive and stays as it is for its
+                // other callers; the date keeps it.
+                $same = $field === 'name'
+                    ? trim(preg_replace('/\s+/u', ' ', (string) $old)) === $new
+                    : CitizenCardHolderReview::sameValue($field, $old, $new);
+                if ($same) {
                     continue;
                 }
 
@@ -314,6 +323,19 @@ class InsuranceRgpdController extends Controller
             if ($changed !== []) {
                 $primary->save();
                 $twin?->save();
+
+                // The link a still-pending person received shows (and asks to
+                // sign with) client_name: it follows the correction. A signed or
+                // refused row is proof of what was answered and stays as it was.
+                if (in_array('name', $changed, true) && InsuranceRgpdConsent::enabled()) {
+                    $column = $person['type'] === InsuranceRgpdConsent::PERSON_POLICYHOLDER ? 'policyholder_id' : 'insured_person_id';
+                    InsuranceRgpdConsent::where('proposal_id', $proposal->id)
+                        ->where($column, $person['id'])
+                        ->whereNull('superseded_at')
+                        ->whereNull('signed_at')
+                        ->whereNull('rejected_at')
+                        ->update(['client_name' => $primary->name, 'updated_at' => now()]);
+                }
             }
 
             return $changed;

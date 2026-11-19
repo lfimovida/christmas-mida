@@ -110,8 +110,16 @@ class InsuranceRgpdConsent extends Model
             $this->isRejected() => 'rejected',
             $this->isSigned() => 'signed',
             $this->sent_at !== null => 'sent',
+            // Never sent because the address it was tried with is not an email
+            // (dispatchForPerson keeps sent_at null and the address it tried).
+            ! $this->hasValidEmail() => 'email_invalid',
             default => 'pending',
         };
+    }
+
+    public function hasValidEmail(): bool
+    {
+        return filter_var(trim((string) $this->client_email), FILTER_VALIDATE_EMAIL) !== false;
     }
 
     /**
@@ -371,7 +379,7 @@ class InsuranceRgpdConsent extends Model
                 'insurance_rgpd_consent_request',
                 $consent->client_email,
                 $consent->client_name,
-                'O pedido de consentimento RGPD não saiu: o tipo de email está desligado ou sem destinatário nas Definições de Email.'
+                'O pedido de consentimento RGPD não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.'
             );
         }
 

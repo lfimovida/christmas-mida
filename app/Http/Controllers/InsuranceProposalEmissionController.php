@@ -1107,7 +1107,11 @@ class InsuranceProposalEmissionController extends Controller
             'discardedIdentityDocuments' => $discardedIdentityDocuments,
             'discardedImportantDocument' => $discardedImportantDocument,
             // LF-1113 fase 1b — o bloco «Consentimento RGPD» (null com a flag desligada).
-            'rgpdConsent' => InsuranceRgpdConsent::enabled() ? ['people' => self::rgpdPeopleFromSteps($steps)] : null,
+            // In training mode nothing is sent (handleMockProposalSubmission): the block says so.
+            'rgpdConsent' => InsuranceRgpdConsent::enabled() ? [
+                'people' => self::rgpdPeopleFromSteps($steps),
+                'mock' => MockModeService::isMockModeEnabled(),
+            ] : null,
         ]);
     }
 
@@ -1171,6 +1175,14 @@ class InsuranceProposalEmissionController extends Controller
         $decisions = [];
 
         foreach (self::rgpdPeopleFromSteps($steps) as $person) {
+            // No valid email: the wizard cannot offer the request, so there is
+            // no choice and no reason to give. Dispatch is still attempted so
+            // the failure is recorded and the detail card reads «Email inválido».
+            if (! $person['email_valid']) {
+                $decisions[$person['index']] = ['send' => true, 'reason' => null];
+
+                continue;
+            }
             $entry = (array) ($raw[$person['index']] ?? []);
             $send = ! array_key_exists('send', $entry) || filter_var($entry['send'], FILTER_VALIDATE_BOOLEAN);
             $reason = trim((string) ($entry['reason'] ?? ''));

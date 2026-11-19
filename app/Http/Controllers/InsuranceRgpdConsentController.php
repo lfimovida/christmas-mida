@@ -54,7 +54,8 @@ class InsuranceRgpdConsentController extends Controller
         // Os dados só viajam quando a página os mostra (pendente e recibo).
         $data = $state === 'rejected' ? null : [
             'name' => $consent->client_name ?? $person?->name,
-            'birth_date' => $person?->birth_date,
+            // dd/mm/aaaa, as the rest of the platform shows a date to a person.
+            'birth_date' => self::displayDate($person?->getRawOriginal('birth_date')),
             'email' => $consent->client_email,
             'documents' => 'Cartão de Cidadão',
         ];
@@ -67,8 +68,10 @@ class InsuranceRgpdConsentController extends Controller
             'clientName' => $state === 'rejected' ? null : $consent->client_name,
             'data' => $data,
             'insuranceType' => $state === 'rejected' ? null : $proposal?->proposalDetails?->insuranceType?->name,
-            // Quem trata os dados: a entidade da fonte única (LF-100167).
-            'entity' => config('credit_intermediary.entity'),
+            // Who processes the data on an insurance proposal: the insurance
+            // agent (ASF), not the credit intermediary (BdP) — single source in
+            // config/credit_intermediary.php.
+            'entity' => config('credit_intermediary.insurance_agent_entity'),
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
         ]);
@@ -184,13 +187,26 @@ class InsuranceRgpdConsentController extends Controller
         try {
             EmailNotificationService::send('insurance_rgpd_consent_rejected', [
                 'client_name' => $consent->client_name,
-                'proposal_number' => $proposal->number,
+                // New insurance proposals have no `number`: the id, as the detail page shows it.
+                'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
                 'withdrawn' => $withdrawn,
                 'at_formatted' => $consent->rejected_at?->format('d-m-Y H:i'),
                 'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
             ], $proposal);
         } catch (\Throwable $e) {
             Log::warning('insurance_rgpd_consent_rejected não enviado', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
+        }
+    }
+
+    private static function displayDate(?string $raw): ?string
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        try {
+            return \Carbon\Carbon::parse($raw)->format('d/m/Y');
+        } catch (\Throwable) {
+            return $raw;
         }
     }
 

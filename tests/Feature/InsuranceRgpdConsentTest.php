@@ -533,6 +533,123 @@ class InsuranceRgpdConsentTest extends TestCase
         Notification::assertSentTo($assigned, InsuranceRgpdConsentRejectedNotification::class);
     }
 
+    // validação #1451 (1, 10b): quem trata os dados no seguro é o agente de seguros; a data em dd/mm/aaaa
+    public function test_the_public_page_names_the_insurance_agent_and_shows_the_birth_date_as_dd_mm_yyyy(): void
+    {
+        $proposal = $this->onePersonIsHolderAndInsured();
+        $consent = InsuranceRgpdConsent::where('proposal_id', $proposal->id)->sole();
+
+        $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))
+            ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('entity', 'GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA')
+            ->where('data.birth_date', '01/01/1980'));
+    }
+
+    // validação #1451 (2): um email que o assistente deixa passar mas que não é válido
+    public function test_a_person_with_an_invalid_email_needs_no_reason_and_reads_email_invalid_on_the_detail(): void
+    {
+        $steps = [
+            'proposal.policyholder-question' => ['is_first_insured' => false],
+            'proposal.policyholder' => $this->person('Tiago Tomador', '200000001') + ['entity_type' => 'singular'],
+            'proposal.first-insured-person' => ['email' => 'cliente@exemplo'] + $this->person('Diana Primeira', '200000002'),
+        ];
+
+        // O visto dela está desligado no assistente: chega «não enviar» sem motivo.
+        $proposal = $this->submit($steps, [0 => ['send' => true], 1 => ['send' => false, 'reason' => '']]);
+
+        $consent = $this->consentOf($proposal, 'Diana Primeira');
+        $this->assertNull($consent->sent_at);
+        $this->assertSame('cliente@exemplo', $consent->client_email);
+        $this->assertSame('email_invalid', $consent->state());
+
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('insuranceRgpd.people.1.state', 'email_invalid')
+            ->where('insuranceRgpd.people.1.can_resend', true)
+            ->where('insuranceRgpd.people.0.state', 'sent')
+            ->where('insuranceRgpd.people.0.sent_at', fn ($at) => (bool) preg_match('#^\d{2}/\d{2}/\d{4}, \d{2}:\d{2}$#', (string) $at)));
+
+        $this->actingAs($this->consultant)
+            ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => 'insured_person', 'personId' => $consent->insured_person_id]))
+            ->assertStatus(422)->assertJsonPath('message', 'O pedido não saiu: o email da pessoa é inválido. Corrija o email da pessoa e reenvie.');
+    }
+
+    // validação #1451 (3): o link pendente mostra o nome corrigido
+    public function test_correcting_the_name_of_a_pending_person_updates_the_public_page_but_never_a_signed_one(): void
+    {
+        $proposal = $this->threePeople();
+        $pending = $this->consentOf($proposal, 'Tiago Tomador');
+        $signed = $this->consentOf($proposal, 'Diana Primeira');
+        $this->sign($signed);
+
+        $edit = fn (string $type, int $id, string $name) => $this->actingAs($this->consultant)->postJson(
+            route('proposal.insurance-person.edit', ['id' => $proposal->id, 'type' => $type, 'personId' => $id]),
+            ['name' => $name, 'reason' => 'nome corrigido pelo cliente']
+        )->assertOk();
+        $edit('policyholder', $pending->policyholder_id, 'Tiago Tomador Corrigido');
+        $edit('insured_person', $signed->insured_person_id, 'Diana Primeira Corrigida');
+
+        $this->get(route('public.insurance-rgpd.show', ['token' => $pending->token]))
+            ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('clientName', 'Tiago Tomador Corrigido')
+            ->where('data.name', 'Tiago Tomador Corrigido'));
+        // A prova assinada fica com o nome que a pessoa assinou.
+        $this->assertSame('Diana Primeira', $signed->fresh()->client_name);
+    }
+
+    // validação #1451 (5): só as maiúsculas mudam
+    public function test_a_capitalisation_only_correction_is_saved(): void
+    {
+        $proposal = $this->submit([
+            'proposal.policyholder-question' => ['is_first_insured' => true],
+            'proposal.first-insured-person' => $this->person('cliente nome antigo', '100000001'),
+        ]);
+        $holder = Policyholder::firstOrFail();
+
+        $this->actingAs($this->consultant)->postJson(
+            route('proposal.insurance-person.edit', ['id' => $proposal->id, 'type' => 'policyholder', 'personId' => $holder->id]),
+            ['name' => 'Cliente  Nome Antigo ', 'reason' => 'maiúsculas']
+        )->assertOk()->assertJsonPath('changed', ['name']);
+
+        $this->assertSame('Cliente Nome Antigo', $holder->fresh()->name);
+        $this->assertSame('Cliente Nome Antigo', InsuredPerson::firstOrFail()->name);
+    }
+
+    // validação #1451 (6): as propostas de seguro novas não têm `number`
+    public function test_the_refusal_notice_names_the_proposal_by_its_id_when_it_has_no_number(): void
+    {
+        $proposal = $this->threePeople();
+        $proposal->forceFill(['number' => null])->save();
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+
+        Notification::assertSentTo($this->consultant, InsuranceRgpdConsentRejectedNotification::class, function ($notification) use ($proposal) {
+            $this->assertSame('Seguros: Eduardo Segundo recusou o consentimento RGPD — Proposta Nº '.$proposal->id, $notification->logSubject());
+
+            return true;
+        });
+    }
+
+    // validação #1451 (7): em modo de treino nada é enviado
+    public function test_in_training_mode_the_wizard_block_says_no_request_is_sent(): void
+    {
+        Role::findOrCreate('Trainee', 'web');
+        $trainee = User::factory()->create(['can_access_insurance' => true]);
+        $trainee->assignRole('Trainee');
+        $steps = [
+            'proposal.business-sector' => ['business_sector' => 1],
+            'proposal.insurance-type' => ['insurance' => 4],
+            'proposal.policyholder-question' => ['is_first_insured' => true],
+            'proposal.first-insured-person' => $this->person('Ana Tomadora', '100000001'),
+        ];
+        $visit = fn (User $user) => $this->actingAs($user)
+            ->withSession(['proposal' => ['steps' => $steps, 'current_route' => 'proposal.full-life-insurance-step-1']])
+            ->get(route('proposal.insurance-cc-upload'));
+
+        $visit($trainee)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page->where('rgpdConsent.mock', true)->has('rgpdConsent.people', 1));
+        $visit($this->consultant)->assertOk()->assertInertia(fn (AssertableInertia $page) => $page->where('rgpdConsent.mock', false));
+    }
+
     private function makePolicyFor(Proposal $proposal): void
     {
         $proposal->loadProposalDetails();
