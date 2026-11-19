@@ -44,7 +44,11 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
             tone: "danger",
         }))) return;
         setBusy(true);
-        post(route("public.insurance-rgpd.withdraw", { token }), { onFinish: () => setBusy(false) });
+        post(route("public.insurance-rgpd.withdraw", { token }), {
+            onFinish: () => setBusy(false),
+            // A wrong NIF: back to the field, so the error is read where it is.
+            onError: () => document.getElementById("withdraw_nif")?.focus(),
+        });
     };
 
     const rows = data
@@ -126,9 +130,9 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                                     onChange={(e) => setData("nif", e.target.value)}
                                     aria-invalid={errors.nif ? "true" : undefined}
                                     aria-describedby={errors.nif ? "withdraw_nif_error" : undefined}
-                                    className="mt-1 block w-full rounded-full border border-neutral-500 px-4 py-2 text-base"
+                                    className={`mt-1 block w-full rounded-full border px-4 py-2 text-base ${errors.nif ? "border-red-600" : "border-neutral-500"}`}
                                 />
-                                {errors.nif && <p id="withdraw_nif_error" className="mt-2 text-xs font-bold text-red-600">{errors.nif}</p>}
+                                {errors.nif && <p id="withdraw_nif_error" role="alert" className="mt-2 text-xs font-bold text-red-600">{errors.nif}</p>}
                                 <Button className="mt-2 w-full" variant="secondary" size="lg" type="submit" disabled={processing || busy || form.nif.trim() === ""}>Retirar o consentimento</Button>
                             </form>
                         </div>
