@@ -19,7 +19,9 @@ test('active and preview releases render office and MIDA in one fullscreen Canva
     assert.match(avatar, /<MidaAvatarScene[^>]+assetUrls=\{assetUrls\}/);
     assert.match(scene, /<MidaModel[^>]+assetUrls=\{assetUrls\}/);
     assert.match(model, /variant === "full" \? assetUrls\?\.full \|\| MODEL_URL_FULL : assetUrls\?\.bust \|\| MODEL_URL/);
-    assert.match(model, /useGLTF\(url\)/);
+    // LF-101082: the tolerant loader (glbReport.js) strips textures whose image is missing before parsing.
+    assert.match(model, /useGLTF\(url, undefined, undefined, tolerantGlbLoader\)/);
+    assert.match(model, /useGLTF\.preload\(MODEL_URL, undefined, undefined, tolerantGlbLoader\)/);
     assert.equal((preview.match(/assetUrls=\{assetUrls\}/g) || []).length, 2, 'preview passes its explicit release to bust and full');
     assert.match(widget, /sceneConfig=\{currentVisualAssets\?\.scene\}/, 'fullscreen receives the active scene config');
     assert.match(preview, /sceneConfig=\{assetUrls\.scene\}/, 'preview uses the draft scene config');
