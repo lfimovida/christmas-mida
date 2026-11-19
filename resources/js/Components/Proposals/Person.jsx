@@ -53,6 +53,9 @@ const Person = forwardRef(function Person({
     insuranceTypeId = null,
     policyHolderIsCompany = false,
     ccFirst = null,
+    // LF-1773 — set by the server on the policyholder's own step, only with
+    // INSURANCE_CONTACT_CONSENT_ENABLED.
+    asksContactConsent = false,
 }, ref) {
     // Initialize useForm for the current insured person
     const { data, setData, post, processing, errors, reset } = useForm({
@@ -89,15 +92,12 @@ const Person = forwardRef(function Person({
             : null,
         // LF-1556 — «verifiquei os dados lidos do CC» (o servidor exige-o depois de uma leitura).
         cc_read_reviewed: false,
-        // LF-1773 — the client's answers on being contacted (policyholder's
+        // LF-1773 — the client's answer on WhatsApp messages (policyholder's
         // step only). Nothing pre-selected: null until the consultant answers.
-        contact_consent_email: typeof stepData?.contact_consent_email === "boolean" ? stepData.contact_consent_email : null,
-        contact_consent_whatsapp: typeof stepData?.contact_consent_whatsapp === "boolean" ? stepData.contact_consent_whatsapp : null,
+        ...(asksContactConsent
+            ? { contact_consent_whatsapp: typeof stepData?.contact_consent_whatsapp === "boolean" ? stepData.contact_consent_whatsapp : null }
+            : {}),
     });
-
-    // LF-1773 — asked on the policyholder's own step: «Dados do tomador», or
-    // the first insured person's when the policyholder is that person.
-    const asksContactConsent = isPolicyHolder || (currentInsuredPerson === 1 && policyHolderIsAnInsuredPerson);
 
     const cc = useCitizenCardFirst({ ccFirst, data, setData, fields: CC_FIRST_FIELDS, startWithForm: !!ccFirst?.stored });
 

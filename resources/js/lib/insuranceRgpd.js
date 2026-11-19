@@ -24,26 +24,23 @@ export function consentBadge(person) {
 }
 
 /**
- * Wizard: whether the request goes out for this person on submit. A person
- * without a valid email cannot be sent one, whatever the checkbox said.
+ * Wizard: whether the request goes out for this person on submit. It always
+ * does (LF-1773, 19/11: the consultant can no longer turn one off), unless the
+ * person has no valid email to send it to.
  */
-export function rgpdWillSend(person, entry) {
-    return person?.email_valid !== false && (entry?.send ?? true);
+export function rgpdWillSend(person) {
+    return person?.email_valid !== false;
 }
 
 /** Wizard: how many requests go out on submit (never in training mode). */
-export function rgpdRequestCount(people, entryOf, mock = false) {
+export function rgpdRequestCount(people, mock = false) {
     if (mock) return 0;
-    return (people ?? []).filter((person) => rgpdWillSend(person, entryOf(person.index))).length;
+    return (people ?? []).filter((person) => rgpdWillSend(person)).length;
 }
 
-/** Wizard: the people whose request is off by choice and who still need a reason. */
-export function rgpdMissingReasons(people, entryOf, mock = false) {
-    if (mock) return [];
-    return (people ?? []).filter((person) => {
-        const entry = entryOf(person.index);
-        return person.email_valid !== false && entry?.send === false && !(entry?.reason ?? '').trim();
-    });
+/** Wizard: the policyholder's line (also «Tomador e 1.ª pessoa segura»). */
+export function isHolderLine(person) {
+    return (person?.role ?? '').startsWith('Tomador');
 }
 
 /** «proposta de seguro de Vida», never «proposta de seguro Seguro de Vida». */

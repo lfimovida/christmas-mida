@@ -1,35 +1,15 @@
 import YesNoToggle from "@/Components/ContactConsent/YesNoToggle";
 
-const QUESTIONS = [
-    {
-        field: "contact_consent_email",
-        id: "wizard-consent-email",
-        label: (
-            <>
-                O cliente autoriza ser contactado por <u>email</u> sobre esta proposta?
-            </>
-        ),
-        hint: "Apólice criada, pagamentos em atraso e outros avisos automáticos.",
-    },
-    {
-        field: "contact_consent_whatsapp",
-        id: "wizard-consent-whatsapp",
-        label: (
-            <>
-                O cliente autoriza ser contactado por <u>WhatsApp</u>?
-            </>
-        ),
-        hint: "No contacto telefónico indicado acima.",
-    },
-];
-
 /**
  * LF-1773 — «Autorização de contacto» on the policyholder's step of the
- * insurance emission wizard: two required Sim/Não answers, nothing
- * pre-selected. The consultant declares what the client answered.
+ * insurance emission wizard: ONE required Sim/Não answer, nothing pre-selected.
+ * Email is not asked: it counts as authorised until the client answers on the
+ * link sent on submit (19/11). WhatsApp needs a prior opt-in, so the
+ * consultant declares what the client answered.
  */
 export default function ContactConsentQuestions({ data, setData, errors }) {
-    const error = errors.contact_consent_email || errors.contact_consent_whatsapp;
+    const error = errors.contact_consent_whatsapp;
+    const value = typeof data.contact_consent_whatsapp === "boolean" ? data.contact_consent_whatsapp : null;
 
     return (
         <section
@@ -40,41 +20,28 @@ export default function ContactConsentQuestions({ data, setData, errors }) {
             <h3 id="wizard-consent-title" className="text-base font-extrabold text-fg-primary sm:text-lg">
                 Autorização de contacto
             </h3>
-            <p className="mt-1 text-sm text-fg-secondary">
-                Pergunta ao cliente e marca o que ele respondeu. As duas respostas são obrigatórias.
-            </p>
 
-            <div className="mt-3">
-                {QUESTIONS.map((q) => (
-                    <div
-                        key={q.field}
-                        className="flex flex-col gap-2 border-t border-surface-accent-muted py-3 first:border-t-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-                    >
-                        <div id={q.id} className="text-sm font-bold text-fg-primary">
-                            {q.label}
-                            <span className="mt-0.5 block text-xs font-medium text-fg-secondary">{q.hint}</span>
-                        </div>
-                        <YesNoToggle
-                            value={typeof data[q.field] === "boolean" ? data[q.field] : null}
-                            onChange={(value) => setData(q.field, value)}
-                            labelledBy={q.id}
-                            invalid={!!error && typeof data[q.field] !== "boolean"}
-                            describedBy={error ? "wizard-consent-error" : undefined}
-                        />
-                    </div>
-                ))}
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div id="wizard-consent-whatsapp" className="text-sm font-bold text-fg-primary">
+                    O cliente aceita receber mensagens da L&amp;F por <u>WhatsApp</u>?
+                    <span className="mt-0.5 block text-xs font-medium text-fg-secondary">
+                        No contacto telefónico indicado acima. Ao continuar, confirmas que fizeste esta pergunta ao cliente.
+                    </span>
+                </div>
+                <YesNoToggle
+                    value={value}
+                    onChange={(next) => setData("contact_consent_whatsapp", next)}
+                    labelledBy="wizard-consent-whatsapp"
+                    invalid={!!error && value === null}
+                    describedBy={error ? "wizard-consent-error" : undefined}
+                />
             </div>
 
             {error && (
-                <p id="wizard-consent-error" role="alert" className="mt-1 inline-block rounded-lg bg-surface-negative-subtle px-3 py-1.5 text-sm font-bold text-fg-negative">
+                <p id="wizard-consent-error" role="alert" className="mt-3 inline-block rounded-lg bg-surface-negative-subtle px-3 py-1.5 text-sm font-bold text-fg-negative">
                     {error}
                 </p>
             )}
-
-            <p className="mt-3 text-xs text-fg-secondary">
-                Ao continuar, confirmas que fizeste estas perguntas ao cliente. Se ele autorizar o email, recebe no email da apólice
-                um link para confirmar ou mudar a resposta.
-            </p>
         </section>
     );
 }

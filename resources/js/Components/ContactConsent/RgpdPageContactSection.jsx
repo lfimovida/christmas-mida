@@ -1,0 +1,124 @@
+import { useState } from "react";
+import { useForm } from "@inertiajs/react";
+import { Button } from "@/Components/ui/button";
+import YesNoToggle from "@/Components/ContactConsent/YesNoToggle";
+import RefuseAllWarning from "@/Components/ContactConsent/RefuseAllWarning";
+
+// The same sentence the server answers with (ContactPreferences::NONE_FORMAL).
+const REFUSE_ALL = "Tem de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, a sua proposta de seguro será cancelada automaticamente.";
+const MISSING = "Responda às duas perguntas para guardar.";
+
+/**
+ * LF-1773 (19/11) — «Como prefere ser contactado?» on the policyholder's RGPD
+ * page (formal register, like the rest of that page). Shown in every RGPD
+ * state and saved on its own, independent of the RGPD answer. Starts from the
+ * answer in force (email «Sim» until the client answers).
+ */
+export default function RgpdPageContactSection({ token, contact }) {
+    const { data, setData, post, transform, processing, errors, clearErrors } = useForm({
+        email: contact.answers?.email ?? null,
+        whatsapp: contact.answers?.whatsapp ?? null,
+    });
+    const [warnNone, setWarnNone] = useState(false);
+    const [triedEmpty, setTriedEmpty] = useState(false);
+
+    const missing = data.email === null || data.whatsapp === null;
+    const error = (triedEmpty && missing) || errors.email || errors.whatsapp ? MISSING : null;
+    const showWarning = warnNone || !!errors.contact;
+
+    const save = (confirmNone) => {
+        transform((form) => ({ ...form, confirm_none: confirmNone }));
+        post(route("public.insurance-rgpd.contact", { token }), {
+            preserveScroll: true,
+            onSuccess: () => setWarnNone(false),
+        });
+    };
+
+    const submit = (event) => {
+        event.preventDefault();
+        if (missing) {
+            setTriedEmpty(true);
+            return;
+        }
+        if (data.email === false && data.whatsapp === false) {
+            setWarnNone(true);
+            return;
+        }
+        save(false);
+    };
+
+    const choose = (field, value) => {
+        setData(field, value);
+        clearErrors(field);
+        clearErrors("contact");
+        setWarnNone(false);
+    };
+
+    const backToChoose = () => {
+        setWarnNone(false);
+        clearErrors("contact");
+        document.querySelector('[aria-labelledby="rgpd-contact-q-email"] [role="radio"]')?.focus();
+    };
+
+    const rows = [
+        { field: "email", question: contact.questions.email, detail: contact.email },
+        { field: "whatsapp", question: contact.questions.whatsapp, detail: contact.phone },
+    ];
+
+    return (
+        <section className="mt-8 border-t border-neutral-200 pt-6" aria-labelledby="rgpd-contact-title" data-testid="rgpd-contact-section">
+            <form onSubmit={submit} noValidate>
+                <h2 id="rgpd-contact-title" className="text-lg font-black text-black">Como prefere ser contactado?</h2>
+                <p className="mt-2 text-sm text-neutral-700">
+                    Indique por onde lhe podemos falar sobre o seu seguro. Esta escolha é independente da resposta ao consentimento e pode mudá-la a qualquer momento neste mesmo link.
+                </p>
+
+                <div className="mt-3 overflow-hidden rounded-2xl">
+                    {rows.map(({ field, question, detail }) => (
+                        <div key={field} className="flex flex-col gap-3 border-b border-white bg-neutral-100 px-4 py-3 last:border-b-0">
+                            <div id={`rgpd-contact-q-${field}`} className="text-sm font-bold text-black">
+                                {question}
+                                {detail && <span className="mt-0.5 block break-all text-xs font-medium text-neutral-600">{detail}</span>}
+                            </div>
+                            <YesNoToggle
+                                value={data[field]}
+                                onChange={(value) => choose(field, value)}
+                                labelledBy={`rgpd-contact-q-${field}`}
+                                invalid={!!error && data[field] === null}
+                                describedBy={error ? "rgpd-contact-error" : undefined}
+                                disabled={processing}
+                            />
+                        </div>
+                    ))}
+                </div>
+
+                {error && (
+                    <p id="rgpd-contact-error" role="alert" className="mt-3 inline-block rounded-lg bg-surface-negative-subtle px-3 py-1.5 text-sm font-bold text-fg-negative">
+                        {error}
+                    </p>
+                )}
+
+                {showWarning && (
+                    <RefuseAllWarning
+                        id="rgpd-contact-refuse-all"
+                        message={REFUSE_ALL}
+                        onBack={backToChoose}
+                        onConfirm={() => save(true)}
+                        busy={processing}
+                    />
+                )}
+
+                {contact.savedAt && !showWarning && (
+                    <div role="status" className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">
+                        <p className="font-bold">Preferências registadas</p>
+                        {contact.proposalCancelled && <p className="mt-1">A sua proposta de seguro foi cancelada, como indicou.</p>}
+                    </div>
+                )}
+
+                <Button className="mt-4 w-full" variant="secondary" size="lg" type="submit" disabled={processing}>
+                    {processing ? "A guardar…" : "Guardar preferências"}
+                </Button>
+            </form>
+        </section>
+    );
+}

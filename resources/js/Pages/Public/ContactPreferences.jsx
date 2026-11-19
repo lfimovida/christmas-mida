@@ -4,6 +4,10 @@ import SeoHead from "@/Components/SeoHead";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import { Button } from "@/Components/ui/button";
 import YesNoToggle from "@/Components/ContactConsent/YesNoToggle";
+import RefuseAllWarning from "@/Components/ContactConsent/RefuseAllWarning";
+
+// LF-1773 (19/11) — the same sentence the server answers with (ContactPreferences::NONE_INFORMAL).
+const REFUSE_ALL = "Tens de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, a tua proposta de seguro será cancelada automaticamente.";
 
 const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "—");
 
@@ -12,9 +16,9 @@ const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "�
  * whether we may contact them by email and by WhatsApp. Same look and «tu»
  * register as the credit RGPD page; starts from the answer in force.
  */
-export default function ContactPreferences({ token, firstName, insuranceName, email, phone, questions, answers, answeredByClient = false, savedAt }) {
+export default function ContactPreferences({ token, firstName, insuranceName, email, phone, questions, answers, answeredByClient = false, savedAt, proposalCancelled = false }) {
     const { errors: pageErrors } = usePage().props;
-    const { data, setData, post, processing, errors, clearErrors } = useForm({
+    const { data, setData, post, transform, processing, errors, clearErrors } = useForm({
         email: answers?.email ?? null,
         whatsapp: answers?.whatsapp ?? null,
     });
@@ -40,18 +44,42 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
         ? "Responde às duas perguntas para confirmar."
         : null;
 
+    // Both «Não»: warn before saving; the server refuses it without confirm_none.
+    const [warnNone, setWarnNone] = useState(false);
+    const showWarning = warnNone || !!errors.contact || !!pageErrors?.contact;
+
+    const save = (confirmNone) => {
+        transform((form) => ({ ...form, confirm_none: confirmNone }));
+        post(route("public.contact-preferences.update", { token }), {
+            preserveScroll: true,
+            onSuccess: () => setWarnNone(false),
+        });
+    };
+
     const submit = (event) => {
         event.preventDefault();
         if (missing) {
             setTriedEmpty(true);
             return;
         }
-        post(route("public.contact-preferences.update", { token }), { preserveScroll: true });
+        if (data.email === false && data.whatsapp === false) {
+            setWarnNone(true);
+            return;
+        }
+        save(false);
+    };
+
+    const backToChoose = () => {
+        setWarnNone(false);
+        clearErrors("contact");
+        document.querySelector('[aria-labelledby="contact-q-email"] [role="radio"]')?.focus();
     };
 
     const choose = (field, value) => {
         setData(field, value);
         clearErrors(field);
+        setWarnNone(false);
+        clearErrors("contact");
     };
 
     const rows = [
@@ -117,6 +145,16 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                                 </p>
                             )}
 
+                            {showWarning && (
+                                <RefuseAllWarning
+                                    id="contact-refuse-all"
+                                    message={REFUSE_ALL}
+                                    onBack={backToChoose}
+                                    onConfirm={() => save(true)}
+                                    busy={processing}
+                                />
+                            )}
+
                             <p className="mt-4 text-sm leading-relaxed text-neutral-600">
                                 Usamos estes contactos apenas para assuntos do teu seguro (apólice, pagamentos e renovações), de acordo com a{" "}
                                 <a href={route("privacy-policy")} target="_blank" rel="noopener noreferrer" className="font-bold text-accent-ink underline">
@@ -137,7 +175,11 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                                 Preferências registadas
                             </h1>
                             <h2 className="mt-5 text-xl font-bold text-black sm:text-2xl">Obrigado{firstName ? `, ${firstName}` : ""}!</h2>
-                            <p className="mt-4 leading-relaxed text-neutral-700">Nos avisos do teu seguro, vamos usar só os canais que autorizaste.</p>
+                            <p className="mt-4 leading-relaxed text-neutral-700">
+                                {proposalCancelled
+                                    ? "A tua proposta de seguro foi cancelada, como indicaste."
+                                    : "Nos avisos do teu seguro, vamos usar só os canais que autorizaste."}
+                            </p>
                             <dl className="mx-auto mt-6 max-w-md rounded-2xl bg-neutral-100 px-5 py-4 text-left text-sm">
                                 <div className="flex justify-between py-1">
                                     <dt className="font-bold">Email</dt>

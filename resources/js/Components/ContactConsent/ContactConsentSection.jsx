@@ -10,14 +10,19 @@ const PILL = {
     true: { cls: "bg-surface-positive-subtle text-fg-positive", mark: "✓", text: "autorizado" },
     false: { cls: "bg-surface-negative-subtle text-fg-negative", mark: "✗", text: "não autorizado" },
     null: { cls: "bg-surface-muted text-fg-secondary", mark: "?", text: "por perguntar" },
+    // LF-1773 (19/11): email is authorised until the client answers.
+    default: { cls: "bg-surface-positive-subtle text-fg-positive", mark: "✓", text: "autorizado (por omissão)" },
 };
+
+// The server's sentence for both «Não» (ContactPreferences::NONE_TEAM).
+const NONE_TEAM = "Mantém pelo menos uma forma de contacto. Se o cliente não quer nenhuma, cancela a proposta.";
 
 const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "—");
 
-function Pill({ label, value }) {
-    const p = PILL[String(value ?? null)];
+function Pill({ label, value, byDefault = false }) {
+    const p = byDefault ? PILL.default : PILL[String(value ?? null)];
     return (
-        <span className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-bold ${p.cls}`} data-testid={`contact-consent-${label.toLowerCase()}`} data-value={String(value ?? null)}>
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-bold ${p.cls}`} data-testid={`contact-consent-${label.toLowerCase()}`} data-value={byDefault ? "default" : String(value ?? null)}>
             {label} <span aria-hidden="true">{p.mark}</span> {p.text}
         </span>
     );
@@ -46,7 +51,8 @@ export default function ContactConsentSection({ consent, look = "policy" }) {
     if (!consent) return null;
 
     const openDialog = () => {
-        setEmail(consent.email);
+        // Starts from the answer in force (email «Sim» by default until the client answers).
+        setEmail(consent.email_by_default ? true : consent.email);
         setWhatsapp(consent.whatsapp);
         setNote("");
         setError(null);
@@ -59,11 +65,15 @@ export default function ContactConsentSection({ consent, look = "policy" }) {
             setError("Responde às duas perguntas.");
             return;
         }
+        if (email === false && whatsapp === false) {
+            setError(NONE_TEAM);
+            return;
+        }
         setSaving(true);
         router.post(consent.update_url, { email, whatsapp, note: note.trim() || null }, {
             preserveScroll: true,
             onSuccess: () => setOpen(false),
-            onError: (errors) => setError(errors.email || errors.whatsapp || errors.note || "Não foi possível guardar."),
+            onError: (errors) => setError(errors.contact || errors.email || errors.whatsapp || errors.note || "Não foi possível guardar."),
             onFinish: () => setSaving(false),
         });
     };
@@ -80,15 +90,24 @@ export default function ContactConsentSection({ consent, look = "policy" }) {
             </div>
 
             <div className="mt-3 flex flex-wrap gap-2">
-                <Pill label="Email" value={consent.email} />
+                <Pill label="Email" value={consent.email} byDefault={consent.email_by_default} />
                 <Pill label="WhatsApp" value={consent.whatsapp} />
             </div>
+
+            {consent.refused_all && (
+                <p role="alert" className="mt-3 rounded-lg bg-surface-negative-subtle px-3 py-2 text-sm font-bold text-fg-negative" data-testid="contact-consent-refused-all">
+                    O cliente recusou todas as formas de contacto.
+                </p>
+            )}
 
             <p className="mt-2 text-xs text-fg-secondary" data-testid="contact-consent-origin">
                 {consent.never_asked
                     ? `Proposta criada antes desta pergunta: os emails continuam a sair como até aqui.${consent.can_edit ? " Pergunta ao cliente e usa «Alterar»." : ""}`
                     : consent.origin}
             </p>
+            {!consent.never_asked && !consent.client_answered && (
+                <p className="mt-1 text-xs font-bold text-fg-secondary" data-testid="contact-consent-no-client-answer">Sem resposta do cliente</p>
+            )}
             {consent.email === false && (
                 <p className="mt-1 text-xs text-fg-secondary">Os emails automáticos a este cliente não são enviados.</p>
             )}

@@ -4,14 +4,16 @@ import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
 import { Button } from "@/Components/ui/button";
 import { displayDateTime, insuranceProposalLabel } from "@/lib/insuranceRgpd";
+import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactSection";
 
 /**
  * Página pública do consentimento RGPD de uma pessoa (tomador ou pessoa segura)
  * numa proposta de seguro (LF-1113 fase 1b). Telemóvel primeiro, tratamento por
  * «você». Estados: pending (formulário), accepted (recibo + retirar),
- * withdrawn / rejected (resposta registada).
+ * withdrawn / rejected (resposta registada). LF-1773: no link do tomador, a
+ * secção «Como prefere ser contactado?» em todos os estados (com a flag).
  */
-export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt }) {
+export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null }) {
     const [ask, askDialog] = useAskDialog();
     const { data: form, setData, post, processing, errors } = useForm({ terms_accepted: false, nif: "" });
     const [busy, setBusy] = useState(false);
@@ -147,6 +149,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             <p className="mt-3 text-neutral-700">Não faremos a leitura automática dos seus documentos. Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>
                         </div>
                     )}
+
+                    {contact && <RgpdPageContactSection token={token} contact={contact} />}
                 </div>
             </main>
         </div>
