@@ -65,7 +65,9 @@ export default function ContactConsentSection({ consent, look = "policy" }) {
             setError("Responde às duas perguntas.");
             return;
         }
-        if (email === false && whatsapp === false) {
+        // The team never SETS both «Não»; when the client chose both, saving
+        // them unchanged (with a note) is allowed.
+        if (email === false && whatsapp === false && !consent.refused_all) {
             setError(NONE_TEAM);
             return;
         }
@@ -118,7 +120,8 @@ export default function ContactConsentSection({ consent, look = "policy" }) {
                     <ol className="mt-2 flex flex-col gap-2" data-testid="contact-consent-history">
                         {consent.history.map((line, index) => (
                             <li key={`${line.at}-${index}`} className="text-sm">
-                                <span className="font-semibold">Email {yesNo(line.email)} · WhatsApp {yesNo(line.whatsapp)}</span>
+                                {/* A new proposal's wizard line answers only WhatsApp: email was authorised by default. */}
+                                <span className="font-semibold">Email {line.email === null ? "por omissão" : yesNo(line.email)} · WhatsApp {yesNo(line.whatsapp)}</span>
                                 <span className="block text-xs text-fg-secondary">
                                     {line.source_label} · {line.at_formatted}
                                     {line.note ? ` · «${line.note}»` : ""}

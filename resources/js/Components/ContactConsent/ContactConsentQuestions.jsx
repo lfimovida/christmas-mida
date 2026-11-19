@@ -7,7 +7,7 @@ import YesNoToggle from "@/Components/ContactConsent/YesNoToggle";
  * link sent on submit (19/11). WhatsApp needs a prior opt-in, so the
  * consultant declares what the client answered.
  */
-export default function ContactConsentQuestions({ data, setData, errors }) {
+export default function ContactConsentQuestions({ data, setData, errors, clearErrors }) {
     const error = errors.contact_consent_whatsapp;
     const value = typeof data.contact_consent_whatsapp === "boolean" ? data.contact_consent_whatsapp : null;
 
@@ -30,7 +30,11 @@ export default function ContactConsentQuestions({ data, setData, errors }) {
                 </div>
                 <YesNoToggle
                     value={value}
-                    onChange={(next) => setData("contact_consent_whatsapp", next)}
+                    onChange={(next) => {
+                        setData("contact_consent_whatsapp", next);
+                        // The «Responde…» error goes as soon as there is an answer.
+                        clearErrors?.("contact_consent_whatsapp");
+                    }}
                     labelledBy="wizard-consent-whatsapp"
                     invalid={!!error && value === null}
                     describedBy={error ? "wizard-consent-error" : undefined}

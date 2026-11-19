@@ -58,7 +58,7 @@ const Person = forwardRef(function Person({
     asksContactConsent = false,
 }, ref) {
     // Initialize useForm for the current insured person
-    const { data, setData, post, processing, errors, reset } = useForm({
+    const { data, setData, post, processing, errors, reset, clearErrors } = useForm({
         entity_type: isPolicyHolder ? (stepData?.entity_type || "") : "singular",
         name: stepData?.name || "",
         taxpayer_number: stepData?.taxpayer_number || "",
@@ -705,7 +705,7 @@ const Person = forwardRef(function Person({
             </div>
 
             {cc.showForm && asksContactConsent && (
-                <ContactConsentQuestions data={data} setData={setData} errors={errors} />
+                <ContactConsentQuestions data={data} setData={setData} errors={errors} clearErrors={clearErrors} />
             )}
 
             {cc.showForm && !isCompany && (

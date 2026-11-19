@@ -219,7 +219,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                                         ? 'Nenhum pedido sai ao submeter.'
                                         : rgpdConsent.contact
                                             // LF-1773: the holder's request goes by «proposta recebida», the others by the RGPD request.
-                                            ? `${rgpdRequests} ${rgpdRequests === 1 ? 'pedido sai' : 'pedidos saem'} ao submeter, pelos modelos das Configurações de Email.`
+                                            ? `${rgpdRequests} ${rgpdRequests === 1 ? 'pedido sai' : 'pedidos saem'} ao submeter.`
                                             : `${rgpdRequests} ${rgpdRequests === 1 ? 'pedido sai' : 'pedidos saem'} ao submeter, pelo modelo «Seguros — Pedido de Consentimento RGPD à Pessoa» das Configurações de Email.`}
                             </p>
                         </section>
