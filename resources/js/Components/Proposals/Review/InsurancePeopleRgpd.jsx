@@ -1,11 +1,11 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import axios from "axios";
 import { router } from "@inertiajs/react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/Components/ui/dialog";
 import { Button } from "@/Components/ui/button";
 import { handleToast } from "@/Components/toast";
 import { citizenCardRefusalMessage } from "@/lib/citizenCardOcr";
-import { changedPersonFields, consentBadge, reasonIsValid } from "@/lib/insuranceRgpd";
+import { changedPersonFields, consentBadge, displayDate, reasonIsValid, rejectedAlert } from "@/lib/insuranceRgpd";
 
 const TONES = {
     ok: "bg-emerald-100 text-emerald-900",
@@ -31,6 +31,14 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
     const [draft, setDraft] = useState({ name: "", birth_date: "", reason: "" });
     const [editError, setEditError] = useState(null);
     const [reading, setReading] = useState(null);
+    // The button that opened a dialog gets the focus back when it closes (Escape, Cancelar, ×).
+    const opener = useRef(null);
+    const returnFocus = (event) => {
+        if (opener.current?.isConnected) {
+            event.preventDefault();
+            opener.current.focus();
+        }
+    };
 
     if (!data) return null;
     const { people = [], consent_enabled: consentOn, edit_enabled: editOn, any_rejected: anyRejected } = data;
@@ -49,7 +57,8 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
         }
     };
 
-    const openEdit = (person) => {
+    const openEdit = (person, event) => {
+        opener.current = event?.currentTarget ?? null;
         setEditing(person);
         setDraft({ name: person.name || "", birth_date: String(person.birth_date || "").slice(0, 10), reason: "" });
         setEditError(null);
@@ -74,7 +83,8 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
     };
 
     // --- leitura do CC (#691): sugere, a pessoa confirma ---
-    const startRead = async (person) => {
+    const startRead = async (person, event) => {
+        opener.current = event?.currentTarget ?? null;
         setReading({ person, processing: true });
         try {
             const url = personUrl("proposal.insurance-cc-ocr.extract", proposalId, person, { documentId: person.cc_document_id });
@@ -108,7 +118,8 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
     };
 
     const labels = { name: "Nome", birth_date: "Data de nascimento" };
-    const shown = (field, value) => (field === "birth_date" && value ? String(value).slice(0, 10).split("-").reverse().join("-") : value || "Por preencher");
+    const shown = (field, value) => (field === "birth_date" && value ? displayDate(value) : value || "Por preencher");
+    const rejectedCount = people.filter((p) => ["rejected", "withdrawn"].includes(p.state)).length;
 
     return (
         <div className="rounded-2xl bg-white p-4 sm:p-6 lg:p-8" data-testid="insurance-people-rgpd">
@@ -124,11 +135,13 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                     const badge = consentBadge(person);
                     const key = `${person.type}-${person.id}`;
                     return (
-                        <div key={key} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between">
+                        // Side by side only where the card is wide (full width below lg, a half column from lg): the actions stack under the text otherwise.
+                        <div key={key} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between lg:flex-col lg:justify-start 2xl:flex-row 2xl:justify-between">
                             <div className="min-w-0">
                                 <div className="font-bold text-black">{person.name || "Cliente (Anónimo)"}</div>
                                 <div className="text-xs text-neutral-600">{person.role}</div>
-                                {person.birth_date && <div className="mt-1 text-sm text-neutral-700">Data de nascimento: <strong>{shown("birth_date", person.birth_date)}</strong></div>}
+                                {person.email && <div className="break-all text-sm text-neutral-600">{person.email}</div>}
+                                {person.birth_date && <div className="mt-1 text-sm text-neutral-700">Data de nascimento: <strong className="whitespace-nowrap">{shown("birth_date", person.birth_date)}</strong></div>}
                                 {consentOn && (
                                     <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-neutral-700">
                                         Consentimento RGPD:
@@ -136,17 +149,17 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                                     </div>
                                 )}
                             </div>
-                            <div className="flex flex-col gap-2 sm:items-end">
+                            <div className="flex flex-wrap gap-2 sm:flex-col sm:items-end lg:flex-row lg:items-start 2xl:flex-col 2xl:items-end">
                                 {person.can_resend && (
-                                    <Button variant="secondary" size="sm" type="button" disabled={busy !== null} onClick={() => resend(person)}>
+                                    <Button variant="secondary" size="sm" type="button" className="whitespace-nowrap" disabled={busy !== null} onClick={() => resend(person)}>
                                         {busy === `resend-${key}` ? "A reenviar…" : "Reenviar pedido"}
                                     </Button>
                                 )}
                                 {person.can_read_cc && (
-                                    <Button variant="primary" size="sm" type="button" disabled={busy !== null} onClick={() => startRead(person)}>Ler dados do CC</Button>
+                                    <Button variant="primary" size="sm" type="button" className="whitespace-nowrap" disabled={busy !== null} onClick={(e) => startRead(person, e)}>Ler dados do CC</Button>
                                 )}
                                 {person.can_edit && (
-                                    <Button variant="secondary" size="sm" type="button" disabled={busy !== null} onClick={() => openEdit(person)}>Corrigir nome / data</Button>
+                                    <Button variant="secondary" size="sm" type="button" className="whitespace-nowrap" disabled={busy !== null} onClick={(e) => openEdit(person, e)}>Corrigir nome / data</Button>
                                 )}
                             </div>
                         </div>
@@ -156,7 +169,7 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
 
             {consentOn && anyRejected && (
                 <p role="alert" className="mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900">
-                    <strong>Uma pessoa recusou ou retirou o consentimento RGPD.</strong> A leitura automática do CC fica indisponível nesta proposta, para todas as pessoas. Não é possível reenviar o pedido a quem recusou.
+                    <strong>{rejectedAlert(rejectedCount)}</strong> A leitura automática do CC fica indisponível nesta proposta, para todas as pessoas. Não é possível reenviar o pedido a quem recusou.
                 </p>
             )}
             {consentOn && !anyRejected && people.some((p) => p.state !== "signed" && p.can_edit) && (
@@ -164,7 +177,7 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
             )}
 
             <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
-                <DialogContent>
+                <DialogContent onCloseAutoFocus={returnFocus}>
                     <DialogHeader>
                         <DialogTitle>Corrigir nome / data de nascimento</DialogTitle>
                         <DialogDescription>{editing?.name} · {editing?.role}. A alteração fica registada com o seu nome e o motivo.</DialogDescription>
@@ -192,7 +205,7 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
             </Dialog>
 
             <Dialog open={reading !== null} onOpenChange={(open) => !open && setReading(null)}>
-                <DialogContent>
+                <DialogContent onCloseAutoFocus={returnFocus}>
                     <DialogHeader>
                         <DialogTitle>Dados lidos do CC · {reading?.person?.name}</DialogTitle>
                         <DialogDescription>Leitura automática com o consentimento assinado. A imagem e a leitura não ficam guardadas. Escolha o que aplicar.</DialogDescription>
@@ -204,7 +217,10 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                             {["name", "birth_date"].map((field) => {
                                 const s = reading.suggested[field];
                                 const current = reading.result.current?.[field];
-                                const same = s && String(s.value).slice(0, 10) === String(current ?? "").slice(0, 10);
+                                // The name compares exactly (a capitals-only fix is a change, as on the server); the date by its yyyy-mm-dd.
+                                const same = s && (field === "birth_date"
+                                    ? String(s.value).slice(0, 10) === String(current ?? "").slice(0, 10)
+                                    : String(s.value).trim().replace(/\s+/g, " ") === String(current ?? "").trim().replace(/\s+/g, " "));
                                 return (
                                     <label key={field} className="flex items-start gap-2">
                                         <input type="checkbox" className="mt-1 accent-accent" disabled={!s || same || reading.saving} checked={!!reading.selected[field]}

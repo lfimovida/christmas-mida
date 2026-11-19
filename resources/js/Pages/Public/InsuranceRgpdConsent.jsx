@@ -3,6 +3,7 @@ import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
 import { Button } from "@/Components/ui/button";
+import { insuranceProposalLabel } from "@/lib/insuranceRgpd";
 
 /**
  * Página pública do consentimento RGPD de uma pessoa (tomador ou pessoa segura)
@@ -64,7 +65,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         <div className="min-h-screen w-full bg-neutral-100 px-0 py-0 font-sans sm:flex sm:items-start sm:justify-center sm:px-4 sm:py-10">
             <SeoHead title="Consentimento RGPD — Seguros" noindex />
             {askDialog}
-            <div className="mx-auto w-full max-w-md overflow-hidden bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:rounded-2xl">
+            <main className="mx-auto w-full max-w-md overflow-hidden bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:rounded-2xl">
                 <div className="bg-neutral-900 px-5 py-4 font-black tracking-wide text-white">
                     L<span className="text-accent">&amp;</span>F Seguros
                 </div>
@@ -74,7 +75,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             <h1 className="text-2xl font-black text-black">A sua privacidade é importante para nós</h1>
                             <p className="mt-3 text-neutral-700">{clientName ? `Exmo(a). Senhor(a) ${clientName},` : "Exmo(a). Senhor(a),"}</p>
                             <p className="mt-2 text-neutral-700">
-                                Para analisarmos e emitirmos a sua <strong>proposta de seguro{insuranceType ? ` ${insuranceType}` : ""}</strong>
+                                Para analisarmos e emitirmos a sua <strong>{insuranceProposalLabel(insuranceType)}</strong>
                                 {entity ? <>, a <strong>{entity}</strong></> : ""} precisa da sua autorização para tratar os seus dados pessoais.
                             </p>
 
@@ -148,7 +149,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         </div>
                     )}
                 </div>
-            </div>
+            </main>
         </div>
     );
 }
