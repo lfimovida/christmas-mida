@@ -97,6 +97,8 @@ class InsuranceRgpdConsentController extends Controller
             'answers' => ClientContactConsent::startingAnswersFor($holder),
             'savedAt' => session('insurance_rgpd_contact_saved_at'),
             'proposalCancelled' => (bool) session('insurance_rgpd_contact_cancelled', false),
+            // Whether both «Não» would cancel the proposal, and whether it already is cancelled.
+            'proposalState' => ContactPreferences::proposalState($holder),
         ];
     }
 

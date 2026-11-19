@@ -125,6 +125,41 @@ final class ContactPreferences
     private const FINAL_STATUSES = ['insurance-cancelled', 'insurance-refused'];
 
     /**
+     * THE rule of whether a confirmed both «Não» cancels this proposal: no
+     * policy (a proposal with a policy is never cancelled, active or not)
+     * and not in a final status. Used by the cancellation itself and by the
+     * public pages, so what the client reads is what will happen.
+     */
+    private static function cancellable(Proposal $proposal): bool
+    {
+        if (Policy::where('proposal_id', $proposal->id)->exists()) {
+            return false;
+        }
+
+        return ! in_array(ProposalStatus::whereKey($proposal->proposal_status_id)->value('slug'), self::FINAL_STATUSES, true);
+    }
+
+    /**
+     * What the public pages tell the client about their proposal: whether
+     * giving up both channels would cancel it, and whether it already is
+     * cancelled.
+     *
+     * @return array{cancellable: bool, cancelled: bool}
+     */
+    public static function proposalState(Policyholder $holder): array
+    {
+        $proposal = ($id = $holder->insuranceProposal?->proposal_id) ? Proposal::find($id) : null;
+        if ($proposal === null) {
+            return ['cancellable' => false, 'cancelled' => false];
+        }
+
+        return [
+            'cancellable' => self::cancellable($proposal),
+            'cancelled' => ProposalStatus::whereKey($proposal->proposal_status_id)->value('slug') === 'insurance-cancelled',
+        ];
+    }
+
+    /**
      * The client confirmed both «Não». One transaction under the proposal row
      * lock: the answer in force before, the new rows and the cancellation —
      * so two confirmations at once act (and notify) once, and a failed
@@ -162,8 +197,7 @@ final class ContactPreferences
                 return [false, $active && ! $refusedBefore ? ['policy_number' => (string) $active->number] : null];
             }
 
-            $slug = ProposalStatus::whereKey($proposal->proposal_status_id)->value('slug');
-            if (! $cancelledStatusId || in_array($slug, self::FINAL_STATUSES, true)) {
+            if (! $cancelledStatusId || ! self::cancellable($proposal)) {
                 return [false, null];
             }
 

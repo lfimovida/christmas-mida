@@ -46,6 +46,8 @@ class ContactPreferencesController extends Controller
             // LF-1773 (19/11): the client gave up both channels and the
             // proposal was cancelled now.
             'proposalCancelled' => (bool) session('contact_preferences_cancelled', false),
+            // Whether both «Não» would cancel the proposal, and whether it already is cancelled.
+            'proposalState' => ContactPreferences::proposalState($holder),
         ]);
     }
 

@@ -6,6 +6,8 @@ import RefuseAllWarning from "@/Components/ContactConsent/RefuseAllWarning";
 
 // The same sentence the server answers with (ContactPreferences::NONE_FORMAL).
 const REFUSE_ALL = "Tem de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, a sua proposta de seguro será cancelada automaticamente.";
+// When the proposal cannot be cancelled (a policy, a final status): nothing is cancelled.
+const REFUSE_ALL_KEEPS = "Tem de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, deixa de receber por estes canais os avisos sobre o seu seguro.";
 const MISSING = "Responda às duas perguntas para guardar.";
 
 /**
@@ -23,6 +25,9 @@ export default function RgpdPageContactSection({ token, contact }) {
     const [triedEmpty, setTriedEmpty] = useState(false);
     const [confirming, setConfirming] = useState(false);
     const busy = processing || confirming;
+    // The server's one rule (ContactPreferences::proposalState).
+    const cancellable = contact.proposalState?.cancellable === true;
+    const alreadyCancelled = contact.proposalState?.cancelled === true;
 
     const missing = data.email === null || data.whatsapp === null;
     const error = (triedEmpty && missing) || errors.email || errors.whatsapp ? MISSING : null;
@@ -90,6 +95,11 @@ export default function RgpdPageContactSection({ token, contact }) {
         <section className="mt-8 border-t border-neutral-200 pt-6" aria-labelledby="rgpd-contact-title" data-testid="rgpd-contact-section">
             <form onSubmit={submit} noValidate>
                 <h2 id="rgpd-contact-title" className="text-lg font-black text-black">Como prefere ser contactado?</h2>
+                {alreadyCancelled && !contact.proposalCancelled && (
+                    <p role="status" className="mt-2 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black" data-testid="rgpd-contact-proposal-cancelled">
+                        A sua proposta de seguro foi cancelada.
+                    </p>
+                )}
                 <p className="mt-2 text-sm text-neutral-700">
                     Indique por onde lhe podemos falar sobre o seu seguro. Esta escolha é independente da resposta ao consentimento e pode mudá-la a qualquer momento neste mesmo link.
                 </p>
@@ -122,7 +132,8 @@ export default function RgpdPageContactSection({ token, contact }) {
                 {showWarning && (
                     <RefuseAllWarning
                         id="rgpd-contact-refuse-all"
-                        message={REFUSE_ALL}
+                        message={cancellable ? REFUSE_ALL : REFUSE_ALL_KEEPS}
+                        confirmLabel={cancellable ? undefined : "Confirmar"}
                         onBack={backToChoose}
                         onConfirm={confirmNone}
                         busy={busy}
@@ -132,7 +143,9 @@ export default function RgpdPageContactSection({ token, contact }) {
                 {contact.savedAt && !showWarning && matchesSaved && (
                     <div role="status" className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">
                         <p className="font-bold">Preferências registadas</p>
-                        {contact.proposalCancelled && <p className="mt-1">A sua proposta de seguro foi cancelada, como indicou.</p>}
+                        {contact.proposalCancelled
+                            ? <p className="mt-1">A sua proposta de seguro foi cancelada, como indicou.</p>
+                            : data.email === false && data.whatsapp === false && <p className="mt-1">Não o vamos contactar por email nem por WhatsApp.</p>}
                     </div>
                 )}
 

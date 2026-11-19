@@ -4,11 +4,12 @@ import { Button } from "@/Components/ui/button";
 /**
  * LF-1773 (19/11) — the client chose «Não» for both email and WhatsApp: before
  * anything is saved, say that the proposal will be cancelled and ask to
- * confirm. `message` is the page's register (formal on the RGPD page, «tu» on
+ * confirm. When the proposal cannot be cancelled (a policy, a final status)
+ * the page passes the other sentence and «Confirmar». `message` is the page's register (formal on the RGPD page, «tu» on
  * the contact page); the server refuses both «Não» without the confirmation
  * with the same sentence.
  */
-export default function RefuseAllWarning({ id, message, onBack, onConfirm, busy = false }) {
+export default function RefuseAllWarning({ id, message, onBack, onConfirm, busy = false, confirmLabel = "Confirmar e cancelar a proposta" }) {
     const ref = useRef(null);
 
     useEffect(() => {
@@ -30,7 +31,7 @@ export default function RefuseAllWarning({ id, message, onBack, onConfirm, busy 
                     Voltar e escolher
                 </Button>
                 <Button type="button" variant="danger" className="min-h-[44px]" onClick={onConfirm} disabled={busy}>
-                    {busy ? "A registar…" : "Confirmar e cancelar a proposta"}
+                    {busy ? "A registar…" : confirmLabel}
                 </Button>
             </div>
         </div>

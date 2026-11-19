@@ -8,6 +8,8 @@ import RefuseAllWarning from "@/Components/ContactConsent/RefuseAllWarning";
 
 // LF-1773 (19/11) — the same sentence the server answers with (ContactPreferences::NONE_INFORMAL).
 const REFUSE_ALL = "Tens de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, a tua proposta de seguro será cancelada automaticamente.";
+// When the proposal cannot be cancelled (a policy, a final status): nothing is cancelled.
+const REFUSE_ALL_KEEPS = "Tens de manter pelo menos uma forma de contacto. Sem email nem WhatsApp, deixas de receber por estes canais os avisos sobre o teu seguro.";
 
 const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "—");
 
@@ -16,7 +18,7 @@ const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "�
  * whether we may contact them by email and by WhatsApp. Same look and «tu»
  * register as the credit RGPD page; starts from the answer in force.
  */
-export default function ContactPreferences({ token, firstName, insuranceName, email, phone, questions, answers, answeredByClient = false, savedAt, proposalCancelled = false }) {
+export default function ContactPreferences({ token, firstName, insuranceName, email, phone, questions, answers, answeredByClient = false, savedAt, proposalCancelled = false, proposalState = null }) {
     const { errors: pageErrors } = usePage().props;
     const { data, setData, post, processing: posting, errors, setError, clearErrors } = useForm({
         email: answers?.email ?? null,
@@ -49,6 +51,9 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
     const showWarning = warnNone || !!errors.contact || !!pageErrors?.contact;
 
     const [confirming, setConfirming] = useState(false);
+    // The server's one rule (ContactPreferences::proposalState).
+    const cancellable = proposalState?.cancellable === true;
+    const alreadyCancelled = proposalState?.cancelled === true;
     const processing = posting || confirming;
 
     const save = () => {
@@ -121,6 +126,11 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                 <main className="relative z-10 mx-auto w-full max-w-5xl rounded-2xl bg-white px-5 py-10 text-left shadow-lg sm:px-16 sm:py-16">
                     {editing ? (
                         <form onSubmit={submit} noValidate>
+                            {alreadyCancelled && (
+                                <p role="status" className="mb-5 rounded-lg bg-neutral-100 px-4 py-3 text-sm font-bold text-black" data-testid="contact-proposal-cancelled">
+                                    A tua proposta de seguro foi cancelada.
+                                </p>
+                            )}
                             <h1 ref={formHeading} tabIndex={-1} className="text-2xl font-black text-black outline-none sm:text-4xl">
                                 Como preferes ser contactado?
                             </h1>
@@ -167,7 +177,8 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                             {showWarning && (
                                 <RefuseAllWarning
                                     id="contact-refuse-all"
-                                    message={REFUSE_ALL}
+                                    message={cancellable ? REFUSE_ALL : REFUSE_ALL_KEEPS}
+                                    confirmLabel={cancellable ? undefined : "Confirmar"}
                                     onBack={backToChoose}
                                     onConfirm={confirmNone}
                                     busy={processing}
@@ -197,7 +208,9 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                             <p className="mt-4 leading-relaxed text-neutral-700">
                                 {proposalCancelled
                                     ? "A tua proposta de seguro foi cancelada, como indicaste."
-                                    : "Nos avisos do teu seguro, vamos usar só os canais que autorizaste."}
+                                    : data.email === false && data.whatsapp === false
+                                        ? "Não te vamos contactar por email nem por WhatsApp."
+                                        : "Nos avisos do teu seguro, vamos usar só os canais que autorizaste."}
                             </p>
                             <dl className="mx-auto mt-6 max-w-md rounded-2xl bg-neutral-100 px-5 py-4 text-left text-sm">
                                 <div className="flex justify-between py-1">
