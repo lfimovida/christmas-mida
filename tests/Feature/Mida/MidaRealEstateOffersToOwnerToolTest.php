@@ -4,15 +4,21 @@ namespace Tests\Feature\Mida;
 
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
+use App\Models\MidaConversation;
 use App\Models\RealEstateOfferChoiceRequest;
 use App\Models\RealEstateProcess;
 use App\Models\User;
 use App\Notifications\RealEstateOfferChoiceRequestNotification;
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaChatService;
 use App\Services\Mida\MidaToolRegistry;
+use App\Services\Mida\MidaWriteGate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\MakesRealEstateProcesses;
+use Tests\Fixtures\MidaFakeProvider;
 use Tests\TestCase;
 
 /**
@@ -204,5 +210,57 @@ class MidaRealEstateOffersToOwnerToolTest extends TestCase
         }
         $this->assertNull($first->fresh()->superseded_at, 'the list the owner has still opens');
         $this->assertSame(1, RealEstateOfferChoiceRequest::count());
+    }
+
+    /**
+     * A flash left by the user's previous request (here an «error») is still in
+     * the session: only a flash this send changed may turn it into a failure,
+     * else the gate rolls back a list whose email already left.
+     */
+    public function test_a_stale_session_error_does_not_turn_a_successful_send_into_a_failure(): void
+    {
+        $a = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Ana']);
+        $this->actingAs($this->consultant);
+        session()->put('error', 'Erro de um pedido anterior.');
+
+        [$ok, $data] = $this->tool($this->consultant, ['offer_ids' => [$a->id], 'dry_run' => false]);
+
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertStringStartsWith('Propostas enviadas ao proprietário (1).', $data['message'] ?? '');
+        $this->assertNotNull(RealEstateOfferChoiceRequest::sole()->sent_at);
+        Notification::assertSentOnDemand(RealEstateOfferChoiceRequestNotification::class);
+    }
+
+    /**
+     * Like send_real_estate_rgpd (#1454): the email the person saw is in the
+     * preview, so the gate's replay at «confirmo» refuses when owner_email
+     * changed since, and nothing is sent.
+     */
+    public function test_an_owner_email_changed_after_the_preview_is_not_sent_on_confirm(): void
+    {
+        $a = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Ana']);
+        $args = ['process' => (string) ($this->process->number ?? $this->process->id), 'offer_ids' => [$a->id]];
+        config(['services.mida.enabled' => true]);
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('send_real_estate_offers_to_owner', $args + ['dry_run' => true])
+            ->willAnswer('PREVIEW')
+            ->willCallTool('send_real_estate_offers_to_owner', $args + ['dry_run' => false], 'call_2')
+            ->willAnswer('AFTER_CONFIRM');
+        $this->app->instance(MidaProvider::class, $provider);
+        $this->actingAs($this->consultant);
+        $chat = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Propostas']);
+        app(MidaChatService::class)->send($chat, $this->consultant, 'Envia as propostas ao proprietário.');
+        $reference = (string) DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+        $this->assertNotSame('', $reference, 'a preview was issued');
+
+        $this->process->forceFill(['owner_email' => 'outra.pessoa@example.test'])->save();
+        app(MidaChatService::class)->send($chat->fresh(), $this->consultant, 'confirmo '.$reference);
+
+        $this->assertSame(0, RealEstateOfferChoiceRequest::count());
+        Notification::assertNothingSent();
+        $messages = $provider->requests[3]['messages'] ?? [];
+        $last = end($messages);
+        $this->assertSame('tool', $last['role'] ?? null);
+        $this->assertSame(MidaWriteGate::SOURCE_CHANGED, json_decode($last['content'], true)['error'] ?? null);
     }
 }
