@@ -3946,9 +3946,10 @@ class MidaToolRegistry
         // confirmação tem de levar o mesmo id que a gravação exige (senão o gate
         // recusa os argumentos alterados). As verificações acima já correram.
         if ($this->isDryRun($args) && ! ctype_digit($offerRef)) {
-            return $this->ok([
+            return $this->ok(array_filter([
                 'status' => 'choose_offer',
-                'message' => 'Confirme com o utilizador que é esta proposta e volte a chamar com o id dela.',
+                'message' => 'Confirme com o utilizador que é esta proposta e volte a chamar com o id dela'
+                    .($reason !== '' ? ' e o mesmo motivo.' : '.'),
                 'offers' => [[
                     'id' => $offer->id,
                     'comprador' => $offer->buyer_name,
@@ -3956,7 +3957,8 @@ class MidaToolRegistry
                     'estado' => $offer->statusLabel(),
                     'recebida em' => $offer->received_at?->format('Y-m-d'),
                 ]],
-            ]);
+                'motivo' => $reason !== '' ? $reason : null,
+            ], fn ($v) => $v !== null));
         }
 
         if ($this->isDryRun($args)) {
