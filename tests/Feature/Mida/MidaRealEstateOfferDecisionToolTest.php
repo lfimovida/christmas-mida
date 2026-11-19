@@ -130,6 +130,12 @@ class MidaRealEstateOfferDecisionToolTest extends TestCase
         $this->assertSame('missing_fields', $data['status']);
         $this->assertSame(['reason'], array_column($data['missing_fields'], 'field'));
 
+        [$ok, $data] = $this->tool($this->consultant, ['decision' => 'recusar', 'offer' => 'Ana', 'reason' => 'Valor abaixo do mínimo do proprietário', 'dry_run' => true]);
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertSame('choose_offer', $data['status']);
+        $this->assertSame([$this->ana->id], array_column($data['offers'], 'id'));
+        $this->assertSame('Valor abaixo do mínimo do proprietário', $data['motivo']);
+
         [$ok] = $this->tool($this->consultant, ['decision' => 'recusar', 'offer' => (string) $this->ana->id, 'reason' => 'Valor abaixo do mínimo do proprietário', 'dry_run' => false]);
         $this->assertTrue($ok);
         $ana = $this->ana->fresh();
