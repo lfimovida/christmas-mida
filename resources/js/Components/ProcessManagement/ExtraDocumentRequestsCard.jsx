@@ -2,7 +2,7 @@ import { useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { Button } from "@/Components/ui/button";
-import { extraTitlesToSend } from "@/lib/extraDocumentRequests";
+import { extraRequestsToSend, templateFileProblem } from "@/lib/extraDocumentRequests";
 
 /**
  * LF-1101 — «Outros documentos»: pedidos de documentos OPCIONAIS que a gestora
@@ -12,19 +12,25 @@ import { extraTitlesToSend } from "@/lib/extraDocumentRequests";
  *
  * As flags vêm do servidor (FundingExtraDocumentRequestService::panelPayload),
  * das mesmas guardas que as rotas usam.
+ *
+ * LF-1792 — cada pedido pode levar um formulário (PDF, Word ou imagem) que o
+ * cliente descarrega na página dele, assina e carrega no mesmo pedido.
  */
 export default function ExtraDocumentRequestsCard({ proposalId, requests = {} }) {
     const items = Array.isArray(requests.items) ? requests.items : [];
     const max = requests.max || 10;
     const titleMax = requests.title_max || 120;
     const [drafts, setDrafts] = useState([""]);
+    const [files, setFiles] = useState([null]);
     const [notify, setNotify] = useState(true);
     const [busy, setBusy] = useState(null);
     const [editing, setEditing] = useState(null);
     const [editTitle, setEditTitle] = useState("");
 
     const canManage = !!requests.can_manage;
-    const toSend = extraTitlesToSend(drafts, titleMax);
+    const templateMaxMb = requests.template_max_mb || 16;
+    const templateAccept = requests.template_accept || ".pdf,.docx,.jpg,.jpeg,.png";
+    const toSend = extraRequestsToSend(drafts, files, titleMax);
     const room = Math.max(0, max - items.length);
 
     const done = (fallback) => ({
@@ -42,12 +48,17 @@ export default function ExtraDocumentRequestsCard({ proposalId, requests = {} })
     });
 
     const save = () => {
-        if (busy || !toSend.length) return;
+        if (busy || !toSend.titles.length) return;
         setBusy("create");
-        router.post(route("process.docs.extra-requests.store", { proposalId }), { titles: toSend, notify: notify && !!requests.can_notify }, {
+        router.post(route("process.docs.extra-requests.store", { proposalId }), {
+            titles: toSend.titles,
+            notify: notify && !!requests.can_notify,
+            templates: toSend.templates,
+        }, {
             ...done("Pedido guardado."),
             onSuccess: (page) => {
                 setDrafts([""]);
+                setFiles([null]);
                 done("Pedido guardado.").onSuccess(page);
             },
         });
@@ -63,6 +74,34 @@ export default function ExtraDocumentRequestsCard({ proposalId, requests = {} })
                 done("Título alterado.").onSuccess(page);
             },
         });
+    };
+
+    // Um ficheiro escolhido que o servidor vai recusar: avisa já e não o guarda.
+    const pickFile = (file) => {
+        const problem = templateFileProblem(file, templateMaxMb);
+        if (problem) {
+            handleToast({ message: problem, type: "error" });
+            return null;
+        }
+        return file || null;
+    };
+
+    const attachTemplate = (id, file) => {
+        if (busy || !pickFile(file)) return;
+        setBusy(`template-${id}`);
+        router.post(route("process.docs.extra-requests.template.store", { proposalId, requestId: id }), { template: file }, {
+            ...done("Formulário anexado."),
+            onError: (errors) => handleToast({
+                message: errors?.template || errors?.extra_requests || Object.values(errors || {})[0] || "Não foi possível anexar o formulário.",
+                type: "error",
+            }),
+        });
+    };
+
+    const detachTemplate = (id) => {
+        if (busy) return;
+        setBusy(`template-${id}`);
+        router.delete(route("process.docs.extra-requests.template.destroy", { proposalId, requestId: id }), done("Formulário retirado."));
     };
 
     const remove = (id) => {
@@ -105,6 +144,14 @@ export default function ExtraDocumentRequestsCard({ proposalId, requests = {} })
                                         {item.created_by_name ? ` · pedido por ${item.created_by_name}` : ""}
                                         {item.created_at_formatted ? ` em ${item.created_at_formatted}` : ""}
                                     </p>
+                                    {item.template_url && (
+                                        <p className="mt-0.5 truncate text-xs text-neutral-700">
+                                            Formulário:{" "}
+                                            <a href={item.template_url} className="font-semibold text-accent-ink hover:underline" title={item.template_name || undefined}>
+                                                {item.template_name || "descarregar"}
+                                            </a>
+                                        </p>
+                                    )}
                                 </div>
                             )}
                             {canManage && (editing === item.id ? (
@@ -115,6 +162,19 @@ export default function ExtraDocumentRequestsCard({ proposalId, requests = {} })
                             ) : (
                                 <>
                                     <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => { setEditing(item.id); setEditTitle(item.title); }}>Mudar título</Button>
+                                    <label className={`inline-flex cursor-pointer items-center rounded-full border border-neutral-300 bg-white px-3 py-1.5 text-sm font-medium text-neutral-900 hover:bg-neutral-50 ${busy ? "pointer-events-none opacity-50" : ""}`}>
+                                        {busy === `template-${item.id}` ? "A enviar…" : (item.template_url ? "Substituir formulário" : "Anexar formulário")}
+                                        <input
+                                            type="file"
+                                            accept={templateAccept}
+                                            className="sr-only"
+                                            disabled={!!busy}
+                                            onChange={(e) => { attachTemplate(item.id, e.target.files?.[0]); e.target.value = ""; }}
+                                        />
+                                    </label>
+                                    {item.template_url && (
+                                        <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => detachTemplate(item.id)}>Tirar formulário</Button>
+                                    )}
                                     {item.files_count === 0 && (
                                         <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => remove(item.id)}>Remover</Button>
                                     )}
@@ -128,20 +188,47 @@ export default function ExtraDocumentRequestsCard({ proposalId, requests = {} })
             {canManage && room > 0 && (
                 <div className="mt-4 space-y-2">
                     {drafts.map((value, i) => (
-                        <input
-                            key={i}
-                            type="text"
-                            value={value}
-                            maxLength={titleMax}
-                            placeholder="Título do documento (ex.: CV, Relatório de contas)"
-                            onChange={(e) => setDrafts(drafts.map((d, j) => (j === i ? e.target.value : d)))}
-                            className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm"
-                            aria-label={`Título do pedido ${i + 1}`}
-                        />
+                        <div key={i} className="flex flex-wrap items-center gap-2">
+                            <input
+                                type="text"
+                                value={value}
+                                maxLength={titleMax}
+                                placeholder="Título do documento (ex.: CV, Relatório de contas)"
+                                onChange={(e) => setDrafts(drafts.map((d, j) => (j === i ? e.target.value : d)))}
+                                className="min-w-0 flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm"
+                                aria-label={`Título do pedido ${i + 1}`}
+                            />
+                            {files[i] ? (
+                                <span className="flex min-w-0 max-w-full items-center gap-2 text-xs text-neutral-700">
+                                    <span className="truncate" title={files[i].name}>Formulário: {files[i].name}</span>
+                                    <button type="button" className="font-semibold text-accent-ink hover:underline" onClick={() => setFiles(files.map((f, j) => (j === i ? null : f)))}>
+                                        Tirar
+                                    </button>
+                                </span>
+                            ) : (
+                                <label className="cursor-pointer text-xs font-semibold text-accent-ink hover:underline">
+                                    Anexar formulário (opcional)
+                                    <input
+                                        type="file"
+                                        accept={templateAccept}
+                                        className="sr-only"
+                                        aria-label={`Formulário do pedido ${i + 1}`}
+                                        onChange={(e) => {
+                                            const file = pickFile(e.target.files?.[0]);
+                                            e.target.value = "";
+                                            setFiles(drafts.map((_, j) => (j === i ? file : (files[j] || null))));
+                                        }}
+                                    />
+                                </label>
+                            )}
+                        </div>
                     ))}
+                    <p className="text-xs text-neutral-600">
+                        O formulário (PDF, Word ou imagem, até {templateMaxMb} MB) fica na página do cliente para descarregar, assinar e carregar no mesmo pedido.
+                    </p>
                     <div className="flex flex-wrap items-center gap-3">
                         {drafts.length < room && (
-                            <button type="button" className="text-sm font-semibold text-accent-ink hover:underline" onClick={() => setDrafts([...drafts, ""])}>
+                            <button type="button" className="text-sm font-semibold text-accent-ink hover:underline" onClick={() => { setDrafts([...drafts, ""]); setFiles([...files, null]); }}>
                                 + Outro título
                             </button>
                         )}
@@ -153,7 +240,7 @@ export default function ExtraDocumentRequestsCard({ proposalId, requests = {} })
                         ) : (
                             <span className="text-sm text-neutral-600">O cliente vê-os quando receber o pedido de documentos.</span>
                         )}
-                        <Button size="sm" variant="dark" disabled={!!busy || !toSend.length} onClick={save}>
+                        <Button size="sm" variant="dark" disabled={!!busy || !toSend.titles.length} onClick={save}>
                             {busy === "create" ? "A guardar…" : (notify && requests.can_notify ? "Guardar e avisar o cliente" : "Guardar")}
                         </Button>
                     </div>

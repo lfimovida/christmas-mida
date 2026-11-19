@@ -23,7 +23,8 @@ const SIMULATED = 'Simulação — não enviado';
 
 const subjects = [
   { team: 'Seguros', path: () => `/proposta/revisao/apolice/${POLICY_ID}`, route: () => `/whatsapp-equipas/apolice/${POLICY_ID}/mensagens` },
-  { team: 'Imobiliário', path: () => `/imobiliario/processos/detalhe/${PROCESS_ID}`, route: () => `/whatsapp-equipas/imobiliario/${PROCESS_ID}/mensagens` },
+  // LF-1771: no imobiliário o painel vive no separador «Comunicações» (sem painel, cai no Resumo).
+  { team: 'Imobiliário', path: () => `/imobiliario/processos/detalhe/${PROCESS_ID}?tab=comunicacoes`, route: () => `/whatsapp-equipas/imobiliario/${PROCESS_ID}/mensagens` },
 ] as const;
 
 /** POST com a sessão da página (cookie + X-XSRF-TOKEN), como o Inertia faz. */

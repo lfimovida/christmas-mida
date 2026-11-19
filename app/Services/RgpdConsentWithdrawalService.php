@@ -609,6 +609,24 @@ class RgpdConsentWithdrawalService
         \App\Models\FundingRequiredDocument::where('proposal_id', $proposal->id)
             ->update(['title' => self::PURGED_PLACEHOLDER, 'subtitle' => null]);
 
+        // LF-1792 — o formulário anexado a esses pedidos pode vir já
+        // preenchido com os dados do cliente: o ficheiro sai do disco e a linha
+        // deixa de apontar para ele. Um delete recusado (os discos não lançam)
+        // deixa o caminho, para a próxima passagem ou o «Eliminar processo» o
+        // encontrar; o nome do ficheiro sai sempre.
+        \App\Models\FundingRequiredDocument::where('proposal_id', $proposal->id)
+            ->whereNotNull('template_path')
+            ->each(function ($request) {
+                $deleted = DocumentStorageService::deleteFile($request->template_path);
+                if (! $deleted) {
+                    Log::warning('RGPD withdraw: extra-request template kept on disk', ['request_id' => $request->id]);
+                }
+                $request->update([
+                    'template_path' => $deleted ? null : $request->template_path,
+                    'template_name' => null,
+                ]);
+            });
+
         // Files the Gestora de Crédito attached by hand to an email for a bank
         // live outside the `documents` table, so walking that table alone left
         // client paperwork on disk after a withdrawal. They carry no row to
