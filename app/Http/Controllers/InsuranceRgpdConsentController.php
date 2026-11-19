@@ -9,6 +9,7 @@ use App\Models\Policyholder;
 use App\Models\Proposal;
 use App\Services\EmailNotificationService;
 use App\Services\Insurance\ContactPreferences;
+use App\Services\Insurance\InsuranceRgpdErasure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -20,9 +21,10 @@ use Inertia\Response;
  * (LF-1113 fase 1b) — /publico/rgpd-seguro/{token}. Mostrar, aceitar, recusar
  * e retirar depois de aceitar.
  *
- * A recusa e a retirada só bloqueiam a leitura automática do CC e avisam o
- * criador e o responsável (P3): não mudam o estado da proposta nem apagam
- * dados. Com INSURANCE_RGPD_CONSENT_ENABLED desligado a página não existe (404).
+ * A recusa e a retirada bloqueiam a leitura automática do CC e avisam o
+ * criador e o responsável (P3). LF-1773 (19/11): sem apólice, cancelam também
+ * a proposta e apagam os seus dados (InsuranceRgpdErasure); com apólice, só o
+ * P3. Com INSURANCE_RGPD_CONSENT_ENABLED desligado a página não existe (404).
  */
 class InsuranceRgpdConsentController extends Controller
 {
@@ -52,9 +54,11 @@ class InsuranceRgpdConsentController extends Controller
 
         $proposal = Proposal::find($consent->proposal_id);
         $person = $this->person($consent);
+        // LF-1773 — this proposal's data was erased after a refusal or withdrawal.
+        $erased = InsuranceRgpdErasure::erasedConsent($consent);
 
         // Os dados só viajam quando a página os mostra (pendente e recibo).
-        $data = $state === 'rejected' ? null : [
+        $data = $state === 'rejected' || $erased ? null : [
             'name' => $consent->client_name ?? $person?->name,
             // dd/mm/aaaa, as the rest of the platform shows a date to a person.
             'birth_date' => self::displayDate($person?->getRawOriginal('birth_date')),
@@ -67,7 +71,7 @@ class InsuranceRgpdConsentController extends Controller
         return Inertia::render('Public/InsuranceRgpdConsent', [
             'state' => $state,
             'token' => $consent->token,
-            'clientName' => $state === 'rejected' ? null : $consent->client_name,
+            'clientName' => $state === 'rejected' || $erased ? null : $consent->client_name,
             'data' => $data,
             'insuranceType' => $state === 'rejected' ? null : $proposal?->proposalDetails?->insuranceType?->name,
             // Who processes the data on an insurance proposal: the insurance
@@ -83,7 +87,11 @@ class InsuranceRgpdConsentController extends Controller
             // only and in every state, independent of the RGPD answer.
             'contact' => $this->contactSection($consent),
             // LF-1773 — a cancelled proposal: nothing to answer (any person of it).
-            'proposalCancelled' => $this->proposalCancelled($consent),
+            // Who refused or withdrew reads the erasure in their own answer instead.
+            'proposalCancelled' => $this->proposalCancelled($consent) && ! ($erased && in_array($state, ['rejected', 'withdrawn'], true)),
+            // LF-1773 — refusing or withdrawing cancels the proposal and erases its data (no policy).
+            'refusalErases' => $proposal !== null && ! $erased && InsuranceRgpdErasure::applies($proposal),
+            'erased' => $erased,
         ]);
     }
 
@@ -128,7 +136,8 @@ class InsuranceRgpdConsentController extends Controller
     /** The policyholder of this consent, when the contact section applies (flag on, holder's token). */
     private function contactHolder(InsuranceRgpdConsent $consent): ?Policyholder
     {
-        if (! ClientContactConsent::insuranceEnabled() || ! $consent->policyholder_id) {
+        // An erased proposal has no contact answers left to show or record.
+        if (! ClientContactConsent::insuranceEnabled() || ! $consent->policyholder_id || InsuranceRgpdErasure::erasedConsent($consent)) {
             return null;
         }
 
@@ -174,6 +183,10 @@ class InsuranceRgpdConsentController extends Controller
      */
     private function proposalCancelled(InsuranceRgpdConsent $consent): bool
     {
+        // Cancelled and erased after an RGPD refusal (RGPD flag alone).
+        if (InsuranceRgpdErasure::erasedConsent($consent)) {
+            return true;
+        }
         if (! ClientContactConsent::insuranceEnabled()) {
             return false;
         }
@@ -225,6 +238,9 @@ class InsuranceRgpdConsentController extends Controller
     public function reject(Request $request, string $token)
     {
         $consent = $this->consentForToken($token);
+        if ($this->repeatedAnswer($consent)) {
+            return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+        }
         if ($this->proposalCancelled($consent)) {
             return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
         }
@@ -233,10 +249,7 @@ class InsuranceRgpdConsentController extends Controller
             return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
         }
 
-        $rejected = $this->recordRejection($consent, $request, withdrawal: false);
-        if ($rejected) {
-            $this->notifyInternally($consent->fresh(), withdrawn: false);
-        }
+        $this->answer($consent, $request, withdrawal: false);
 
         return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
     }
@@ -246,6 +259,10 @@ class InsuranceRgpdConsentController extends Controller
     {
         $consent = $this->consentForToken($token);
         abort_unless($consent->isSigned() || $consent->isWithdrawn(), 404);
+        // Before the NIF: an erased proposal no longer has it (as credit's ALREADY_WITHDRAWN).
+        if ($this->repeatedAnswer($consent) || InsuranceRgpdErasure::erasedConsent($consent)) {
+            return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+        }
 
         // Como no crédito e no imobiliário (LF-252): só o token não chega para
         // retirar; pede-se o NIF da pessoa deste consentimento.
@@ -259,44 +276,85 @@ class InsuranceRgpdConsentController extends Controller
             return back()->withErrors(['nif' => 'O NIF não confere com o da pessoa deste consentimento.']);
         }
 
-        $withdrawn = $this->recordRejection($consent, $request, withdrawal: true);
-        if ($withdrawn) {
-            $this->notifyInternally($consent->fresh(), withdrawn: true);
-        }
+        $this->answer($consent, $request, withdrawal: true);
 
         return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
     }
 
-    private function recordRejection(InsuranceRgpdConsent $consent, Request $request, bool $withdrawal): bool
+    /**
+     * LF-1773 — the same refusal or withdrawal again (a second click, a
+     * replay): nothing new is recorded or sent, but an erasure that applies
+     * runs again (idempotent), which also retries a file a disk refused.
+     */
+    private function repeatedAnswer(InsuranceRgpdConsent $consent): bool
+    {
+        if (! $consent->isRejected()) {
+            return false;
+        }
+        $proposal = Proposal::find($consent->proposal_id);
+        if ($proposal !== null && InsuranceRgpdErasure::applies($proposal)) {
+            InsuranceRgpdErasure::erase($proposal);
+        }
+
+        return true;
+    }
+
+    /** Records the refusal or withdrawal, erases when it applies (after the commit, as credit), then tells the team. */
+    private function answer(InsuranceRgpdConsent $consent, Request $request, bool $withdrawal): void
+    {
+        $result = $this->recordRejection($consent, $request, $withdrawal);
+        if ($result === null) {
+            return;
+        }
+        if ($result['erase'] && ($proposal = Proposal::find($consent->proposal_id))) {
+            InsuranceRgpdErasure::erase($proposal);
+        }
+        $this->notifyInternally($consent->fresh(), $withdrawal, $result['role'], $result['erase'], $result['cancelled']);
+    }
+
+    /**
+     * One transaction under the proposal row lock (taken before any read, as
+     * the other writers of the proposal): the answer on the consent and, when
+     * the erasure applies (no policy), the automatic cancellation through the
+     * one path that cancels an insurance proposal from a public page.
+     *
+     * @return array{role: string, erase: bool, cancelled: bool}|null null when nothing was recorded
+     */
+    private function recordRejection(InsuranceRgpdConsent $consent, Request $request, bool $withdrawal): ?array
     {
         return DB::transaction(function () use ($consent, $request, $withdrawal) {
+            $proposal = Proposal::whereKey($consent->proposal_id)->lockForUpdate()->first();
             $fresh = InsuranceRgpdConsent::whereKey($consent->id)->lockForUpdate()->first();
             if (! $fresh || $fresh->rejected_at !== null || $fresh->superseded_at !== null) {
-                return false;
+                return null;
             }
             // Recusar é antes de assinar; retirar é depois.
             if ($withdrawal !== ($fresh->signed_at !== null)) {
-                return false;
+                return null;
             }
             $fresh->update([
                 'rejected_at' => now(),
                 'rejected_ip' => $request->ip(),
                 'rejected_user_agent' => substr((string) $request->userAgent(), 0, 255),
             ]);
-            if ($proposal = Proposal::find($fresh->proposal_id)) {
-                InsuranceRgpdConsent::logHistory(
-                    $proposal,
-                    null,
-                    InsuranceRgpdConsent::roleOf($proposal, $fresh).($withdrawal ? ' retirou o consentimento RGPD' : ' recusou o consentimento RGPD')
-                );
+            if (! $proposal) {
+                return ['role' => 'Uma pessoa', 'erase' => false, 'cancelled' => false];
             }
 
-            return true;
+            $role = InsuranceRgpdConsent::roleOf($proposal, $fresh);
+            $erase = InsuranceRgpdErasure::applies($proposal);
+            $cancelled = $erase && ContactPreferences::cancelLocked($proposal, InsuranceRgpdErasure::cancelNote($role, $withdrawal));
+            // The cancellation line already says who refused; otherwise today's line.
+            if (! $cancelled) {
+                InsuranceRgpdConsent::logHistory($proposal, null, $role.($withdrawal ? ' retirou o consentimento RGPD' : ' recusou o consentimento RGPD'));
+            }
+
+            return ['role' => $role, 'erase' => $erase, 'cancelled' => $cancelled];
         });
     }
 
     /** Email interno ao criador e ao responsável, pelas Definições de Email. */
-    private function notifyInternally(InsuranceRgpdConsent $consent, bool $withdrawn): void
+    private function notifyInternally(InsuranceRgpdConsent $consent, bool $withdrawn, string $role, bool $erased, bool $cancelled): void
     {
         $proposal = Proposal::find($consent->proposal_id);
         if (! $proposal) {
@@ -305,7 +363,11 @@ class InsuranceRgpdConsentController extends Controller
 
         try {
             EmailNotificationService::send('insurance_rgpd_consent_rejected', [
-                'client_name' => $consent->client_name,
+                // After the erasure the notice names the person by role only, as
+                // credit's (LF-100375): the email log and the bell outlive it.
+                'client_name' => $erased ? $role : $consent->client_name,
+                'erased' => $erased,
+                'cancelled' => $cancelled,
                 // New insurance proposals have no `number`: the id, as the detail page shows it.
                 'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
                 'withdrawn' => $withdrawn,

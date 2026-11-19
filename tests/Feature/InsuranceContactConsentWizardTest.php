@@ -427,10 +427,11 @@ class InsuranceContactConsentWizardTest extends TestCase
             ->where('contact.email', fn ($masked) => str_contains((string) $masked, '***')));
         $this->get(route('public.insurance-rgpd.show', ['token' => $insuredToken]))->assertInertia(fn ($page) => $page->where('contact', null));
 
-        // Refused RGPD: the section is still there, independent of that answer.
+        // Refused RGPD without a policy (LF-1773 addendum 2): the proposal is
+        // cancelled and erased, its contact answers with it — no section left.
         $this->post(route('public.insurance-rgpd.reject', ['token' => $holderToken]))->assertRedirect();
         $this->get(route('public.insurance-rgpd.show', ['token' => $holderToken]))->assertInertia(fn ($page) => $page
-            ->where('state', 'rejected')->where('contact.answers.email', true));
+            ->where('state', 'rejected')->where('erased', true)->where('contact', null));
 
         config(['services.insurance_contact_consent.enabled' => false]);
         $this->get(route('public.insurance-rgpd.show', ['token' => $holderToken]))->assertInertia(fn ($page) => $page->where('contact', null));
@@ -502,6 +503,12 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
         $this->post(route('proposal.insurance-submit'))->assertRedirect();
         $consent = InsuranceRgpdConsent::sole();
+        // With a policy the refusal erases nothing (LF-1773 addendum 2), so the answers stay readable.
+        \App\Models\Policy::unguard();
+        DB::table('policy_statuses')->insertOrIgnore(['id' => 1, 'name' => 'Ativa', 'slug' => 'active-lf1773w']);
+        \App\Models\Policy::create(['proposal_id' => $consent->proposal_id, 'number' => 'LF1773-W', 'user_id' => auth()->id() ?? \App\Models\User::first()->id,
+            'start_date' => now()->toDateString(), 'base_api' => 0, 'complementary_api' => 0, 'taxpayer_number' => '100000001', 'insurance_type_id' => 4, 'policy_status_id' => 1]);
+        \App\Models\Policy::reguard();
 
         $this->post(route('public.insurance-rgpd.reject', ['token' => $consent->token]), ['contact' => ['email' => false, 'whatsapp' => true]])->assertRedirect();
 

@@ -235,6 +235,8 @@ class InsuranceRgpdConsentTest extends TestCase
     public function test_the_client_accepts_refuses_and_withdraws_with_proof_and_an_internal_notice(): void
     {
         $proposal = $this->threePeople();
+        // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
+        $this->makePolicyFor($proposal);
         $accepts = $this->consentOf($proposal, 'Diana Primeira');
         $refuses = $this->consentOf($proposal, 'Eduardo Segundo');
         $withdraws = $this->consentOf($proposal, 'Tiago Tomador');
@@ -281,6 +283,8 @@ class InsuranceRgpdConsentTest extends TestCase
     public function test_resend_is_refused_to_someone_who_already_signed_or_refused(): void
     {
         $proposal = $this->threePeople();
+        // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
+        $this->makePolicyFor($proposal);
         $signed = $this->consentOf($proposal, 'Diana Primeira');
         $refused = $this->consentOf($proposal, 'Eduardo Segundo');
         $this->sign($signed);
@@ -474,6 +478,8 @@ class InsuranceRgpdConsentTest extends TestCase
     {
         // enviados na emissão (sempre, LF-1773) + assinou + recusou + reenviado
         $proposal = $this->threePeople();
+        // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
+        $this->makePolicyFor($proposal);
         $this->sign($this->consentOf($proposal, 'Diana Primeira'));
         $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
         $this->actingAs($this->consultant)->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => 'policyholder', 'personId' => Policyholder::firstOrFail()->id]))->assertOk();
@@ -617,6 +623,8 @@ class InsuranceRgpdConsentTest extends TestCase
     public function test_the_refusal_notice_names_the_proposal_by_its_id_when_it_has_no_number(): void
     {
         $proposal = $this->threePeople();
+        // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
+        $this->makePolicyFor($proposal);
         $proposal->forceFill(['number' => null])->save();
 
         $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
@@ -707,6 +715,8 @@ class InsuranceRgpdConsentTest extends TestCase
     {
         $this->consultant->forceFill(['name' => 'Rui Consultor'])->save();
         $proposal = $this->threePeople();
+        // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
+        $this->makePolicyFor($proposal);
         $holder = $this->consentOf($proposal, 'Tiago Tomador');
         $this->markCcRead($holder);
 

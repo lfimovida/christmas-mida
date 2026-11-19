@@ -13,7 +13,7 @@ import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactS
  * withdrawn / rejected (resposta registada). LF-1773: no link do tomador, a
  * secção «Como prefere ser contactado?» em todos os estados (com a flag).
  */
-export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null }) {
+export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false }) {
     const [ask, askDialog] = useAskDialog();
     const { data: form, setData, post, processing, errors, setError } = useForm({ terms_accepted: false, nif: "" });
     const [busy, setBusy] = useState(false);
@@ -45,10 +45,13 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         }));
     };
 
+    // LF-1773 — without a policy, refusing or withdrawing cancels the proposal and erases its data.
+    const erasesOn = (verb) => `Ao ${verb}, a proposta de seguro é cancelada e os seus dados e documentos são apagados.`;
+
     const reject = async () => {
         if (!(await ask({
             title: "Tem a certeza de que não aceita?",
-            message: `${noMoreReads} Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.`,
+            message: `${refusalErases ? erasesOn("não aceitar") : noMoreReads} Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.`,
             confirmLabel: "Não aceito",
             tone: "danger",
         }))) return;
@@ -59,7 +62,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         e?.preventDefault();
         if (!(await ask({
             title: "Retirar o consentimento?",
-            message: "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
+            message: refusalErases ? erasesOn("retirar") : "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
             confirmLabel: "Retirar o consentimento",
             tone: "danger",
         }))) return;
@@ -93,7 +96,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                     {proposalCancelled && (
                         <div role="status" className="mb-5" data-testid="insurance-rgpd-proposal-cancelled">
                             {/* The page's heading when nothing else is shown; below it, the other states keep theirs. */}
-                            {state === "pending"
+                            {state === "pending" || erased
                                 ? <h1 className="text-2xl font-black text-black">Proposta cancelada</h1>
                                 : <h2 className="text-xl font-black text-black">Proposta cancelada</h2>}
                             <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black">A sua proposta de seguro foi cancelada. Não precisa de responder a este pedido.</p>
@@ -148,7 +151,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         </form>
                     )}
 
-                    {state === "accepted" && (
+                    {state === "accepted" && !erased && (
                         <div>
                             <h1 className="text-2xl font-black text-black">Obrigado{clientName ? `, ${clientName.split(" ")[0]}` : ""}</h1>
                             <p role="status" className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
@@ -180,7 +183,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             <p className="mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900">
                                 {state === "withdrawn" ? "Retirou o consentimento" : "Não aceitou o tratamento dos seus dados"}{rejectedAt ? ` (${formatDate(rejectedAt)})` : ""}.
                             </p>
-                            <p className="mt-3 text-neutral-700">{noMoreReads} Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>
+                            <p className="mt-3 text-neutral-700">{erased ? "A proposta de seguro foi cancelada e os seus dados foram apagados." : noMoreReads} Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>
                         </div>
                     )}
 

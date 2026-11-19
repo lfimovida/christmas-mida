@@ -209,10 +209,9 @@ final class ContactPreferences
     private static function clientRefusedAll(Policyholder $holder, callable $record): bool
     {
         $proposalId = $holder->insuranceProposal?->proposal_id;
-        $cancelledStatusId = ProposalStatus::where('slug', 'insurance-cancelled')->value('id');
 
         // [cancelled now, notice data or null]
-        [$cancelled, $notice] = DB::transaction(function () use ($holder, $record, $proposalId, $cancelledStatusId) {
+        [$cancelled, $notice] = DB::transaction(function () use ($holder, $record, $proposalId) {
             // The lock comes before any read (MariaDB snapshot isolation).
             $proposal = $proposalId ? Proposal::whereKey($proposalId)->lockForUpdate()->first() : null;
             $refusedBefore = ClientContactConsent::refusedAll($holder);
@@ -229,19 +228,9 @@ final class ContactPreferences
                 return [false, $active && ! $refusedBefore ? ['policy_number' => (string) $active->number] : null];
             }
 
-            if (! $cancelledStatusId || ! self::cancellable($proposal)) {
+            if (! self::cancelLocked($proposal, self::CANCEL_NOTE)) {
                 return [false, null];
             }
-
-            $proposal->proposal_status_id = $cancelledStatusId;
-            $proposal->save();
-
-            ProposalStatusHistory::create([
-                'proposal_id' => $proposal->id,
-                'proposal_status_id' => $cancelledStatusId,
-                'user_id' => null,
-                'description' => self::CANCEL_NOTE,
-            ]);
 
             return [true, ['policy_number' => null]];
         });
@@ -255,6 +244,36 @@ final class ContactPreferences
         }
 
         return $cancelled;
+    }
+
+    /**
+     * THE automatic cancellation of an insurance proposal from a public page
+     * (LF-1773): the client refused every contact channel, or a person refused
+     * or withdrew the RGPD consent. Call it inside a transaction, with
+     * $proposal read under `lockForUpdate()` before anything else. System
+     * actor, one history line; idempotent — a proposal with a policy or in a
+     * final status is left as it is.
+     *
+     * @return bool Whether the proposal was cancelled now.
+     */
+    public static function cancelLocked(Proposal $proposal, string $note): bool
+    {
+        $cancelledStatusId = ProposalStatus::where('slug', 'insurance-cancelled')->value('id');
+        if (! $cancelledStatusId || ! self::cancellable($proposal)) {
+            return false;
+        }
+
+        $proposal->proposal_status_id = $cancelledStatusId;
+        $proposal->save();
+
+        ProposalStatusHistory::create([
+            'proposal_id' => $proposal->id,
+            'proposal_status_id' => $cancelledStatusId,
+            'user_id' => null,
+            'description' => $note,
+        ]);
+
+        return true;
     }
 
     private static function notifyTeam(Proposal $proposal, Policyholder $holder, bool $cancelled, ?string $policyNumber): void

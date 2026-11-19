@@ -35,6 +35,9 @@ use Throwable;
  */
 class InsuranceRgpdController extends Controller
 {
+    /** LF-1773 — the proposal was cancelled and its data erased after an RGPD refusal. */
+    private const ERASED = 'Os dados desta proposta foram apagados porque uma pessoa recusou ou retirou o consentimento RGPD.';
+
     /** O grupo que gere os CCs hoje (ProposalsController::reviewInsuranceProposal → canEditCC). */
     private const MANAGE_ROLES = ['CEO', 'CreditManager', 'AdministrativeCoordinator'];
 
@@ -83,6 +86,8 @@ class InsuranceRgpdController extends Controller
             'Não tem permissão para alterar as pessoas desta proposta.'
         );
         abort_if(Policy::where('proposal_id', $proposal->id)->exists(), 403, 'A proposta já tem apólice: não é possível corrigir os dados.');
+        // LF-1773 — nothing to correct or read once the RGPD refusal erased the data.
+        abort_if(\App\Services\Insurance\InsuranceRgpdErasure::erased($proposal), 403, self::ERASED);
 
         return $proposal;
     }
@@ -199,6 +204,9 @@ class InsuranceRgpdController extends Controller
         abort_unless(InsuranceRgpdConsent::enabled(), 404);
         $proposal = $this->insuranceRgpdResendAccess($id);
         $person = $this->personOrAbort($proposal, $type, $personId);
+        if (\App\Services\Insurance\InsuranceRgpdErasure::erased($proposal)) {
+            return $this->reply($request, self::ERASED, 422);
+        }
 
         $active = InsuranceRgpdConsent::activeFor($proposal, $person['type'], $person['id']);
         if ($active && ($active->signed_at !== null || $active->rejected_at !== null)) {
