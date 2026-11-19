@@ -49,7 +49,7 @@ test('clássico sem fotografia: igual (marcador na sua caixa)', () => {
     assert.ok(plain(html).includes('Sem fotografia escolhida'));
 });
 
-test('só o Moderno pede para preservar as cores na impressão', () => {
+test('Moderno e Clássico pedem para preservar as cores na impressão; o Minimal não', () => {
     for (const template of ['moderno', 'classico', 'minimal']) {
         for (const hero of [null, '/storage/x.jpg']) {
             const html = renderPage(FlyerPrint, {
@@ -58,8 +58,16 @@ test('só o Moderno pede para preservar as cores na impressão', () => {
             });
             const sheet = html.match(/<div\b[^>]*class="flyer-sheet [^"]*"[^>]*>/)?.[0];
             assert.ok(sheet?.includes(`data-flyer-template="${template}"`), 'falta identificar o modelo na folha');
-            assert.match(html, /\.flyer-sheet\[data-flyer-template=moderno\],\s*\.flyer-sheet\[data-flyer-template=moderno\] \*\s*\{[^}]*;\s*print-color-adjust: exact;/);
-            assert.doesNotMatch(html, /\.flyer-sheet\s*(?:,\s*\.flyer-sheet\s*\*\s*)?\{[^}]*print-color-adjust/);
+            // Every rule that sets print-color-adjust: which templates does it target?
+            const exact = new Set();
+            for (const [, selectors] of html.matchAll(/([^{}]*)\{[^}]*print-color-adjust:\s*exact/g)) {
+                for (const sel of selectors.replace(/\/\*[\s\S]*?\*\//g, '').split(',')) {
+                    const m = sel.trim().match(/^\.flyer-sheet(?:\[data-flyer-template=(\w+)\])?(?:\s+\*)?$/);
+                    assert.ok(m, `seletor inesperado: ${sel.trim()}`);
+                    exact.add(m[1] ?? 'todos');
+                }
+            }
+            assert.deepStrictEqual([...exact].sort(), ['classico', 'moderno'], `cores exatas para: ${[...exact]}`);
         }
     }
 });
