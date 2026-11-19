@@ -22,6 +22,13 @@ export function loadCollapsed(storage, userId, count) {
     return defaultCollapsed(count);
 }
 
+// LF-1772 — the 24 h window decides the composer's starting point: open = free
+// text, closed = the first template (free text is refused then). Used on mount
+// and whenever the window opens or closes while the page is open.
+export function defaultTemplateKey(windowOpen, templates) {
+    return windowOpen || !templates?.length ? '' : templates[0].key;
+}
+
 export function saveCollapsed(storage, userId, collapsed) {
     try {
         storage?.setItem(whatsappPanelKey(userId), collapsed ? 'collapsed' : 'expanded');

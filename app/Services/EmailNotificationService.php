@@ -34,6 +34,13 @@ use Illuminate\Database\Eloquent\Model;
 class EmailNotificationService
 {
     /**
+     * LF-1772 (#1247 review): $data keys only the dynamic (client) recipient
+     * gets; every other recipient (copies by role, address or related user)
+     * gets the email without them.
+     */
+    public const CLIENT_ONLY_KEYS = ['consent_url'];
+
+    /**
      * Send email notification for a given type
      * 
      * This method is designed to be non-blocking. It catches all exceptions internally
@@ -162,6 +169,12 @@ class EmailNotificationService
                 $payload = ($isDynamic && $clientWithdrawUrl !== null)
                     ? $data + ['rgpd_withdraw_url' => $clientWithdrawUrl]
                     : $data;
+                // LF-1772 (#1247 review): links that let the CLIENT decide
+                // (the recording consent) go in the client's own copy only;
+                // a staff copy would let someone else decide for them.
+                if (! $isDynamic) {
+                    $payload = array_diff_key($payload, array_flip(self::CLIENT_ONLY_KEYS));
+                }
 
                 try {
                     if ($recipient instanceof User) {
