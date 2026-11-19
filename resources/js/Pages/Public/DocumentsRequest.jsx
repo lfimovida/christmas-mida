@@ -512,7 +512,7 @@ function DocumentsRequestPage({
     // Recusa do servidor ao submeter (ex.: pedido já encerrado): sem isto o botão
     // parava de rodar e o cliente não via nada (LF-100470).
     const { message: submitError, clear: clearSubmitError, onRequestError } = useDocumentError();
-    const { t, rich } = useT(dict);
+    const { t, rich, lang } = useT(dict);
     const b = { b: (c) => <strong>{c}</strong> };
     // «titular» / «sócio-gerente» vêm do servidor em português.
     const noun = (word) => (dict.pt[`noun.${word}`] !== undefined ? t(`noun.${word}`) : word);
@@ -804,11 +804,16 @@ function DocumentsRequestPage({
                                         </div>
                                         <div className="flex-1 min-w-0">
                                             <h4 className="font-bold text-black text-base sm:text-lg">
-                                                {req.title}
+                                                {/* LF-1814: a manual request's title is the credit manager's own
+                                                    words: it stays in Portuguese, marked for screen readers. */}
+                                                {req.is_team_written && lang !== "pt" ? <span lang="pt-PT">{req.title}</span> : req.title}
                                                 {req.is_required === false && (
                                                     <span className="ml-2 align-middle text-xs font-semibold text-neutral-600">{t("optional")}</span>
                                                 )}
                                             </h4>
+                                            {req.is_team_written && lang !== "pt" && (
+                                                <p className="mt-0.5 text-xs italic text-neutral-600">{t("team_written")}</p>
+                                            )}
                                             {req.subtitle && (
                                                 <p className="text-sm text-neutral-700 mt-1">{req.subtitle}</p>
                                             )}

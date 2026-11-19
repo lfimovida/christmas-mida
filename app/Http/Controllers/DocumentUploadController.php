@@ -364,6 +364,9 @@ class DocumentUploadController extends Controller implements HasMiddleware
                 'is_required'   => $req->is_required,
                 'is_per_holder' => $req->is_per_holder,
                 'is_cc'         => $isIdentityReq,
+                // LF-1814: a manual request (LF-1101) has a title the credit
+                // manager typed; the client page keeps it in Portuguese and says so.
+                'is_team_written' => $req->isExtraSlot(),
                 'slots'         => $slots,
             ];
         });

@@ -138,11 +138,11 @@ const props = {
     rejectionNote: 'Falta a página 2 do recibo.',
     requiredDocuments: [{ id: 19, order: 1, title: 'Cartão de Cidadão', subtitle: '', is_required: true, is_cc: true, slots: [{ holder_id: 1, holder_label: '1.º Titular', holder_name: 'Ana Sousa', uploaded: [] }] }],
 };
-const render = (features, stored) => {
+const render = (features, stored, extra = {}) => {
     globalThis.__features = features;
     globalThis.window = { location: { origin: 'https://lf.test', href: 'https://lf.test/docs/tok', search: '' }, localStorage: { getItem: () => stored ?? null, setItem() {} } };
     globalThis.document = { querySelector: () => null, getElementById: () => null, documentElement: {} };
-    try { return renderPage(DocumentsRequest, props); } finally { delete globalThis.window; delete globalThis.document; }
+    try { return renderPage(DocumentsRequest, { ...props, ...extra }); } finally { delete globalThis.window; delete globalThis.document; }
 };
 
 test('sem a flag: português, sem seletor, sem aviso — mesmo com «en» guardado', () => {
@@ -174,6 +174,45 @@ test('flag com en e inglês escolhido: inglês, aviso, nota da equipa marcada', 
     assert.ok(text.includes('Written in Portuguese by your credit manager; not translated.'));
     assert.ok(text.includes('Front of ID card') && text.includes('Upload front'));
     assert.ok(!text.includes('Documentos necessários para'));
+});
+
+// A2: um pedido manual da gestora (LF-1101) fica com o título em português e diz,
+// no próprio cartão, que não foi traduzido; um opcional do catálogo não. A mesma
+// frase aparece na nota da gestora, por isso verifica-se dentro de cada cartão.
+const manualTitle = 'mensal de rendimentos – teste A2';
+const twoOptional = {
+    rejectionPending: false, rejectionNote: null,
+    requiredDocuments: [
+        { id: 30, order: 1, title: manualTitle, subtitle: '', is_required: false, is_cc: false, is_team_written: true, slots: [{ holder_id: null, uploaded: [] }] },
+        { id: 31, order: 2, title: 'Mapa de responsabilidades', subtitle: '', is_required: false, is_cc: false, is_team_written: false, slots: [{ holder_id: null, uploaded: [] }] },
+    ],
+};
+const cards = (html) => html.split('rounded-2xl p-4 sm:p-6 shadow-sm').slice(1);
+const card = (html, title) => cards(html).find((c) => plain(c).includes(title));
+const notice = 'Written in Portuguese by your credit manager; not translated.';
+
+test('A2: em inglês, o pedido manual fica em português, marcado, com o aviso no cartão', () => {
+    const html = render({ clientPageLanguages: ['en'] }, 'en', twoOptional);
+    const manual = card(html, manualTitle);
+    assert.ok(manual, 'o cartão do pedido manual');
+    assert.ok(manual.includes(`<span lang="pt-PT">${manualTitle}</span>`), 'só o título é marcado pt-PT');
+    assert.ok(plain(manual).includes('(optional)'));
+    assert.doesNotMatch(manual, /lang="pt-PT">[^<]*\(optional\)/, 'o rótulo lê-se em inglês');
+    assert.ok(plain(manual).includes(notice), 'o aviso no próprio cartão');
+    const catalogue = card(html, 'Mapa de responsabilidades');
+    assert.ok(catalogue && plain(catalogue).includes('(optional)'));
+    assert.ok(!plain(catalogue).includes(notice), 'o catálogo fica sem o aviso');
+    assert.ok(!catalogue.includes('lang="pt-PT"'));
+});
+
+test('A2: em português e sem a flag, o pedido manual fica como estava', () => {
+    for (const [features, stored] of [[{ clientPageLanguages: ['en'] }, 'pt'], [{}, 'en']]) {
+        const html = render(features, stored, twoOptional);
+        const manual = card(html, manualTitle);
+        assert.ok(manual && plain(manual).includes('(opcional)'), JSON.stringify(features));
+        assert.ok(!plain(html).includes(notice), 'sem aviso');
+        assert.ok(!manual.includes('lang="pt-PT"'), 'sem marca: a página é toda portuguesa');
+    }
 });
 
 // ── 5. mensagens do servidor (fase 1b) ───────────────────────────────────────
