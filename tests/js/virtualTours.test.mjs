@@ -263,5 +263,7 @@ test('a página pública dá ao visualizador o autoLoad memorizado, o onStart e 
     }
     assert.match(css, /\.lf-pano-large-controls \.pnlm-zoom-controls \{\s*width: 44px;\s*height: 88px;/);
     assert.match(css, /width: 44px;\s*height: 44px;\s*background-size: 44px 352px;/);
+    // O border-top de 1 px do «Afastar» não pode somar à altura (sobreporia o «Aproximar»).
+    assert.match(css, /\.lf-pano-large-controls \.pnlm-zoom-out \{\s*box-sizing: border-box;/);
     assert.match(css, /\.pnlm-control:focus-visible/);
 });

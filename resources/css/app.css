@@ -522,7 +522,11 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
 .lf-pano-large-controls .pnlm-zoom-in {
     background-position: 0 0;
 }
+/* O «Afastar» tem um border-top de 1 px e o pannellum.css força content-box:
+   ficaria com 45 px e sobreporia 1 px ao «Aproximar». Em border-box ocupa
+   exatamente 44 px, de 44 a 88 dentro do grupo. */
 .lf-pano-large-controls .pnlm-zoom-out {
+    box-sizing: border-box;
     background-position: 0 -44px;
 }
 .lf-pano-large-controls .pnlm-fullscreen-toggle-button-inactive {
