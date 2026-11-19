@@ -164,6 +164,12 @@ final class MeetingAssistant
     /** The spoken yes, bound by the server to the one action it asked about. */
     private function confirm(MidaConversation $conversation, User $organizer, int $actionId, array $named): array
     {
+        // Pilot safety: with MIDA_MEET_VOICE_WRITES off a spoken yes executes nothing.
+        if (! filter_var(config('services.mida_meet.voice_writes', false), FILTER_VALIDATE_BOOL)) {
+            app(MidaWriteGate::class)->supersede($actionId, $organizer, (int) $conversation->id);
+
+            return self::reply(\App\Services\Mida\MidaChatService::MEETING_READ_ONLY.' Não fiz nada.');
+        }
         $action = DB::table('mida_write_actions')->where('id', $actionId)->where('user_id', $organizer->id)
             ->where('conversation_id', $conversation->id)->whereNotNull('presented_at')
             ->whereNull('consumed_at')->whereNull('superseded_at')->where('expires_at', '>', now())->first();

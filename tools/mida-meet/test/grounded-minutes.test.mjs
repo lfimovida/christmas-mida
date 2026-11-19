@@ -33,3 +33,16 @@ test('blocks merge in order, items keep their instant, and the ata is flagged fo
     assert.deepEqual(r.questoes_em_aberto, ['Dúvida B (40:00)']);
     assert.equal(r.blocks, 2); assert.equal(r.quality.requiresHumanReview, true);
 });
+
+test('LF-100897: decisions, tasks and questions come out in transcript order across blocks; untimed items stay with their neighbour', () => {
+    const a = normalizeBlock({ resumo: 'A.',
+        decisoes: [{ texto: 'D 02:52', instante: '02:52' }, { texto: 'D 03:11', instante: '03:11' }, { texto: 'D 00:55', instante: '00:55' }],
+        tarefas: [{ tarefa: 'T 57:21', instante: '57:21' }, { tarefa: 'T sem hora' }, { tarefa: 'T 54:20', instante: '54:20' }],
+        questoes_em_aberto: [{ texto: 'Q 11:55', instante: '11:55' }] });
+    const b = normalizeBlock({ resumo: 'B.', questoes_em_aberto: [{ texto: 'Q 10:00', instante: '10:00' }, { texto: 'Q 100:05', instante: '100:05' }] });
+    const r = assembleMinutes([a, b], { participants: [], source: 'fixture', counts: {}, lines: 0 });
+    assert.deepEqual(r.decisoes, ['D 00:55 (00:55)', 'D 02:52 (02:52)', 'D 03:11 (03:11)']);
+    assert.deepEqual(r.tarefas.map(t => t.tarefa), ['T 54:20 (54:20)', 'T 57:21 (57:21)', 'T sem hora']);
+    assert.deepEqual(r.questoes_em_aberto, ['Q 10:00 (10:00)', 'Q 11:55 (11:55)', 'Q 100:05 (100:05)']);
+    assert.equal(r.resumo, 'A.\n\nB.');
+});

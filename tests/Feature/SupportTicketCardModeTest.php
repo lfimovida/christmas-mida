@@ -947,15 +947,18 @@ class SupportTicketCardModeTest extends TestCase
     public static function timezoneCombos(): array
     {
         // [app timezone, SQL session time_zone, created at (UTC), extra minutes it may be late]
-        // SYSTEM is Europe/Lisbon on the test server (checked); '+00:00' is UTC.
+        // LF-100830: the session is named explicitly. This used to say «SYSTEM is Europe/Lisbon on
+        // the test server», but the suite's MariaDB containers run with system_time_zone=UTC, so
+        // every «session Lisbon» case silently tested UTC. The named zone needs the tz tables, which
+        // the mariadb image loads (requireNamedTimezones()).
         $cases = [];
         foreach (['Europe/Lisbon' => 'app Lisbon', 'UTC' => 'app UTC'] as $app => $appLabel) {
-            foreach (['SYSTEM' => 'session Lisbon', '+00:00' => 'session UTC'] as $session => $sessionLabel) {
+            foreach (['Europe/Lisbon' => 'session Lisbon', '+00:00' => 'session UTC'] as $session => $sessionLabel) {
                 foreach (['autumn, second repeated hour' => '2026-10-25 01:10:00', 'autumn, just before' => '2026-10-24 23:20:00',
                     'autumn, after' => '2026-10-25 02:05:00', 'spring, before the skipped hour' => '2026-03-29 00:50:00',
                     'spring, UTC wall time inside the skipped Lisbon hour' => '2026-03-29 01:30:00', 'ordinary day' => '2026-07-15 10:00:00'] as $when => $utc) {
                     // App UTC + session Lisbon on the spring day: see the dedicated test below.
-                    if ($app === 'UTC' && $session === 'SYSTEM' && str_starts_with($utc, '2026-03-29')) {
+                    if ($app === 'UTC' && $session === 'Europe/Lisbon' && str_starts_with($utc, '2026-03-29')) {
                         continue;
                     }
                     $cases["{$appLabel}, {$sessionLabel}, {$when}"] = [$app, $session, $utc, 0];
@@ -973,6 +976,9 @@ class SupportTicketCardModeTest extends TestCase
         $appTz = config('app.timezone');
         config(['app.timezone' => $app]);
         date_default_timezone_set($app);
+        if ($session === 'Europe/Lisbon') {
+            $this->requireNamedTimezones();
+        }
         DB::statement("SET time_zone = '{$session}'");
         try {
             $this->boardCreates();
@@ -1005,7 +1011,9 @@ class SupportTicketCardModeTest extends TestCase
         $appTz = config('app.timezone');
         config(['app.timezone' => 'UTC']);
         date_default_timezone_set('UTC');
-        DB::statement("SET time_zone = 'SYSTEM'");
+        $this->requireNamedTimezones();
+        // LF-100830: Lisbon by name, not SYSTEM (UTC on the suite's MariaDB containers).
+        DB::statement("SET time_zone = 'Europe/Lisbon'");
         try {
             $this->boardCreates();
             $this->travelTo(\Carbon\CarbonImmutable::parse('2026-03-29 00:50:00', 'UTC'));
@@ -1289,5 +1297,16 @@ class SupportTicketCardModeTest extends TestCase
             $this->assertSame('2026-10-25 01:10:00', $latest->invoke(null, '2026-10-25 01:10:00')->utc()->format('Y-m-d H:i:s'));
             $this->assertSame('2026-07-15 10:00:00', $latest->invoke(null, '2026-07-15 11:00:00')->utc()->format('Y-m-d H:i:s'));
         });
+    }
+
+    /**
+     * LF-100830: a named SQL time zone needs the server's tz tables. Fail loudly when they are
+     * missing instead of letting `SET time_zone` error out somewhere less obvious.
+     */
+    private function requireNamedTimezones(): void
+    {
+        $converted = DB::selectOne("SELECT CONVERT_TZ('2026-03-29 01:20:00', 'UTC', 'Europe/Lisbon') AS t")->t;
+        $this->assertSame('2026-03-29 02:20:00', $converted,
+            'This test needs MariaDB/MySQL time zone tables (mysql_tzinfo_to_sql); the mariadb image loads them.');
     }
 }

@@ -171,7 +171,7 @@ class LeadConsentController extends Controller
             fwrite($handle, "\xEF\xBB\xBF");
 
             if ($wholeRegister) {
-                fputcsv($handle, CsvValue::row(['Email', 'Nome', 'Canal', 'Origem', 'Estado', 'Consentido em', 'Confirmado em', 'Retirado em', 'Lead']), ';');
+                fputcsv($handle, CsvValue::row(['Email', 'Nome', 'Canal', 'Origem', 'Estado', 'Consentido em', 'Confirmado em', 'Retirado em', 'Lead', 'Nota']), ';');
                 $this->registerQuery($filters)->chunk(500, function ($consents) use ($handle, $user) {
                     $leads = $this->visibleLeadsByEmail($user, $consents->pluck('email'));
                     $deciding = MarketingConsent::decidingForEmails($consents->pluck('email'));
@@ -190,6 +190,8 @@ class LeadConsentController extends Controller
                             ($consent->confirmed_at ?? $this->inheritedFrom($consent, $deciding)?->confirmed_at)?->format('Y-m-d H:i:s'),
                             $consent->withdrawn_at?->format('Y-m-d H:i:s'),
                             $row['lead_reference'],
+                            // LF-1819 — «Confirmado anteriormente, a dd/mm/aaaa», como no ecrã.
+                            $row['state_hint'],
                         ]), ';');
                     }
                 });
