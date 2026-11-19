@@ -302,6 +302,44 @@ class InsuranceContactConsentWizardTest extends TestCase
         });
         $this->assertSame('sent', WhatsAppMessage::sole()->status);
         $this->assertSame('insurance_proposal_received_client', WhatsAppMessage::sole()->type_key);
+        // The history keeps the template text exactly as L&F submits it to Meta.
+        $this->assertSame(
+            'Olá Diana, a tua proposta de Seguro de Vida Pleno (Nº ' . $proposalId . ') foi submetida pelo teu consultor Consultora Teste. Para avançar, confirma os teus dados e diz-nos como preferes ser contactado.',
+            WhatsAppMessage::sole()->body
+        );
+    }
+
+    /** A relay failure is recorded once, with the relay's message — not a second row saying «type off». */
+    public function test_a_relay_failure_on_the_contact_page_variant_is_recorded_once(): void
+    {
+        Notification::swap(new \Illuminate\Notifications\ChannelManager($this->app));
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Mail\Events\MessageSending::class, function () {
+            throw new \RuntimeException('relay recusou a ligação');
+        });
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+
+        $rows = \App\Models\ProposalEmailLog::where('email_type_key', \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->get()
+            ->filter(fn ($r) => ($r->context['attempted_type_key'] ?? null) === 'insurance_proposal_received_client');
+        $this->assertCount(1, $rows);
+        $this->assertStringContainsString('relay recusou a ligação', $rows->first()->context['error']);
+        $this->assertSame(1, $rows->first()->context['attempts']);
+    }
+
+    /** Type switched off: nothing recorded by the send, so this code records the reason. */
+    public function test_a_type_switched_off_on_the_contact_page_variant_is_recorded_with_its_reason(): void
+    {
+        \App\Models\EmailNotificationSetting::whereHas('notificationType', fn ($q) => $q->where('key', 'insurance_proposal_received_client'))
+            ->update(['is_enabled' => false]);
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+
+        $rows = \App\Models\ProposalEmailLog::where('email_type_key', \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->get()
+            ->filter(fn ($r) => ($r->context['attempted_type_key'] ?? null) === 'insurance_proposal_received_client');
+        $this->assertCount(1, $rows);
+        $this->assertSame(\App\Services\Insurance\ProposalReceivedMessage::TYPE_OFF_REASON, $rows->first()->context['error']);
     }
 
     public function test_without_the_whatsapp_opt_in_nothing_goes_to_meta(): void
@@ -436,8 +474,9 @@ class InsuranceContactConsentWizardTest extends TestCase
         ], 'relatedModel' => null, 'notifiable' => null])->render();
 
         $this->assertStringContainsString('Olá, Ana.', $html);
-        $this->assertStringContainsString('O teu consultor Rui submeteu hoje a tua proposta de <strong>Seguro de Vida</strong> (Nº 12).', $html);
+        $this->assertStringContainsString('O teu consultor Rui submeteu a tua proposta de <strong>Seguro de Vida</strong> (Nº 12).', $html);
         $this->assertStringContainsString('confirmares os teus dados e autorizares o seu tratamento, e dizeres-nos como preferes ser contactado (email, WhatsApp ou os dois).', $html);
+        $this->assertStringNotContainsString('hoje', $html, '«Reenviar pedido» reuses this email days later');
         $this->assertStringContainsString('Confirmar e autorizar', $html);
         $this->assertStringContainsString('Quando a apólice estiver ativa, avisamos-te.', $html);
         $this->assertStringContainsString('https://lf.test/publico/rgpd-seguro/abc', $html);

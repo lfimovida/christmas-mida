@@ -301,6 +301,47 @@ class InsuranceContactConsentTest extends TestCase
             return $data['cancelled'] === false && $data['policy_number'] === 'RV01/700010'
                 && str_contains(view('emails.notifications.insurance-contact-refused-all', ['data' => $data, 'relatedModel' => null, 'notifiable' => null])->render(), 'A apólice RV01/700010 mantém-se: falem com o cliente.');
         });
+
+        // A second confirmation (the answer was already both «Não») tells nobody again.
+        $this->post(route('public.contact-preferences.update', ['token' => $holder->contactPreferencesToken()]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->assertSessionHas('contact_preferences_cancelled', false);
+        Notification::assertSentToTimes($proposal->creator, \App\Notifications\InsuranceContactRefusedAllNotification::class, 1);
+    }
+
+    /** Policies exist but none is active: never cancelled (a proposal with a policy never is), and no notice. */
+    public function test_with_only_cancelled_policies_nothing_is_cancelled_and_nobody_is_told(): void
+    {
+        Notification::fake();
+        [$proposal, $approved, $holder] = $this->insuranceProposalReadyForApproval();
+        $this->seedCancelledStatus();
+        $this->approve($proposal, $approved, '700011');
+        Policy::where('proposal_id', $proposal->id)->update(['cancel_date' => now()->subDay()->toDateString()]);
+        $statusBefore = $proposal->fresh()->proposal_status_id;
+
+        $this->post(route('public.contact-preferences.update', ['token' => $holder->contactPreferencesToken()]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->assertSessionHas('contact_preferences_cancelled', false);
+
+        $this->assertTrue(ClientContactConsent::refusedAll($holder));
+        $this->assertSame($statusBefore, $proposal->fresh()->proposal_status_id);
+        Notification::assertNotSentTo($proposal->creator, \App\Notifications\InsuranceContactRefusedAllNotification::class);
+    }
+
+    /** «Recusada» is a final state, like «Cancelada»: the status stays and nobody is told. */
+    public function test_a_refused_proposal_keeps_its_status_and_nobody_is_told(): void
+    {
+        Notification::fake();
+        [$proposal, , $holder] = $this->insuranceProposalReadyForApproval();
+        $this->seedCancelledStatus();
+        $refused = (new ProposalStatus())->forceFill(['slug' => 'insurance-refused', 'name' => 'Recusada', 'business_sector_id' => 1]);
+        $refused->save();
+        $proposal->forceFill(['proposal_status_id' => $refused->id])->save();
+
+        $this->post(route('public.contact-preferences.update', ['token' => $holder->contactPreferencesToken()]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->assertSessionHas('contact_preferences_cancelled', false);
+
+        $this->assertSame('insurance-refused', $proposal->fresh()->status->slug);
+        $this->assertFalse(DB::table('proposal_status_histories')->where('description', 'like', 'Cancelada automaticamente%')->exists());
+        Notification::assertNotSentTo($proposal->creator, \App\Notifications\InsuranceContactRefusedAllNotification::class);
     }
 
     public function test_the_refusal_notice_says_the_proposal_was_cancelled(): void
