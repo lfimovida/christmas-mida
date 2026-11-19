@@ -44,8 +44,9 @@ export function reachedStage(process = {}, target, stages = []) {
 
 // Resumo, Proprietário, Imóvel e Notas existem sempre. Marketing e Propostas
 // aparecem com a etapa (ou quando já há dados, p. ex. uma proposta registada
-// pelo link antes do tempo). Comunicações quando o WhatsApp da equipa está ligado (o painel é onde se começa a conversa)
-// (hoje a do WhatsApp da equipa, LF-100389; o resto chega com o LF-1772).
+// pelo link antes do tempo).
+// Comunicações quando o WhatsApp da equipa está ligado (o painel é onde se
+// começa a conversa). O painel é do LF-100389. O resto chega com o LF-1772.
 export function availableReDetailTabs(process = {}, stages = [], { communications = false } = {}) {
     const offers = process.offers?.items || [];
     const on = {
