@@ -46,6 +46,18 @@ abstract class AbstractProvider implements NeedsYouProvider
         return Carbon::now(Thresholds::TIMEZONE);
     }
 
+    /**
+     * Um corte para comparar com colunas de data da BD (created_at, updated_at,
+     * resgatada_at…). O Laravel escreve-as no fuso da app (config app.timezone;
+     * APP_TIMEZONE="" = Lisboa), não em UTC: um corte em UTC atrasava 1 h no
+     * verão os avisos «leads sem dono» e «parada na seguradora» e alargava 1 h a
+     * janela da FINE (Vitor, revisão do #1438, 20/11).
+     */
+    protected function dbCutoff(Carbon $at): string
+    {
+        return $at->copy()->setTimezone(config('app.timezone') ?: Thresholds::TIMEZONE)->toDateTimeString();
+    }
+
     protected function daysSince(mixed $at): int
     {
         $at = $this->carbon($at);

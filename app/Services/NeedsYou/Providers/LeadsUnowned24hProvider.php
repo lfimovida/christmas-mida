@@ -53,9 +53,9 @@ final class LeadsUnowned24hProvider extends AbstractProvider
 
     public function collect(User $user, int $limit): NeedsYouGroup
     {
-        $cutoff = $this->now()->subHours(Thresholds::LEAD_UNOWNED_HOURS)->utc();
+        $cutoff = $this->dbCutoff($this->now()->subHours(Thresholds::LEAD_UNOWNED_HOURS));
         $count = (int) self::unownedQuery()
-            ->whereRaw('COALESCE(leads.resgatada_at, leads.created_at) < ?', [$cutoff->toDateTimeString()])
+            ->whereRaw('COALESCE(leads.resgatada_at, leads.created_at) < ?', [$cutoff])
             ->count();
 
         if ($count < 1) {
