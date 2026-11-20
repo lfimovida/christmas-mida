@@ -116,3 +116,30 @@ test('o pedido Zoom pergunta antes de registar, sem texto para o cliente', () =>
     assert.match(out, /Funcionalidade em preparação\. Registar o pedido na timeline\?/);
     assert.doesNotMatch(plain(html(ComposerButtons, { canWrite: true, canEmailClient: true })), /Funcionalidade em preparação/);
 });
+
+// LF-101044 (t34 17/11): a contagem dos filtros inativos é texto pequeno (12 px):
+// precisa de 4,5:1 sobre o branco e sobre o hover. neutral-400 dava 2,48:1.
+test('FilterChips: contagem inativa com contraste ≥ 4,5:1 (branco e hover)', async () => {
+    const { legacy } = await import(new URL('../../design-tokens.js', import.meta.url).href);
+    const out = html(FilterChips, { chips: [{ key: 'email', label: 'Email', count: 3 }], total: 3, active: 'all', onPick() {} });
+    const shade = out.match(/Email<span class="text-neutral-(\d+)">3<\/span>/)?.[1];
+    assert.ok(shade, 'premissa: a contagem do chip inativo foi encontrada');
+    const lum = (hex) => {
+        const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    };
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const fg = legacy.neutral[shade];
+    for (const bg of [legacy.white, legacy.neutral[50]]) {
+        assert.ok(ratio(fg, bg) >= 4.5, `neutral-${shade} ${fg} sobre ${bg} = ${ratio(fg, bg).toFixed(2)}:1`);
+    }
+});
+
+// LF-101044 (t34 17/11): o mesmo para todo o texto da timeline (canal, telefone
+// do WhatsApp, dia, contagens: 11-12 px). neutral-400 só em ícones decorativos.
+test('ProcessTimeline: nenhum texto em neutral-400 (2,48:1); só ícones aria-hidden', () => {
+    const src = readFileSync(new URL('../../resources/js/Components/ProcessManagement/ProcessTimeline.jsx', import.meta.url), 'utf8');
+    const lines = src.split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /\btext-neutral-400\b/.test(l));
+    const text = lines.filter(([, l]) => !/aria-hidden="true"/.test(l)).map(([n]) => `linha ${n}`);
+    assert.deepEqual(text, []);
+});
