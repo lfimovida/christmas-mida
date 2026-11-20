@@ -126,6 +126,10 @@ class EmailNotificationType extends Model
     public const NO_COPY_KEYS = [
         'user_set_password',
         'trainee_set_password',
+        // LF-100642: uma cópia do código confirmava a retirada por outra pessoa.
+        // Não está em CLIENT_FACING_KEYS porque não passa por send() (sai por
+        // notifyNow); sem cópias, a página grava-o sempre como «form_email».
+        'rgpd_withdrawal_code',
     ];
 
     public function fixedPrimaryRecipient(): ?string

@@ -143,7 +143,9 @@ class VisualDesignerAccessTest extends TestCase
             'api/mida-meet/{uuid}/assistant',
             'api/mida-meet/{uuid}/authority', 'api/mida-meet/{uuid}/events', 'api/mida-meet/{uuid}/minutes',
             'api/mida-meet/{uuid}/state',
-            'internal/portal-robot/sessions/{uuid}/{kind}', 'mida/channel/inbound', 'up',
+            'internal/portal-robot/sessions/{uuid}/{kind}', 'mida/channel/inbound',
+            // LF-101089 — the calls worker's client routes (signed like the channel doorway).
+            'mida/phone/end', 'mida/phone/lookup', 'mida/phone/turn', 'mida/phone/verify', 'up',
         ], $outsideGroups);
 
         $allowed = array_values(array_unique($allowed));
@@ -173,6 +175,10 @@ class VisualDesignerAccessTest extends TestCase
             'mida.conversations.store',
             'mida.conversations.title',
             'mida.digest',
+            'mida.realtime.report',
+            'mida.realtime.session',
+            'mida.realtime.tool',
+            'mida.realtime.usage',
             'mida.speech.token',
             'mida.visual-assets.current',
             'mida.visual-assets.environment',

@@ -96,8 +96,6 @@ class RgpdConsentWithdrawalService
             return self::hasPendingErasure((int) $consent->proposal_id) ? self::RESULT_PENDING_ERASURE : self::RESULT_ALREADY_WITHDRAWN;
         }
 
-        $proposal = $consent->proposal;
-
         // Normalise NIFs to digits only — defends against accidental spaces.
         // LF-252: checked BEFORE the funding branch, which now acts too.
         $expected = preg_replace('/\D/', '', (string) $consent->client_nif);
@@ -105,6 +103,23 @@ class RgpdConsentWithdrawalService
         if ($expected === '' || ! hash_equals($expected, $supplied)) {
             return self::RESULT_NIF_MISMATCH;
         }
+
+        return self::withdrawConfirmed($consent, $request);
+    }
+
+    /**
+     * LF-100642: a retirada depois de a identidade estar confirmada — pelo
+     * código de uso único (RgpdWithdrawalCode) ou pelo NIF em withdraw(). Quem
+     * chama é que responde por essa confirmação.
+     */
+    public static function withdrawConfirmed(ProposalRgpdConsent $consent, Request $request): string
+    {
+        $consent->refresh();
+        if ($consent->isRejected() || self::isAnonymised($consent)) {
+            return self::hasPendingErasure((int) $consent->proposal_id) ? self::RESULT_PENDING_ERASURE : self::RESULT_ALREADY_WITHDRAWN;
+        }
+
+        $proposal = $consent->proposal;
 
         if ($proposal && $proposal->funding()->exists()) {
             // Legal retention (AML 7y, fiscal 10y) wins over RGPD Art. 17, so
@@ -346,6 +361,7 @@ class RgpdConsentWithdrawalService
         self::anonymiseStatusHistories($proposal);
         self::deleteSimulationMaps($proposal);
         self::deletePortalRobotRuns($proposal);
+        self::deleteMidaPhoneCalls($proposal);
         self::anonymiseSupportTickets($proposal);
         self::deleteStaffNotifications($proposal);
     }
@@ -1821,6 +1837,19 @@ class RgpdConsentWithdrawalService
         DB::table('portal_robot_runs')->where('proposal_id', $proposal->id)->delete();
         // fatia 2: as sessões de login transmitido (ids, portal, estados)
         DB::table('portal_robot_sessions')->where('proposal_id', $proposal->id)->delete();
+    }
+
+    /**
+     * LF-101089 — as chamadas da Mida ao telefone sobre este processo: a conversa
+     * da chamada (cifrada), o titular verificado e o hash do número. Saem com o
+     * processo; as de números desconhecidos saem pelo mida-phone:prune (90 d).
+     */
+    private static function deleteMidaPhoneCalls(?Proposal $proposal): void
+    {
+        if (! $proposal) {
+            return;
+        }
+        DB::table('mida_phone_calls')->where('proposal_id', $proposal->id)->delete();
     }
 
     private static function deleteSimulationMaps(?Proposal $proposal): void

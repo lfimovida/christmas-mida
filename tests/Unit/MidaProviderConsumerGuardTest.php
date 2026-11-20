@@ -37,7 +37,8 @@ class MidaProviderConsumerGuardTest extends TestCase
         '/Contracts\\\\MidaProvider\b(?!Exception)/',
         '/\bnew\s+\\\\?(?:[\w\\\\]*\\\\)?(?:AzureOpenAIProvider|FireworksProvider|OpenAiCompatibleProvider|MidaFallbackProvider)\s*\(/',
         '/MidaProviderFactory::(?:make|forFeature|forConsumer)\s*\(/',
-        '#/chat/completions|/embeddings\b|openai/deployments#',
+        // LF-1919: openai/v1/realtime — the gpt-realtime client secrets (and calls).
+        '#/chat/completions|/embeddings\b|openai/deployments|openai/v1/realtime#',
     ];
 
     public function test_every_class_that_reaches_a_model_declares_its_provider(): void
