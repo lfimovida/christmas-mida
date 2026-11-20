@@ -168,7 +168,12 @@ class MidaRealtimeVoiceTest extends TestCase
                 && collect($session['tools'])->every(fn ($t) => $t['type'] === 'function' && ! isset($t['function']) && isset($t['parameters']));
         });
 
-        $response->assertExactJson([
+        // LF-101111: the session's own id (random), then the rest exactly.
+        $this->assertMatchesRegularExpression('/^[A-Za-z0-9]{32}$/', (string) $response->json('session_id'));
+        $this->assertTrue(MidaRealtimeSession::knownSession($user, $response->json('session_id')));
+        $json = $response->json();
+        unset($json['session_id']);
+        $this->assertEquals([
             'client_secret' => self::EPHEMERAL,
             'expires_at' => now()->getTimestamp() + 60,
             'expires_in' => 60,
@@ -180,7 +185,8 @@ class MidaRealtimeVoiceTest extends TestCase
             'tool_timeout_ms' => 60000,
             'fallback' => 'speech',
             'lipsync' => ['silence' => 0.015, 'low' => 0.04, 'mid' => 0.08, 'high' => 0.14],
-        ]);
+        ], $json);
+        $this->assertSame(['client_secret', 'expires_at', 'expires_in', 'calls_url', 'voice', 'session_id', 'turn_detection', 'transcription', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($response->json()));
         $this->assertStringNotContainsString(self::RESOURCE_KEY, $response->getContent());
     }
 
@@ -271,7 +277,7 @@ class MidaRealtimeVoiceTest extends TestCase
         $designer = $this->staff(VisualDesignerAccess::ROLE, 'rt-designer-tool@synthetic.test');
 
         $this->actingAs($designer)->postJson('/web-api/mida/realtime/tool', [
-            'name' => 'list_processes', 'arguments' => '{}', 'call_id' => 'call_x',
+            'name' => 'list_processes', 'arguments' => '{}', 'session_id' => MidaRealtimeSession::markSession($designer), 'call_id' => 'call_x',
         ])->assertOk()
             ->assertJsonPath('call_id', 'call_x')
             ->assertJsonPath('ok', false)
@@ -280,7 +286,7 @@ class MidaRealtimeVoiceTest extends TestCase
         // An excluded tool is refused too, even for a role the chat offers it to.
         $ceo = $this->staff('CEO', 'rt-ceo-remember@synthetic.test');
         $this->actingAs($ceo)->postJson('/web-api/mida/realtime/tool', [
-            'name' => 'remember', 'arguments' => json_encode(['value' => 'x']), 'call_id' => 'call_y',
+            'name' => 'remember', 'arguments' => json_encode(['value' => 'x']), 'session_id' => MidaRealtimeSession::markSession($ceo), 'call_id' => 'call_y',
         ])->assertOk()->assertJsonPath('ok', false);
         $this->assertSame(0, DB::table('mida_memories')->where('user_id', $ceo->id)->count());
     }
@@ -290,7 +296,7 @@ class MidaRealtimeVoiceTest extends TestCase
         $user = $this->staff('CEO', 'rt-read@synthetic.test');
 
         $res = $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
-            'name' => 'get_current_user', 'arguments' => '{}', 'call_id' => 'call_1',
+            'name' => 'get_current_user', 'arguments' => '{}', 'session_id' => MidaRealtimeSession::markSession($user), 'call_id' => 'call_1',
         ])->assertOk()->assertJsonPath('ok', true)->assertJsonPath('write_preview', false);
 
         $this->assertStringContainsString('rt-read@synthetic.test', $res->json('output'));
@@ -304,6 +310,7 @@ class MidaRealtimeVoiceTest extends TestCase
         $res = $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
             'name' => 'mark_notification_read',
             'arguments' => json_encode(['all' => true, 'dry_run' => false]),
+            'session_id' => MidaRealtimeSession::markSession($user),
             'call_id' => 'call_w',
         ])->assertOk()->assertJsonPath('ok', true)->assertJsonPath('write_preview', true);
 
@@ -316,12 +323,28 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->assertSame(0, DB::table('mida_write_actions')->where('user_id', $user->id)->count());
     }
 
+    public function test_a_tool_call_needs_a_session_this_person_minted(): void
+    {
+        $user = $this->staff('CEO', 'rt-tool-sid@synthetic.test');
+        $other = $this->staff('CEO', 'rt-tool-sid-other@synthetic.test');
+        $othersSid = MidaRealtimeSession::markSession($other);
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
+            'name' => 'get_current_user', 'arguments' => '{}', 'call_id' => 'c1',
+        ])->assertUnprocessable();
+        foreach (['inventada', str_repeat('a', 32), $othersSid] as $sid) {
+            $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
+                'name' => 'get_current_user', 'arguments' => '{}', 'call_id' => 'c1', 'session_id' => $sid,
+            ])->assertNotFound();
+        }
+    }
+
     public function test_invalid_arguments_are_a_tool_error_not_a_500(): void
     {
         $user = $this->staff('CEO', 'rt-badargs@synthetic.test');
 
         $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
-            'name' => 'get_current_user', 'arguments' => '{not json', 'call_id' => 'call_b',
+            'name' => 'get_current_user', 'arguments' => '{not json', 'session_id' => MidaRealtimeSession::markSession($user), 'call_id' => 'call_b',
         ])->assertOk()->assertJsonPath('ok', false);
     }
 

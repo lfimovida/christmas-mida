@@ -147,7 +147,7 @@ test("o hook liga-se ao Azure como a documentação GA manda, e nunca vê a chav
     assert.match(src, /setRemoteDescription\(\{ type: "answer"/);
     assert.doesNotMatch(src, /api-key|api_key/i, "o browser nunca manda nem lê a chave do recurso");
     // As ferramentas correm no servidor, com o call_id de volta ao modelo.
-    assert.match(src, /window\.axios\.post\(apiUrl\(TOOL_URL\), \{ name, arguments: args, call_id: callId \}/);
+    assert.match(src, /window\.axios\.post\(apiUrl\(TOOL_URL\), \{ name, arguments: args, call_id: callId, session_id: session\.id \}/);
     assert.match(src, /session\.turn\.callFinished\(callId, output\)/);
     // Barge-in.
     assert.match(src, /onSpeechStarted: \(\) => \{[\s\S]*?cancelSpeech\(\)/);
@@ -336,6 +336,6 @@ test("as três fases da bolha da pessoa, e sem transcrição não fica à espera
 test("o hook lê a flag de transcrição da sessão e abre a bolha no commit", () => {
     const hook = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
     assert.match(hook, /session\.transcription = data\.transcription !== false;/);
-    assert.match(hook, /onUserCommitted: \(id\) => onMessageRef\.current\?\.\(userTurnMessage\(id, "committed", \{ transcription: session\.transcription \}\)\)/);
+    assert.match(hook, /onUserCommitted: \(id\) => onMessageRef\.current\?\.\(\{ \.\.\.userTurnMessage\(id, "committed", \{ transcription: session\.transcription \}\), sessionId: session\.id \}\)/);
     assert.match(hook, /onUserTranscriptFailed:/);
 });

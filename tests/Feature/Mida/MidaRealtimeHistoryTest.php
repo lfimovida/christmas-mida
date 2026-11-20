@@ -51,17 +51,29 @@ class MidaRealtimeHistoryTest extends TestCase
         config()->set('services.mida.realtime.deployment', 'gpt-realtime-2.1');
     }
 
+    /** The minted session id of each speaker, as the browser holds it. */
+    private array $sids = [];
+
     private function speaker(string $email = 'rt-history@synthetic.test'): User
     {
         $user = $this->staff('CEO', $email);
-        MidaRealtimeSession::markSession($user);
+        $this->sids[$user->id] = MidaRealtimeSession::markSession($user);
 
         return $user;
     }
 
-    private function turn(User $user, MidaConversation $chat, string $role, string $content)
+    private function turn(User $user, MidaConversation $chat, string $role, string $content, ?string $sid = null)
     {
-        return $this->actingAs($user)->postJson("/web-api/mida/conversations/{$chat->id}/realtime-turns", ['role' => $role, 'content' => $content]);
+        return $this->actingAs($user)->postJson("/web-api/mida/conversations/{$chat->id}/realtime-turns",
+            ['role' => $role, 'content' => $content, 'session_id' => $sid ?? ($this->sids[$user->id] ?? 'sem-sessao')]);
+    }
+
+    private function readProcess(User $user, int $processId, ?string $sid = null): void
+    {
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
+            'name' => 'get_process', 'arguments' => json_encode(['id' => $processId]), 'call_id' => 'call_'.$processId,
+            'session_id' => $sid ?? $this->sids[$user->id],
+        ])->assertOk()->assertJsonPath('ok', true);
     }
 
     public function test_both_sides_are_saved_in_order_in_the_persons_conversation_without_spending_the_daily_limit(): void
@@ -118,7 +130,7 @@ class MidaRealtimeHistoryTest extends TestCase
 
         $this->turn($user, $chat, 'user', 'Olá')->assertNotFound();
 
-        MidaRealtimeSession::markSession($user);
+        $this->sids[$user->id] = MidaRealtimeSession::markSession($user);
         config()->set('services.mida.realtime.engine', 'speech');
         $this->turn($user, $chat, 'user', 'Olá')->assertNotFound();
 
@@ -129,7 +141,7 @@ class MidaRealtimeHistoryTest extends TestCase
     {
         $user = $this->staff('FinancialDirector', 'rt-novoice@synthetic.test');
         config()->set('services.mida.voice_roles', 'CEO');
-        MidaRealtimeSession::markSession($user);
+        $this->sids[$user->id] = MidaRealtimeSession::markSession($user);
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
 
         $this->turn($user, $chat, 'user', 'Olá')->assertNotFound();
@@ -156,9 +168,7 @@ class MidaRealtimeHistoryTest extends TestCase
         [$untouched] = $this->creditProcess($user, 'LF-RT-HIST-B', 'Synthetic Other Holder');
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
 
-        $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
-            'name' => 'get_process', 'arguments' => json_encode(['id' => $process->id]), 'call_id' => 'call_1',
-        ])->assertOk()->assertJsonPath('ok', true);
+        $this->readProcess($user, $process->id);
 
         $question = $this->turn($user, $chat, 'user', 'Como está o processo da Synthetic Voice Holder?')->assertJsonPath('saved', true)->json('id');
         $answer = $this->turn($user, $chat, 'assistant', 'O processo LF-RT-HIST-A está em simulação banco.')->assertJsonPath('saved', true)->json('id');
@@ -179,21 +189,54 @@ class MidaRealtimeHistoryTest extends TestCase
         $this->assertSame(2, $chat->messages()->count());
     }
 
-    public function test_a_new_session_starts_without_the_previous_sessions_sources(): void
+    public function test_a_turn_stays_linked_to_its_own_session_after_another_is_minted_and_withdrawal_removes_it(): void
+    {
+        // t41 a2: stop + restart, or a second tab. Session 1 read P; session 2 is minted
+        // and reads nothing; a late turn of session 1 must still be linked to P.
+        $user = $this->speaker();
+        $first = $this->sids[$user->id];
+        [$process, , $consent] = $this->creditProcess($user, 'LF-RT-HIST-S1', 'Synthetic Session Holder');
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->readProcess($user, $process->id, $first);
+
+        $second = MidaRealtimeSession::markSession($user);
+        $this->assertNotSame($first, $second);
+        $late = $this->turn($user, $chat, 'assistant', 'A Synthetic Session Holder pediu 100 000 €.', $first)->assertJsonPath('saved', true)->json('id');
+        $fresh = $this->turn($user, $chat, 'user', 'Bom dia', $second)->assertJsonPath('saved', true)->json('id');
+
+        $this->assertSame([$process->id], DB::table('mida_message_proposals')->where('mida_message_id', $late)->pluck('proposal_id')->map(fn ($p) => (int) $p)->all());
+        $this->assertDatabaseMissing('mida_message_proposals', ['mida_message_id' => $fresh]);
+
+        $this->confirmRgpdWithdrawalWithNif();
+        $this->post(route('public.rgpd.reject', $consent->token), ['nif' => $consent->client_nif])->assertRedirect();
+        $this->assertSame('Removido', DB::table('mida_messages')->where('id', $late)->value('content'));
+        $this->assertSame('Bom dia', DB::table('mida_messages')->where('id', $fresh)->value('content'));
+    }
+
+    public function test_a_turn_with_an_unknown_expired_or_someone_elses_session_is_refused(): void
     {
         $user = $this->speaker();
-        [$process] = $this->creditProcess($user, 'LF-RT-HIST-C', 'Synthetic Voice Holder');
+        $other = $this->speaker('rt-history-other@synthetic.test');
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
 
-        $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
-            'name' => 'get_process', 'arguments' => json_encode(['id' => $process->id]), 'call_id' => 'call_1',
-        ])->assertOk();
-        $this->assertSame([$process->id], array_keys(MidaRealtimeSession::sources($user)['versions']));
+        $this->turn($user, $chat, 'user', 'Olá', str_repeat('x', 32))->assertNotFound()->assertJsonPath('saved', false);
+        $this->turn($user, $chat, 'user', 'Olá', $this->sids[$other->id])->assertNotFound();
+        $this->actingAs($user)->postJson("/web-api/mida/conversations/{$chat->id}/realtime-turns", ['role' => 'user', 'content' => 'Olá'])->assertUnprocessable();
 
-        MidaRealtimeSession::markSession($user);
-        $id = $this->turn($user, $chat, 'user', 'Bom dia')->assertJsonPath('saved', true)->json('id');
+        // Expired: the sources of the session are gone, so the turn could not be linked.
+        Cache::forget('mida.realtime.sources.'.$user->id.'.'.$this->sids[$user->id]);
+        $this->turn($user, $chat, 'user', 'Olá')->assertNotFound();
 
-        $this->assertSame([], MidaRealtimeSession::sources($user)['versions']);
-        $this->assertDatabaseMissing('mida_message_proposals', ['mida_message_id' => $id]);
+        $this->assertSame(0, $chat->messages()->count());
+    }
+
+    public function test_sources_live_at_least_as_long_as_the_report_window(): void
+    {
+        config()->set('services.mida.realtime.report_window', '10800');
+        $user = $this->speaker();
+
+        $this->travel(9000)->seconds();
+        $this->assertTrue(MidaRealtimeSession::hasRecentSession($user));
+        $this->assertTrue(MidaRealtimeSession::knownSession($user, $this->sids[$user->id]), 'sources outlive a 2 h fixed TTL when the window is 3 h');
     }
 }
