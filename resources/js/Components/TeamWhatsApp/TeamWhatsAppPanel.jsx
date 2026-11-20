@@ -221,8 +221,9 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
                     </div>
                 </form>
             ) : (
-                <p className="text-xs text-neutral-500">
-                    Pode ler a conversa, mas não escrever ao cliente.
+                <p className="text-xs text-neutral-500" data-testid="team-whatsapp-read-only">
+                    {/* LF-1773: closed because the client said «Não», not for lack of permission. */}
+                    {panel.write_blocked_label ?? "Pode ler a conversa, mas não escrever ao cliente."}
                 </p>
             )}
 

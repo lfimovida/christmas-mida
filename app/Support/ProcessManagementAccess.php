@@ -103,7 +103,7 @@ final class ProcessManagementAccess
     public static function viewsCreditManagerGrouping(?User $user): bool
     {
         return $user !== null
-            && in_array($user->getRoleNames()->first(), ['CEO', 'CreditManager', 'JuniorDistrictDirector'], true);
+            && in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
     }
 
     /**
