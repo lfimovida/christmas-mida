@@ -128,6 +128,28 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
         $this->assertTrue($consent['client_answered']);
     }
 
+    /**
+     * LF-101104 — `client_answered` means «the client answered at least once»:
+     * a later team «Alterar» does not bring «Sem resposta do cliente» back.
+     */
+    public function test_client_answered_stays_true_after_a_later_team_change(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        [$policy, $holder] = $this->policyWithHolder($owner);
+        ClientContactConsent::record($holder, ['whatsapp' => true], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::WIZARD_QUESTIONS, $owner);
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => false], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+        $this->assertTrue($this->props($owner, $policy)['contactConsent']['client_answered']);
+
+        $this->actingAs($owner)
+            ->post(route('proposal.policy-contact-consent', ['id' => $policy->id]), ['email' => true, 'whatsapp' => true, 'note' => 'cliente pediu ao telefone'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame(ClientContactConsent::SOURCE_CONSULTANT_CHANGED, ClientContactConsent::latestRowsFor($holder)['whatsapp']->source);
+        $consent = $this->props($owner, $policy)['contactConsent'];
+        $this->assertTrue($consent['client_answered']);
+        $this->assertStringStartsWith('Alterado pela equipa (' . $owner->name . ') · ', $consent['origin']);
+    }
+
     public function test_both_no_in_force_raises_the_red_alert_flag(): void
     {
         $owner = $this->insuranceUser('Consultant');

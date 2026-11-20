@@ -40,7 +40,7 @@ class ContactPreferencesController extends Controller
             'answers' => ClientContactConsent::startingAnswersFor($holder),
             // Who gave the answers shown: the client's own earlier choice reads
             // differently from what the consultant or the team recorded.
-            'answeredByClient' => ClientContactConsent::latestRowsFor($holder)[ClientContactConsent::CHANNEL_WHATSAPP]?->source === ClientContactConsent::SOURCE_CLIENT_PAGE,
+            'answeredByClient' => ClientContactConsent::latestClientAnswer($holder) !== null,
             // Set right after a confirmation, so the page shows the done state.
             'savedAt' => session('contact_preferences_saved_at'),
             // LF-1773 (19/11): the client gave up both channels and the
