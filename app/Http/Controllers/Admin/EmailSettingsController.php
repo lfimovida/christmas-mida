@@ -111,6 +111,9 @@ class EmailSettingsController extends Controller
             // LF-148: recipient of the "process waiting for a GC" notice. Not a
             // column — an accessor on Proposal that climbs the supervisor chain.
             'structure_ddj_id' => 'DDJ da Estrutura',
+            // LF-1773 (D): accessor on Proposal — the consultant who declared
+            // the CC reading a person of this insurance proposal contested.
+            'emission_cc_read_declarer_id' => 'Consultor que declarou a leitura do CC (seguros)',
             // LF-100383: accessor on RealEstateProcess — the consultant the card
             // shows (assigned, else creator), else the CEO.
             'responsible_consultant_id' => 'Consultor Responsável (atribuído → criador → CEO)',

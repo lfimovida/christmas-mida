@@ -31,6 +31,9 @@ use Throwable;
  */
 class MidaChatService
 {
+    /** LF-101081: a mixed memory + business turn whose reply came back empty. */
+    public const REST_UNANSWERED = 'Não consegui responder ao resto do pedido. Tente reformular essa parte.';
+
     /**
      * Tools whose results carry no third-party text: the user's own memory
      * and the server's navigation. Any other tool result (documents, searches,
@@ -788,17 +791,29 @@ class MidaChatService
         // the user reads pt-PT words, whatever the model copied (DEV 29/10).
         if (is_string($final['content'] ?? null)) {
             $final['content'] = MidaInternalCodes::humanize($final['content']);
+            // LF-100940: a manual link the model put on an invented host goes back to the platform.
+            $final['content'] = MidaPlatformLinks::relativize($final['content']);
         }
         // LF-100935 — the model's memory sentences are never the confirmation:
         // what remember/forget really did is written by the server, and a claim
         // with nothing behind it becomes one honest line (MidaMemoryClaims).
         // A turn where only business tools ran (a filed document, a process
         // note) is not a memory turn: its «guardado/registei» is that tool's.
-        if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null) && $final['content'] !== ''
-            && ($memoryToolRan || ! $otherToolRan)) {
+        // LF-101081: an EMPTY reply after remember/forget is rewritten too (F2).
+        // On a memory-only turn the server line is the whole answer. With a
+        // business tool too (t40/t44 on #1527), the memory line is kept for the
+        // end and the user is told the rest went unanswered, below.
+        $mixedMemoryLine = '';
+        if ($memoryToolRan && ! $otherToolRan && ($final['content'] ?? null) === null) {
+            $final['content'] = '';
+        } elseif ($memoryToolRan && $otherToolRan && ! $emailMode && ! $this->meetingTurn && (string) ($final['content'] ?? '') === '') {
+            $mixedMemoryLine = MidaMemoryClaims::rewrite('', $userText, $forgottenCount, $rememberedValues, false);
+        }
+        if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null)
+            && ($final['content'] !== '' || ($memoryToolRan && ! $otherToolRan)) && ($memoryToolRan || ! $otherToolRan)) {
             $rewritten = MidaMemoryClaims::rewrite(
                 $final['content'], $userText, $forgottenCount, $rememberedValues,
-                $forgottenCount === 0 && MidaMemoryClaims::forgetRequest($userText) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
+                ($forgottenCount > 0 || MidaMemoryClaims::forgetRequest($userText)) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
             );
             if ($rewritten !== $final['content']) {
                 // The buffered deltas are the model's words: the stored message is sent instead.
@@ -949,6 +964,9 @@ class MidaChatService
         }
 
         $content = $final['content'] ?: ($writeActions === [] && $serverNotice === '' ? 'Não consegui gerar uma resposta. Tente reformular a pergunta.' : '');
+        if ($mixedMemoryLine !== '' && (string) ($final['content'] ?? '') === '') {
+            $content = $mixedMemoryLine.($writeActions === [] && $serverNotice === '' ? "\n\n".self::REST_UNANSWERED : '');
+        }
         if ($writeActions !== []) {
             // The user sees each action as the server describes it, whatever the model wrote.
             $content = ltrim($content."\n\n".implode("\n\n", $writeActions));
