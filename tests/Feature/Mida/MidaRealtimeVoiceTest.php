@@ -50,6 +50,9 @@ class MidaRealtimeVoiceTest extends TestCase
 
         config()->set('services.mida.enabled', true);
         config()->set('services.mida.voice_roles', 'CEO,FinancialDirector,'.VisualDesignerAccess::ROLE);
+        // «Quem vê a Mida»: the default (CEO, SuperAdmin, MarketingDirector, 3D Designer) leaves FinancialDirector out.
+        \App\Models\GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'],
+            ['value' => json_encode(['CEO', 'FinancialDirector', VisualDesignerAccess::ROLE]), 'type' => 'json']);
         config()->set('services.mida.realtime.engine', 'realtime');
         config()->set('services.mida.realtime.endpoint', 'https://lf-teste.openai.azure.com/');
         config()->set('services.mida.realtime.api_key', self::RESOURCE_KEY);
