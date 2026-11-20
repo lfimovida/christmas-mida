@@ -1208,27 +1208,11 @@ class ProposalsController extends Controller
                         ->get()
                         ->sortBy(fn ($doc) => $doc->purged_at !== null ? 1 : 0)->values();
 
-                $frontDoc = $policyholderCCs->first(function($doc) {
-                    return ($doc->cc_side === 'front' || $doc->document_side === 'front');
-                });
-                $backDoc = $policyholderCCs->first(function($doc) {
-                    return ($doc->cc_side === 'back' || $doc->document_side === 'back');
-                });
-                $singleDoc = $policyholderCCs->first(function($doc) {
-                    return ($doc->document_side === 'single');
-                });
-
-                // Determine document type from existing documents
-                $docType = $frontDoc?->identity_document_type ?? $backDoc?->identity_document_type ?? $singleDoc?->identity_document_type ?? 'cc';
-
                 $titularsForCC[] = [
                     'id' => $insuranceProposal->policyHolder->id,
                     'name' => $insuranceProposal->policyHolder->name,
                     'type' => 'policyholder',
-                    'identity_document_type' => $docType,
-                    'front' => $frontDoc ? self::insuranceCcDocPayload($frontDoc) : ($singleDoc ? self::insuranceCcDocPayload($singleDoc) : null),
-                    'back' => $backDoc ? self::insuranceCcDocPayload($backDoc) : null,
-                ];
+                ] + self::insuranceTitularDocuments($policyholderCCs);
             }
 
             // Insured people - always include all insured people for upload interface
@@ -1254,27 +1238,11 @@ class ProposalsController extends Controller
                         ->get()
                         ->sortBy(fn ($doc) => $doc->purged_at !== null ? 1 : 0)->values();
 
-                    $frontDoc = $insuredCCs->first(function($doc) {
-                        return ($doc->cc_side === 'front' || $doc->document_side === 'front');
-                    });
-                    $backDoc = $insuredCCs->first(function($doc) {
-                        return ($doc->cc_side === 'back' || $doc->document_side === 'back');
-                    });
-                    $singleDoc = $insuredCCs->first(function($doc) {
-                        return ($doc->document_side === 'single');
-                    });
-
-                    // Determine document type from existing documents
-                    $docType = $frontDoc?->identity_document_type ?? $backDoc?->identity_document_type ?? $singleDoc?->identity_document_type ?? 'cc';
-
                     $titularsForCC[] = [
                         'id' => $insuredPerson->id,
                         'name' => $insuredPerson->name,
                         'type' => 'insured_person',
-                        'identity_document_type' => $docType,
-                        'front' => $frontDoc ? self::insuranceCcDocPayload($frontDoc) : ($singleDoc ? self::insuranceCcDocPayload($singleDoc) : null),
-                        'back' => $backDoc ? self::insuranceCcDocPayload($backDoc) : null,
-                    ];
+                    ] + self::insuranceTitularDocuments($insuredCCs);
                 }
             }
         }
@@ -3023,6 +2991,45 @@ class ProposalsController extends Controller
     private static function purgedOn($purgedAt): ?string
     {
         return $purgedAt === null ? null : \Carbon\Carbon::parse($purgedAt)->timezone('Europe/Lisbon')->format('d/m/Y');
+    }
+
+    /**
+     * LF-101110: one insurance person's identity documents for the review page's edit view.
+     * The main slot (front/back) holds the person's non-CC document (passport, título de
+     * residência, other) when there is one, else the CC as before. A CC uploaded next to a
+     * non-CC document comes in `cc` (front/back), so both stay visible as what they are
+     * instead of the CC taking the passport's slot or the passport sitting in «Frente do CC».
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\Document>  $docs  live rows first
+     * @return array{identity_document_type: string, front: ?array, back: ?array, cc: ?array}
+     */
+    private static function insuranceTitularDocuments(\Illuminate\Support\Collection $docs): array
+    {
+        $isCc = fn ($doc) => ($doc->identity_document_type ?? 'cc') === 'cc';
+        $onSide = fn (string $side) => fn ($doc) => $doc->cc_side === $side || $doc->document_side === $side;
+        $payload = fn ($doc) => $doc ? self::insuranceCcDocPayload($doc) : null;
+
+        $other = $docs->first(fn ($doc) => ! $isCc($doc));
+        $ccDocs = $docs->filter($isCc);
+        $ccFront = $ccDocs->first($onSide('front'));
+        $ccBack = $ccDocs->first($onSide('back'));
+
+        if ($other) {
+            return [
+                'identity_document_type' => $other->identity_document_type,
+                'front' => $payload($other),
+                'back' => null,
+                'cc' => ($ccFront || $ccBack) ? ['front' => $payload($ccFront), 'back' => $payload($ccBack)] : null,
+            ];
+        }
+
+        return [
+            'identity_document_type' => 'cc',
+            // A legacy CC stored as a single file still shows in the front slot.
+            'front' => $payload($ccFront ?? $ccDocs->first($onSide('single'))),
+            'back' => $payload($ccBack),
+            'cc' => null,
+        ];
     }
 
     private static function insuranceCcDocPayload(\App\Models\Document $doc): array
