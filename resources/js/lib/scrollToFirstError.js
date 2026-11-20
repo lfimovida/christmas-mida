@@ -37,6 +37,28 @@ export function firstErrorTarget(root) {
  * motion.
  */
 export function scrollToFirstError(root, win = typeof window !== "undefined" ? window : null, maxFrames = 10) {
+    scrollWhenFirst(root, () => true, win, maxFrames);
+}
+
+/**
+ * LF-1773 — the same, but only when the first error in page order sits inside
+ * `container`: a form that does not scroll to its first error elsewhere can
+ * still bring one late, far-down question into view without changing what it
+ * does for the fields above it.
+ */
+export function scrollToErrorIfFirstIn(root, container, win = typeof window !== "undefined" ? window : null, maxFrames = 10) {
+    if (!container) return;
+    scrollWhenFirst(root, (target) => isInside(target.show, container), win, maxFrames);
+}
+
+function isInside(node, container) {
+    for (let n = node; n; n = n.parentElement) {
+        if (n === container) return true;
+    }
+    return false;
+}
+
+function scrollWhenFirst(root, accept, win, maxFrames) {
     if (!win || !root) return;
     const attempt = (left) => {
         const target = firstErrorTarget(root);
@@ -44,6 +66,7 @@ export function scrollToFirstError(root, win = typeof window !== "undefined" ? w
             if (left > 0) win.requestAnimationFrame(() => attempt(left - 1));
             return;
         }
+        if (!accept(target)) return;
         const reduce = win.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
         target.show.scrollIntoView?.({ block: "center", behavior: reduce ? "auto" : "smooth" });
         target.focus?.focus?.({ preventScroll: true });

@@ -82,6 +82,9 @@ final class MidaWriteGate
     /** Unambiguous characters for the short action reference. */
     private const REFERENCE_ALPHABET = 'ACDEFHJKLMNPRTUVWXY34679';
 
+    /** mida_write_action_targets.kind for a real-estate process (LF-1913; the column is string(16)). */
+    public const TARGET_REAL_ESTATE = 'real_estate';
+
     private const TITLES = [
         'add_process_note' => 'Adicionar nota ao processo',
         'update_process_priority' => 'Alterar a prioridade do processo',
@@ -158,7 +161,8 @@ final class MidaWriteGate
 
         $processIds = array_values(array_map('intval', array_keys($result['process_versions'] ?? [])));
         $leadIds = self::leadIds($tool, $args, $decoded);
-        $id = app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, fn () => DB::transaction(function () use ($user, $conversationId, $tool, $args, $result, $processIds, $leadIds, $reference, $block) {
+        $realEstateIds = MidaToolEvidence::realEstateIdsOf($result);
+        $id = app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, fn () => DB::transaction(function () use ($user, $conversationId, $tool, $args, $result, $processIds, $leadIds, $realEstateIds, $reference, $block) {
             $id = (int) DB::table('mida_write_actions')->insertGetId([
             'user_id' => (int) $user->id,
             'conversation_id' => $conversationId,
@@ -176,7 +180,9 @@ final class MidaWriteGate
             ]);
             // Indexed targets: a withdrawal finds its rows without scanning.
             $targets = array_merge(array_map(fn ($pid) => ['action_id' => $id, 'kind' => 'process', 'target_id' => $pid], $processIds),
-                array_map(fn ($lid) => ['action_id' => $id, 'kind' => 'lead', 'target_id' => $lid], $leadIds));
+                array_map(fn ($lid) => ['action_id' => $id, 'kind' => 'lead', 'target_id' => $lid], $leadIds),
+                // LF-1913: a real-estate withdrawal finds its pending and consumed confirmations.
+                array_map(fn ($rid) => ['action_id' => $id, 'kind' => self::TARGET_REAL_ESTATE, 'target_id' => $rid], $realEstateIds));
             if ($targets !== []) {
                 DB::table('mida_write_action_targets')->insert($targets);
             }
@@ -530,6 +536,18 @@ final class MidaWriteGate
 
         return $this->deleteActions(DB::table('mida_write_action_targets')->where('kind', 'lead')
             ->whereIn('target_id', $leadIds)->pluck('action_id')->all());
+    }
+
+    /** LF-1913: real-estate withdrawal: nothing may be confirmed for these processes any more. */
+    public function purgeRealEstate(array $realEstateIds): int
+    {
+        $realEstateIds = array_map('intval', $realEstateIds);
+        if ($realEstateIds === [] || ! $this->purgeable()) {
+            return 0;
+        }
+
+        return $this->deleteActions(DB::table('mida_write_action_targets')->where('kind', self::TARGET_REAL_ESTATE)
+            ->whereIn('target_id', $realEstateIds)->pluck('action_id')->all());
     }
 
     /** Both tables exist: an unmigrated DB has nothing to purge and must not throw. */

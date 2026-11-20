@@ -4294,7 +4294,7 @@ class RealEstateProcessController extends Controller
             $choice->sent_at
                 ? 'Propostas enviadas ao proprietário (' . $offers->count() . ').'
                     . ($moved ? ' O processo avançou para «' . end($moved) . '».' : '')
-                : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
+                : 'O email não saiu, por isso nada mudou para o proprietário (a lista que ele já tinha continua válida). Confirma o email do proprietário e o tipo «Imobiliário — Escolha de Proposta pelo Proprietário» nas Definições de Email e tenta de novo.'
         );
     }
 

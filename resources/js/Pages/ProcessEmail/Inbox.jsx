@@ -75,12 +75,12 @@ function MailboxPanel({ mailbox, now }) {
         <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm mb-4">
             <h2 className="text-primary font-extrabold text-base sm:text-lg mb-1">A tua caixa de email</h2>
             {mailbox.connected ? (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-700">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-neutral-700">
                     <strong className="break-all">{mailbox.email}</strong>
                     {failed ? (
                         <span className="font-bold text-red-700">deixou de aceitar a palavra-passe</span>
                     ) : (
-                        <span className="text-xs text-gray-500" data-testid="updated-ago">
+                        <span className="text-xs text-neutral-500" data-testid="updated-ago">
                             {ago || "à espera da primeira leitura (até um minuto)"}
                             {mailbox.refresh_pending ? " · a ler a caixa…" : ""}
                             {mailbox.last_error && !failed ? ` · última tentativa falhou: ${mailbox.last_error}` : ""}
@@ -88,11 +88,11 @@ function MailboxPanel({ mailbox, now }) {
                     )}
                 </div>
             ) : (
-                <div className="text-sm text-gray-700 space-y-1" data-testid="connect-screen">
+                <div className="text-sm text-neutral-700 space-y-1" data-testid="connect-screen">
                     <p>
                         Liga a tua caixa <strong>{mailbox.email}</strong> para veres, responderes e escreveres os teus emails aqui, na plataforma.
                     </p>
-                    <p className="text-xs text-gray-500">Só se faz uma vez: depois a caixa é lida sozinha de poucos em poucos minutos.</p>
+                    <p className="text-xs text-neutral-500">Só se faz uma vez: depois a caixa é lida sozinha de poucos em poucos minutos.</p>
                 </div>
             )}
 
@@ -164,14 +164,14 @@ function Toolbar({ filters, onCompose, canCompose, summaryVisit = null }) {
                             key={f.key}
                             href={route("process-email.inbox", { pasta: f.key, q: filters.q || undefined })}
                             preserveState
-                            className={`rounded-full px-3 py-1 font-bold ${filters.pasta === f.key ? "bg-primary text-white" : "border border-gray-300 text-gray-600"}`}
+                            className={`rounded-full px-3 py-1 font-bold ${filters.pasta === f.key ? "bg-primary text-white" : "border border-neutral-300 text-neutral-600"}`}
                         >
                             {f.label}
                         </Link>
                     ))}
                 </nav>
                 <div className="flex gap-2">
-                    <button type="button" onClick={markAllRead} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50">
+                    <button type="button" onClick={markAllRead} className="text-xs font-bold text-neutral-600 border border-neutral-300 rounded-full px-3 py-1.5 hover:bg-neutral-50">
                         Marcar tudo como lido
                     </button>
                     <button type="button" onClick={onCompose} disabled={!canCompose} className="bg-primary text-white px-4 py-1.5 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
@@ -185,18 +185,18 @@ function Toolbar({ filters, onCompose, canCompose, summaryVisit = null }) {
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
                     placeholder="Pesquisar por assunto ou remetente"
-                    className="block min-w-0 flex-1 rounded-lg border-gray-300 text-sm"
+                    className="block min-w-0 flex-1 rounded-lg border-neutral-300 text-sm"
                     aria-label="Pesquisar emails"
                 />
-                <label className="flex items-center gap-1 text-xs text-gray-600">Desde
-                    <input type="date" value={since} onChange={(e) => setSince(e.target.value)} className="rounded-lg border-gray-300 text-sm" />
+                <label className="flex items-center gap-1 text-xs text-neutral-600">Desde
+                    <input type="date" value={since} onChange={(e) => setSince(e.target.value)} className="rounded-lg border-neutral-300 text-sm" />
                 </label>
-                <label className="flex items-center gap-1 text-xs text-gray-600">Até
-                    <input type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="rounded-lg border-gray-300 text-sm" />
+                <label className="flex items-center gap-1 text-xs text-neutral-600">Até
+                    <input type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="rounded-lg border-neutral-300 text-sm" />
                 </label>
-                <button type="submit" className="px-4 rounded-lg border border-gray-300 text-sm font-bold text-gray-600 hover:bg-gray-50">Pesquisar</button>
+                <button type="submit" className="px-4 rounded-lg border border-neutral-300 text-sm font-bold text-neutral-600 hover:bg-neutral-50">Pesquisar</button>
             </form>
-            <p className="text-xs text-gray-500" data-testid="search-scope">
+            <p className="text-xs text-neutral-500" data-testid="search-scope">
                 A pesquisa procura no assunto, no remetente e na data. O texto dos emails que não são de um processo não fica guardado na plataforma: é lido do teu servidor de email quando abres o email.
             </p>
         </div>
@@ -206,45 +206,45 @@ function Toolbar({ filters, onCompose, canCompose, summaryVisit = null }) {
 function EmailList({ emails, filters, selectedId, summaryVisit = null }) {
     if (!emails.data.length) {
         return (
-            <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-gray-500" data-testid="empty-list">
+            <div className="bg-white rounded-2xl p-6 shadow-sm text-sm text-neutral-500" data-testid="empty-list">
                 {filters.q || filters.desde || filters.ate ? "Nenhum email encontrado." : filters.pasta === "por_ler" ? "Não há emails por ler." : "Ainda não há emails nesta pasta."}
             </div>
         );
     }
 
     return (
-        <div className="bg-white rounded-2xl shadow-below overflow-hidden">
-            <ul className="divide-y divide-gray-100" data-testid="email-list">
+        <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
+            <ul className="divide-y divide-neutral-100" data-testid="email-list">
                 {emails.data.map((e) => (
                     <li key={e.id}>
                         <Link
                             href={withSummaryVisit(route("process-email.inbox", { pasta: filters.pasta, q: filters.q || undefined, page: emails.current_page > 1 ? emails.current_page : undefined, email: e.id }), summaryVisit)}
                             preserveState
                             preserveScroll
-                            className={`block px-3 sm:px-4 py-3 hover:bg-gray-50 focus:bg-gray-50 focus:outline-none ${selectedId === e.id ? "bg-amber-50" : ""}`}
+                            className={`block px-3 sm:px-4 py-3 hover:bg-neutral-50 focus:bg-neutral-50 focus:outline-none ${selectedId === e.id ? "bg-amber-50" : ""}`}
                         >
                             <div className="flex items-baseline justify-between gap-2">
-                                <span className={`truncate text-sm ${e.unread ? "font-extrabold text-gray-900" : "font-semibold text-gray-600"}`}>
+                                <span className={`truncate text-sm ${e.unread ? "font-extrabold text-neutral-900" : "font-semibold text-neutral-600"}`}>
                                     {e.unread && <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-accent" aria-label="por ler" />}
                                     {e.direction === "out" ? `Para: ${e.to.join(", ") || "—"}` : e.from}
                                 </span>
-                                <span className="shrink-0 text-xs text-gray-500">{e.sent_label}</span>
+                                <span className="shrink-0 text-xs text-neutral-500">{e.sent_label}</span>
                             </div>
-                            <p className={`truncate text-sm ${e.unread ? "font-bold text-gray-900" : "text-gray-800"}`}>{e.subject || "(sem assunto)"}</p>
+                            <p className={`truncate text-sm ${e.unread ? "font-bold text-neutral-900" : "text-neutral-800"}`}>{e.subject || "(sem assunto)"}</p>
                             <div className="flex flex-wrap items-center gap-1.5">
                                 {e.process && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary">Processo {e.process.number}</span>}
                                 {!e.process && e.suggested && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900" data-testid="suggested-badge">Sugestão de processo</span>}
-                                {e.has_attachments && <span className="text-[11px] text-gray-500" aria-label="tem anexos">📎{e.attachments_count > 0 ? ` ${e.attachments_count}` : ""}</span>}
-                                {e.snippet && <span className="truncate text-xs text-gray-500">{e.snippet}</span>}
+                                {e.has_attachments && <span className="text-[11px] text-neutral-500" aria-label="tem anexos">📎{e.attachments_count > 0 ? ` ${e.attachments_count}` : ""}</span>}
+                                {e.snippet && <span className="truncate text-xs text-neutral-500">{e.snippet}</span>}
                             </div>
                         </Link>
                     </li>
                 ))}
             </ul>
             {emails.last_page > 1 && (
-                <div className="flex items-center justify-between border-t border-gray-100 px-4 py-2 text-sm">
+                <div className="flex items-center justify-between border-t border-neutral-100 px-4 py-2 text-sm">
                     {emails.prev_url ? <Link href={withSummaryVisit(emails.prev_url, summaryVisit)} preserveState className="font-bold text-primary">← Anteriores</Link> : <span />}
-                    <span className="text-xs text-gray-500">Página {emails.current_page} de {emails.last_page} · {emails.total} emails</span>
+                    <span className="text-xs text-neutral-500">Página {emails.current_page} de {emails.last_page} · {emails.total} emails</span>
                     {emails.next_url ? <Link href={withSummaryVisit(emails.next_url, summaryVisit)} preserveState className="font-bold text-primary">Seguintes →</Link> : <span />}
                 </div>
             )}
@@ -289,23 +289,23 @@ function LinkToProcess({ email }) {
     }
 
     return (
-        <div className="mt-2 rounded-xl border border-gray-200 p-3" data-testid="process-picker">
+        <div className="mt-2 rounded-lg border border-neutral-200 p-3" data-testid="process-picker">
             <form onSubmit={search} className="flex gap-2">
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Número do processo ou nome do titular" className="block w-full rounded-lg border-gray-300 text-sm" aria-label="Procurar processo" autoFocus />
-                <button type="submit" disabled={busy} className="px-3 rounded-lg border border-gray-300 text-sm font-bold text-gray-600 disabled:opacity-60">Procurar</button>
-                <button type="button" onClick={() => setOpen(false)} className="px-3 rounded-lg text-sm text-gray-500">Fechar</button>
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Número do processo ou nome do titular" className="block w-full rounded-lg border-neutral-300 text-sm" aria-label="Procurar processo" autoFocus />
+                <button type="submit" disabled={busy} className="px-3 rounded-lg border border-neutral-300 text-sm font-bold text-neutral-600 disabled:opacity-60">Procurar</button>
+                <button type="button" onClick={() => setOpen(false)} className="px-3 rounded-lg text-sm text-neutral-500">Fechar</button>
             </form>
             {results && (
                 results.length === 0 ? (
-                    <p className="mt-2 text-xs text-gray-500">Nenhum dos teus processos corresponde.</p>
+                    <p className="mt-2 text-xs text-neutral-500">Nenhum dos teus processos corresponde.</p>
                 ) : (
-                    <ul className="mt-2 max-h-56 overflow-y-auto divide-y divide-gray-100">
+                    <ul className="mt-2 max-h-56 overflow-y-auto divide-y divide-neutral-100">
                         {results.map((p) => (
                             <li key={p.id}>
-                                <button type="button" onClick={() => link(p)} className="w-full text-left px-2 py-2 text-sm hover:bg-gray-50">
+                                <button type="button" onClick={() => link(p)} className="w-full text-left px-2 py-2 text-sm hover:bg-neutral-50">
                                     <span className="font-bold text-primary">Processo {p.number}</span>
                                     {p.holder ? ` — ${p.holder}` : ""}
-                                    {p.stage ? <span className="ml-1 text-xs text-gray-500">({p.stage})</span> : null}
+                                    {p.stage ? <span className="ml-1 text-xs text-neutral-500">({p.stage})</span> : null}
                                 </button>
                             </li>
                         ))}
@@ -358,7 +358,7 @@ function UnlinkFromProcess({ email }) {
         });
     };
     return (
-        <button type="button" onClick={unlink} className="mt-2 text-xs font-bold text-gray-500 underline hover:text-gray-700" data-testid="unlink-from-process">
+        <button type="button" onClick={unlink} className="mt-2 text-xs font-bold text-neutral-500 underline hover:text-neutral-700" data-testid="unlink-from-process">
             Desligar do processo
         </button>
     );
@@ -378,10 +378,10 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
         : senderName || "Remetente desconhecido";
 
     return (
-        <article className="bg-white rounded-2xl p-4 sm:p-5 shadow-below" data-testid="email-detail">
+        <article className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm" data-testid="email-detail">
             <Link href={backHref} preserveState className="md:hidden mb-2 inline-block text-sm font-bold text-primary">← Voltar à lista</Link>
-            <h2 className="text-lg font-extrabold text-gray-900 break-words">{email.subject || "(sem assunto)"}</h2>
-            <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-2 gap-y-0.5 text-xs text-gray-600">
+            <h2 className="text-lg font-extrabold text-neutral-900 break-words">{email.subject || "(sem assunto)"}</h2>
+            <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-2 gap-y-0.5 text-xs text-neutral-600">
                 <dt className="font-bold">De</dt>
                 <dd className="break-all">{email.direction === "out" ? `Tu (${send.from || ""})` : sender}</dd>
                 <dt className="font-bold">Para</dt>
@@ -399,23 +399,23 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
                 ) : email.can_link ? (
                     <LinkToProcess email={email} />
                 ) : email.live ? null : (
-                    <span className="text-xs text-gray-500">Ligado a um processo que já não geres.</span>
+                    <span className="text-xs text-neutral-500">Ligado a um processo que já não geres.</span>
                 )}
             </div>
 
             {!email.process && email.can_link && <SuggestedProcess email={email} />}
             {email.can_unlink && <UnlinkFromProcess email={email} />}
-            {email.live && !email.live_error && <p className="mt-2 text-[11px] text-gray-400">Lido agora do teu servidor de email (não fica guardado na plataforma).</p>}
+            {email.live && !email.live_error && <p className="mt-2 text-[11px] text-neutral-500">Lido agora do teu servidor de email (não fica guardado na plataforma).</p>}
             {email.live_error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-800" role="alert" data-testid="live-error">{email.live_error}</p>}
             {email.truncated && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Email grande de mais: guardado só com o cabeçalho. Abre-o no teu programa de email.</p>}
 
-            <div className="mt-4 whitespace-pre-wrap break-words text-sm text-gray-900">{own}</div>
+            <div className="mt-4 whitespace-pre-wrap break-words text-sm text-neutral-900">{own}</div>
             {quoted && (
                 <div className="mt-2">
-                    <button type="button" onClick={() => setShowQuoted((v) => !v)} className="text-xs font-bold text-gray-500 hover:text-gray-700">
+                    <button type="button" onClick={() => setShowQuoted((v) => !v)} className="text-xs font-bold text-neutral-500 hover:text-neutral-700">
                         {showQuoted ? "Esconder texto citado" : "Mostrar texto citado"}
                     </button>
-                    {showQuoted && <div className="mt-1 whitespace-pre-wrap break-words border-l-2 border-gray-200 pl-3 text-xs text-gray-500">{quoted}</div>}
+                    {showQuoted && <div className="mt-1 whitespace-pre-wrap break-words border-l-2 border-neutral-200 pl-3 text-xs text-neutral-500">{quoted}</div>}
                 </div>
             )}
 
@@ -427,27 +427,27 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
                             {a.url ? (
                                 <>
                                     <a href={a.url} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary hover:underline break-all">{a.name}</a>
-                                    <a href={a.download_url} className="text-xs text-gray-500 hover:underline">descarregar</a>
+                                    <a href={a.download_url} className="text-xs text-neutral-500 hover:underline">descarregar</a>
                                 </>
                             ) : (
-                                <span className="text-gray-600 break-all">{a.name} <span className="text-xs text-gray-500">— {a.refusal || "não guardado"}</span></span>
+                                <span className="text-neutral-600 break-all">{a.name} <span className="text-xs text-neutral-500">— {a.refusal || "não guardado"}</span></span>
                             )}
-                            {a.size_label && <span className="text-xs text-gray-400">{a.size_label}</span>}
+                            {a.size_label && <span className="text-xs text-neutral-500">{a.size_label}</span>}
                         </li>
                     ))}
                 </ul>
             )}
 
-            <div className="mt-5 flex flex-wrap gap-2 border-t border-gray-100 pt-3">
+            <div className="mt-5 flex flex-wrap gap-2 border-t border-neutral-100 pt-3">
                 {email.can_reply && send.allowed ? (
                     <>
                         <button type="button" onClick={() => onCompose("reply")} className="bg-primary text-white px-4 py-1.5 rounded-full text-sm font-bold hover:bg-primary/90">Responder</button>
-                        <button type="button" onClick={() => onCompose("reply_all")} className="px-4 py-1.5 rounded-full border border-gray-300 text-sm font-bold text-gray-700 hover:bg-gray-50">Responder a todos</button>
-                        <button type="button" onClick={() => onCompose("forward")} className="px-4 py-1.5 rounded-full border border-gray-300 text-sm font-bold text-gray-700 hover:bg-gray-50">Encaminhar</button>
-                        {refused > 0 && <span className="self-center text-xs text-gray-500">Ao encaminhar, só seguem os anexos guardados (PDF/JPG/PNG).</span>}
+                        <button type="button" onClick={() => onCompose("reply_all")} className="px-4 py-1.5 rounded-full border border-neutral-300 text-sm font-bold text-neutral-700 hover:bg-neutral-50">Responder a todos</button>
+                        <button type="button" onClick={() => onCompose("forward")} className="px-4 py-1.5 rounded-full border border-neutral-300 text-sm font-bold text-neutral-700 hover:bg-neutral-50">Encaminhar</button>
+                        {refused > 0 && <span className="self-center text-xs text-neutral-500">Ao encaminhar, só seguem os anexos guardados (PDF/JPG/PNG).</span>}
                     </>
                 ) : (
-                    <p className="text-xs text-gray-500">{send.reason || "Não é possível responder a este email."}</p>
+                    <p className="text-xs text-neutral-500">{send.reason || "Não é possível responder a este email."}</p>
                 )}
             </div>
         </article>
@@ -496,34 +496,34 @@ function Composer({ mode, email, send, onClose }) {
 
     return (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-            <form onSubmit={submit} className="w-full sm:max-w-2xl max-h-[95vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 shadow-xl" data-testid="composer">
+            <form onSubmit={submit} className="w-full sm:max-w-2xl max-h-[95vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 shadow-lg" data-testid="composer">
                 <div className="flex items-center justify-between">
                     <h2 className="text-lg font-extrabold text-primary">{title}</h2>
-                    <button type="button" onClick={onClose} className="text-sm text-gray-500" aria-label="Fechar">✕</button>
+                    <button type="button" onClick={onClose} className="text-sm text-neutral-500" aria-label="Fechar">✕</button>
                 </div>
-                <p className="mt-1 text-xs text-gray-500">Sai da tua caixa <strong>{send.from}</strong>{email?.process ? `, no processo ${email.process.number} (com o token no assunto)` : ""}.</p>
-                <label className="mt-3 block text-xs font-bold text-gray-600">Para
-                    <input value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" placeholder="nome@exemplo.pt, outro@exemplo.pt" />
+                <p className="mt-1 text-xs text-neutral-500">Sai da tua caixa <strong>{send.from}</strong>{email?.process ? `, no processo ${email.process.number} (com o token no assunto)` : ""}.</p>
+                <label className="mt-3 block text-xs font-bold text-neutral-600">Para
+                    <input value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" placeholder="nome@exemplo.pt, outro@exemplo.pt" />
                 </label>
-                <label className="mt-2 block text-xs font-bold text-gray-600">Cc
-                    <input value={cc} onChange={(e) => setCc(e.target.value)} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" />
+                <label className="mt-2 block text-xs font-bold text-neutral-600">Cc
+                    <input value={cc} onChange={(e) => setCc(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" />
                 </label>
                 {mode === "new" ? (
-                    <label className="mt-2 block text-xs font-bold text-gray-600">Assunto
-                        <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" />
+                    <label className="mt-2 block text-xs font-bold text-neutral-600">Assunto
+                        <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" />
                     </label>
                 ) : (
-                    <p className="mt-2 text-xs text-gray-600"><span className="font-bold">Assunto:</span> {composeSubject(mode, email)}</p>
+                    <p className="mt-2 text-xs text-neutral-600"><span className="font-bold">Assunto:</span> {composeSubject(mode, email)}</p>
                 )}
                 {mode === "forward" && email.attachments.some((a) => a.url) && (
-                    <p className="mt-2 text-xs text-gray-600">Anexos: {email.attachments.filter((a) => a.url).map((a) => a.name).join(", ")}</p>
+                    <p className="mt-2 text-xs text-neutral-600">Anexos: {email.attachments.filter((a) => a.url).map((a) => a.name).join(", ")}</p>
                 )}
-                <label className="mt-2 block text-xs font-bold text-gray-600">Mensagem
-                    <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" autoFocus />
+                <label className="mt-2 block text-xs font-bold text-neutral-600">Mensagem
+                    <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" autoFocus />
                 </label>
                 {error && <p className="mt-2 text-xs font-semibold text-red-700" role="alert">{error}</p>}
                 <div className="mt-3 flex justify-end gap-2">
-                    <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-bold text-gray-600">Cancelar</button>
+                    <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-neutral-300 text-sm font-bold text-neutral-600">Cancelar</button>
                     <button type="submit" disabled={busy} className="bg-primary text-white px-5 py-2 rounded-lg text-sm font-bold hover:bg-primary/90 disabled:opacity-60">{busy ? "A enviar…" : "Enviar"}</button>
                 </div>
             </form>
@@ -573,7 +573,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
                         {emails && (
                             <>
                                 <Toolbar filters={filters} summaryVisit={summaryVisit} canCompose={send.allowed} onCompose={() => setComposer({ mode: "new", email: null })} />
-                                {!send.allowed && send.reason && <p className="mb-3 text-xs text-gray-500">{send.reason}</p>}
+                                {!send.allowed && send.reason && <p className="mb-3 text-xs text-neutral-500">{send.reason}</p>}
                                 <div className="grid gap-4 md:grid-cols-5">
                                     <div className={`md:col-span-2 ${selected ? "hidden md:block" : ""}`}>
                                         <EmailList emails={emails} filters={filters} selectedId={selected?.id} summaryVisit={summaryVisit} />
@@ -585,7 +585,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
                                                 {aiEnabled && selected.can_summarize && <AiSummary userId={auth?.user?.id} payload={{ type: "single_email", source_type: "process_email", source_id: selected.id }} label="Resumir este email com a MIDA" className="mt-3" />}
                                             </>
                                         ) : (
-                                            <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-gray-500">Escolhe um email da lista para o leres.</div>
+                                            <div className="bg-white rounded-2xl p-6 shadow-sm text-sm text-neutral-500">Escolhe um email da lista para o leres.</div>
                                         )}
                                     </div>
                                 </div>

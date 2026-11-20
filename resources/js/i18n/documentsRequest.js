@@ -151,6 +151,9 @@ const pt = {
     "noun.titulares": "titulares",
     "noun.sócio-gerente": "sócio-gerente",
     "noun.sócios-gerentes": "sócios-gerentes",
+
+    "template.download": "Descarregar formulário",
+    "template.instructions": "Assina-o e carrega-o aqui, neste pedido.",
 };
 
 const en = {
@@ -299,6 +302,9 @@ const en = {
     "noun.titulares": "holders",
     "noun.sócio-gerente": "managing partner",
     "noun.sócios-gerentes": "managing partners",
+
+    "template.download": "Download form",
+    "template.instructions": "Sign it and upload it here for this request.",
 };
 
 export default { pt, en };

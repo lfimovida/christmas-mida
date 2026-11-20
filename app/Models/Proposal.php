@@ -726,6 +726,21 @@ class Proposal extends Model
      * responsibleCreditManager() above: cycles in supervisor_id must not hang
      * the request, and preventLazyLoading is on outside production.
      */
+    /**
+     * LF-1773 (D) — Email Settings recipient field: the consultant who declared
+     * the emission wizard's CC reading that a person of this insurance
+     * proposal said they did not authorise (the latest such contest).
+     */
+    public function getEmissionCcReadDeclarerIdAttribute(): ?int
+    {
+        $id = InsuranceRgpdConsent::where('proposal_id', $this->id)
+            ->whereNotNull('emission_cc_read_contested_at')
+            ->orderByDesc('emission_cc_read_contested_at')
+            ->value('emission_cc_read_by');
+
+        return $id === null ? null : (int) $id;
+    }
+
     public function getStructureDdjIdAttribute(): ?int
     {
         $node = $this->responsibleConsultant();
