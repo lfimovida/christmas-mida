@@ -191,6 +191,7 @@ class MidaToolRegistry
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
+        'decide_real_estate_offer' => 'A registar a decisão sobre a proposta de compra…',
         'create_real_estate_process' => 'A criar o processo de Imobiliário…',
         'request_real_estate_property_documents' => 'A pedir os documentos do imóvel ao proprietário…',
         'send_real_estate_rgpd' => 'A enviar o pedido RGPD ao proprietário…',
@@ -481,6 +482,8 @@ class MidaToolRegistry
         'update_process_credit_manager', 'create_lead', 'update_lead_status',
         'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
         'start_insurance_proposal',
+        // LF-1834 (LF-1825, imobiliário)
+        'decide_real_estate_offer',
         // LF-1833 (LF-1825, imobiliário)
         'create_real_estate_process',
         // LF-1832 (LF-1825, imobiliário)
@@ -551,6 +554,9 @@ class MidaToolRegistry
             $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
                 && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
+            // LF-1834 — quem abre os Processos de Imobiliário (o checkAccess da rota);
+            // o processo, a regra das propostas e o estado da proposta são verificados na execução.
+            $name === 'decide_real_estate_offer' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             // LF-1833 — quem abre os Processos de Imobiliário (o checkAccess de store).
             $name === 'create_real_estate_process' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             // LF-1832 — quem abre os Processos de Imobiliário (o checkAccess da rota);
@@ -1128,6 +1134,7 @@ class MidaToolRegistry
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
+                'decide_real_estate_offer' => $this->decideRealEstateOffer($args, $user),
                 'create_real_estate_process' => $this->createRealEstateProcess($args, $user),
                 'request_real_estate_property_documents' => $this->requestRealEstatePropertyDocuments($args, $user),
                 'send_real_estate_rgpd' => $this->sendRealEstateRgpd($args, $user),
@@ -3984,6 +3991,163 @@ class MidaToolRegistry
         );
     }
 
+    /**
+     * LF-1834 (LF-1825, imobiliário) — «Aceitar», «Recusar» e «Retirada» de uma
+     * proposta de compra no processo de Imobiliário. O processo procura-se no
+     * âmbito da página (visibleTo); um que a pessoa não vê nunca é nomeado. A
+     * proposta é indicada pelo id ou pelo nome do comprador; sem indicação, ou
+     * com mais de uma que corresponda, a Mida devolve a lista e pergunta: nunca
+     * escolhe. As regras do ecrã vêm antes da pré-visualização (canEdit
+     * 'offers'; aceitar só uma proposta registada e em vigor, com as propostas
+     * desbloqueadas e sem crédito aberto sobre outra; recusar ou retirar só uma
+     * proposta ainda aberta; recusar pede motivo). A escrita é a ação real
+     * (acceptOffer / rejectOffer / withdrawOffer).
+     */
+    private function decideRealEstateOffer(array $args, User $user): array
+    {
+        $ref = trim((string) ($args['process'] ?? ''));
+        $visible = \App\Models\RealEstateProcess::query()->visibleTo($user);
+        $process = $ref === '' ? null : (ctype_digit($ref)
+            ? (clone $visible)->whereKey((int) $ref)->first() ?? (clone $visible)->where('number', $ref)->first()
+            : (clone $visible)->where('number', $ref)->first());
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        $controller = app(\App\Http\Controllers\RealEstateProcessController::class);
+        if (! $controller->canManageOffers($process)) {
+            return $this->fail('Não tem permissão para gerir propostas de compra neste processo de Imobiliário.');
+        }
+
+        $decision = mb_strtolower(trim((string) ($args['decision'] ?? '')));
+        $decision = match ($decision) {
+            'aceitar', 'aceite' => 'aceitar',
+            'recusar', 'recusada' => 'recusar',
+            'retirada', 'retirar', 'retirou' => 'retirada',
+            default => '',
+        };
+        if ($decision === '') {
+            return $this->fail('Indique a decisão: aceitar, recusar ou retirada (o comprador desistiu).');
+        }
+
+        $offers = $process->offers()->reorder('received_at')->orderBy('id')->get();
+        $eligible = $offers->filter(fn (\App\Models\RealEstateOffer $o) => $decision === 'aceitar'
+            ? $o->isLive()
+            : ! in_array($o->status(), ['recusada', 'retirada'], true))->values();
+
+        $offerRef = trim((string) ($args['offer'] ?? ''));
+        // t3z (MED): a gravação só aceita o id da proposta pré-visualizada. Um
+        // nome (ou nada) só serve para pré-visualizar ou listar: entre a
+        // pré-visualização e a confirmação pode ter entrado outra proposta.
+        if (! $this->isDryRun($args) && ! ctype_digit($offerRef)) {
+            return $this->fail('Para gravar, indique o id da proposta mostrado na pré-visualização (chame primeiro com dry_run=true).');
+        }
+        // Sem proposta indicada a Mida lista sempre, mesmo havendo uma só: nunca escolhe.
+        $matches = $offerRef === '' ? collect() : (ctype_digit($offerRef)
+            ? $offers->where('id', (int) $offerRef)->values()
+            : $eligible->filter(fn ($o) => str_contains(mb_strtolower((string) $o->buyer_name), mb_strtolower($offerRef)))->values());
+
+        if ($matches->count() !== 1) {
+            if ($eligible->isEmpty()) {
+                return $this->fail($decision === 'aceitar'
+                    ? 'Este processo não tem nenhuma proposta registada e em vigor para aceitar.'
+                    : 'Este processo não tem nenhuma proposta aberta.');
+            }
+
+            return $this->ok([
+                'status' => 'choose_offer',
+                'message' => $matches->isEmpty() && $offerRef !== ''
+                    ? 'Nenhuma proposta corresponde a «'.$offerRef.'». Pergunte ao utilizador qual destas é.'
+                    : 'Pergunte ao utilizador qual destas propostas é (indique o id na próxima chamada).',
+                'offers' => $eligible->map(fn ($o) => [
+                    'id' => $o->id,
+                    'comprador' => $o->buyer_name,
+                    'valor' => number_format((float) $o->amount, 2, ',', ' ').' €',
+                    'estado' => $o->statusLabel(),
+                    'recebida em' => $o->received_at?->format('Y-m-d'),
+                ])->all(),
+            ]);
+        }
+
+        /** @var \App\Models\RealEstateOffer $offer */
+        $offer = $matches->first();
+        if (! $eligible->contains('id', $offer->id)) {
+            return $this->fail($decision === 'aceitar'
+                ? 'Só se aceita uma proposta registada e em vigor. Esta está «'.$offer->statusLabel().'».'
+                : 'Esta proposta já está fechada («'.$offer->statusLabel().'»).');
+        }
+
+        $reason = trim((string) ($args['reason'] ?? ''));
+        if ($decision === 'aceitar') {
+            if ($block = $process->offersBlockReason()) {
+                return $this->fail($block);
+            }
+            if ($process->credit_proposal_id && (int) $process->credit_offer_id !== (int) $offer->id) {
+                return $this->fail('Já existe um processo de crédito aberto para este negócio. Fale com a Gestora de Crédito antes de o mudar — o processo de crédito não se fecha a partir daqui.');
+            }
+        } elseif ($decision === 'recusar' && $reason === '') {
+            if ($form = $this->collectFields('decide_real_estate_offer', [
+                'reason' => ['label' => 'Motivo da recusa (fica no registo)', 'required' => true],
+            ], $args)) {
+                return $form;
+            }
+        }
+        if (mb_strlen($reason) > 500) {
+            return $this->fail('O motivo tem no máximo 500 caracteres.');
+        }
+
+        // Uma proposta escolhida pelo nome nunca chega à pré-visualização: a
+        // confirmação tem de levar o mesmo id que a gravação exige (senão o gate
+        // recusa os argumentos alterados). As verificações acima já correram.
+        if ($this->isDryRun($args) && ! ctype_digit($offerRef)) {
+            return $this->ok(array_filter([
+                'status' => 'choose_offer',
+                'message' => 'Confirme com o utilizador que é esta proposta e volte a chamar com o id dela'
+                    .($reason !== '' ? ' e o mesmo motivo.' : '.'),
+                'offers' => [[
+                    'id' => $offer->id,
+                    'comprador' => $offer->buyer_name,
+                    'valor' => number_format((float) $offer->amount, 2, ',', ' ').' €',
+                    'estado' => $offer->statusLabel(),
+                    'recebida em' => $offer->received_at?->format('Y-m-d'),
+                ]],
+                'motivo' => $reason !== '' ? $reason : null,
+            ], fn ($v) => $v !== null));
+        }
+
+        if ($this->isDryRun($args)) {
+            $accepted = $offers->first(fn ($o) => $o->status() === 'aceite' && (int) $o->id !== (int) $offer->id);
+            $chosen = $decision === 'aceitar' ? $process->ownerChosenOffer() : null;
+
+            return $this->preview('decide_real_estate_offer', array_filter([
+                'ação' => match ($decision) {
+                    'aceitar' => 'ACEITAR a proposta (o CPCV passa a ser redigido sobre ela)',
+                    'recusar' => 'RECUSAR a proposta (fica no registo, não se apaga)',
+                    'retirada' => 'MARCAR a proposta como RETIRADA pelo comprador (fica no registo)',
+                },
+                'processo' => $process->number ?? $process->id,
+                'proposta' => '#'.$offer->id,
+                'comprador' => $offer->buyer_name,
+                'valor' => number_format((float) $offer->amount, 2, ',', ' ').' €',
+                'estado atual' => $offer->statusLabel(),
+                'motivo' => $reason !== '' ? $reason : null,
+                'atenção' => $accepted
+                    ? 'a proposta aceite de '.$accepted->buyer_name.' deixa de estar aceite (só há um negócio)'
+                    : ($chosen && (int) $chosen->id !== (int) $offer->id
+                        ? 'o proprietário escolheu outra proposta ('.$chosen->buyer_name.')'
+                        : null),
+            ], fn ($v) => $v !== null));
+        }
+
+        return $this->invokeController(
+            fn () => match ($decision) {
+                'aceitar' => $controller->acceptOffer($this->makeRequest([], $user), $process->id, $offer->id),
+                'recusar' => $controller->rejectOffer($this->makeRequest(['reason' => $reason], $user), $process->id, $offer->id),
+                'retirada' => $controller->withdrawOffer($this->makeRequest(array_filter(['reason' => $reason]), $user), $process->id, $offer->id),
+            },
+            $user
+        );
+    }
+
     private function updateProcessPriority(array $args, User $user): array
     {
         $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
@@ -5917,6 +6081,24 @@ class MidaToolRegistry
                         'properties' => [
                             'process_id' => ['type' => 'integer', 'description' => 'ID do processo.'],
                             'note' => ['type' => 'string', 'description' => 'Texto da nota.'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'decide_real_estate_offer' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'decide_real_estate_offer',
+                    'description' => 'Aceita, recusa ou marca como retirada (o comprador desistiu) uma proposta de compra num processo de IMOBILIÁRIO, como os botões do ecrã. Sem proposta indicada, ou se o nome corresponder a mais de uma, devolve a lista para perguntar ao utilizador qual: nunca escolha por ele. Para gravar (dry_run=false) passe o id da proposta que foi pré-visualizada. Recusar exige um motivo. Não envia nada ao proprietário. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'decision', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'decision' => ['type' => 'string', 'enum' => ['aceitar', 'recusar', 'retirada'], 'description' => 'aceitar, recusar, ou retirada (o comprador desistiu).'],
+                            'offer' => ['type' => 'string', 'description' => 'Id da proposta (da lista ou da pré-visualização). O nome do comprador só serve com dry_run=true; para gravar, o id pré-visualizado.'],
+                            'reason' => ['type' => 'string', 'description' => 'Motivo (obrigatório para recusar; opcional para retirada; até 500 caracteres).'],
                             'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
                         ],
                     ],
