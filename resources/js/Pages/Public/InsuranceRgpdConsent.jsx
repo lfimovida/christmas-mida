@@ -185,13 +185,16 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         )}
 
                         <h2 className="mt-8 text-base font-bold text-black">Para que usamos os seus dados</h2>
-                        {/* LF-1925 — the required purpose covers the automatic CC reading: said here, always (also after a wizard reading). */}
+                        {/* LF-1925 — the required purpose covers the automatic CC reading: said here (also after a
+                            wizard reading), except while the person answers «Não autorizei», which blocks it. */}
                         <p className="mt-2 text-sm text-neutral-700">
                             Analisar e emitir a proposta de seguro junto da seguradora{healthData ? ", incluindo os seus dados de saúde (peso, altura e respostas às questões de saúde)" : ""}.
                         </p>
-                        <p className="mt-2 text-sm text-neutral-700" data-testid="insurance-rgpd-cc-reading-notice">
-                            Para preencher a proposta, podemos ler automaticamente o nome e a data de nascimento do seu Cartão de Cidadão, sempre revistos por uma pessoa. A imagem usada na leitura não é guardada.
-                        </p>
+                        {form.cc_read_answer !== "contest" && (
+                            <p className="mt-2 text-sm text-neutral-700" data-testid="insurance-rgpd-cc-reading-notice">
+                                Para preencher a proposta, podemos ler automaticamente o nome e a data de nascimento do seu Cartão de Cidadão, sempre revistos por uma pessoa.
+                            </p>
+                        )}
                         <label htmlFor="terms_accepted" className="mt-3 flex cursor-pointer items-start gap-3 text-sm text-neutral-700">
                             <input id="terms_accepted" type="checkbox" checked={form.terms_accepted} onChange={(e) => setData("terms_accepted", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-2 focus:ring-neutral-800 focus:ring-offset-2" />
                             <span>

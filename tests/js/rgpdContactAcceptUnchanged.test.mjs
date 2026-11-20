@@ -354,10 +354,11 @@ test('«Aceito» refused by the server (form still shown): nothing takes the foc
 });
 
 // ---- LF-1925 (Ricardo, 20/11/2026): «Aceito» covers the automatic CC reading ----
-// No optional box any more; the required purpose says the reading happens, always
-// (also after the emission wizard read the CC), and «Aceito» posts no `cc_reading`.
+// No optional box any more; the required purpose says the reading happens (also
+// after the emission wizard read the CC), except while «Não autorizei» is chosen,
+// and «Aceito» posts no `cc_reading`.
 
-const CC_NOTICE = 'Para preencher a proposta, podemos ler automaticamente o nome e a data de nascimento do seu Cartão de Cidadão, sempre revistos por uma pessoa. A imagem usada na leitura não é guardada.';
+const CC_NOTICE = 'Para preencher a proposta, podemos ler automaticamente o nome e a data de nascimento do seu Cartão de Cidadão, sempre revistos por uma pessoa.';
 const WIZARD_READ = { date: '19/11/2026', consultant: null, copyKept: false };
 const ccReadingBox = (tree) => findAll(tree, (n) => n.props?.id === 'cc_reading' || n.props?.['data-testid'] === 'insurance-rgpd-cc-reading');
 const submitAccept = (tree) => {
@@ -379,12 +380,15 @@ test('LF-1925: the required purpose says the CC reading; no optional box; «Acei
     tree.unmount();
 });
 
-test('LF-1925: after a wizard reading the notice stays, and «Confirmo» brings no box nor cc_reading', () => {
+test('LF-1925: after a wizard reading the notice hides only while «Não autorizei» is chosen; «Confirmo» brings no box nor cc_reading', () => {
     const { tree } = mountPage(pageProps(null, { ccRead: WIZARD_READ }));
-    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-cc-reading-notice')), CC_NOTICE);
-    const confirm = findAll(tree, (n) => n.type === 'input' && n.props.id === 'cc_read_answer_confirm')[0];
-    act(() => confirm.props.onChange());
-    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-cc-reading-notice')), CC_NOTICE);
+    const answer = (value) => act(() => findAll(tree, (n) => n.type === 'input' && n.props.id === `cc_read_answer_${value}`)[0].props.onChange());
+    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-cc-reading-notice')), CC_NOTICE, 'nothing chosen yet');
+    answer('contest');
+    assert.equal(byTestId(tree, 'insurance-rgpd-cc-reading-notice'), null, '«Não autorizei» chosen');
+    assert.ok(byTestId(tree, 'insurance-rgpd-cc-read'), 'the wizard-reading paragraph stays');
+    answer('confirm');
+    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-cc-reading-notice')), CC_NOTICE, 'back after switching to «Confirmo»');
     assert.deepEqual(ccReadingBox(tree), []);
     const post = submitAccept(tree);
     assert.equal(post.body.cc_read_answer, 'confirm');
