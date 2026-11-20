@@ -725,6 +725,9 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertTrue(InsuranceRgpdErasure::pending($proposal));
         $change()->assertForbidden();
         $this->assertSame(0, $rows(), 'nothing written while the erasure waits for the team');
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('contactConsent.can_edit', false));
+        auth()->logout();
         auth()->logout();
 
         $this->erase($proposal)->assertOk();

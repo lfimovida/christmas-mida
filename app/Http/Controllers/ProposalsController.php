@@ -1351,7 +1351,9 @@ class ProposalsController extends Controller
             'contactConsent' => \App\Models\ClientContactConsent::insuranceEnabled() && $insuranceProposal?->policyHolder && \App\Http\Controllers\ContactConsentController::proposalShowsConsentTo($user, $proposal)
                 ? array_merge(\App\Support\ContactConsentSummary::for(
                     $insuranceProposal->policyHolder,
-                    \App\Http\Controllers\ContactConsentController::proposalWritableBy($user, $proposal),
+                    // a1 MED-2: no «Alterar» while the erasure waits either (the server refuses it).
+                    \App\Http\Controllers\ContactConsentController::proposalWritableBy($user, $proposal)
+                        && ! \App\Services\Insurance\InsuranceRgpdErasure::pending($proposal),
                     route('proposal.insurance-contact-consent', ['id' => $proposal->id]),
                 // LF-1773 (W4): the RGPD erasure deleted the answers.
                 ), \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal) ? ['erased' => true, 'can_edit' => false] : [])
