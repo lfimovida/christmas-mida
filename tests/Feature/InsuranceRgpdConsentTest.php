@@ -139,8 +139,8 @@ class InsuranceRgpdConsentTest extends TestCase
 
     private function sign(InsuranceRgpdConsent $consent): void
     {
-        // LF-1773 (B): both purposes (the CC reading is optional: InsuranceRgpdCcReadingChoiceTest).
-        $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'cc_reading' => true])
+        // LF-1925: «Aceito» covers the automatic CC reading (InsuranceRgpdCcReadingChoiceTest).
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true])
             ->assertRedirect(route('public.insurance-rgpd.show', ['token' => $consent->token]));
     }
 

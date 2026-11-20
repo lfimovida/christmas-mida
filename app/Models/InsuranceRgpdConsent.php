@@ -49,7 +49,8 @@ class InsuranceRgpdConsent extends Model
         // U1: {had: bool, pending: [{id, path}]} — the contested copies still to delete.
         'contested_cc_copies' => 'array',
         'signed_at' => 'datetime',
-        // LF-1773 (B): the optional automatic CC reading; null on rows signed before the split = accepted.
+        // LF-1773 (B): the old optional automatic CC reading box. LF-1925: «Aceito»
+        // covers the reading; the column is no longer written nor read.
         'cc_reading_accepted' => 'boolean',
         'rejected_at' => 'datetime',
         'superseded_at' => 'datetime',
@@ -146,23 +147,14 @@ class InsuranceRgpdConsent extends Model
         return $this->signed_at !== null && $this->rejected_at === null;
     }
 
-    /** LF-1773 (B) — signed the required purpose but not the optional automatic CC reading. */
-    public function declinedCcReading(): bool
-    {
-        return $this->isSigned() && $this->cc_reading_accepted === false;
-    }
-
-    /** The reason this person's own answer blocks the automatic CC reading, or null. */
+    /**
+     * The reason this person's own answer blocks the automatic CC reading, or null.
+     * LF-1925: signing covers the reading; only contesting the wizard reading blocks it.
+     */
     public function ownCcReadingRefusal(): ?string
     {
-        return match (true) {
-            $this->isSigned() && $this->emission_cc_read_contested_at !== null => self::CC_READ_CONTESTED,
-            $this->declinedCcReading() => self::CC_READING_DECLINED,
-            default => null,
-        };
+        return $this->isSigned() && $this->emission_cc_read_contested_at !== null ? self::CC_READ_CONTESTED : null;
     }
-
-    public const CC_READING_DECLINED = 'Esta pessoa não autorizou novas leituras automáticas do CC.';
 
     public const CC_READ_CONTESTED = 'Esta pessoa contestou a leitura do CC feita na emissão.';
 
@@ -417,7 +409,7 @@ class InsuranceRgpdConsent extends Model
             return 'Esta pessoa ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
         }
 
-        // LF-1773 (B): accepted the required purpose only — no reading for this person.
+        // LF-1925: signed → only a contested wizard reading blocks this person.
         return $consent->ownCcReadingRefusal();
     }
 
