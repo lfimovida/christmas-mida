@@ -22,7 +22,12 @@ const until = async (fn, ms = 3000) => {
 /** TTS fake: the PCM carries the text, so the test can read what Mida «said». 2 bytes per char. */
 const sayPcm = (text, bytes = 128) => Buffer.from(`${text}|`.padEnd(Math.max(bytes / 2, text.length + 1), ' '), 'utf16le');
 
-function harness(envOver = {}, { platformReply = async () => ({ reply: 'Tem **2** processos em análise.' }), pcmBytes = 128 } = {}) {
+function harness(envOver = {}, {
+    platformReply = async () => ({ reply: 'Tem **2** processos em análise.' }),
+    pcmBytes = 128,
+    lookupReply = async () => ({ match: 'one', call_ref: 'R'.repeat(40), can_verify: true }),
+    verifyReply = async ({ digits }) => (digits === '8913' ? { verified: true, tries_left: 0, locked: false } : { verified: false, tries_left: 1, locked: false }),
+} = {}) {
     const env = { ...baseEnv(), CALLS_ALLOW_HTTP: '1', ...envOver };
     const cfg = loadConfig(env);
     const acsCalls = [];
@@ -37,13 +42,20 @@ function harness(envOver = {}, { platformReply = async () => ({ reply: 'Tem **2*
         async synth(text) { return sayPcm(text, pcmBytes); },
     };
     const turns = [];
-    const platform = { async turn(t) { turns.push(t); return platformReply(t); } };
+    const client = { lookups: [], verifies: [], turns: [], ends: [] };
+    const platform = {
+        async turn(t) { turns.push(t); return platformReply(t); },
+        async lookup(l) { client.lookups.push(l); return lookupReply(l); },
+        async verify(v) { client.verifies.push(v); return verifyReply(v); },
+        async clientTurn(t) { client.turns.push(t); return { reply: 'O seu processo está nos bancos.' }; },
+        async end(e) { client.ends.push(e); },
+    };
     const guard = new CallGuard({ ...cfg });
     const app = createApp({ cfg, acs, platform, speech, guard, log: () => {} });
     return new Promise((resolve) => app.server.listen(0, '127.0.0.1', () => {
         const base = `http://127.0.0.1:${app.server.address().port}`;
         cfg.publicUrl = base; // answer() builds the media URL from this
-        resolve({ cfg, app, acs, base, acsCalls, recs, turns, guard, close: () => app.shutdown() });
+        resolve({ cfg, app, acs, base, acsCalls, recs, turns, client, guard, close: () => app.shutdown() });
     }));
 }
 
@@ -139,7 +151,7 @@ test('allowlisted call: greeting, PIN, a platform turn read aloud as plain speec
 });
 
 test('two wrong PINs end the call; a second call while one is active hears busy', async () => {
-    const h = await harness();
+    const h = await harness({ CALLS_MAX_CONCURRENT: '1' });
     try {
         await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351912345678'));
         await until(() => h.acsCalls.some((c) => c.op === 'answer'));
@@ -404,6 +416,103 @@ test('a2 LOW-5 voicelive: a silent line is hung up', async () => {
     handlers.open();
     for (let i = 0; i < 5 && !hung; i++) { t += 1000; const due = timers.splice(0).filter((x) => x.at <= t); for (const x of due) x.fn(); }
     assert.equal(hung, 1);
+});
+
+// ── LF-101089: clients and several calls at once ─────────────────────────────
+
+const CLIENT_ENV = { CALLS_CLIENTS_ENABLED: '1' };
+
+test('LF-101089 clients off: a number outside the allowlist is rejected and the platform is never asked', async () => {
+    const h = await harness();
+    try {
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351939999999'));
+        await until(() => h.acsCalls.length === 1);
+        assert.equal(h.acsCalls[0].op, 'reject');
+        assert.equal(h.client.lookups.length, 0);
+    } finally { await h.close(); }
+});
+
+test('LF-101089 client call: lookup before answering, NIF digits to the platform, client turns, end on hang-up', async () => {
+    const h = await harness(CLIENT_ENV);
+    try {
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351939999999'));
+        await until(() => h.acsCalls.some((c) => c.op === 'answer'));
+        assert.deepEqual(h.client.lookups, [{ account: '+351939999999' }], 'looked up before the answer');
+        const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
+        await until(() => m.said().length >= 1);
+        assert.equal(m.said()[0], `${h.cfg.greeting} ${LINES.askNif}`, 'greeting says nothing about a process');
+        const rec = h.recs[0];
+
+        rec.h.onFinal('não sei'); // no digits: asked again, nothing sent
+        await until(() => m.said().filter((l) => l === LINES.askNif).length === 1);
+        assert.equal(h.client.verifies.length, 0);
+        rec.h.onFinal('Em que ponto está o meu processo?');
+        await until(() => m.said().filter((l) => l === LINES.askNif).length === 2);
+        assert.equal(h.client.turns.length, 0, 'no turn before the check is over');
+
+        rec.h.onFinal('oito nove um três');
+        await until(() => m.said().includes(LINES.pinOk));
+        assert.deepEqual(h.client.verifies, [{ account: '+351939999999', callRef: 'R'.repeat(40), digits: '8913' }]);
+
+        rec.h.onFinal('Em que ponto está?');
+        await until(() => m.said().includes('O seu processo está nos bancos.'));
+        assert.deepEqual(h.client.turns.map((t) => [t.callRef, t.text]), [['R'.repeat(40), 'Em que ponto está?']]);
+        assert.equal(h.turns.length, 0, 'a client never reaches the staff doorway');
+
+        rec.h.onFinal('Obrigado, adeus.');
+        await until(() => h.client.ends.length === 1);
+        assert.deepEqual(h.client.ends, [{ account: '+351939999999', callRef: 'R'.repeat(40) }]);
+        const metrics = fs.readFileSync(path.join(h.cfg.dataDir, 'metrics.jsonl'), 'utf8');
+        assert.doesNotMatch(metrics, /939999999|8913|processo/, 'no number, digits or transcript in metrics');
+        m.ws.close();
+    } finally { await h.close(); }
+});
+
+test('LF-101089 client: wrong NIF twice → general answers only, the call goes on', async () => {
+    let n = 0;
+    const h = await harness(CLIENT_ENV, { verifyReply: async () => ({ verified: false, tries_left: n++ === 0 ? 1 : 0, locked: false }) });
+    try {
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351939999999'));
+        await until(() => h.acsCalls.some((c) => c.op === 'answer'));
+        const m = await connectMedia(h.acsCalls.find((c) => c.op === 'answer').transportUrl);
+        await until(() => h.recs.length === 1 && m.said().length >= 1);
+        h.recs[0].h.onFinal('um dois três quatro');
+        await until(() => m.said().includes(LINES.nifRetry));
+        h.recs[0].h.onFinal('cinco seis sete oito');
+        await until(() => m.said().includes(LINES.nifFail));
+        assert.ok(!h.acsCalls.some((c) => c.op === 'hangup'), 'not hung up');
+        h.recs[0].h.onFinal('Como funciona um crédito habitação?');
+        await until(() => h.client.turns.length === 1);
+        m.ws.close();
+    } finally { await h.close(); }
+});
+
+test('LF-101089 client: the platform off or unreachable at lookup → not answered', async () => {
+    const h = await harness(CLIENT_ENV, { lookupReply: async () => { throw new Error('platform error not_configured'); } });
+    try {
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351939999999'));
+        await until(() => h.acsCalls.length === 1);
+        assert.equal(h.acsCalls[0].op, 'reject');
+        assert.equal(h.acsCalls[0].reason, 'forbidden');
+        assert.equal(h.app.calls.size, 0);
+    } finally { await h.close(); }
+});
+
+test('LF-101089 concurrency: CALLS_MAX_CONCURRENT calls are answered at once, the next hears busy', async () => {
+    const h = await harness(CLIENT_ENV);
+    try {
+        for (const n of ['+351912345678', '+351939999991', '+351939999992']) {
+            await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming(n));
+        }
+        await until(() => h.acsCalls.filter((c) => c.op === 'answer').length === 3);
+        await post(`${h.base}/acs/incoming?token=${h.cfg.webhookToken}`, incoming('+351939999993'));
+        await until(() => h.acsCalls.some((c) => c.op === 'reject'));
+        assert.equal(h.acsCalls.find((c) => c.op === 'reject').reason, 'busy');
+        // Full before the lookup: the platform never even opens a call for the 4th caller.
+        assert.ok(!h.client.lookups.some((l) => l.account === '+351939999993'));
+        const tokens = new Set(h.acsCalls.filter((c) => c.op === 'answer').map((c) => new URL(c.transportUrl).searchParams.get('token')));
+        assert.equal(tokens.size, 3, 'each call has its own media token');
+    } finally { await h.close(); }
 });
 
 test('shutdown: live calls are hung up and awaited, new calls hear busy, /healthz is 503 meanwhile', async () => {

@@ -346,6 +346,7 @@ class RgpdConsentWithdrawalService
         self::anonymiseStatusHistories($proposal);
         self::deleteSimulationMaps($proposal);
         self::deletePortalRobotRuns($proposal);
+        self::deleteMidaPhoneCalls($proposal);
         self::anonymiseSupportTickets($proposal);
         self::deleteStaffNotifications($proposal);
     }
@@ -1816,6 +1817,19 @@ class RgpdConsentWithdrawalService
         DB::table('portal_robot_runs')->where('proposal_id', $proposal->id)->delete();
         // fatia 2: as sessões de login transmitido (ids, portal, estados)
         DB::table('portal_robot_sessions')->where('proposal_id', $proposal->id)->delete();
+    }
+
+    /**
+     * LF-101089 — as chamadas da Mida ao telefone sobre este processo: a conversa
+     * da chamada (cifrada), o titular verificado e o hash do número. Saem com o
+     * processo; as de números desconhecidos saem pelo mida-phone:prune (90 d).
+     */
+    private static function deleteMidaPhoneCalls(?Proposal $proposal): void
+    {
+        if (! $proposal) {
+            return;
+        }
+        DB::table('mida_phone_calls')->where('proposal_id', $proposal->id)->delete();
     }
 
     private static function deleteSimulationMaps(?Proposal $proposal): void

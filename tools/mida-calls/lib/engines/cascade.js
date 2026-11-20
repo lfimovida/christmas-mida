@@ -1,5 +1,6 @@
 // LF-100390 — cascade engine: Azure STT pt-PT → Mida platform turn (doorway, read-only) → Azure TTS.
-// The call goes: greeting → spoken PIN → open conversation. Mida stops talking when the caller
+// The call goes: greeting → spoken PIN → open conversation. LF-101089: a client call goes
+// greeting → last 4 NIF digits (checked by the platform) → open conversation (card-only, or general). Mida stops talking when the caller
 // talks over her (barge-in), and the call ends on «adeus», on silence, or at the time budget.
 import { toSpeech, pinMatches, spokenDigits } from '../spoken.js';
 
@@ -14,6 +15,11 @@ export const LINES = {
     nearLimit: 'Estamos quase no limite de tempo desta chamada.',
     limit: 'Chegámos ao limite de tempo desta chamada. Até breve.',
     silence: 'Como não ouço ninguém, vou terminar a chamada. Até breve.',
+    // LF-101089 — a call from a number outside the staff allowlist (a possible client).
+    askNif: 'Para sua segurança, diga os últimos quatro algarismos do seu NIF.',
+    nifRetry: 'Não consegui confirmar. Pode repetir os últimos quatro algarismos do NIF, um a um?',
+    nifFail: 'Não consegui confirmar a sua identidade. Posso responder a perguntas gerais; sobre o seu processo, fale com o seu consultor.',
+    help: 'Em que posso ajudar?',
 };
 
 const GOODBYE = /\b(adeus|até logo|até breve|desligar|terminar a chamada|pode desligar)\b/i;
@@ -66,6 +72,18 @@ export class CascadeCall {
         if (budget > 20) this.timer(() => this.say(LINES.nearLimit), (budget - 15) * 1000);
         this.timer(() => this.finish(LINES.limit, 'limit'), budget * 1000);
         this.silenceCheck();
+        if (this.ctx.kind === 'client') {
+            // LF-101089: the greeting says nothing about a process. Every client caller hears the
+            // same steps, known number or not (the platform answers the check the same way).
+            if (this.ctx.client?.canVerify) {
+                this.state = 'nif';
+                this.say(`${cfg.greeting} ${LINES.askNif}`);
+            } else {
+                this.state = 'open';
+                this.say(`${cfg.greeting} ${LINES.help}`);
+            }
+            return;
+        }
         this.state = 'pin';
         this.say(`${cfg.greeting} ${LINES.askPin}`);
     }
@@ -104,6 +122,7 @@ export class CascadeCall {
         this.lastHeard = this.ctx.now();
         const heardAt = this.ctx.now();
         if (this.state === 'pin') return this.checkPin(text);
+        if (this.state === 'nif') return this.checkNif(text);
         if (this.state !== 'open') return;
         if (GOODBYE.test(text)) return this.finish(LINES.bye, 'goodbye');
         this.pending.push({ text, heardAt });
@@ -131,6 +150,42 @@ export class CascadeCall {
         else this.say(LINES.pinRetry);
     }
 
+    /** LF-101089: the last 4 NIF digits go to the platform, which alone knows the holder. */
+    async checkNif(text) {
+        if (this.verifying) return;
+        const digits = spokenDigits(text);
+        if (digits === '') {
+            this.noDigits = (this.noDigits ?? 0) + 1;
+            if (this.noDigits > 3) return this.openGeneric();
+            return this.say(LINES.askNif);
+        }
+        this.verifying = true;
+        try {
+            const v = await this.ctx.platform.verify({ account: this.ctx.number, callRef: this.ctx.client.callRef, digits });
+            if (this.ended) return;
+            this.ctx.metric({ kind: 'nif', ok: v.verified === true });
+            if (v.verified === true) {
+                this.state = 'open';
+                this.say(LINES.pinOk);
+            } else if (v.tries_left > 0 && !v.locked) {
+                this.say(LINES.nifRetry);
+            } else {
+                this.openGeneric();
+            }
+        } catch (e) {
+            this.ctx.log(`verify: ${String(e?.message || e).slice(0, 120)}`);
+            if (!this.ended) this.openGeneric();
+        } finally {
+            this.verifying = false;
+        }
+    }
+
+    /** Not verified: the call goes on with general answers only (the platform enforces it). */
+    openGeneric() {
+        this.state = 'open';
+        this.say(LINES.nifFail);
+    }
+
     async drain() {
         if (this.busy || this.ended || !this.pending.length) return;
         this.busy = true;
@@ -145,7 +200,9 @@ export class CascadeCall {
         const row = { kind: 'turn', seq };
         try {
             const t0 = this.ctx.now();
-            const { reply } = await this.ctx.platform.turn({ account: this.ctx.number, text, callId: this.ctx.callId });
+            const { reply } = this.ctx.kind === 'client'
+                ? await this.ctx.platform.clientTurn({ account: this.ctx.number, callRef: this.ctx.client.callRef, text })
+                : await this.ctx.platform.turn({ account: this.ctx.number, text, callId: this.ctx.callId });
             row.platform_ms = this.ctx.now() - t0;
             this.ctx.clearTimer(waitTimer);
             this.timers.delete(waitTimer);

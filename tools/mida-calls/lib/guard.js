@@ -54,16 +54,21 @@ export class CallGuard {
         return (this.state.pinFailures[number] ?? 0) >= this.maxPinFailures;
     }
 
-    /** → { ok:true, number } | { ok:false, reason } for an IncomingCall `from`. */
-    admit(from, fromKind = 'phoneNumber') {
+    /**
+     * → { ok:true, number, kind: 'staff'|'client' } | { ok:false, reason } for an IncomingCall `from`.
+     * `clients` (LF-101089): a number outside the allowlist is a possible client, answered on the
+     * client path (the platform decides what, if anything, it may hear); otherwise it is rejected.
+     */
+    admit(from, fromKind = 'phoneNumber', { clients = false } = {}) {
         if (fromKind && fromKind !== 'phoneNumber') return { ok: false, reason: 'not_a_phone' };
         const number = normalizePhone(from ?? '');
         if (!number) return { ok: false, reason: 'no_caller_id' };
-        if (!this.allow.has(number)) return { ok: false, reason: 'not_allowlisted' };
+        const staff = this.allow.has(number);
+        if (!staff && !clients) return { ok: false, reason: 'not_allowlisted' };
         this.roll();
-        if (this.pinLocked(number)) return { ok: false, reason: 'pin_locked' };
+        if (staff && this.pinLocked(number)) return { ok: false, reason: 'pin_locked' };
         if (this.remainingSeconds() < 30) return { ok: false, reason: 'daily_cap' };
-        return { ok: true, number };
+        return { ok: true, number, kind: staff ? 'staff' : 'client' };
     }
 
     remainingSeconds() {

@@ -88,6 +88,9 @@ export function createApp(deps) {
         if (why !== 'disconnected' && why !== 'hangup' && c.callConnectionId) {
             hung = Promise.resolve().then(() => acs.hangUp(c.callConnectionId)).catch((e) => log(`hangup ${callId} (${why}): ${e.message}`));
         }
+        if (c.client?.callRef) {
+            Promise.resolve().then(() => platform.end({ account: c.number, callRef: c.client.callRef })).catch((e) => log(`end ${callId}: ${e.message}`));
+        }
         setTimer(() => calls.delete(callId), 5000);
         return hung;
     }
@@ -101,9 +104,25 @@ export function createApp(deps) {
     }
 
     async function onIncoming(ev) {
-        const verdict = guard.admit(ev.from, ev.fromKind);
-        // One call at a time in the prototype: one test phone talks to Mida, the next one hears busy.
-        if (verdict.ok && (stopping || active() >= 1)) Object.assign(verdict, { ok: false, reason: 'busy' });
+        const verdict = guard.admit(ev.from, ev.fromKind, { clients: cfg.clientsEnabled });
+        // LF-101089: up to CALLS_MAX_CONCURRENT calls at once; the next one hears busy.
+        if (verdict.ok && (stopping || active() >= cfg.maxConcurrent)) Object.assign(verdict, { ok: false, reason: 'busy' });
+        if (verdict.ok && verdict.kind === 'client') {
+            // Before answering: the platform opens the call (its own ref, bound to this number).
+            // A platform that is off or unreachable means the call is not answered, as before.
+            try {
+                const l = await platform.lookup({ account: verdict.number });
+                verdict.client = { callRef: l.call_ref, match: l.match, canVerify: l.can_verify === true };
+            } catch (e) {
+                Object.assign(verdict, { ok: false, reason: 'lookup_failed' });
+                log(`lookup for ${maskNumber(ev.from)}: ${e.message}`);
+            }
+            // The lookup awaited: another call may have taken the last slot meanwhile.
+            if (verdict.ok && (stopping || active() >= cfg.maxConcurrent)) {
+                Object.assign(verdict, { ok: false, reason: 'busy' });
+                platform.end({ account: verdict.number, callRef: verdict.client.callRef }).catch(() => {});
+            }
+        }
         if (!verdict.ok) {
             log(`incoming from ${maskNumber(ev.from)} rejected: ${verdict.reason}`);
             try { await acs.reject({ incomingCallContext: ev.incomingCallContext, reason: verdict.reason === 'busy' ? 'busy' : 'forbidden' }); } catch (e) { log(`reject: ${e.message}`); }
@@ -112,7 +131,7 @@ export function createApp(deps) {
         const callId = crypto.randomBytes(9).toString('base64url');
         const token = crypto.randomBytes(24).toString('base64url');
         const base = cfg.publicUrl;
-        const c = { number: verdict.number, token, createdAt: now(), callConnectionId: null, connectedAt: null, engine: null, ws: null, ended: false };
+        const c = { number: verdict.number, kind: verdict.kind ?? 'staff', client: verdict.client ?? null, token, createdAt: now(), callConnectionId: null, connectedAt: null, engine: null, ws: null, ended: false };
         calls.set(callId, c);
         c.expiry = setTimer(() => { if (!c.ws) endCall(callId, 'no_media'); }, PENDING_TTL_MS);
         // shutdown awaits this too: a call ended while answer() is in flight had no leg for endCall to hang up.
@@ -123,7 +142,7 @@ export function createApp(deps) {
             sampleRate: cfg.sampleRate,
         })).then(async (out) => {
             if (out?.callConnectionId) c.callConnectionId = out.callConnectionId;
-            log(`call ${callId} answered for ${maskNumber(verdict.number)} (budget ${guard.budgetForCall()} s)`);
+            log(`call ${callId} answered for ${maskNumber(verdict.number)} as ${c.kind}${c.client ? ` (${c.client.match})` : ''} (budget ${guard.budgetForCall()} s)`);
             if (c.ended && c.callConnectionId) {
                 await Promise.resolve().then(() => acs.hangUp(c.callConnectionId)).catch((e) => log(`hangup ${callId} (ended while answering): ${e.message}`));
             }
@@ -137,7 +156,7 @@ export function createApp(deps) {
     function startEngine(callId, c, ws) {
         const player = new Player({ send: (frame) => { if (ws.readyState === 1) ws.send(frame); }, sampleRate: cfg.sampleRate, setTimer, clearTimer, now });
         const ctx = {
-            cfg, callId, number: c.number, pin: cfg.pins.get(c.number), guard, player, speech, platform, openSocket,
+            cfg, callId, number: c.number, kind: c.kind, client: c.client, pin: cfg.pins.get(c.number), guard, player, speech, platform, openSocket,
             budgetSeconds: guard.budgetForCall(),
             hangUp: () => hangUp(callId),
             log: (m) => log(`call ${callId}: ${m}`),

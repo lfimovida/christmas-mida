@@ -164,6 +164,16 @@ return [
             'enabled' => EnvDefault::get('MIDA_CHANNEL_DOORWAY_ENABLED', false),
             'key' => EnvDefault::get('MIDA_CHANNEL_DOORWAY_KEY', ''),
         ],
+        // LF-101089 — a Mida ao telefone com clientes (rotas /mida/phone/*, assinadas
+        // com a chave da porta de canais). numbers: vazio = nenhum número, lista de
+        // números = só esses (fase de teste, André 19/11), «*» = todos.
+        'phone_clients' => [
+            'enabled' => EnvDefault::get('MIDA_PHONE_CLIENTS_ENABLED', false),
+            'numbers' => EnvDefault::get('MIDA_PHONE_CLIENT_NUMBERS', ''),
+            'daily_turns' => EnvDefault::get('MIDA_PHONE_CLIENT_DAILY_TURNS', 60),
+            'office_contact' => EnvDefault::get('MIDA_PHONE_OFFICE_CONTACT', ''),
+            'retention_days' => EnvDefault::get('MIDA_PHONE_CALL_RETENTION_DAYS', 90),
+        ],
         'email_context_enabled' => EnvDefault::get('MIDA_EMAIL_CONTEXT_ENABLED', false),
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
         // LF-1559 — a Mida age na plataforma: contexto da página aberta (registo
