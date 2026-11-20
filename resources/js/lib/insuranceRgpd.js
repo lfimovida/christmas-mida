@@ -108,3 +108,9 @@ export const REASON_ERROR = 'Indique o motivo da correção (pelo menos 3 caract
 export function reasonIsValid(reason) {
     return (reason ?? '').trim().length >= 3;
 }
+
+/** LF-1923 — the policyholder's contact choices as the RGPD page says them: «Email Sim · WhatsApp Não». */
+export function contactChoicesText(answers) {
+    const yesNo = (value) => (value === true ? 'Sim' : value === false ? 'Não' : '—');
+    return `Email ${yesNo(answers?.email)} · WhatsApp ${yesNo(answers?.whatsapp)}`;
+}
