@@ -45,6 +45,7 @@ class MidaRealtimeSessionTest extends TestCase
         'MIDA_REALTIME_BREAKER_COOLDOWN' => ['breaker_cooldown', '120'],
         'MIDA_REALTIME_USAGE_RATE_PER_MINUTE' => ['usage_rate_per_minute', '20'],
         'MIDA_REALTIME_USAGE_MAX_TOKENS' => ['usage_max_tokens', '50000'],
+        'MIDA_REALTIME_TURNS_RATE_PER_MINUTE' => ['turns_rate_per_minute', '20'],
         'MIDA_REALTIME_REPORT_WINDOW' => ['report_window', '600'],
     ];
 
@@ -113,6 +114,7 @@ class MidaRealtimeSessionTest extends TestCase
             'breaker_cooldown' => 300,
             'usage_rate_per_minute' => 60,
             'usage_max_tokens' => 100000,
+            'turns_rate_per_minute' => 60,
             'report_window' => 7200,
         ], self::realtimeConfig([]));
     }
