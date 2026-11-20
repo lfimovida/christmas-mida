@@ -585,6 +585,34 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->actingAs($ceo)->postJson(route('proposal.reactivate', ['id' => $proposal->id]))->assertStatus(422);
     }
 
+    /** a2 F1 (20/11): approving would create the policy and make the erasure fail for good. */
+    public function test_the_status_of_a_proposal_cancelled_by_an_rgpd_refusal_cannot_be_changed_on_the_review_page(): void
+    {
+        $approved = (int) ProposalStatus::forceCreate(['name' => 'Aprovada', 'slug' => 'insurance-approved', 'business_sector_id' => 1])->id;
+        $pendingId = (int) DB::table('proposal_statuses')->where('slug', 'insurance-pending-validation')->value('id');
+        DB::table('policy_statuses')->insertOrIgnore(['name' => 'Ativa', 'slug' => 'active']);
+        DB::table('payment_splittings')->insertOrIgnore(['id' => 1, 'name' => 'Mensal']);
+        $proposal = $this->threePeople();
+        $this->postRefusal($this->consentOf($proposal, 'Eduardo Segundo')->token)->assertRedirect();
+        $ceo = User::factory()->create(['can_access_insurance' => true]);
+        $ceo->assignRole('CEO');
+        $approve = fn () => $this->actingAs($ceo)->postJson(route('proposal.review-insurance-specific-post', ['id' => $proposal->id]), [
+            'new_status' => $approved, 'base_api' => 100, 'complementary_api' => 0, 'number' => 'RV-F1-1773', 'notes' => null,
+        ]);
+
+        $approve()->assertStatus(422)->assertJsonPath('message', 'Não é possível alterar o estado: 2.ª pessoa segura recusou o consentimento RGPD.');
+        $this->actingAs($ceo)->postJson(route('proposal.review-insurance-specific-post', ['id' => $proposal->id]), ['new_status' => $pendingId])
+            ->assertStatus(422);
+        $this->assertSame($this->cancelledStatusId, (int) $proposal->fresh()->proposal_status_id);
+        $this->assertFalse(\App\Models\Policy::where('proposal_id', $proposal->id)->exists(), 'no policy while the erasure waits');
+        $this->assertTrue(InsuranceRgpdErasure::applies($proposal));
+        auth()->logout();
+
+        $this->erase($proposal)->assertOk();
+        $approve()->assertStatus(422);
+        $this->assertFalse(\App\Models\Policy::where('proposal_id', $proposal->id)->exists());
+    }
+
     public function test_marketing_consents_mida_text_and_memories_and_the_mortgage_numbers_go_too(): void
     {
         $proposal = $this->threePeople();

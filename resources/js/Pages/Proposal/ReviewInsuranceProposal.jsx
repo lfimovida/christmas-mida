@@ -229,10 +229,11 @@ export default function ReviewInsuranceProposal({
                     reset('notes');
                 }
             },
-            onError: () => {
+            onError: (errors) => {
+                // LF-1773 (a2 F1): a refusal-cancelled proposal says why, not «campos em falta».
                 handleToast({
                     message: 'Não foi possível atualizar a proposta',
-                    description: 'Preencha os campos obrigatórios em falta.',
+                    description: errors?.error || 'Preencha os campos obrigatórios em falta.',
                     type: 'error',
                 });
             },
