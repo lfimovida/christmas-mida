@@ -604,19 +604,26 @@ final class MidaRealtimeSession
         if ($proposals === [] && $receipts === []) {
             return;
         }
-        $sources = self::sources($user, $sid);
-        foreach (app(MidaFragmentStore::class)->snapshot($proposals, $user) as $id => $version) {
-            $sources['versions'][$id] = isset($sources['versions'][$id]) && $sources['versions'][$id] !== $version ? 0 : $version;
-        }
-        // A process the person can no longer read is not in the snapshot: keep it, at 0.
-        foreach ($proposals as $id) {
-            $sources['versions'][(int) $id] ??= 0;
-        }
-        if ($receipts !== []) {
-            $bound = app(MidaToolEvidence::class)->bindProcessContext($receipts, array_keys($sources['versions']));
-            $sources['evidence'] = array_values(array_unique(array_merge($sources['evidence'], $bound)));
-        }
-        Cache::put(self::sourcesKey($user, $sid), $sources, self::sourcesTtl());
+        // Snapshot first (it takes the fragment store's own locks), then merge under a
+        // lock: the model can run two function calls of one session at once, and an
+        // unlocked read-modify-write would drop one call's links (t41 a2 LOW).
+        $snapshot = app(MidaFragmentStore::class)->snapshot($proposals, $user);
+        Cache::lock(self::sourcesKey($user, $sid).'.lock', 10)->block(5, function () use ($user, $sid, $proposals, $snapshot, $receipts): void {
+            $sources = self::sources($user, $sid);
+            foreach ($snapshot as $id => $version) {
+                $sources['versions'][$id] = isset($sources['versions'][$id]) && $sources['versions'][$id] !== $version ? 0 : $version;
+            }
+            // A process the person can no longer read is not in the snapshot: keep it, at 0.
+            foreach ($proposals as $id) {
+                $sources['versions'][(int) $id] ??= 0;
+            }
+            if ($receipts !== []) {
+                // Bound to every process this session has read so far, as the chat binds a turn's.
+                $bound = app(MidaToolEvidence::class)->bindProcessContext($receipts, array_keys($sources['versions']));
+                $sources['evidence'] = array_values(array_unique(array_merge($sources['evidence'], $bound)));
+            }
+            Cache::put(self::sourcesKey($user, $sid), $sources, self::sourcesTtl());
+        });
     }
 
     /** @return array{versions: array<int, int>, evidence: list<string>} */
