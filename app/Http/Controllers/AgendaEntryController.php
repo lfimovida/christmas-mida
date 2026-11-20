@@ -31,9 +31,15 @@ class AgendaEntryController extends Controller
             'ate' => ['required', 'date_format:Y-m-d', 'after_or_equal:de'],
         ]);
 
-        $tz = config('app.timezone') ?: 'Europe/Lisbon';
+        // Os dias são de Lisboa (o fuso da app) e as horas estão guardadas em
+        // hora de parede desse fuso (AgendaEntry::toAppWallClock), por isso os
+        // limites comparam-se nesse fuso, já formatados: nunca em UTC, que no
+        // verão recuava 1 h e tirava as entradas das 23:xx / 00:xx do dia certo.
+        $tz = AgendaEntry::appTimezone();
         $from = Carbon::createFromFormat('Y-m-d', $validated['de'], $tz)->startOfDay();
         $to = Carbon::createFromFormat('Y-m-d', $validated['ate'], $tz)->endOfDay();
+        $fromWall = $from->format('Y-m-d H:i:s');
+        $toWall = $to->format('Y-m-d H:i:s');
         // Dias de calendário, os dois incluídos: de=01/01 e ate=03/03 são 62.
         if ((int) round($from->diffInDays($to->copy()->startOfDay())) + 1 > self::MAX_RANGE_DAYS) {
             throw ValidationException::withMessages([
@@ -43,9 +49,9 @@ class AgendaEntryController extends Controller
 
         $user = $request->user();
         $entries = AgendaEntry::ownedBy($user)
-            ->where('starts_at', '<=', $to)
-            ->where(fn ($q) => $q->where('starts_at', '>=', $from)
-                ->orWhere(fn ($q) => $q->whereNotNull('ends_at')->where('ends_at', '>=', $from)))
+            ->where('starts_at', '<=', $toWall)
+            ->where(fn ($q) => $q->where('starts_at', '>=', $fromWall)
+                ->orWhere(fn ($q) => $q->whereNotNull('ends_at')->where('ends_at', '>=', $fromWall)))
             ->orderBy('starts_at')
             ->orderBy('id')
             ->limit(500)

@@ -217,6 +217,54 @@ class AgendaEntriesReadApiTest extends TestCase
         $this->fetch($this->userWithRole('NationalCoordinator'))->assertRedirect(route('homepage'));
     }
 
+    /** Revisão do Vitor 20/11: email verificado, como as outras páginas da plataforma (negar). */
+    public function test_an_unverified_email_is_refused(): void
+    {
+        $user = User::factory()->unverified()->create();
+        $user->assignRole('Consultant');
+        $this->entry($user);
+
+        $this->fetch($user)->assertForbidden();
+        $this->actingAs($user)->get(route('agenda.entries.index', ['de' => '2026-11-01', 'ate' => '2026-11-30']))
+            ->assertRedirect(route('verification.notice'));
+    }
+
+    /** O mesmo papel com o email verificado entra (conceder); o NC continua fora (calendario.ver). */
+    public function test_every_role_with_calendario_ver_reads_its_agenda_once_verified(): void
+    {
+        foreach (['CEO', 'Consultant', 'Trainee', 'AcademyDirector'] as $role) {
+            $user = $this->userWithRole($role);
+            $this->assertNotNull($user->email_verified_at);
+            $this->fetch($user)->assertOk()->assertJsonStructure(['entries']);
+        }
+        $this->fetch($this->userWithRole('NationalCoordinator'))->assertRedirect(route('homepage'));
+    }
+
+    /**
+     * Revisão do Vitor 20/11: os dias são de Lisboa também no verão (UTC+1).
+     * 23:30 de 14/07 é de 14/07 e 00:30 de 15/07 é de 15/07, e uma hora que
+     * chega em UTC (23:30Z de 14/07 = 00:30 de 15/07 em Lisboa) cai em 15/07.
+     */
+    public function test_day_bounds_are_lisbon_days_in_summer_time(): void
+    {
+        config(['app.timezone' => 'Europe/Lisbon']);
+        $me = $this->userWithRole('CEO');
+        $late = $this->entry($me, ['type' => 'reuniao', 'subject_type' => null, 'subject_id' => null, 'starts_at' => '2026-07-14 23:30:00', 'ends_at' => null]);
+        $early = $this->entry($me, ['type' => 'reuniao', 'subject_type' => null, 'subject_id' => null, 'starts_at' => '2026-07-15 00:30:00', 'ends_at' => null]);
+        $utc = $this->entry($me, ['type' => 'reuniao', 'subject_type' => null, 'subject_id' => null,
+            'starts_at' => \Illuminate\Support\Carbon::parse('2026-07-14 23:30:00', 'UTC'), 'ends_at' => null]);
+
+        $day14 = $this->fetch($me, ['de' => '2026-07-14', 'ate' => '2026-07-14'])->assertOk()->json('entries');
+        $this->assertSame([$late->id], array_column($day14, 'id'));
+
+        $day15 = $this->fetch($me, ['de' => '2026-07-15', 'ate' => '2026-07-15'])->assertOk()->json('entries');
+        $this->assertEqualsCanonicalizing([$early->id, $utc->id], array_column($day15, 'id'));
+        $byId = array_column($day15, 'starts_at', 'id');
+        $this->assertSame('2026-07-15T00:30:00+01:00', $byId[$utc->id]);
+        $this->assertSame('2026-07-15T00:30:00+01:00', $byId[$early->id]);
+        $this->assertSame('2026-07-15 00:30:00', \DB::table('agenda_entries')->where('id', $utc->id)->value('starts_at'));
+    }
+
     public function test_guests_are_sent_to_login(): void
     {
         $this->getJson(route('agenda.entries.index', ['de' => '2026-11-01', 'ate' => '2026-11-30']))->assertUnauthorized();

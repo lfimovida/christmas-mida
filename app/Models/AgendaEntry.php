@@ -54,6 +54,52 @@ class AgendaEntry extends Model
         'done_at' => 'datetime',
     ];
 
+    /**
+     * As horas guardam-se em hora de parede do fuso da app (como o resto da
+     * plataforma), seja qual for o fuso do valor que chega: um Carbon em UTC
+     * (ou um ISO com «Z») de um escritor futuro (Mida, sincronização) era
+     * gravado sem conversão e caía no dia errado perto da meia-noite.
+     * Revisão do Vitor 20/11.
+     */
+    public function setStartsAtAttribute(mixed $value): void
+    {
+        $this->attributes['starts_at'] = self::toAppWallClock($value);
+    }
+
+    public function setEndsAtAttribute(mixed $value): void
+    {
+        $this->attributes['ends_at'] = self::toAppWallClock($value);
+    }
+
+    public function setConfirmedAtAttribute(mixed $value): void
+    {
+        $this->attributes['confirmed_at'] = self::toAppWallClock($value);
+    }
+
+    public function setDoneAtAttribute(mixed $value): void
+    {
+        $this->attributes['done_at'] = self::toAppWallClock($value);
+    }
+
+    public static function appTimezone(): string
+    {
+        return config('app.timezone') ?: 'Europe/Lisbon';
+    }
+
+    /** Um valor sem fuso lê-se no fuso da app; um com fuso converte-se para ele. */
+    public static function toAppWallClock(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        $tz = self::appTimezone();
+        $at = $value instanceof \DateTimeInterface
+            ? \Illuminate\Support\Carbon::instance($value)
+            : \Illuminate\Support\Carbon::parse((string) $value, $tz);
+
+        return $at->copy()->setTimezone($tz)->format('Y-m-d H:i:s');
+    }
+
     /** Uma reunião sem registo (§8). Outro tipo sem registo é um dado inválido: fica escondido. */
     public function isRecordlessMeeting(): bool
     {
