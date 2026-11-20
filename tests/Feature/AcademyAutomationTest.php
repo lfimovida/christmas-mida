@@ -303,6 +303,48 @@ class AcademyAutomationTest extends TestCase
             ->where('document_id', $document->id)->where('user_id', $trainee->user->id)->count());
     }
 
+    /**
+     * LF-101009 — a schedule row pointing at a client's process file (saved
+     * before the form checked it) never hands that file to the trainee: no
+     * document_user row, so DocumentsController never opens it to them.
+     */
+    public function test_a_day_document_that_is_not_academy_material_is_never_issued(): void
+    {
+        Notification::fake();
+
+        $module = $this->makeModule();
+        $class = $this->makeClass('Turma A');
+        $trainee = $this->makeTrainee($class);
+        $enrollment = $this->enroll($class, $trainee);
+
+        $clientFile = Document::create(['name' => 'Extrato bancário do cliente.pdf', 'academy_specific' => false]);
+        $schedule = AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class->id, 'module_id' => $module->id,
+            'document_id' => $clientFile->id, 'title' => 'Aula 1',
+            'start_time' => now()->subHours(3), 'end_time' => now()->subHour(), 'status' => 'completed',
+        ]);
+        $quiz = AcademyQuiz::create(['module_id' => $module->id, 'titulo' => 'T', 'pontuacao_maxima' => 10, 'is_active' => true]);
+        $attempt = AcademyQuizAttempt::create([
+            'quiz_id' => $quiz->id, 'trainee_id' => $trainee->id, 'enrollment_id' => $enrollment->id,
+            'started_at' => now(), 'completed_at' => now(), 'status' => 'completed',
+        ]);
+        $svc = app(AcademyTestAutomationService::class);
+
+        $this->assertNull($svc->issueDayDocument($attempt));
+        $this->assertSame(0, \Illuminate\Support\Facades\DB::table('document_user')->where('document_id', $clientFile->id)->count());
+
+        // A candidate's own file (academy_specific, candidate_id set) is not library material either.
+        $candidateFile = Document::create(['name' => 'CC do candidato.pdf', 'academy_specific' => true, 'candidate_id' => $trainee->candidate_id]);
+        $schedule->update(['document_id' => $candidateFile->id]);
+        $this->assertNull($svc->issueDayDocument($attempt));
+        $this->assertSame(0, \Illuminate\Support\Facades\DB::table('document_user')->where('document_id', $candidateFile->id)->count());
+
+        // Not vacuous: the same schedule with library material issues it.
+        $manual = Document::create(['name' => 'Manual.pdf', 'academy_specific' => true]);
+        $schedule->update(['document_id' => $manual->id]);
+        $this->assertSame($manual->id, $svc->issueDayDocument($attempt)?->id);
+    }
+
     /** LF-258 (part 2) — no document is issued when the day's training has none attached. */
     public function test_no_document_issued_when_schedule_has_none(): void
     {

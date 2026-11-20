@@ -37,7 +37,9 @@
 |---|---|---|
 | visitante → Consultor | microsite → lead no cesto do Consultor («Leads da Microsite»); Gestora de Crédito apaga-a → 404 | `write/rede/microsite-lead.spec.ts` |
 | visitante → Gestora de Crédito | `/financiamento` → lead; simulador de crédito → «quero que um gestor me contacte» → lead (saltado se o simulador estiver desligado) | `write/escritorio/public-leads.spec.ts` |
+| cliente (link de documentos) | LF-101053: «👁 Ver» → voltar → carregar outro → aparece na lista, sem «O pedido não chegou ao fim», sem duplicados; dois links no mesmo browser: carregar e remover no separador A fica no link A (links docsFlowA/B do seed, ficheiros apagados pelo seed) | `write/publico/links-docs-fluxo.spec.ts` |
 | Consultor | Centro de Leads: criar → recarregar → detalhe → apagar → 404 (+ E2E-2/LF-100378: o SuperAdmin é recusado, decisão LF-100491) | `write/rede/leads-centre.spec.ts` |
+| Gestora de Crédito, CEO | CSV de leads (origem simulador): a coluna «Marketing» de cada lead = a da lista para o mesmo utilizador, e o CSV não traz leads que a lista esconde (LF-100890 / LF-101050; só leitura) | `rede/leads-export-marketing.spec.ts` |
 | Consultor, Formando | processo de crédito pelo assistente com CC carregado; persistência (Consultor); modo de simulação (Formando) | `write/rede/credit-process.spec.ts` |
 | Consultor, Formando | proposta de seguro (acidentes pessoais) pelo assistente: aterra em «Rever Propostas» com o toast de sucesso (Formando: «Modo de Treino»), nunca «sessão expirou» (LF-1756) | `write/rede/insurance-emit.spec.ts` |
 | Gestora de Crédito / Super Gestora | cria processo em nome do Consultor; portão RGPD recusa avançar; atribuição a GC; GC abre o processo; descontinuar com motivo | `write/escritorio/credit-manager.spec.ts` |
@@ -53,6 +55,7 @@
 | CEO | Configurações Gerais e definições do simulador de crédito abrem | `direcao/admin-flows.spec.ts` |
 | SuperAdmin | formulário de registo de utilizadores; definições de email | `direcao/admin-flows.spec.ts` |
 | Diretor(a) de Marketing | notícias → «Criar Nova Notícia» | `direcao/admin-flows.spec.ts` |
+| CEO, SuperAdmin / Dir. Operações, Coord. Nacional, Dir. Marketing, Consultor, DE | LF-101038: `/dev/popups/ajuda` abre (200, JSON) só para CEO e SuperAdmin; os outros 404 (só estado e chaves no relatório; o corpo tem dados reais) | `direcao/dev-popups.spec.ts`, `rede/dev-popups.spec.ts` |
 | Coordenadores Norte/Sul/Nacional/Coordenador | processos oferecem «Criar Novo Processo»; candidatos da academia | `direcao/admin-flows.spec.ts` |
 | Coordenadora Administrativa | Consulta de Contratos: pesquisa o Consultor e abre a ficha | `escritorio/office-flows.spec.ts` |
 | Diretora Financeira | comissões: a pesquisa filtra; página RVS abre sem sincronizar | `escritorio/office-flows.spec.ts` |

@@ -223,8 +223,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'policies' => 'apólice = contrato concretizado (setor Seguros), retenção 10 anos',
         'reminder_logs' => 'ledger de lembretes chaveado por NIF de apólice, sem ligação a um processo de crédito — LF-100135',
         'real_estate_rgpd_consents' => 'consentimento de um processo IMOBILIÁRIO (outro setor); a retirada do crédito não o alcança — retenção do imobiliário é o LF-100135',
+        // LF-1113 fase 1b — consentimento por pessoa e auditoria das correções nas propostas de SEGURO.
+        'insurance_rgpd_consents' => 'seguro: a retirada do crédito não o alcança; retenção do seguro é decisão à parte (LF-1113 P3 / LF-100135)',
+        'insurance_person_edits' => 'seguro: a retirada do crédito não o alcança; guarda o valor antigo e o novo do nome / data de nascimento corrigidos, retenção do seguro é decisão à parte (LF-1113 P3 / LF-100135)',
         // --- outro registo, fora do processo ---
-        'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; o currículo (linha em `documents`) é apagado pelo `academy:purge-candidate-cvs` — LF-319',
+        'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; os documentos do candidato não inscrito (currículo, cópia do CC, certidões: linhas em `documents` com `candidate_id`) são apagados pelo `academy:purge-candidate-cvs` ao fim da janela — LF-319 / LF-100803; os de um candidato com formando ficam (pergunta 1 do LF-100803)',
 
         'academy_consultant_contracts' => 'contrato de consultor de um formando da Academia, não titular de um processo de crédito; a cópia do BI/CC apaga-se na decisão ou pelo `academy:purge-contract-id-documents` — LF-100185 (o resto do contrato: LF-1159)',
         'business_partners' => 'parceiro de negócio (entidade), não titular',
@@ -289,6 +292,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_required_documents.subtitle' => self::PURGED_TEXT.' (purgeDocuments) nas linhas de um processo; nas da lista dos tipos é texto de referência',
         'funding_required_documents.financing_type' => 'mantida: o tipo de financiamento (ou o marcador #processo), sem dados do titular',
         'funding_required_documents.kind' => 'mantida: discriminador técnico (cc, imovel, extra), sem dados do titular',
+        // LF-1792 — o formulário que a gestora anexa a um pedido «Outros documentos» (pode vir preenchido com dados do cliente).
+        'funding_required_documents.template_path' => 'expurgada (purgeDocuments): o ficheiro é apagado do disco e o caminho anulado',
+        'funding_required_documents.template_name' => 'expurgada (purgeDocuments): o nome original do ficheiro, anulado',
         'fine_extractions.confidence' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.error_message' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.extracted' => self::PURGED_TEXT.' (purgeFines)',
@@ -578,6 +584,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_email_summaries.status' => 'linha apagada (purgeProcessEmails); estado fixo do resumo por lotes (LF-1550)',
         'process_email_summaries.generation' => 'linha apagada (purgeProcessEmails); uuid técnico da geração (LF-1550)',
         'process_email_summaries.coverage' => 'linha apagada (purgeProcessEmails); contagens e ids dos emails não lidos, sem texto (LF-1550)',
+        'process_email_summaries.content_hash' => 'linha apagada (purgeProcessEmails); sha256 da impressão do dia, sem texto (LF-100590)',
         'email_ai_summaries.criteria' => 'linha apagada (EmailAiSummary::purgeProposal)',
         'email_ai_summaries.coverage' => 'linha apagada (EmailAiSummary::purgeProposal)',
         'email_ai_summaries.summary' => 'linha apagada (EmailAiSummary::purgeProposal)',
@@ -834,6 +841,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_listing_contract_requests' => self::IMOBILIARIO,
         'real_estate_process_notes' => self::IMOBILIARIO,
         'team_meetings' => 'reuniões marcadas nas Comunicações de uma apólice ou de um processo de imobiliário (LF-1772 fatia 2): plataforma, ligação (encriptada), hora, email do convite; apagadas com o registo (TeamMeetings::forgetSubject, chamado por TeamWhatsApp::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
+        // LF-1773 — autorização de contacto (email/WhatsApp) do cliente de seguros.
+        'client_contact_consents' => 'autorização de contacto por email e WhatsApp do tomador de seguros (LF-1773; o imobiliário entra no LF-1774): resposta, texto exato da pergunta, quem registou, nota, IP e user-agent (a prova, art. 7.º, 1); histórico só de acréscimo, apagado com o tomador (Policyholder::booted) — retenção dos seguros = LF-100135, prazo a confirmar pelo DPO',
+        'insurance_client_email_logs' => 'emails automáticos ao tomador de seguros (LF-1773): tipo, endereço, enviado/retido/falhado e motivo; apagado com a apólice e com o tomador (Policy::booted, Policyholder::booted) — retenção dos seguros = LF-100135',
         'team_recording_consents' => 'consentimento do cliente para a Mida gravar as reuniões de um registo (LF-1772 fatia 2): token, datas, IP e user-agent da aceitação (a prova, art. 7.º, 1); apagado com o registo (TeamMeetings::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
         'team_whatsapp_messages' => 'WhatsApp das equipas de Seguros e Imobiliário (LF-100389): conversa de uma apólice ou de um processo de imobiliário, apagada com eles (TeamWhatsApp::forgetSubject); fase 1 só simulação, nada enviado; a retirada de consentimento é do processo de crédito — retenção dos seguros e do imobiliário = LF-100135',
         'real_estate_process_stage_histories' => self::IMOBILIARIO,

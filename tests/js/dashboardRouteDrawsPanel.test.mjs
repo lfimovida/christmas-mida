@@ -170,6 +170,17 @@ for (const r of Object.keys(ROUTE_ROLES)) {
     assert.ok(ceo.includes(r), `CEO: perdeu o separador ${r}`);
 }
 
+// --- 3b. LF-100838: os separadores não são um componente definido dentro do render. ---
+// Um `const Tab = (props) => <NavButton/>` dentro de CEODashboard é um tipo novo
+// a cada render: o React desmonta e volta a montar todos os botões. O render
+// estático acima não o vê (dá o mesmo HTML), por isso a guarda é ao código.
+{
+    const src = readFileSync(join(root, 'resources/js/Components/Dashboard/CEODashboard.jsx'), 'utf8');
+    const body = src.slice(src.indexOf('export default function CEODashboard'));
+    const inner = body.match(/^\s+const ([A-Z]\w*) = \([^)]*\) =>/m);
+    assert.ok(!inner, `CEODashboard: o componente ${inner?.[1]} está definido dentro do render (LF-100838)`);
+}
+
 // --- 4. LF-1796 / LF-1797: o que o painel de CADA papel desenha, rota a rota. ---
 // tests/fixtures/dashboard_panel_draws.json diz, por papel do RolesSeeder, que
 // separadores (references) o painel desenha. Este teste prova que o ficheiro
