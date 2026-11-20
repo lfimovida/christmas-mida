@@ -9,7 +9,7 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import MonetaryInput from "@/Components/MonetaryInput";
 import { useForm, Link } from "@inertiajs/react";
 import TitleWithErrorInput from "@/Components/TitleWithErrorInput";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistoryModal";
 import ApprovalSuccessModal from "@/Components/Proposals/Review/Modal/ApprovalSuccessModal";
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
@@ -21,7 +21,7 @@ import Modal from "@/Components/Modal";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { FaSpinner } from "react-icons/fa";
-import { MdRemoveCircleOutline } from "react-icons/md";
+import { MdRemoveCircleOutline, MdOutlineFileUpload } from "react-icons/md";
 import { handleToast } from "@/Components/toast";
 import AssignmentCard from "@/Components/AssignmentCard";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
@@ -57,6 +57,20 @@ export default function ReviewInsuranceProposal({
     }
 
     const [isModalOpen, setIsModalOpen] = useState(false);
+    // LF-101110: «Carregar Cartão de Cidadão» opened for a person whose document is not a CC
+    // (keyed `${type}_${id}`), and where keyboard focus goes after opening or cancelling it.
+    const [addingCc, setAddingCc] = useState({});
+    const [ccFocus, setCcFocus] = useState(null);
+    const addCcRefs = useRef({});
+    useEffect(() => {
+        if (!ccFocus) return;
+        const region = addCcRefs.current[ccFocus.key];
+        const target = ccFocus.to === "upload"
+            ? region?.querySelector('[tabindex="0"]')
+            : region?.querySelector("[data-add-cc-button]");
+        target?.focus();
+        setCcFocus(null);
+    }, [ccFocus]);
     const [isApprovalSuccessModalOpen, setIsApprovalSuccessModalOpen] = useState(false);
     const [approvedPolicy, setApprovedPolicy] = useState(null);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -775,23 +789,105 @@ export default function ReviewInsuranceProposal({
                                     titularsForCC.length > 0 ? (
                                         <div className="space-y-4">
                                             {titularsForCC.map((titular, index) => {
+                                                const titularKey = `${titular?.type}_${titular?.id}`;
+                                                // LF-101110: a CC uploaded next to a passport (or another non-CC document).
+                                                const ccNext = titular?.cc || null;
                                                 // LF-1773 (W2): a purged side shows as removed; on a cancelled or erased
                                                 // proposal nothing else, on an active one (a contested CC) the upload stays.
-                                                const purged = ["front", "back"].map((side) => titular?.[side]).filter((doc) => doc?.purged);
+                                                const slots = [
+                                                    [titular?.front, titular?.identity_document_type === "cc" ? "Frente do CC" : "Documento"],
+                                                    [titular?.back, "Verso do CC"],
+                                                    [ccNext?.front, "Frente do CC"],
+                                                    [ccNext?.back, "Verso do CC"],
+                                                ];
+                                                const purged = slots.filter(([doc]) => doc?.purged);
                                                 const live = (doc) => (doc?.purged ? null : doc || null);
+                                                const reloadDocuments = () => router.reload({ only: ['ccDocuments', 'titularsForCC'] });
+                                                // LF-101110: a person whose document is not a CC can be given one; the
+                                                // existing document stays, the CC (front and back) is added below it.
+                                                const offersCc = titular?.identity_document_type !== "cc";
+                                                const showsCc = offersCc && (ccNext || addingCc[titularKey]);
+                                                const ccHasFile = !!(ccNext?.front || ccNext?.back);
+                                                const currentDocument = {
+                                                    passport: "O passaporte",
+                                                    titulo_residencia: "O título de residência",
+                                                }[titular?.identity_document_type] || "O documento atual";
+                                                const addCcSection = offersCc ? (
+                                                    <div
+                                                        ref={(el) => { addCcRefs.current[titularKey] = el; }}
+                                                        className="flex flex-col gap-3 border-t border-neutral-100 pt-4"
+                                                        data-testid="insurance-add-cc"
+                                                    >
+                                                        {showsCc ? (
+                                                            <>
+                                                                <CCUploader
+                                                                    key={`${titularKey}_cc`}
+                                                                    embedded
+                                                                    titularName={titular?.name || 'N/A'}
+                                                                    titularType={titular?.type}
+                                                                    titularIndex={index}
+                                                                    proposalId={proposal.id}
+                                                                    titularId={titular.id}
+                                                                    documentType="cc"
+                                                                    existingFront={live(ccNext?.front)}
+                                                                    existingBack={live(ccNext?.back)}
+                                                                    purgedFront={ccNext?.front?.purged || null}
+                                                                    purgedBack={ccNext?.back?.purged || null}
+                                                                    canDelete={canEditCC && !policy}
+                                                                    onUploadSuccess={reloadDocuments}
+                                                                    onRemove={reloadDocuments}
+                                                                />
+                                                                {!ccHasFile && (
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        className="self-start"
+                                                                        onClick={() => {
+                                                                            setAddingCc((prev) => ({ ...prev, [titularKey]: false }));
+                                                                            setCcFocus({ key: titularKey, to: "button" });
+                                                                        }}
+                                                                    >
+                                                                        Cancelar
+                                                                    </Button>
+                                                                )}
+                                                            </>
+                                                        ) : (
+                                                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                                                <p className="text-xs text-neutral-700">
+                                                                    Se a pessoa entregou o Cartão de Cidadão, carregue a frente e o verso. {currentDocument} mantém-se guardado.
+                                                                </p>
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="secondary"
+                                                                    size="sm"
+                                                                    className="self-start sm:self-auto sm:flex-shrink-0"
+                                                                    data-add-cc-button
+                                                                    onClick={() => {
+                                                                        setAddingCc((prev) => ({ ...prev, [titularKey]: true }));
+                                                                        setCcFocus({ key: titularKey, to: "upload" });
+                                                                    }}
+                                                                >
+                                                                    <MdOutlineFileUpload size={16} aria-hidden="true" />
+                                                                    Carregar Cartão de Cidadão
+                                                                </Button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                ) : null;
                                                 return (
-                                                <div key={`${titular?.type}_${titular?.id}`} className="space-y-2">
+                                                <div key={titularKey} className="space-y-2">
                                                 {/* Cancelled or erased: the person's block with each removed side, nothing to do. */}
                                                 {ccPurgedLocked && purged.length > 0 && (
                                                     <div className="rounded-2xl border border-neutral-200 bg-white p-4" data-testid="insurance-cc-purged">
                                                         <div className="mb-2 text-sm font-bold text-neutral-900">{titular?.name || 'N/A'}</div>
                                                         <div className="grid gap-2 sm:grid-cols-2">
-                                                            {[["front", titular?.identity_document_type === "cc" ? "Frente do CC" : "Documento"], ["back", "Verso do CC"]].filter(([side]) => titular?.[side]?.purged).map(([side, label]) => (
-                                                                <div key={side} className="flex flex-col gap-2">
+                                                            {purged.map(([doc, label]) => (
+                                                                <div key={doc.id} className="flex flex-col gap-2">
                                                                     <span className="text-xs font-semibold uppercase text-neutral-800">{label}</span>
                                                                     <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">
                                                                         <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={16} aria-hidden="true" />
-                                                                        <span>Apagado (RGPD) a {titular[side].purged}</span>
+                                                                        <span>Apagado (RGPD) a {doc.purged}</span>
                                                                     </div>
                                                                 </div>
                                                             ))}
@@ -800,7 +896,7 @@ export default function ReviewInsuranceProposal({
                                                 )}
                                                 {!(ccPurgedLocked && purged.length > 0) && (
                                                 <CCUploader
-                                                    key={`${titular?.type}_${titular?.id}`}
+                                                    key={titularKey}
                                                     titularName={titular?.name || 'N/A'}
                                                     titularType={titular?.type}
                                                     titularIndex={index}
@@ -812,13 +908,11 @@ export default function ReviewInsuranceProposal({
                                                     purgedFront={titular.front?.purged || null}
                                                     purgedBack={titular.back?.purged || null}
                                                     canDelete={canEditCC && !policy}
-                                                    onUploadSuccess={() => {
-                                                        router.reload({ only: ['ccDocuments', 'titularsForCC'] });
-                                                    }}
-                                                    onRemove={() => {
-                                                        router.reload({ only: ['ccDocuments', 'titularsForCC'] });
-                                                    }}
-                                                />
+                                                    onUploadSuccess={reloadDocuments}
+                                                    onRemove={reloadDocuments}
+                                                >
+                                                    {addCcSection}
+                                                </CCUploader>
                                                 )}
                                                 </div>
                                                 );
@@ -844,15 +938,28 @@ export default function ReviewInsuranceProposal({
                                                     ))}
                                                 </div>
                                             )}
-                                            {ccDocGroup.documents.some((doc) => !doc.purged) && (
-                                            <CCDocumentDisplay
-                                                documents={ccDocGroup.documents.filter((doc) => !doc.purged)}
-                                                titularName={ccDocGroup.titular_name}
-                                                titularType={ccDocGroup.titular_type}
-                                                canDelete={false}
-                                                proposalId={proposal.id}
-                                            />
-                                            )}
+                                            {ccDocGroup.documents.some((doc) => !doc.purged) && (() => {
+                                                // LF-101110: a passport (or another non-CC document) and a CC uploaded next
+                                                // to it are shown each as what it is, the existing document first.
+                                                const liveDocs = ccDocGroup.documents.filter((doc) => !doc.purged);
+                                                const nonCc = liveDocs.filter((doc) => doc.identity_document_type !== "cc");
+                                                const cc = liveDocs.filter((doc) => doc.identity_document_type === "cc");
+                                                const groups = nonCc.length > 0 && cc.length > 0 ? [nonCc, cc] : [liveDocs];
+                                                return (
+                                                    <div className="space-y-2">
+                                                        {groups.map((docs, groupIndex) => (
+                                                            <CCDocumentDisplay
+                                                                key={groupIndex}
+                                                                documents={docs}
+                                                                titularName={ccDocGroup.titular_name}
+                                                                titularType={ccDocGroup.titular_type}
+                                                                canDelete={false}
+                                                                proposalId={proposal.id}
+                                                            />
+                                                        ))}
+                                                    </div>
+                                                );
+                                            })()}
                                             </React.Fragment>
                                         ))}
                                     </div>

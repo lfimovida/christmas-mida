@@ -65,6 +65,8 @@ export default function CCUploader({
     documentType: initialDocumentType = null, // If provided, use this and hide dropdown
     onDocumentTypeChange = null, // Notify the parent when the user picks a document type
     defaultDocumentType = null, // Starting type when the dropdown stays (the type of files already uploaded)
+    embedded = false, // LF-101110: a second document inside another uploader's box (no border, no name line)
+    children = null, // LF-101110: rendered at the end of the box (the insurance review's CC next to a passport)
 }) {
     const [documentType, setDocumentType] = useState(initialDocumentType || defaultDocumentType || 'cc'); // Use provided type or default to CC
     // LF-1773: an erased file reads as removed in its own slot (no size, no links).
@@ -822,15 +824,17 @@ export default function CCUploader({
     };
 
     return (
-        <div className="flex flex-col gap-4 p-4 border border-neutral-100 rounded-lg">
-            <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-primary uppercase font-bold text-sm">
-                    {titularName}
-                </span>
-                <span className="text-xs text-neutral-600">
-                    (Documento de Identificação)
-                </span>
-            </div>
+        <div className={embedded ? "flex flex-col gap-4" : "flex flex-col gap-4 p-4 border border-neutral-100 rounded-lg"}>
+            {!embedded && (
+                <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-primary uppercase font-bold text-sm">
+                        {titularName}
+                    </span>
+                    <span className="text-xs text-neutral-600">
+                        (Documento de Identificação)
+                    </span>
+                </div>
+            )}
 
             {/* Document Type Selector - Only show if documentType prop not provided */}
             {!initialDocumentType && (
@@ -883,6 +887,8 @@ export default function CCUploader({
             )}
 
             {renderUploadArea()}
+
+            {children}
         </div>
     );
 }
