@@ -139,9 +139,9 @@ class WhatsAppTranscriptionService
         $lock = Cache::restoreLock(self::LOCK_PREFIX.$snapshot['id'], $owner);
         $claimed = false;
         try {
-            if (function_exists('set_time_limit')) {
-                @set_time_limit(self::leaseSeconds());
-            }
+            // LF-101067: through the single owner of the time limit (LF-100685): the
+            // same limit in a web request, no CPU clock left running in CLI/tests.
+            \App\Support\ExecutionTime::extend(self::leaseSeconds());
             $user = User::find($userId);
             if (! $user) {
                 throw new TranscriptionRefused('Recurso indisponível.', 404);

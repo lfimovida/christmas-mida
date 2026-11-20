@@ -729,7 +729,7 @@ export default function CCUploader({
                                             href={singleFile.view_url}
                                             target="_blank"
                                             rel="noopener noreferrer"
-                                            className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition-colors cursor-pointer"
+                                            className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded-lg hover:bg-primary-light transition-colors cursor-pointer"
                                         >
                                             <MdVisibility size={14} />
                                             Ver
@@ -739,7 +739,7 @@ export default function CCUploader({
                                         <a
                                             href={singleFile.download_url}
                                             download
-                                            className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition-colors cursor-pointer"
+                                            className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded-lg hover:bg-primary-light transition-colors cursor-pointer"
                                         >
                                             <MdDownload size={14} />
                                             Descarregar

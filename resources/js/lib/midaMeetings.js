@@ -2,7 +2,7 @@
 // poderem ser testados em tests/js/midaMeetingsPages.test.mjs).
 
 const STATUS_CLASSES = {
-    scheduled: "bg-gray-100 text-gray-700",
+    scheduled: "bg-neutral-100 text-neutral-700",
     joining: "bg-amber-100 text-amber-800",
     live: "bg-green-100 text-green-800",
     ended: "bg-blue-100 text-blue-800",
