@@ -2654,6 +2654,10 @@ class MidaToolRegistry
         $from = $month > 0 ? Carbon::create($year, $month, 1)->startOfMonth() : Carbon::create($year, 1, 1)->startOfYear();
         $to = $month > 0 ? (clone $from)->endOfMonth() : (clone $from)->endOfYear();
 
+        if (($args['scope'] ?? 'me') === 'company') {
+            return $this->companyProductionSummary($user, $year, $month, $from, $to);
+        }
+
         $wantsTeam = ($args['scope'] ?? 'me') === 'team';
         if ($wantsTeam && ! $this->mayUseTool('list_team_members', $user)) {
             return $this->fail('A sua função não tem equipa associada — só consigo mostrar a sua produção pessoal.');
@@ -2685,6 +2689,61 @@ class MidaToolRegistry
         }
         if (in_array('funding', $sectors, true)) {
             $fundings = Funding::whereIn('user_id', $ids)->whereBetween('deed_date', [$from, $to]);
+            $result['funding'] = [
+                'deeds' => (clone $fundings)->count(),
+                'amount' => round((float) (clone $fundings)->sum('deed_amount'), 2),
+            ];
+        }
+
+        return $this->ok($result);
+    }
+
+    /** LF-1861 — the roles /painel/producao is offered to (DashboardAccess route roles). */
+    private static function seesCompanyProduction(User $user): bool
+    {
+        return $user->getRoleNames()->map(fn ($r) => str_replace(' ', '', (string) $r))
+            ->intersect(DashboardAccess::ROUTE_ROLES['dashboard.production'])->isNotEmpty();
+    }
+
+    /**
+     * LF-1861 — the company totals /painel/producao shows THIS viewer: the
+     * same queries (active policies by start_date, deeds by deed_date), the
+     * coordinators' ProductionScope (no CEO personal production) and the
+     * Operations Director's own-structure limit (companyScopeIdsFor). Totals
+     * only: no names, like the screen's anonymised coordinator view.
+     */
+    private function companyProductionSummary(User $user, int $year, int $month, Carbon $from, Carbon $to): array
+    {
+        if (! self::seesCompanyProduction($user)) {
+            return $this->fail('A produção da empresa não está disponível para a sua função — posso mostrar a sua produção pessoal'
+                .($this->mayUseTool('list_team_members', $user) ? ' ou a da sua equipa.' : '.'));
+        }
+        $scopeIds = \App\Http\Controllers\DashboardController::companyScopeIdsFor($user);
+        $inScope = fn ($q) => $q->when($scopeIds !== null, fn ($w) => $w->whereIn('user_id', $scopeIds));
+
+        $result = [
+            'scope' => $scopeIds !== null ? 'estrutura própria (como no Painel de Produção)'
+                : (\App\Support\ProductionScope::appliesTo($user) ? 'empresa, sem a produção pessoal do CEO (como no Painel de Produção)' : 'empresa (como no Painel de Produção)'),
+            'year' => $year,
+            'month' => $month > 0 ? $month : null,
+        ];
+        // Both sectors, like /painel/producao (DashboardController::production
+        // builds insurance and funding for every role on its list, whatever
+        // can_access_insurance or the user's first role): Francisco/t40 LOW on #1489.
+        // productionSectors() stays the rule for the personal/team scopes (#1134).
+        $sectors = ['insurance', 'funding'];
+        if (in_array('insurance', $sectors, true)) {
+            $activeStatusId = PolicyStatus::where('slug', 'active')->value('id');
+            $policies = \App\Support\ProductionScope::forViewer($user, Policy::where('policy_status_id', $activeStatusId ?? 0)
+                ->whereNull('cancel_date')->whereBetween('start_date', [$from, $to])->tap($inScope));
+            $result['insurance'] = [
+                'policies' => (clone $policies)->count(),
+                'api' => round((float) (clone $policies)->sum(DB::raw('base_api + complementary_api')), 2),
+            ];
+        }
+        if (in_array('funding', $sectors, true)) {
+            $fundings = \App\Support\ProductionScope::forViewer($user, DB::table('fundings')
+                ->whereBetween('deed_date', [$from, $to])->tap($inScope));
             $result['funding'] = [
                 'deeds' => (clone $fundings)->count(),
                 'amount' => round((float) (clone $fundings)->sum('deed_amount'), 2),
@@ -5159,13 +5218,13 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_production_summary',
-                    'description' => 'Produção num período: API de apólices iniciadas e montante de escrituras de financiamento. scope="me" (por omissão) para a produção pessoal, scope="team" para o próprio mais a estrutura (só para funções com equipa). Omita month para o ano inteiro.',
+                    'description' => 'Produção num período: API de apólices iniciadas e montante de escrituras de financiamento. scope="me" (por omissão) para a produção pessoal, scope="team" para o próprio mais a estrutura (só para funções com equipa), scope="company" para os totais da empresa tal como o Painel de Produção os mostra (só para as funções com esse painel). Omita month para o ano inteiro.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'year' => ['type' => 'integer', 'description' => 'Ano; por omissão o ano corrente.'],
                             'month' => ['type' => 'integer', 'description' => 'Mês 1-12; omita para o ano inteiro.'],
-                            'scope' => ['type' => 'string', 'enum' => ['me', 'team']],
+                            'scope' => ['type' => 'string', 'enum' => ['me', 'team', 'company']],
                         ],
                     ],
                 ],
