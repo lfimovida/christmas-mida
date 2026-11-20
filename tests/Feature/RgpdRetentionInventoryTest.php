@@ -77,6 +77,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_simulation_maps' => "DB::table('funding_simulation_maps')->where('proposal_id', \$proposal->id)->delete();",
         // LF-1560 — auditoria do robô dos portais (ids, estados, hashes dos PDFs).
         'portal_robot_runs' => "DB::table('portal_robot_runs')->where('proposal_id', \$proposal->id)->delete();",
+        // LF-101089 — as chamadas da Mida ao telefone (conversa cifrada, titular verificado).
+        'mida_phone_calls' => "DB::table('mida_phone_calls')->where('proposal_id', \$proposal->id)->delete();",
         // LF-1560 fatia 2 — sessões de login transmitido (ids, portal, estados, códigos).
         'portal_robot_sessions' => "DB::table('portal_robot_sessions')->where('proposal_id', \$proposal->id)->delete();",
         'lead_activities' => "DB::table('lead_activities')",
@@ -161,6 +163,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anonymiseStatusHistories',
         'deleteSimulationMaps',
         'deletePortalRobotRuns',
+        'deleteMidaPhoneCalls',
         'anonymiseSupportTickets',
         'deleteStaffNotifications',
         'anonymiseWhatsAppMessages',
@@ -183,7 +186,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_email_fragment_sources' => 'email provenance links only, deleted explicitly with dependent fragments',
         'mida_process_lifecycles' => 'durable revocation/version metadata and SHA-256 hashes of randomized encrypted receipts (revoked_receipts), without customer text/query/name/value; retained to reject stale writers and late provider turns (policy: ProjectsTasks LF-100444)',
         'mida_memory_lifecycles' => 'durable memory source revocation/version metadata without private key/value; retained to reject stale writers (policy: ProjectsTasks LF-100444)',
-        'mida_write_action_targets' => 'index of the process/lead ids each mida_write_actions row touches (ids only); deleted with its action (MidaWriteGate::deleteActions: conversation delete, process/lead withdrawal) and by mida:prune-write-actions when orphaned',
+        'mida_write_action_targets' => 'index of the process/lead/real-estate process ids each mida_write_actions row touches (ids only); deleted with its action (MidaWriteGate::deleteActions: conversation delete, process/lead withdrawal, real-estate purge LF-1913) and by mida:prune-write-actions when orphaned',
         'mida_write_actions' =>'write-confirmation gate: APP_KEY-keyed HMACs of tool+arguments, of the preview, of the rendered action block and of the post-write state, a short reference, process/lead ids and timestamps, never arguments or customer text; deleted with the conversation (model event), by MidaFragmentStore::purge for the process and by purgeLeadEvidence for the lead; mida:prune-write-actions (daily) deletes unconsumed rows one day after their 10-minute expiry and rows whose conversation or user is gone; consumed rows live as long as their conversation',
         // LF-100443: conhecimento interno partilhado, sem documentos de clientes/processos.
         'mida_internal_documents' => 'PDFs de conhecimento interno partilhado; path privado sem associacao a um processo, nao destinado a documentos de clientes',
@@ -391,6 +394,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'documents.cc_side' => 'mantida: frente/verso do CC pedido',
         'documents.document_side' => 'mantida: frente/verso',
         'documents.origin' => 'mantida: código técnico da origem do ficheiro (portal = obtido pelo robô dos portais, LF-1560), sem dado do titular',
+        'mida_phone_calls.call_ref' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.caller_hash' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.match' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.verify_method' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.messages' => 'linha apagada (deleteMidaPhoneCalls); sem processo, pelo mida-phone:prune ao fim de 90 dias',
         'portal_robot_runs.source' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_runs.status' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_runs.refusal' => 'linha apagada (deletePortalRobotRuns)',
@@ -1059,7 +1067,9 @@ class RgpdRetentionInventoryTest extends TestCase
     /** Preserve reachability checks when cleanup runs after the legal decision. */
     public function test_every_purge_step_is_reached_from_transactional_recovery(): void
     {
-        $this->assertStringContainsString('self::reconcileWithdrawal((int) $proposal->id, false);', $this->withdrawalMethod('withdraw'));
+        // LF-100642: withdraw() confirma o NIF e entrega a withdrawConfirmed(), que faz a retirada.
+        $this->assertStringContainsString('return self::withdrawConfirmed($consent, $request);', $this->withdrawalMethod('withdraw'));
+        $this->assertStringContainsString('self::reconcileWithdrawal((int) $proposal->id, false);', $this->withdrawalMethod('withdrawConfirmed'));
         preg_match_all('/DB::transaction\(function[^{]*\{(.*?)\n +\}, 3\);/s', $this->withdrawalMethod('reconcileWithdrawal'), $transactions);
         $this->assertCount(2, $transactions[1], 'a recuperação tem de conservar as fases transacionais primária e auxiliar');
         $this->assertStringContainsString('self::cleanupWithdrawal($proposal, $consent);', $transactions[1][0]);
@@ -1076,7 +1086,7 @@ class RgpdRetentionInventoryTest extends TestCase
 
     public function test_withdrawal_and_recovery_lock_the_process_before_mutation(): void
     {
-        $withdraw = $this->withdrawalMethod('withdraw');
+        $withdraw = $this->withdrawalMethod('withdrawConfirmed');
         $lock = strpos($withdraw, 'Proposal::whereKey($proposal->id)->lockForUpdate()');
         $rejection = strpos($withdraw, 'self::markConsentRejected(');
         $this->assertNotFalse($lock);

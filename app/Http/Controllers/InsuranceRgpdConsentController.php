@@ -142,8 +142,6 @@ class InsuranceRgpdConsentController extends Controller
         if ($holder === null) {
             return null;
         }
-        // Client pages record both channels together: the newest WhatsApp row tells who answered last.
-        $latest = ClientContactConsent::latestRowsFor($holder)[ClientContactConsent::CHANNEL_WHATSAPP];
 
         return [
             ...ContactPreferences::maskedContact($holder),
@@ -155,9 +153,7 @@ class InsuranceRgpdConsentController extends Controller
             // Whether both «Não» would cancel the proposal, and whether it already is cancelled.
             'proposalState' => ContactPreferences::proposalState($holder),
             // The client's last own answer, for the lasting summary («Preferências registadas em …»).
-            'clientAnsweredAt' => $latest?->source === ClientContactConsent::SOURCE_CLIENT_PAGE
-                ? $latest->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i')
-                : null,
+            'clientAnsweredAt' => ClientContactConsent::latestClientAnswer($holder)?->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
         ];
     }
 
@@ -202,10 +198,40 @@ class InsuranceRgpdConsentController extends Controller
         if ($holder === null || ! is_array($request->input('contact'))) {
             return;
         }
+        // LF-1923: answers the holder left untouched may come from a stale page (another tab, the back button).
+        if ($request->boolean('contact.unchanged') && ! $this->unchangedContactStillApplies($consent, $holder, $request->input('contact'))) {
+            return;
+        }
 
         $result = ContactPreferences::saveByClient($holder, $request->input('contact'), $request, ClientContactConsent::CLIENT_QUESTIONS_FORMAL, 'formal');
         session()->flash('insurance_rgpd_contact_saved_at', now()->timezone('Europe/Lisbon')->format('d/m/Y H:i'));
         session()->flash('insurance_rgpd_contact_cancelled', $result['cancelled']);
+    }
+
+    /**
+     * LF-1923 — «Aceito» with the section untouched sends the answers the page
+     * started from. They count as the holder's own only while the consent is
+     * still pending, they are still the answers in force, and the latest answer
+     * is not already the holder's (ClientContactConsent::latestClientAnswer, as `clientAnsweredAt`).
+     *
+     * @param  array<string, mixed>  $contact
+     */
+    private function unchangedContactStillApplies(InsuranceRgpdConsent $consent, Policyholder $holder, array $contact): bool
+    {
+        $fresh = InsuranceRgpdConsent::find($consent->id);
+        if (! $fresh || ! $fresh->isPending() || $fresh->superseded_at !== null) {
+            return false;
+        }
+        $sent = [
+            ClientContactConsent::CHANNEL_EMAIL => filter_var($contact['email'] ?? null, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE),
+            ClientContactConsent::CHANNEL_WHATSAPP => filter_var($contact['whatsapp'] ?? null, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE),
+        ];
+        // Both «Não» never travel untouched: that state already came from the holder.
+        if (in_array(null, $sent, true) || ! in_array(true, $sent, true)) {
+            return false;
+        }
+        return ClientContactConsent::startingAnswersFor($holder) === $sent
+            && ClientContactConsent::latestClientAnswer($holder) === null;
     }
 
     /**

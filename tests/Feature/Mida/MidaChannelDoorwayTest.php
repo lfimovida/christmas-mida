@@ -305,6 +305,76 @@ final class MidaChannelDoorwayTest extends TestCase
         $this->assertSame(['discord', 'telegram'], MidaConversation::orderBy('channel')->pluck('channel')->all());
     }
 
+    // ── LF-100390: telefone (tools/mida-calls) ──────────────────────────────
+
+    public function test_a_phone_turn_is_answered_read_only_with_the_spoken_note_in_a_telefone_conversation(): void
+    {
+        $this->link($this->ceo, '+351912345678', 'phone');
+        $provider = $this->provider()->alwaysAnswers('Tem dois processos.');
+
+        // The body exactly as the calls worker builds it (lib/platform.js): ISO time with ms, base64url nonce.
+        [$response, $nonce] = $this->inbound('Quantos processos tenho?', ['channel' => 'phone', 'account' => '+351912345678',
+            'message_id' => 'call-AbCdEfGhIjKl-0a1b2c3d', 'nonce' => 'Zm9vYmFyYmF6cXV4LTEyMzQ1', 'sent_at' => now()->utc()->format('Y-m-d\TH:i:s.v\Z')]);
+        $response->assertOk()->assertJson(['reply' => 'Tem dois processos.']);
+        $this->assertSigned($response, $nonce);
+
+        $notes = array_column($provider->messagesWithRole('system', 0), 'content');
+        $this->assertContains(MidaChatService::PHONE_CHANNEL_NOTE, $notes, 'the answer will be spoken');
+        $this->assertStringContainsString('DITA em voz alta', MidaChatService::PHONE_CHANNEL_NOTE);
+        $offered = $provider->offeredTools(0);
+        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
+        $this->assertSame([], array_values(array_filter($offered, fn ($name) => $registry->isWriteTool($name))), 'still read-only');
+
+        $conversation = MidaConversation::where('channel', 'phone')->sole();
+        $this->assertSame($this->ceo->id, $conversation->user_id);
+        $this->assertSame('Telefone', $conversation->title);
+    }
+
+    public function test_a_chat_channel_turn_gets_no_phone_note(): void
+    {
+        $provider = $this->provider()->alwaysAnswers('Ok.');
+        $this->inbound('olá')[0]->assertOk();
+
+        $this->assertNotContains(MidaChatService::PHONE_CHANNEL_NOTE, array_column($provider->messagesWithRole('system', 0), 'content'));
+    }
+
+    public function test_a_phone_number_not_linked_is_not_answered_as_anyone(): void
+    {
+        // Linked on discord with the same string: another channel is another identity.
+        $this->link($this->ceo, '+351966000111', 'discord');
+        $provider = $this->provider()->alwaysAnswers('Ok.');
+
+        $this->inbound('olá', ['channel' => 'phone', 'account' => '+351966000111'])[0]->assertOk()
+            ->assertJson(['reply' => Doorway::UNLINKED]);
+        $this->assertSame(0, $provider->turns());
+    }
+
+    public function test_the_link_command_accepts_a_phone_number(): void
+    {
+        $this->artisan('mida:channel-link', ['email' => $this->ceo->email, 'channel' => 'phone', 'external_id' => '+351912345678'])->assertSuccessful();
+        $this->assertSame($this->ceo->id, MidaChannelIdentity::userFor('phone', '+351912345678')?->id);
+    }
+
+    public function test_the_link_command_stores_a_phone_number_in_the_e164_form_the_worker_sends(): void
+    {
+        $other = $this->staff('CEO', 'channel-phone-2@synthetic.test');
+        $third = $this->staff('CEO', 'channel-phone-3@synthetic.test');
+        $this->artisan('mida:channel-link', ['email' => $this->ceo->email, 'channel' => 'phone', 'external_id' => '912 345 678'])->assertSuccessful();
+        $this->artisan('mida:channel-link', ['email' => $other->email, 'channel' => 'phone', 'external_id' => '00351 966-000-111'])->assertSuccessful();
+        $this->artisan('mida:channel-link', ['email' => $third->email, 'channel' => 'phone', 'external_id' => '(+351) 21 000 0000'])->assertSuccessful();
+        $this->assertSame($this->ceo->id, MidaChannelIdentity::userFor('phone', '+351912345678')?->id);
+        $this->assertSame($other->id, MidaChannelIdentity::userFor('phone', '+351966000111')?->id);
+        $this->assertSame($third->id, MidaChannelIdentity::userFor('phone', '+351210000000')?->id);
+        $this->assertSame(0, MidaChannelIdentity::where('channel', 'phone')->where('external_id', 'not like', '+%')->count());
+
+        foreach (['12345', 'abc', '+35191234567890123'] as $bad) {
+            $this->artisan('mida:channel-link', ['email' => $this->ceo->email, 'channel' => 'phone', 'external_id' => $bad])->assertFailed();
+        }
+        // Discord ids are left exactly as typed.
+        $this->artisan('mida:channel-link', ['email' => $this->ceo->email, 'channel' => 'discord', 'external_id' => '912345678'])->assertSuccessful();
+        $this->assertSame($this->ceo->id, MidaChannelIdentity::userFor('discord', '912345678')?->id);
+    }
+
     public function test_a_channel_turn_offers_no_write_navigation_or_browser_tool(): void
     {
         $provider = $this->provider()->alwaysAnswers('Ok.');

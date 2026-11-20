@@ -496,6 +496,153 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->assertDatabaseHas('client_contact_consents', ['consentable_id' => $holder->id, 'channel' => 'whatsapp', 'granted' => true, 'source' => 'client_page', 'consent_text' => 'Aceita ser contactado(a) por WhatsApp?']);
     }
 
+    /**
+     * LF-1923 — «Aceito» with the section untouched sends the starting answers:
+     * they are recorded as the client's own, and the proposal card stops saying
+     * «Sem resposta do cliente».
+     */
+    public function test_aceito_with_the_starting_contact_answers_records_the_clients_confirmation(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $holder = Policyholder::sole();
+        // The proposal page: shown to who may see insurance proposals, and it lists the sector's statuses by slug.
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        DB::table('business_sectors')->where('id', 1)->update(['slug' => 'insurances']);
+        $card = fn () => $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $consent->proposal_id]));
+
+        $card()->assertInertia(fn ($page) => $page
+            ->where('contactConsent.client_answered', false)
+            ->where('contactConsent.origin', fn ($origin) => str_starts_with((string) $origin, 'Declarado pelo consultor')));
+        $starting = ClientContactConsent::startingAnswersFor($holder);
+        $this->assertSame(['email' => true, 'whatsapp' => true], $starting);
+
+        auth()->logout();
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => $starting + ['unchanged' => true]])
+            ->assertRedirect(route('public.insurance-rgpd.show', ['token' => $consent->token]))
+            ->assertSessionHas('insurance_rgpd_contact_saved_at');
+
+        $this->assertTrue($consent->fresh()->isSigned());
+        foreach (['email', 'whatsapp'] as $channel) {
+            $this->assertDatabaseHas('client_contact_consents', ['consentable_id' => $holder->id, 'channel' => $channel, 'granted' => true, 'source' => ClientContactConsent::SOURCE_CLIENT_PAGE]);
+        }
+        $card()->assertInertia(fn ($page) => $page
+            ->where('contactConsent.client_answered', true)
+            ->where('contactConsent.email', true)->where('contactConsent.whatsapp', true)
+            ->where('contactConsent.email_by_default', false)
+            ->where('contactConsent.origin', fn ($origin) => str_starts_with((string) $origin, 'Confirmado pelo cliente na página · ')));
+    }
+
+    /**
+     * LF-1923 — a stale page (another tab, the back button) sends the answers it
+     * started from: they must not overwrite a newer answer of the client's.
+     */
+    public function test_an_unchanged_aceito_from_a_stale_page_keeps_the_clients_newer_answer(): void
+    {
+        [$consent, $holder] = $this->issuedHolderConsent(whatsapp: true);
+        // Tab B: the client saves WhatsApp «Não».
+        $this->post(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => true, 'whatsapp' => false])->assertRedirect();
+        $this->flushSession();
+
+        // Tab A, opened before, still shows Sim/Sim: «Aceito» untouched.
+        $response = $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => ['email' => true, 'whatsapp' => true, 'unchanged' => true]])
+            ->assertRedirect(route('public.insurance-rgpd.show', ['token' => $consent->token]));
+
+        $this->assertSame(['email' => true, 'whatsapp' => false], ClientContactConsent::currentFor($holder), 'the client\'s newer «Não» stays in force');
+        $this->assertSame(2, $this->clientPageRows($holder), 'only the two rows of tab B');
+        $this->assertTrue($consent->fresh()->isSigned(), 'the RGPD answer goes on');
+        $response->assertSessionMissing('insurance_rgpd_contact_saved_at');
+    }
+
+    /** LF-1923 — the back button after accepting: the refused accept records no contact row either. */
+    public function test_an_unchanged_aceito_on_an_already_signed_consent_records_nothing(): void
+    {
+        [$consent, $holder] = $this->issuedHolderConsent(whatsapp: true);
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true])->assertRedirect();
+        $this->assertTrue($consent->fresh()->isSigned());
+
+        $response = $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => ['email' => true, 'whatsapp' => true, 'unchanged' => true]])
+            ->assertRedirect();
+
+        $this->assertSame(0, $this->clientPageRows($holder), 'no contact row from a refused accept');
+        $response->assertSessionMissing('insurance_rgpd_contact_saved_at');
+    }
+
+    /**
+     * LF-1923 (Ricardo, 20/11) — the team «Alterar»ed after the client's answer;
+     * the client then accepts untouched: that confirms the team's values as theirs.
+     */
+    public function test_an_unchanged_aceito_after_the_teams_change_counts_as_the_clients_confirmation(): void
+    {
+        [$consent, $holder] = $this->issuedHolderConsent(whatsapp: true);
+        $this->post(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => true, 'whatsapp' => false])->assertRedirect();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        $this->actingAs($this->consultant)
+            ->post(route('proposal.insurance-contact-consent', ['id' => $consent->proposal_id]), ['email' => true, 'whatsapp' => true, 'note' => 'cliente pediu ao telefone'])
+            ->assertRedirect();
+        $this->assertSame(ClientContactConsent::SOURCE_CONSULTANT_CHANGED, ClientContactConsent::latestRowsFor($holder)['whatsapp']->source);
+        auth()->logout();
+        $this->flushSession();
+
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => ['email' => true, 'whatsapp' => true, 'unchanged' => true]])
+            ->assertRedirect()
+            ->assertSessionHas('insurance_rgpd_contact_saved_at');
+
+        $this->assertSame(4, $this->clientPageRows($holder));
+        $latest = ClientContactConsent::latestRowsFor($holder);
+        $this->assertSame(ClientContactConsent::SOURCE_CLIENT_PAGE, $latest['whatsapp']->source);
+        $this->assertTrue($latest['whatsapp']->granted);
+    }
+
+    /**
+     * LF-101104 — `clientAnsweredAt` (the RGPD page's «Preferências registadas
+     * em …») is the date of the client's answer while it is the latest one, in
+     * Lisbon time; after a later team «Alterar» it is empty again.
+     */
+    public function test_client_answered_at_shows_the_clients_latest_answer_and_clears_after_a_team_change(): void
+    {
+        // Summer time: Lisbon is UTC+1. The app already runs on Lisbon time, so this
+        // pins today's shown value (10:30); it does not test the timezone() call.
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2027-07-15 09:30:00', 'UTC'));
+        [$consent, $holder] = $this->issuedHolderConsent(whatsapp: true);
+        $show = fn () => $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]));
+        $show()->assertInertia(fn ($page) => $page->where('contact.clientAnsweredAt', null));
+
+        $this->post(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => true, 'whatsapp' => false])->assertRedirect();
+        $this->flushSession();
+        $show()->assertInertia(fn ($page) => $page->where('contact.clientAnsweredAt', '15/07/2027 10:30'));
+
+        $this->travel(5)->minutes();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        $this->actingAs($this->consultant)
+            ->post(route('proposal.insurance-contact-consent', ['id' => $consent->proposal_id]), ['email' => true, 'whatsapp' => true, 'note' => 'cliente pediu ao telefone'])
+            ->assertRedirect();
+        $this->assertSame(ClientContactConsent::SOURCE_CONSULTANT_CHANGED, ClientContactConsent::latestRowsFor($holder)['whatsapp']->source);
+        auth()->logout();
+        $this->flushSession();
+
+        $show()->assertInertia(fn ($page) => $page
+            ->where('contact.clientAnsweredAt', null)
+            ->where('contact.answers.email', true)->where('contact.answers.whatsapp', true));
+    }
+
+    /** @return array{0: InsuranceRgpdConsent, 1: Policyholder} */
+    private function issuedHolderConsent(bool $whatsapp): array
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => $whatsapp]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+
+        return [InsuranceRgpdConsent::sole(), Policyholder::sole()];
+    }
+
+    private function clientPageRows(Policyholder $holder): int
+    {
+        return ClientContactConsent::where('consentable_id', $holder->id)->where('source', ClientContactConsent::SOURCE_CLIENT_PAGE)->count();
+    }
+
     public function test_nao_aceito_also_saves_the_changed_contact_answers(): void
     {
         $this->rgpdOn();

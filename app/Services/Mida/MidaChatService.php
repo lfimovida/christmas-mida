@@ -69,7 +69,15 @@ class MidaChatService
      */
     private bool $channelTurn = false;
 
+    /** LF-100390: the channel of a channel turn; «phone» means the answer is spoken on a phone call. */
+    private ?string $channelName = null;
+
     public const CHANNEL_READ_ONLY = 'Por este canal a Mida só consulta; faça a ação na plataforma.';
+
+    /** LF-100390: extra note for a phone-call turn (the answer is spoken by the calls worker). */
+    public const PHONE_CHANNEL_NOTE = 'Está numa chamada telefónica: a sua resposta vai ser DITA em voz alta. '
+        .'Responda em no máximo 3 frases curtas, sem listas, sem markdown, sem URLs e sem tabelas. '
+        .'O pedido chega por transcrição automática de voz: se um nome ou número parecer mal ouvido, pergunte.';
 
     public const MEETING_READ_ONLY = 'Nas reuniões a Mida só consulta; faça a ação na plataforma.';
 
@@ -308,6 +316,7 @@ class MidaChatService
 
         $this->meetingTurn = ! empty($client['meeting']);
         $this->channelTurn = ! empty($client['channel']);
+        $this->channelName = $this->channelTurn ? (string) $client['channel'] : null;
 
         // Keep the authorising identity independent of a caller/provider that
         // mutates its User instance while a turn is in flight.
@@ -779,7 +788,7 @@ class MidaChatService
         // confirmed write did, or which shown previews this message cancelled.
         $serverNotice = implode("\n\n", array_filter([MidaWriteGate::executedNotice($this->tools->committedWrites()), $cancelled]));
         $toolMetadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
-            'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence)];
+            'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'tool_real_estate_ids' => app(MidaToolEvidence::class)->realEstateIds($toolEvidence)];
         // Later turns must not learn memories from an untrusted answer. Always
         // written, so a row without it is from before the flag (untrusted).
         $toolMetadata['untrusted_content'] = $untrustedTool || $this->untrustedHistory;
@@ -1104,6 +1113,13 @@ class MidaChatService
                     .'Só pode consultar: não há ações nem navegação. Se pedirem uma ação, diga que a têm de fazer na plataforma. '
                     .'Responda em texto simples e curto, sem ligações internas.',
             ];
+            if ($this->channelName === 'phone') {
+                // LF-100390: the calls worker reads this answer aloud on a phone call.
+                $messages[] = [
+                    'role' => 'system',
+                    'content' => self::PHONE_CHANNEL_NOTE,
+                ];
+            }
         }
         if ($omitted > 0) {
             $messages[] = [
