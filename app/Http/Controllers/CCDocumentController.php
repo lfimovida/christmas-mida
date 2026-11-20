@@ -534,6 +534,10 @@ class CCDocumentController extends Controller
                 if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
                     abort(403, \App\Models\Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
                 }
+                // LF-1773: an insurance proposal whose RGPD erasure is pending or done takes no new files.
+                if (\App\Services\Insurance\InsuranceRgpdErasure::pending($proposal) || \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal)) {
+                    abort(403, 'Os dados desta proposta foram ou vão ser apagados (RGPD): não é possível carregar documentos.');
+                }
 
                 if ($existingDocument) {
                     // Replace existing document

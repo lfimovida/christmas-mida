@@ -321,6 +321,64 @@ final class MidaMeetAssistantTest extends TestCase
         }
     }
 
+    /**
+     * LF-101055 (t40 LOW on #1453): the forced navigate_platform case. The loop
+     * refuses every MEETING_EXCLUDED_TOOLS call; the test above only forces
+     * remember/forget, so dropping navigate_platform from the list stayed green.
+     */
+    public function test_a_forced_navigate_platform_in_a_meeting_is_refused_with_the_switch_off_or_on(): void
+    {
+        foreach ([false, true] as $on) {
+            config(['services.mida_meet.voice_writes' => $on]);
+            $provider = (new MidaFakeProvider)
+                ->willCallTool('navigate_platform', ['destination' => 'processos'])
+                ->willAnswer('Ok.');
+            $this->app->instance(MidaProvider::class, $provider);
+
+            $response = $this->say($this->meeting(), 'Mida, abre os processos.')[0]->assertOk();
+
+            $this->assertNotContains('navigate_platform', $provider->offeredTools(0));
+            $this->assertSame([['error' => \App\Services\Mida\MidaChatService::MEETING_READ_ONLY]], $provider->toolResults(1), $on ? 'on' : 'off');
+            $this->assertStringNotContainsString('A abrir', (string) $response->getContent(), $on ? 'on' : 'off');
+        }
+    }
+
+    /**
+     * LF-101055 (Francisco, before the CEO's pilot meeting): the browser tools stay out of meetings. They
+     * are offered to the CEO in a normal chat (control), not in a meeting turn, and a forced call is refused
+     * with the read-only error whatever MIDA_MEET_VOICE_WRITES says: what was said in the meeting must not
+     * reach a third-party site through a typed search.
+     */
+    public function test_browser_tools_are_neither_offered_nor_run_in_a_meeting_with_the_switch_off_or_on(): void
+    {
+        config(['services.mida.platform_actions_enabled' => true, 'services.mida.browser_enabled' => true,
+            'services.mida.browser_roles' => 'CEO', 'services.mida.browser_sites' => 'www.realvidaseguros.pt']);
+        $browser = ['open_page', \App\Services\Mida\Browser\MidaBrowser::TOOL, \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL];
+        $this->actingAs($this->ceo);
+        $chatTools = array_map(fn ($d) => $d['function']['name'] ?? $d['name'] ?? null, app(\App\Services\Mida\MidaToolRegistry::class)->definitionsForUser($this->ceo));
+        $this->assertSame($browser, array_values(array_intersect($browser, $chatTools)), 'control: offered to the CEO outside meetings');
+
+        $args = [
+            'open_page' => ['page' => 'processos'],
+            \App\Services\Mida\Browser\MidaBrowser::TOOL => ['policy' => '123456'],
+            \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => ['site' => 'www.realvidaseguros.pt', 'query' => 'o que se disse na reunião'],
+        ];
+        foreach ([false, true] as $on) {
+            config(['services.mida_meet.voice_writes' => $on]);
+            foreach ($browser as $tool) {
+                $provider = (new MidaFakeProvider)->willCallTool($tool, $args[$tool])->willAnswer('Ok.');
+                $this->app->instance(MidaProvider::class, $provider);
+
+                $this->say($this->meeting(), 'Mida, procura isto no site da Real Vida.')[0]->assertOk();
+
+                $label = $tool.' '.($on ? 'on' : 'off');
+                $this->assertSame([], array_values(array_intersect($browser, $provider->offeredTools(0))), $label);
+                $this->assertSame([['error' => \App\Services\Mida\MidaChatService::MEETING_READ_ONLY]], $provider->toolResults(1), $label);
+            }
+        }
+        Http::assertNothingSent();
+    }
+
     // LF-100651 — o limite diário de mensagens da Mida vale para o organizador também aqui.
     public function test_an_organizer_over_the_daily_limit_gets_the_limit_message_and_no_provider_call(): void
     {

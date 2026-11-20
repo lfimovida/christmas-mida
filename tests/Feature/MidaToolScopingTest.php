@@ -169,6 +169,25 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame(100.0, (float) $data['net_amount']);
     }
 
+    /** LF-100952 (t44) — a month generated without payment says so, so Mida does not ask for a recibo of 0 €. */
+    public function test_commission_tools_say_when_a_month_was_generated_without_payment(): void
+    {
+        $this->commissionFor($this->agent, 2026, 5, 100.00);
+        $this->commissionFor($this->agent, 2026, 4, 0.00)->forceFill(['payout_off' => true])->save();
+        GeneralSetting::publishCommissionMonth(2026, 4);
+        GeneralSetting::publishCommissionMonth(2026, 5);
+
+        [$ok, $paid] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 5], $this->agent);
+        [, $off] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 4], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertFalse($paid['payout_off']);
+        $this->assertTrue($off['payout_off']);
+
+        [$ok, $months] = $this->runTool('list_commission_months', [], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertSame([5 => false, 4 => true], collect($months['months'])->mapWithKeys(fn ($m) => [$m['month'] => $m['payout_off']])->all());
+    }
+
     public function test_an_unpublished_month_is_hidden_from_a_consultant_but_not_from_the_ceo(): void
     {
         $this->commissionFor($this->agent, 2026, 6, 250.00);
@@ -1262,6 +1281,35 @@ class MidaToolScopingTest extends TestCase
 
         $this->assertTrue($ok);
         $this->assertSame('invalid_fields', $data['status']);
+        $this->assertNull(session('proposal'));
+    }
+
+    /**
+     * LF-100939 — DEV round 8 (conv 1003, 1019, 1027, 1035): «Vida Habitação» was refused while the
+     * list Mida then showed said «Seguro de Vida Habitação». A name that means exactly one type is
+     * that type; one that fits two is still asked.
+     */
+    public function test_start_insurance_proposal_accepts_the_name_without_seguro_de_and_asks_when_two_fit(): void
+    {
+        $habitacao = $this->insuranceType('Seguro de Vida Habitação');
+        $this->insuranceType('Seguro de Vida Pleno');
+        $this->insuranceType('Seguro de Saúde e Hospitalização');
+
+        foreach (['Vida Habitação', 'vida habitacao', 'Seguro Vida Habitação', 'seguro de vida habitação'] as $asked) {
+            [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => $asked]), $this->agent);
+            $this->assertTrue($ok, $asked.': '.json_encode($data));
+            $this->assertSame($habitacao->name, $data['preview']['tipo_de_seguro'], $asked);
+        }
+
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => 'Saúde']), $this->agent);
+        $this->assertSame('Seguro de Saúde e Hospitalização', $data['preview']['tipo_de_seguro'] ?? null, json_encode($data));
+
+        // «Vida» fits two types: never guessed.
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => 'Vida']), $this->agent);
+        $this->assertSame('invalid_fields', $data['status'] ?? null, json_encode($data));
+        // A word inside another word is not a match («Hab» is not «Habitação»).
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => 'Hab']), $this->agent);
+        $this->assertSame('invalid_fields', $data['status'] ?? null, json_encode($data));
         $this->assertNull(session('proposal'));
     }
 
