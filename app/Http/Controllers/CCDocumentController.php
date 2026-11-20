@@ -539,6 +539,13 @@ class CCDocumentController extends Controller
                     abort(403, 'Os dados desta proposta foram ou vão ser apagados (RGPD): não é possível carregar documentos.');
                 }
 
+                // LF-101110: a CC given to an insurance person (who may have been registered
+                // with a passport) becomes their identity document, as the credit side already
+                // does for an account holder in storeIdentityDocument.
+                if ($validated['document_type'] === IdentityDocumentTypeEnum::CC->value) {
+                    self::recordInsurancePersonCc($proposal, $titular);
+                }
+
                 if ($existingDocument) {
                     // Replace existing document
                     return [DocumentStorageService::replaceIdentityDocument($existingDocument, $file), 'Documento de identidade substituído com sucesso'];
@@ -1412,6 +1419,36 @@ class CCDocumentController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * LF-101110: record Cartão de Cidadão as an insurance person's own identity document
+     * once the team uploads a CC for them. The client RGPD page reads this column to name
+     * the person's document and to show the reading notice (LF-1925). A holder who is also
+     * the 1st insured person has a twin insured row, which is the same person: it follows.
+     * Account holders are left to storeIdentityDocument, unchanged.
+     */
+    private static function recordInsurancePersonCc(Proposal $proposal, object $titular): void
+    {
+        if (! $titular instanceof Policyholder && ! $titular instanceof InsuredPerson) {
+            return;
+        }
+
+        $people = [$titular];
+        if ($titular instanceof Policyholder) {
+            $coveredId = \App\Models\InsuranceRgpdConsent::peopleFor($proposal)
+                ->first(fn ($p) => $p['type'] === \App\Models\InsuranceRgpdConsent::PERSON_POLICYHOLDER && $p['id'] === (int) $titular->id)['covers_insured_id'] ?? null;
+            if ($coveredId) {
+                $people[] = InsuredPerson::find($coveredId);
+            }
+        }
+
+        foreach (array_filter($people) as $person) {
+            if ($person->identity_document_type !== IdentityDocumentTypeEnum::CC->value) {
+                $person->identity_document_type = IdentityDocumentTypeEnum::CC->value;
+                $person->save();
+            }
+        }
     }
 
     /**
