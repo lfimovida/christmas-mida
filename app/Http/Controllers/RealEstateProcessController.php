@@ -137,6 +137,21 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1839 — quem pode mudar a prioridade / a pendência neste processo (a
+     * regra de updatePriority / updatePendingSide: canEdit), para a Mida
+     * recusar antes de pré-visualizar. O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canSetPriority(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'priority');
+    }
+
+    public function canSetPendingSide(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'pending_side');
+    }
+
+    /**
      * LF-1830 — quem pode registar uma proposta de compra neste processo (a
      * regra de storeOffer: canEdit 'offers'), para a Mida recusar antes de
      * pré-visualizar. O chamador já verificou canOpen() e visibleTo().
