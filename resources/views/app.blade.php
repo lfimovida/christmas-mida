@@ -68,14 +68,23 @@
             LF-1135: the IDs go to guests only. With enhanced conversions on,
             gtag ships typed form fields (emails) to Google, and in a signed-in
             session those are clients' emails typed by staff.
+
+            LF-100874: and never on the client's token pages (/publico/docs,
+            /publico/escolha, …): gtag and the pixel send the page URL, and the
+            token in it is the page's only credential. See MarketingTagsScope.
         --}}
         @php
-            $lfTracking = auth()->guest() ? [
+            $lfTagsAllowed = \App\Support\MarketingTagsScope::allowsTagsOn(request());
+            $lfTracking = auth()->guest() && $lfTagsAllowed ? [
                 'googleAdsId' => config('tracking.google_ads_id'),
                 'googleAdsConversionLabel' => config('tracking.google_ads_conversion_label'),
                 'metaPixelId' => config('tracking.meta_pixel_id'),
             ] : (object) [];
         @endphp
+        @unless ($lfTagsAllowed)
+            {{-- LF-100874: the next page must not get this URL (token) as its referrer. --}}
+            <meta name="referrer" content="no-referrer">
+        @endunless
         <script>
             window.__lfTracking = @json($lfTracking);
         </script>

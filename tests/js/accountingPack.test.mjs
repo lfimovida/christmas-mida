@@ -15,7 +15,7 @@ import { loadPage, loadComponent, renderPage, plain } from './renderPage.mjs';
 import { bundleDir } from './bundleDir.mjs';
 import {
     anyBusy, changedFields, dateLabel, emailOrigin, monthInputValue, nextReloadDelay, parseMonthInput, progressKey, readStatus,
-    RELOAD_MAX_MS, RELOAD_MIN_MS, retryable, sizeLabel,
+    RELOAD_MAX_MS, RELOAD_MIN_MS, retryable, sizeLabel, zipSummary, zipSummaryText,
 } from '../../resources/js/lib/accounting.js';
 
 const dir = bundleDir('accounting-');
@@ -134,6 +134,39 @@ test('the month page shows totals, checks, unread reasons, the agent receipt and
     assert.equal((text.match(/Apagar/g) ?? []).length, 2);
     assert.match(text, /Incluir/);
     assert.doesNotMatch(text, /não está configurada/);
+});
+
+test('the ZIP summary counts what goes in (not excluded, not awaiting confirmation) and how many are still unread', () => {
+    const docs = [
+        doc(),
+        doc({ id: 2, read_status: 'failed' }),
+        doc({ id: 3, excluded: true, read_status: 'queued' }),
+        doc({ id: 4, email: { status: 'pending' } }),
+        doc({ id: 5, email: { status: 'confirmed' }, read_status: 'queued' }),
+        doc({ id: 6, email: { status: null } }),
+    ];
+    // Como scopeIncluded: email_status nulo também entra.
+    assert.deepEqual(zipSummary(docs), { included: 4, unread: 2 });
+    const many = zipSummaryText({ included: 3, unread: 2 });
+    assert.match(many.contents, /Excel do mês e os 3 documentos incluídos/);
+    assert.match(many.warning, /^2 ainda por ler: saem com o nome original/);
+    const one = zipSummaryText({ included: 1, unread: 1 });
+    assert.match(one.contents, /e o documento incluído/);
+    assert.match(one.warning, /^1 ainda por ler: sai /);
+    assert.equal(zipSummaryText({ included: 2, unread: 0 }).warning, null);
+    assert.match(zipSummaryText({ included: 0, unread: 0 }).contents, /só o Excel do mês/);
+});
+
+test('the month page says what the ZIP carries and warns about the unread ones', () => {
+    const html = renderPage(Month, monthProps());
+    assert.match(html, /data-testid="zip-summary"/);
+    const text = plain(html);
+    // doc 1 (lido) e doc 2 (por ler) entram; doc 3 está excluído.
+    assert.match(text, /O ZIP leva o Excel do mês e os 2 documentos incluídos/);
+    assert.match(text, /1 ainda por ler: sai com o nome original e sem valores no Excel/);
+    const allRead = plain(renderPage(Month, monthProps({ documents: [doc()] })));
+    assert.match(allRead, /e o documento incluído/);
+    assert.doesNotMatch(allRead, /ainda por ler/);
 });
 
 test('the month page offers «read again» for the unread, shows the AI pause and a withdrawn receipt', () => {

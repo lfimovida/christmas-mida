@@ -8,3 +8,8 @@ export { StatusPill, PILL_TONES } from "./status-pill";
 export { WithAside } from "./aside";
 export { FOCUS_RING } from "./focus";
 export { Icon, ICONS, ICON_SIZES } from "./icons";
+// LF-100728 — a tabela comum 2.0 e a sua forma de lista no telemóvel.
+export { DataTable, toggleAllKeys, toggleKey, sortIconFor } from "./data-table";
+export { ListRow } from "./list-row";
+export { SelectBox } from "./select-box";
+export { TablePager, rangeLabel } from "./table-pager";

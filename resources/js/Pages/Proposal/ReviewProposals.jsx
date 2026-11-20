@@ -709,7 +709,7 @@ export default function ReviewProposals({
                     Propostas tab read zero for a consultant whose proposals were
                     all converted, with nothing saying where they went. */}
                 {viewMode === "proposals" && search && searchProposalsInPoliciesCount > 0 && (
-                    <div className="mt-6 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between">
+                    <div className="mt-6 bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-center justify-between">
                         <p className="text-sm text-blue-800">
                             <span className="font-semibold">{searchProposalsInPoliciesCount}</span>{" "}
                             {searchProposalsInPoliciesCount === 1
