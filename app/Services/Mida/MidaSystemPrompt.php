@@ -389,7 +389,13 @@ class MidaSystemPrompt
         }
         // LF-100512 — só a quem a definição «Quem abre as reuniões da Mida» dá o painel.
         if (\App\Support\MidaMeetingAccess::allows($user)) {
-            $lines[] = 'Reuniões da Mida → /mida/reunioes (enviar a Mida a uma reunião Zoom, Meet ou Teams; estado, ata e gravação).';
+            // LF-100969 — os passos são os campos do MidaMeetingController::store:
+            // sem artigo no manual, a CEO ouvia «não encontrei no manual».
+            $lines[] = 'Reuniões da Mida → /mida/reunioes (enviar a Mida a uma reunião Zoom, Meet ou Teams; estado, ata e gravação). '
+                .'Para a Mida gravar uma reunião: em /mida/reunioes, dar um título, escolher a plataforma (Zoom, Google Meet ou Microsoft Teams), '
+                .'colar o link https da reunião, escolher a aparência (avatar 3D ou retrato 2D), confirmar a informação aos participantes '
+                .'e a declaração do organizador; a Mida entra na reunião como participante, grava, transcreve e prepara a ata, '
+                .'que se abre na mesma página. A Mida não entra sozinha: é sempre a pessoa que a envia.';
         }
         // LF-1132 — a mesma lista de papéis da rota (WhatsAppUnmatchedAccess).
         if (\App\Support\WhatsAppUnmatchedAccess::allowsByRoleNames($user)) {
