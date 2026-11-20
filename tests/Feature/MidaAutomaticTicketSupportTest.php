@@ -357,14 +357,19 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $this->assertSame(0, $this->provider->calls);
         $this->manual->shouldNotHaveReceived('search');
         $this->assertSame(0, $ticket->comments()->count());
-        Notification::assertNothingSent();
+        // LF-100391 Slice 2 (PR-2, Q6): a real escalation, alerted to support once; nothing to the author.
+        $this->assertSame('mida_enqueue_failed', $ticket->fresh()->escalation_reason);
+        Notification::assertSentToTimes($this->manager, SupportTicketSiteAlertNotification::class, 1);
+        Notification::assertSentTo($this->manager, SupportTicketSiteAlertNotification::class,
+            fn ($n) => $n->event === SupportTicketSiteAlertNotification::ESCALATED);
+        Notification::assertNotSentTo($this->author, SupportTicketSiteAlertNotification::class);
 
         // A second schedule or a stray job run changes nothing and adds nothing.
         $support->schedule($ticket->fresh());
         $this->assertSame('done', $support->process($ticket->id, $audit['fingerprint']));
         $this->assertSame($audit, $ticket->fresh()->mida_automation);
         $this->assertSame([0, 0], [$this->provider->calls, $ticket->comments()->count()]);
-        Notification::assertNothingSent();
+        Notification::assertSentToTimes($this->manager, SupportTicketSiteAlertNotification::class, 1);
 
         // The author never sees the automation record; managers see only the existing four keys.
         $this->actingAs($this->author)->get(route('tickets.show', $ticket))
@@ -529,7 +534,9 @@ class MidaAutomaticTicketSupportTest extends TestCase
                 }
             };
             $this->runAutomatic($ticket);
-            $this->assertSame('invalidated', $ticket->fresh()->mida_automation['state']);
+            // LF-100391 PR-3 (D4): a manager reply hands the ticket to a human (escalated); a
+            // closure or an edit only invalidates the work.
+            $this->assertSame($change === 'reply' ? 'escalated' : 'invalidated', $ticket->fresh()->mida_automation['state']);
             $this->assertSame(0, $ticket->comments()->whereNotNull('mida_key')->count());
         }
     }
@@ -610,7 +617,9 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $this->assertSame(1, $this->manager->notifications()->count());
         $this->assertSame(1, $admin->notifications()->count());
         $key = $ticket->fresh()->mida_automation['fingerprint'];
-        SupportTicketReplyNotifier::notifySupport($ticket->fresh(), $key);
+        // LF-100391 Slice 2 (PR-2): the escalation alert has one key per ticket on every path.
+        \App\Services\Tickets\TicketEscalation::notifySupport($ticket->fresh());
+        SupportTicketReplyNotifier::notifySupport($ticket->fresh(), 'escalation:'.$ticket->id);
         $this->assertSame(3, DB::table('notifications')->count());
         SupportTicketReplyNotifier::notifyAuthor($ticket->fresh(), SupportTicketSiteAlertNotification::REPLY, null, false, $key);
         SupportTicketReplyNotifier::notifyAuthor($ticket->fresh(), SupportTicketSiteAlertNotification::REPLY, null, false, $key);
@@ -691,11 +700,12 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $proposal = new Proposal;
         $proposal->id = 991;
         (new ReflectionMethod(RgpdConsentWithdrawalService::class, 'anonymiseSupportTickets'))->invoke(null, $proposal);
-        $this->assertNull($ticket->fresh()->mida_automation);
+        // LF-100391 Slice 2: a data-free «purged» marker (see anonymiseSupportTickets).
+        $this->assertSame(['state' => 'purged'], $ticket->fresh()->mida_automation);
         $this->assertNull($ticket->fresh()->mida_suggestion);
         $this->assertNull($ticket->comments()->first()->mida_provenance);
         app(MidaAutomaticTicketSupport::class)->process($ticket->id, $fp);
-        $this->assertNull($ticket->fresh()->mida_automation);
+        $this->assertSame(['state' => 'purged'], $ticket->fresh()->mida_automation);
     }
 
     public function test_support_tables_are_transactional_and_rollback_protects_system_comments(): void

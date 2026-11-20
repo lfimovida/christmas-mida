@@ -90,6 +90,12 @@ class RgpdEmailLogPurgeTest extends TestCase
         $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
 
         $rows = DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->get();
+
+        // LF-1598: o aviso aos bancos está ligado de origem e este processo
+        // enviou a um banco, por isso há UMA linha do aviso (a do serviço, não
+        // uma segunda do listener). As 2 linhas de antes mantêm-se.
+        $this->assertCount(1, $rows->where('email_type_key', RgpdConsentWithdrawalService::BANK_NOTICE_KEY));
+        $rows = $rows->where('email_type_key', '!=', RgpdConsentWithdrawalService::BANK_NOTICE_KEY);
         $this->assertCount(2, $rows);
 
         foreach ($rows as $row) {

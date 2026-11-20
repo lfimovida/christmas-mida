@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\EnsureInsuranceStepPrerequisites;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -47,18 +48,28 @@ class ProposalEmissionController extends Controller
         // de seguro. Qualquer outra entrada (o cartão «Emitir Propostas» da
         // homepage, um link) é uma proposta nova: os contactos da lead X não
         // podem preencher a proposta do cliente Y, nem X ficar ligada a ela.
-        $cameBackFromInsuranceType = parse_url((string) $request->headers->get('referer'), PHP_URL_PATH)
-            === parse_url(route('proposal.insurance-type'), PHP_URL_PATH);
+        $refererPath = parse_url((string) $request->headers->get('referer'), PHP_URL_PATH);
+        $cameBackFromInsuranceType = $refererPath === parse_url(route('proposal.insurance-type'), PHP_URL_PATH);
+        $cameBackFromFirstHolder = $refererPath === parse_url(route('proposal.first-holder'), PHP_URL_PATH);
 
-        $proposal = [
-            'steps' => $proposal['steps'] ?? [],
-            'current_route' => Route::currentRouteName(),
-            'previous_route' => $proposal['previous_route'] ?? null,
-            'creator_id' => $finalCreatorId,
-        ] + ($cameBackFromInsuranceType ? array_filter([
-            'lead_id' => $proposal['lead_id'] ?? null,
-            'lead_prefill' => $proposal['lead_prefill'] ?? null,
-        ]) : []);
+        $resumeKey = EnsureInsuranceStepPrerequisites::RESUME_FUNDING_AT_SECTOR_CHOOSER;
+        if (($cameBackFromFirstHolder || $request->session()->get($resumeKey))
+            && (int) ($proposal['steps']['proposal.business-sector']['business_sector'] ?? 0) === 2) {
+            // A reload of the chooser still belongs to the same funding proposal.
+            $request->session()->flash($resumeKey, true);
+            $proposal['current_route'] = Route::currentRouteName();
+            unset($proposal['lead_id'], $proposal['lead_prefill']);
+        } else {
+            $proposal = [
+                'steps' => $proposal['steps'] ?? [],
+                'current_route' => Route::currentRouteName(),
+                'previous_route' => $proposal['previous_route'] ?? null,
+                'creator_id' => $finalCreatorId,
+            ] + ($cameBackFromInsuranceType ? array_filter([
+                'lead_id' => $proposal['lead_id'] ?? null,
+                'lead_prefill' => $proposal['lead_prefill'] ?? null,
+            ]) : []);
+        }
         session()->put('proposal', $proposal);
         
         // Ensure creator_id is also stored in nested session key for consistency
@@ -188,7 +199,13 @@ class ProposalEmissionController extends Controller
             // Identity documents are keyed by titular type/index, which mean
             // different people in each wizard — they belong to the abandoned
             // proposal, not to this one.
-            unset($proposal['cc_documents'], $proposal['cc_first']);
+            unset(
+                $proposal['cc_documents'],
+                $proposal['cc_first'],
+                $proposal['important_document'],
+                $proposal['skipped_sector'],
+                $proposal[ProposalDraft::SESSION_KEY],
+            );
         }
 
         $proposal['steps'][$proposal['current_route']] = $validated;
@@ -199,9 +216,10 @@ class ProposalEmissionController extends Controller
 
     public function resetProposalAndRedirect()
     {
-        // Clear the proposal session and creator_id
-        session()->forget('proposal');
-        session()->forget('proposal.creator_id');
+        session()->forget([
+            'proposal',
+            EnsureInsuranceStepPrerequisites::RESUME_FUNDING_AT_SECTOR_CHOOSER,
+        ]);
 
         // Redirect to business sector selection page to start a new proposal
         return redirect()->route('proposal.business-sector');

@@ -1,40 +1,48 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateNotes, assembleMinutes } from '../lib/grounded-minutes.js';
+import { normalizeBlock, assembleMinutes } from '../lib/grounded-minutes.js';
 
-const line = (id, text, extra = {}) => ({ id, text, rel: 10, speaker: 'Francisco', ...extra });
-const cite = (s, extra = {}) => ({ linha: s.id, citacao: s.text, ...extra });
-test('rewritten quotes, invented decisions and unrelated evidence IDs are rejected', () => {
-    const s = line('L1', 'Na segunda-feira vamos rever a proposta e definir os próximos passos.');
-    const out = validateNotes({ decisoes: [cite(s, { citacao: 'Resolver o projeto na segunda-feira.' }), { linha: 'L99', citacao: s.text }, cite(s)] }, [s]);
-    assert.equal(out.decisoes.length, 0);
-    assert.equal(out.rejected, 3);
-    assert.equal(out.questoes_em_aberto[0].citacao, s.text);
+test('model output is reduced to clean, bounded fields; malformed items are dropped', () => {
+    const out = normalizeBlock({
+        resumo: '  Falou-se   da proposta. ',
+        decisoes: [{ texto: 'Avançar com a proposta.', instante: '12:30' }, { texto: '' }, 'lixo', { texto: 'Sem hora', instante: 'ontem' }],
+        tarefas: [{ tarefa: 'Enviar a proposta', responsavel: ' Ana ', prazo: 'até sexta', instante: '3:05' }, { tarefa: 'Rever', responsavel: 42, prazo: '' }],
+        questoes_em_aberto: [{ texto: 'Qual o orçamento?', instante: '20:00' }],
+    });
+    assert.equal(out.resumo, 'Falou-se da proposta.');
+    assert.deepEqual(out.decisoes, [{ texto: 'Avançar com a proposta.', instante: '12:30' }, { texto: 'Sem hora', instante: null }]);
+    assert.deepEqual(out.tarefas[0], { tarefa: 'Enviar a proposta', responsavel: 'Ana', prazo: 'até sexta', instante: '3:05' });
+    assert.deepEqual(out.tarefas[1], { tarefa: 'Rever', responsavel: null, prazo: null, instante: null });
+    assert.equal(out.questoes_em_aberto.length, 1);
 });
-test('quotes must include negation and decisions cannot be made by the assistant', () => {
-    const s = line('L1', 'Não decidimos criar o projeto.'), bot = line('L2', 'Decidimos criar o projeto.', { mida: true });
-    const out = validateNotes({ decisoes: [cite(s), cite(s, { citacao: 'decidimos criar o projeto.' }), cite(bot)] }, [s, bot]);
-    assert.equal(out.decisoes.length, 0); assert.equal(out.rejected, 3);
+
+test('non-object or empty model output yields empty notes instead of throwing', () => {
+    for (const bad of [null, undefined, 'x', {}, { decisoes: 'não é lista' }]) {
+        const out = normalizeBlock(bad);
+        assert.equal(out.resumo, ''); assert.deepEqual([out.decisoes, out.tarefas, out.questoes_em_aberto], [[], [], []]);
+    }
 });
-test('explicit decision is retained, with its original spelling and full evidence', () => {
-    const s = line('L1', 'Decidimos criar o projeto Auraora.');
-    const out = validateNotes({ decisoes: [cite(s)] }, [s]);
-    assert.equal(out.decisoes[0].citacao, s.text);
-    assert.equal(out.decisoes[0].linha, 'L1');
+
+test('blocks merge in order, items keep their instant, and the ata is flagged for human review', () => {
+    const a = normalizeBlock({ resumo: 'Início.', decisoes: [{ texto: 'Decisão A', instante: '01:00' }], tarefas: [{ tarefa: 'Tarefa A', instante: '02:00' }] });
+    const b = normalizeBlock({ resumo: 'Fim.', questoes_em_aberto: [{ texto: 'Dúvida B', instante: '40:00' }] });
+    const r = assembleMinutes([a, b], { participants: ['Ana'], source: 'fixture', counts: {}, lines: 2 });
+    assert.equal(r.resumo, 'Início.\n\nFim.');
+    assert.deepEqual(r.decisoes, ['Decisão A (01:00)']);
+    assert.deepEqual(r.tarefas, [{ tarefa: 'Tarefa A (02:00)', responsavel: null, prazo: null }]);
+    assert.deepEqual(r.questoes_em_aberto, ['Dúvida B (40:00)']);
+    assert.equal(r.blocks, 2); assert.equal(r.quality.requiresHumanReview, true);
 });
-test('task owner must be explicit subject; date conversion and substring guesses are rejected', () => {
-    const s = line('L1', 'O Francisco prepara a proposta até sexta-feira.');
-    const out = validateNotes({ tarefas: [cite(s, { responsavel: 'Francisco', prazo: 'até sexta-feira' })] }, [s]);
-    assert.equal(out.tarefas[0].responsavel, 'Francisco');
-    assert.equal(out.tarefas[0].prazo, 'até sexta-feira');
-    const wrong = validateNotes({ tarefas: [cite(s, { responsavel: 'Francis', prazo: '23/10/2026' })] }, [s]);
-    assert.equal(wrong.tarefas[0].responsavel, null); assert.equal(wrong.tarefas[0].prazo, null);
-    const recipient = line('L2', 'Vamos enviar a proposta à Ana até sexta-feira.');
-    assert.equal(validateNotes({ tarefas: [cite(recipient, { responsavel: 'Ana' })] }, [recipient]).tarefas[0].responsavel, null);
-});
-test('deterministic merge keeps early and late evidence and declares recognition limitations', () => {
-    const a = line('L1', 'Tema do início.'), b = line('L99', 'Tema do fim.');
-    const report = assembleMinutes([validateNotes({ temas: [cite(a)] }, [a]), validateNotes({ temas: [cite(b)] }, [b])], { participants: ['Francisco'], source: 'fixture', counts: {}, lines: 2 });
-    assert.match(report.resumo, /Tema do início/); assert.match(report.resumo, /Tema do fim/);
-    assert.equal(report.quality.requiresHumanReview, true); assert.equal(report.blocks, 2);
+
+test('LF-100897: decisions, tasks and questions come out in transcript order across blocks; untimed items stay with their neighbour', () => {
+    const a = normalizeBlock({ resumo: 'A.',
+        decisoes: [{ texto: 'D 02:52', instante: '02:52' }, { texto: 'D 03:11', instante: '03:11' }, { texto: 'D 00:55', instante: '00:55' }],
+        tarefas: [{ tarefa: 'T 57:21', instante: '57:21' }, { tarefa: 'T sem hora' }, { tarefa: 'T 54:20', instante: '54:20' }],
+        questoes_em_aberto: [{ texto: 'Q 11:55', instante: '11:55' }] });
+    const b = normalizeBlock({ resumo: 'B.', questoes_em_aberto: [{ texto: 'Q 10:00', instante: '10:00' }, { texto: 'Q 100:05', instante: '100:05' }] });
+    const r = assembleMinutes([a, b], { participants: [], source: 'fixture', counts: {}, lines: 0 });
+    assert.deepEqual(r.decisoes, ['D 00:55 (00:55)', 'D 02:52 (02:52)', 'D 03:11 (03:11)']);
+    assert.deepEqual(r.tarefas.map(t => t.tarefa), ['T 54:20 (54:20)', 'T 57:21 (57:21)', 'T sem hora']);
+    assert.deepEqual(r.questoes_em_aberto, ['Q 10:00 (10:00)', 'Q 11:55 (11:55)', 'Q 100:05 (100:05)']);
+    assert.equal(r.resumo, 'A.\n\nB.');
 });

@@ -10,8 +10,8 @@ final class MeetingPdf
 {
     public function render(MidaMeeting $meeting, string $kind, string $source): string
     {
-        $markdown = $kind === 'minutes' ? $source : null;
-        $transcript = $kind === 'transcript' ? $this->transcript($source) : [];
+        $markdown = $kind === 'minutes' ? self::withMeetingTitle($source, (string) $meeting->title) : null;
+        $transcript = $kind === 'transcript' ? $this->transcriptRows($meeting, $source) : [];
 
         $html = $markdown === null ? null : Str::markdown($markdown, [
             'html_input' => 'strip',
@@ -31,6 +31,17 @@ final class MeetingPdf
         return $pdf->output();
     }
 
+    /** Igual a minutesWithMeetingTitle (resources/js/lib/midaMeetings.js): o título genérico do worker dá lugar ao da reunião. */
+    public static function withMeetingTitle(string $text, string $title): string
+    {
+        $title = trim((string) preg_replace('/[\r\n]+/', ' ', $title));
+        if ($title === '') {
+            return $text;
+        }
+
+        return (string) preg_replace_callback('/^#\h+Ata\h+—\h+Reunião\h+—\h+ata para revisão\h*$/mu', fn () => '# Ata — '.$title, $text, 1);
+    }
+
     private function warnings(string $text, array $participants): array
     {
         $section = function (string $title) use ($text): string {
@@ -40,7 +51,7 @@ final class MeetingPdf
         };
         $warnings = [];
         if (preg_match_all('/\[\d+:\d{2}\]/', $section('Resumo')) >= 2) {
-            $warnings[] = 'O resumo recebido reproduz intervenções da transcrição. O conteúdo foi preservado para revisão.';
+            $warnings[] = 'O resumo cita falas da transcrição em vez de as resumir. Reveja-o antes de partilhar a ata.';
         }
         if (preg_match('/\[\d+:\d{2}\].*Mida:/u', $section('Decisões'))) {
             $warnings[] = 'As decisões recebidas incluem falas transcritas da Mida. Confirme possíveis repetições no conteúdo gerado.';
@@ -52,7 +63,34 @@ final class MeetingPdf
         return $warnings;
     }
 
-    private function transcript(string $source): array
+    /** Sem as duas datas, uma hora relativa pode ir até um dia (o teto do worker durante a reunião). */
+    private const DEFAULT_MAX_SECONDS = 86400.0;
+
+    /** As horas do Recall contam do início da gravação, que vem depois do started_at. */
+    private const DURATION_SLACK_SECONDS = 300;
+
+    /**
+     * LF-100703 — duração observada da reunião + folga, ou um dia sem started_at/ended_at.
+     * Igual a maxRelSeconds em tools/mida-meet/lib/report.js.
+     */
+    public static function maxSeconds(MidaMeeting $meeting): float
+    {
+        $start = $meeting->started_at;
+        $end = $meeting->ended_at;
+        if ($start === null || $end === null || $end->lessThan($start)) {
+            return self::DEFAULT_MAX_SECONDS;
+        }
+
+        return (float) ($end->getTimestamp() - $start->getTimestamp()) + self::DURATION_SLACK_SECONDS;
+    }
+
+    /** As linhas do PDF da transcrição, com o teto DESTA reunião (o que render() usa). */
+    public function transcriptRows(MidaMeeting $meeting, string $source): array
+    {
+        return $this->transcript($source, self::maxSeconds($meeting));
+    }
+
+    private function transcript(string $source, float $maxSeconds = self::DEFAULT_MAX_SECONDS): array
     {
         $decoded = json_decode($source, true);
         if (is_array($decoded) && array_is_list($decoded)) {
@@ -67,7 +105,7 @@ final class MeetingPdf
                     continue;
                 }
                 $seconds = $words[0]['start_timestamp']['relative'] ?? null;
-                $time = $this->time($seconds);
+                $time = $this->time($seconds, $maxSeconds);
                 $name = $segment['participant']['name'] ?? null;
                 $rows[] = [
                     'time' => $time,
@@ -94,9 +132,14 @@ final class MeetingPdf
         return array_map(fn ($row) => array_diff_key($row, ['_sort' => true]), $rows);
     }
 
-    private function time(mixed $seconds): string
+    /**
+     * LF-100703 — a regra ÚNICA (igual a relTime em tools/mida-meet/lib/report.js): um número JSON (a
+     * string "5" é dado anómalo), finito, >= 0 e <= a duração observada da reunião; senão, hora
+     * desconhecida («--:--», no fim). Como o teto é no máximo a duração real, nunca chega ao limite do int.
+     */
+    private function time(mixed $seconds, float $maxSeconds = self::DEFAULT_MAX_SECONDS): string
     {
-        if (! is_numeric($seconds) || ! is_finite((float) $seconds) || (float) $seconds < 0) {
+        if ((! is_int($seconds) && ! is_float($seconds)) || ! is_finite((float) $seconds) || $seconds < 0 || $seconds > $maxSeconds) {
             return '--:--';
         }
         $seconds = max(0, (int) round((float) $seconds));

@@ -30,7 +30,7 @@ test.describe('smoke — site público', () => {
     });
   }
 
-  test('/ leva à página inicial pública', async ({ page, pageErrors }) => {
+  test('/ leva à página inicial pública', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     await expectPageLoads(page, pageErrors, '/', '/inicio');
   });
 });

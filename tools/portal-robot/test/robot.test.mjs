@@ -236,6 +236,36 @@ describe('portal robot against the mock portal', { skip: findChrome() ? false : 
             assert.equal(manifest.identity[portal], identityHash(manifest.identity.salt, '999999990'));
         });
     }
+    // LF-1560, first live run (05/11/2026): the real AT form shows the NIF only as text after «Nº Contribuinte:»
+    test('AT: the NIF in the old hidden form field is still read', async () => {
+        const { manifest } = await run({ atNifMarkup: 'input' }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'ok');
+    });
+    test('AT: the NIF line filled in after load is waited for', async () => {
+        const { manifest } = await run({ atNifDelayMs: 1500 }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'ok');
+    });
+    // LF-1560, live run 05/11/2026: after «Confirmar» the robot saw no «Obter» on emissaoCertidao.action
+    test('AT issue: an «Obter» that is not shown is still clicked', async () => {
+        const { manifest, mock } = await run({ issueObter: 'hidden' }, 'at_nao_divida', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'ok');
+        assert.equal(mock.issued.N, 1);
+    });
+    test('AT issue: no «Obter» on the issue page → the new certificate is taken from «Consultar Certidões»', async () => {
+        const { manifest, lines } = await run({ issueObter: 'missing' }, 'at_nao_divida', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'ok');
+        const seen = lines.find((l) => l.includes('"issue_page"'));
+        assert.ok(seen, 'what the page had is logged');
+        // through the logger's allowed fields: the address (no query) and form names, no page text
+        assert.match(seen, /"path":"[^"]*\/pt\/emissaoCertidao\.action"/);
+        assert.match(seen, /"reason":"forms=pesquisa;obterBtn_in_html=0;frames=0"/);
+        assert.match(seen, /"count":0/);
+    });
+    test('AT certificate form without a NIF: identity_unknown, nothing issued (fail closed)', async () => {
+        const { manifest, mock } = await run({ atNifMarkup: 'none' }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'identity_unknown');
+        assert.deepEqual(mock.issued, { N: 0, O: 0, '20': 0, ss: 0 });
+    });
     test('SS home without a readable NIF: identity_unknown, nothing fetched (fail closed)', async () => {
         const { manifest } = await run({ nif: '' }, 'ss_nao_divida', { identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
         assert.equal(manifest.results[0].status, 'identity_unknown');

@@ -234,6 +234,8 @@ class HomepagePerRoleTest extends TestCase
      */
     private const OPENS_BY_REDIRECT = [
         'proposal.start-funding' => '/proposta/financiamentos/primeiro-titular',
+        // LF-100707: «Emitir propostas» limpa a proposta em curso e segue para o setor de negócio.
+        'proposal.reset-and-redirect' => '/proposta/sector-de-negocio',
         // O Gestor de Crédito aterra no painel de crédito.
         'dashboard' => '/painel/credito',
     ];
@@ -250,9 +252,14 @@ class HomepagePerRoleTest extends TestCase
 
         if ($response->isRedirect()) {
             $to = (string) parse_url((string) $response->headers->get('Location'), PHP_URL_PATH);
-            $ok = (self::OPENS_BY_REDIRECT[$routeName] ?? null) === $to;
+            if ((self::OPENS_BY_REDIRECT[$routeName] ?? null) !== $to) {
+                return [false, "{$status} → {$to}"];
+            }
 
-            return [$ok, "{$status} → {$to}"];
+            // O destino do fluxo tem de abrir mesmo (2xx), não só o redirect.
+            $landing = $this->actingAs($user)->get($to)->status();
+
+            return [$landing >= 200 && $landing < 300, "{$status} → {$to} → {$landing}"];
         }
 
         $why = '';

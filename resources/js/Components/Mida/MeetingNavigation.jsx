@@ -7,7 +7,7 @@ export default function MeetingNavigation({ active }) {
     if (!meetings && !finance) return null;
 
     return (
-        <nav aria-label="Reuniões MIDA" className="flex gap-6 border-b border-gray-200 mb-6">
+        <nav aria-label="Reuniões MIDA" className="flex gap-6 border-b border-neutral-200 mb-6">
             {[
                 [meetings, "meetings", "mida-meetings.index", "Reuniões"],
                 [finance, "finance", "mida-meetings.finance", "Custos"],

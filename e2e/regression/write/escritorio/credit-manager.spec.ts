@@ -70,12 +70,13 @@ test.describe.configure({ mode: 'serial' });
 test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', () => {
   test.use({ role: 'creditManager' });
 
-  test('cria um processo em nome do Consultor em /processos/criar e ele persiste', async ({ page, pageErrors }) => {
+  test('cria um processo em nome do Consultor em /processos/criar e ele persiste', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     const consultant = credentials('consultant', 'write');
     test.skip(!consultant, 'Sem credenciais do Consultor (o processo é associado a ele)');
 
     await gotoReady(page, '/processos/criar');
-    await expect(page.getByText('CRIAR NOVO PROCESSO DE CRÉDITO')).toBeVisible();
+    // LF-100693: o texto também está na migalha de pão; afirma-se o título.
+    await expect(page.getByRole('heading', { level: 1, name: 'CRIAR NOVO PROCESSO DE CRÉDITO' })).toBeVisible();
 
     // «Associar Agente»: a lista traz nome + email. Procura-se pelo email da
     // conta de teste (lido do ambiente) — um só resultado, sem depender do nome.
@@ -125,7 +126,7 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     expectNoPageErrors(pageErrors);
   });
 
-  test('o portão RGPD recusa avançar para «Crédito Aprovado» e a etapa não muda', async ({ page, pageErrors }) => {
+  test('o portão RGPD recusa avançar para «Crédito Aprovado» e a etapa não muda', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     test.skip(!detailPath, 'O processo do 1.º teste não foi criado');
     await gotoReady(page, detailPath);
     await expect(stageBox(page, 'RGPD enviado')).toBeChecked();
@@ -188,8 +189,14 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     await gc.getByRole('button', { name: 'Guardar' }).click();
     expect((await assign).status()).toBeLessThan(400);
     await expect(
-      page.getByRole('region', { name: /Notifications/ }).getByText('Gestor(a) de Crédito atualizada'),
+      // LF-1622: a mensagem do servidor ganha (ProcessManagementController::updateCreditManager).
+      page.getByRole('region', { name: /Notifications/ }).getByText(`Gestor(a) de Crédito atribuída: ${gcName}.`),
     ).toBeVisible();
+    // LF-1622: UM aviso só. Contado já (sem esperar): o duplicado nasceria no
+    // mesmo instante, e um toHaveCount com retry passava quando ele expirasse.
+    expect(
+      await page.locator('[data-sonner-toast]').filter({ hasText: /Gestor\(a\) de Crédito (atualizada|atribuída)/ }).count(),
+    ).toBe(1);
     // Sem responsável, a página ofereceria a GC também como responsável — aqui
     // o responsável é o Consultor, e a pergunta não aparece.
     await expect(page.getByText('Definir também como responsável?')).toHaveCount(0);
@@ -262,7 +269,8 @@ test.describe('Gestora de Crédito — vê os processos atribuídos a ela', () =
 test.describe('Super Gestora de Crédito — fecha o processo', () => {
   test.use({ role: 'creditManager' });
 
-  test('descontinua o processo com motivo e a etapa fica gravada', async ({ page, pageErrors }) => {
+  // LF-100700 (validation): tagged too, so the pre-deploy smoke closes the process it creates.
+  test('descontinua o processo com motivo e a etapa fica gravada', { tag: '@predeploy' }, async ({ page, pageErrors }) => {
     test.skip(!detailPath, 'O processo do 1.º teste não foi criado');
     await gotoReady(page, detailPath);
     await expect(stageBox(page, 'RGPD enviado')).toBeChecked();

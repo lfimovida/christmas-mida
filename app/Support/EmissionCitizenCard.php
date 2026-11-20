@@ -38,17 +38,39 @@ final class EmissionCitizenCard
         'proposal.second-holder' => 2,
     ];
 
-    /** Os campos do formulário que cada assistente pode receber da leitura. */
-    private const FORM_FIELDS = [
-        1 => ['name', 'taxpayer_number', 'citizen_card', 'citizen_card_expiration', 'birth_date', 'citizenship', 'gender', 'place_of_birth'],
-        2 => ['name', 'birth_date'],
+    /**
+     * UMA só lista dos campos que o leitor do assistente lê no seguro
+     * (LF-1113 P5): campo do formulário => campo do leitor partilhado. Hoje são
+     * 8, como a LF-1556 aprovou, com a declaração do consultor. Cortar para
+     * nome + data de nascimento (pergunta P5, em aberto com o André e a
+     * Liliana) é editar só esta constante: o que se pede ao modelo e o que o
+     * formulário aceita saem daqui.
+     */
+    public const INSURANCE_FIELDS = [
+        'name' => 'name',
+        'taxpayer_number' => 'nif',
+        'citizen_card' => 'citizen_card',
+        'citizen_card_expiration' => 'citizen_card_expiration',
+        'birth_date' => 'birth_date',
+        'citizenship' => 'nationality',
+        'gender' => 'gender',
+        'place_of_birth' => 'birth_place',
     ];
 
+    /** No financiamento só nome e data de nascimento (o titular não pede mais). */
+    public const FUNDING_FIELDS = ['name', 'birth_date'];
+
+    /** Os campos do formulário que cada assistente pode receber da leitura. */
+    private static function formFields(int $sector): array
+    {
+        return $sector === 1 ? array_keys(self::INSURANCE_FIELDS) : ($sector === 2 ? self::FUNDING_FIELDS : []);
+    }
+
     /** Os campos do leitor partilhado que cada assistente pede ao modelo (nada além do que o formulário usa). */
-    public const READ_FIELDS = [
-        1 => ['name', 'nif', 'citizen_card', 'citizen_card_expiration', 'birth_date', 'nationality', 'gender', 'birth_place'],
-        2 => ['name', 'birth_date'],
-    ];
+    public static function readFields(int $sector): array
+    {
+        return $sector === 1 ? array_values(self::INSURANCE_FIELDS) : ($sector === 2 ? self::FUNDING_FIELDS : []);
+    }
 
     /**
      * Leitura ativa na emissão: as três aprovações da #691 (e o Azure
@@ -121,7 +143,7 @@ final class EmissionCitizenCard
         ];
 
         return array_filter(
-            array_intersect_key($mapped, array_flip(self::FORM_FIELDS[$sector] ?? [])),
+            array_intersect_key($mapped, array_flip(self::formFields($sector))),
             fn ($value) => $value !== null && $value !== '',
         );
     }
@@ -147,6 +169,9 @@ final class EmissionCitizenCard
      */
     public static function bindToStep(array $proposal, string $step): array
     {
+        if ((self::STEPS[$step] ?? null) === 1) {
+            $proposal = self::bindRead($proposal, $step);
+        }
         $pending = $proposal['cc_first'][$step] ?? null;
         unset($proposal['cc_first'][$step]);
         if (! is_array($pending)) {
@@ -205,11 +230,82 @@ final class EmissionCitizenCard
                     'titular_fingerprint' => CCDocumentController::insuranceTitularToken($step, $data),
                     'titular_name' => $data['name'] ?? null,
                 ];
+            } else {
+                // LF-1591 — o titular a quem o ficheiro pertence (ver
+                // reconcileFundingSessionDocuments); sem isto a página dos
+                // documentos descartava-o como de ninguém.
+                $document += [
+                    'titular_step' => $step,
+                    'titular_fingerprint' => CCDocumentController::fundingTitularToken($step, $data),
+                    'titular_name' => $data['name'] ?? null,
+                    'titular_holder' => CCDocumentController::fundingHolderFields($data),
+                ];
             }
             $proposal['cc_documents'][$key] = $document;
         }
 
         return $proposal;
+    }
+
+    /**
+     * LF-1773 (addendum 19/11) — a reading of this insurance person's CC is
+     * about to go to the model, on the consultant's declaration and before
+     * any RGPD consent exists. Kept in the session: WHEN and WHO, never what
+     * was read. The earliest pending read of the step stays. Insurance only
+     * and only with INSURANCE_RGPD_CONSENT_ENABLED (it ends on the person's
+     * consent row).
+     */
+    public static function noteRead(array $proposal, string $step, ?int $userId): array
+    {
+        if ((self::STEPS[$step] ?? null) !== 1 || ! \App\Models\InsuranceRgpdConsent::enabled()) {
+            return $proposal;
+        }
+        $proposal['cc_reads_pending'][$step] ??= ['at' => now()->toIso8601String(), 'by' => $userId];
+
+        return $proposal;
+    }
+
+    /**
+     * LF-1773 — the person's form was submitted: the pending read now belongs
+     * to that person, by the LF-100554 fingerprint (document + NIF). A later
+     * change of person in the same step no longer matches it. Same person
+     * read again: the earliest read stays.
+     */
+    private static function bindRead(array $proposal, string $step): array
+    {
+        $pending = $proposal['cc_reads_pending'][$step] ?? null;
+        unset($proposal['cc_reads_pending'][$step]);
+        if (! is_array($pending)) {
+            return $proposal;
+        }
+        $fingerprint = CCDocumentController::insuranceTitularToken($step, $proposal['steps'][$step] ?? []);
+        $existing = $proposal['cc_reads'][$step] ?? null;
+        if (is_array($existing) && ($existing['fingerprint'] ?? null) === $fingerprint && ($existing['at'] ?? '') <= $pending['at']) {
+            return $proposal;
+        }
+        $proposal['cc_reads'][$step] = $pending + ['fingerprint' => $fingerprint];
+
+        return $proposal;
+    }
+
+    /**
+     * LF-1773 — the reads that still belong to the person now in each step
+     * (fingerprint unchanged), for the submit.
+     *
+     * @return array<string, array{at: string, by: ?int}>
+     */
+    public static function boundReads(array $proposal): array
+    {
+        $reads = [];
+        foreach ((array) ($proposal['cc_reads'] ?? []) as $step => $read) {
+            $data = $proposal['steps'][$step] ?? null;
+            if (is_array($read) && is_array($data)
+                && ($read['fingerprint'] ?? null) === CCDocumentController::insuranceTitularToken($step, $data)) {
+                $reads[$step] = ['at' => $read['at'], 'by' => $read['by'] ?? null];
+            }
+        }
+
+        return $reads;
     }
 
     /** Apaga os ficheiros do passo do CC de uma pessoa (o consultor recomeçou ou removeu). */

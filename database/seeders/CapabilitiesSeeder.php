@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\Role;
 use App\Support\Capabilities\CapabilityCatalogue;
+use App\Support\MarketingStudioAccess;
 use App\Support\MidaAccess;
 use App\Support\MidaMeetingAccess;
 use App\Support\ProcessEmailAccess;
@@ -107,6 +108,8 @@ class CapabilitiesSeeder extends Seeder
         'comissoes.rever_publicar' => self::FINANCE,
         'comissoes.pagar' => self::FINANCE,
         'comissoes.em_atraso' => self::FINANCE,
+        // LF-1651 — CommissionSavingsController::ROLES
+        'comissoes.a_guardar' => self::FINANCE,
         'comissoes.diagnostico' => self::FINANCE,
         // ComissoesController::FINANCIAL_ROLES
         'comissoes.ver_financeiro' => self::FINANCE,
@@ -121,7 +124,10 @@ class CapabilitiesSeeder extends Seeder
         'rvs.sincronizar' => self::FINANCE,
         'pagamentos.internos' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
         'pagamentos.consultores' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'],
-        'contratos_consultores.gerir' => ['CEO', 'AdministrativeCoordinator'],
+        // role: de painel/consulta-contratos (LF-1653: a Diretora Financeira também)
+        'contratos_consultores.gerir' => ['CEO', 'AdministrativeCoordinator', 'FinancialDirector'],
+        // App\Support\AccountingAccess::ROLES (LF-1656)
+        'contabilidade.pacote' => self::FINANCE,
 
         // ProcessManagementAccess::ROLES / SEES_EVERY_PROCESS_ROLES; role: de routes/web.php e proposals.php
         'processos.ver' => ['CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'OperationsDirector', 'FinancialDirector', 'Trainee'],
@@ -204,6 +210,10 @@ class CapabilitiesSeeder extends Seeder
         'mida.modo_deus' => ['CEO', 'SuperAdmin'],
         'mida.reunioes' => ['CEO', 'SuperAdmin'],
         'mida.reunioes_financeiro' => ['CEO', 'SuperAdmin'],
+
+        // = MarketingStudioAccess::DEFAULT_ROLES (LF-1558); run() grava a
+        // definição `marketing_studio_roles` quando existe.
+        'marketing.estudio' => ['CEO', 'SuperAdmin', 'MarketingDirector'],
     ];
 
     /**
@@ -260,6 +270,7 @@ class CapabilitiesSeeder extends Seeder
         $grants['mida.usar'] = MidaAccess::visibleRoles();
         $grants['mida.reunioes'] = MidaMeetingAccess::roles();
         $grants['email_processos.usar'] = ProcessEmailAccess::visibleRoles();
+        $grants['marketing.estudio'] = MarketingStudioAccess::roles();
 
         $visibility = VisibilityScope::settings();
 

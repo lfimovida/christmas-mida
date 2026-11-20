@@ -53,6 +53,9 @@ class HouseController extends Controller
                     'bedrooms' => $house->bedrooms,
                     'bathrooms' => $house->bathrooms,
                     'is_active' => $house->is_active,
+                    // LF-100650 — fora do site porque um processo suspendeu o
+                    // anúncio: a gestão pode «Manter desligada» (keepOff).
+                    'suspended_by_process' => ! $house->is_active && $house->deactivated_by === House::DEACTIVATED_BY_PROCESS,
                     'is_highlighted' => $house->is_highlighted,
                     'highlight_message' => $house->highlight_message,
                     'main_image' => $house->images->first()?->url,
@@ -556,34 +559,12 @@ class HouseController extends Controller
         }
 
         $sentForApproval = false;
-        $needsApproval = ! $isManager
-            && ($house->status === 'approved' || $house->is_active || $house->hasPendingChanges());
+        // LF-100650: a regra e a junção vivem no modelo (House::editsNeedApproval
+        // e House::mergePendingChanges), as mesmas que o processo usa.
+        $needsApproval = ! $isManager && $house->editsNeedApproval();
 
         if ($needsApproval) {
-            // Junta às pendentes que já existam: o formulário mostra os valores
-            // publicados, por isso um campo igual ao publicado não desfaz uma
-            // alteração pendente anterior.
-            $pendingChanges = $house->pending_changes ?: [];
-            foreach ($houseData as $key => $value) {
-                // LF-100576: the request arrives trimmed (TrimStrings) and the
-                // browser posts textareas with "\r\n"; the stored text may not
-                // match (reject() joins notes with "\n\n", and rows rejected
-                // before this change start with it). A difference only in
-                // line-break style or leading/trailing whitespace is no change.
-                $stored = $house->$key;
-                if (is_string($stored) && is_string($value)) {
-                    $normalise = fn (string $text) => trim(str_replace(["\r\n", "\r"], "\n", $text));
-                    if ($normalise($stored) === $normalise($value)) {
-                        continue;
-                    }
-                }
-                if ($stored != $value) {
-                    $pendingChanges[$key] = [
-                        'old' => $house->$key,
-                        'new' => $value
-                    ];
-                }
-            }
+            $pendingChanges = $house->mergePendingChanges($houseData);
 
             if (!empty($pendingChanges)) {
                 $house->update([
@@ -595,6 +576,11 @@ class HouseController extends Controller
                 $sentForApproval = true;
             }
         } else {
+            // LF-100650: o formulário envia sempre `is_active` (o «0» de uma
+            // casa desligada não quer dizer «desliga-a outra vez»), por isso
+            // gravar não muda quem a desligou; só o hook do modelo, quando ela
+            // passa mesmo de ligada a desligada. Manter desligada uma casa que
+            // um processo suspendeu é uma acção explícita (keepOff).
             $house->update($houseData);
         }
 
@@ -691,6 +677,29 @@ class HouseController extends Controller
         $house->delete();
 
         return redirect()->route('admin.houses.index')->with('success', 'Casa eliminada com sucesso.');
+    }
+
+    /**
+     * LF-100650 — «Manter desligada»: a casa está fora do site porque um
+     * processo suspendeu o anúncio, e a gestão quer que fique assim. Passa a
+     * desligada pela gestão, e o «Voltar a publicar» do processo deixa de a
+     * poder pôr no ar. O formulário de edição não diz isto (envia sempre o
+     * `is_active`), por isso é uma acção própria.
+     */
+    public function keepOff($id)
+    {
+        $house = House::findOrFail($id);
+        Gate::authorize('keepOff', $house);
+
+        if ($house->is_active || $house->deactivated_by !== House::DEACTIVATED_BY_PROCESS) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'house' => 'Só se mantém desligada uma casa que um processo suspendeu e que está fora do site.',
+            ]);
+        }
+
+        $house->deactivate(House::DEACTIVATED_BY_MANAGEMENT);
+
+        return redirect()->back()->with('success', 'A casa fica desligada. O processo já não a pode voltar a publicar.');
     }
 
     /**
@@ -823,6 +832,12 @@ class HouseController extends Controller
                 $updates[$key] = $change['new'];
             }
             $house->update($updates);
+            // LF-100650: aprovar uma desativação pedida é a gestão a desligar,
+            // mesmo que um processo a tenha suspendido entretanto (sem isto a
+            // casa ficava «suspensa pelo processo» e o consultor retomava-a).
+            if (array_key_exists('is_active', $updates) && ! $updates['is_active']) {
+                $house->deactivate(House::DEACTIVATED_BY_MANAGEMENT);
+            }
             // LF-100365: o `is_active` das pendentes (ex.: o agente pediu para
             // desactivar) já foi aplicado acima; não se força a casa de volta
             // para o ar. Só a aprovação de uma casa nova a activa.
@@ -860,22 +875,27 @@ class HouseController extends Controller
             . 'Rejeitado: ' . ($validated['rejection_reason'] ?? 'Sem razão especificada');
 
         // If there are pending changes, clear them and keep house approved
-        if ($house->hasPendingChanges()) {
+        // LF-1819 — rejeitar uma alteração não rejeita a casa: o aviso diz o que
+        // aconteceu de facto (antes «Casa rejeitada.» nos dois casos).
+        $rejectedChangesOnly = $house->hasPendingChanges();
+        if ($rejectedChangesOnly) {
             $house->update([
                 'pending_changes' => null,
                 'status' => 'approved',
                 'private_notes' => $rejectionNote,
             ]);
         } else {
-            // Reject new house
-            $house->update([
+            // Reject new house. LF-100650: recorded as a rejection, which the
+            // process's «Voltar a publicar» can never undo.
+            $house->deactivate(House::DEACTIVATED_BY_REJECTION, null, [
                 'status' => 'rejected',
-                'is_active' => false,
                 'private_notes' => $rejectionNote,
             ]);
         }
 
-        return redirect()->back()->with('success', 'Casa rejeitada.');
+        return redirect()->back()->with('success', $rejectedChangesOnly
+            ? 'Alterações rejeitadas. A casa fica como estava.'
+            : 'Casa rejeitada.');
     }
 
     /**

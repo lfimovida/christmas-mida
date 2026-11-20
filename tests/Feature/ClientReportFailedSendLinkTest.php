@@ -266,6 +266,10 @@ class ClientReportFailedSendLinkTest extends TestCase
 
     public function test_failed_internal_copy_does_not_undo_the_client_send(): void
     {
+        // LF-1526: a cópia ao consultor é opção (desligada por omissão); liga-se
+        // aqui para haver uma cópia interna que falhe.
+        \App\Models\EmailNotificationType::where('key', 'client_report_sent')->firstOrFail()
+            ->setting->update(['include_assigned' => true]);
         $proposal = $this->makeProposal();
         $internal = mb_strtolower($this->creditManager->email);
         $this->failures[$internal] = new \RuntimeException('550 internal mailbox unavailable');

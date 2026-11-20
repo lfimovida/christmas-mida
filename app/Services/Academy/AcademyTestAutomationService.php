@@ -196,7 +196,7 @@ class AcademyTestAutomationService
                         'module_name' => $schedule->module?->nome ?? 'N/A',
                         'available_from' => now()->format('d/m/Y'),
                         'available_until' => 'Sem prazo',
-                        'quiz_url' => route('academy.trainee.quizzes'),
+                        'quiz_url' => \App\Support\AppUrl::route('academy.trainee.quizzes'),
                     ], null, $enrollment->trainee->user->email);
                 } catch (\Throwable $e) {
                     Log::warning('Falha ao notificar teste disponível: ' . $e->getMessage());
@@ -259,7 +259,15 @@ class AcademyTestAutomationService
             ->first();
 
         $document = $schedule?->document;
-        if (!$document) {
+        // LF-101009 — only Academy library material is ever handed out: a row
+        // saved before the schedule form checked it could point at a client's
+        // process file, and attaching it here would open it to the trainee
+        // through DocumentsController (assignedUsers).
+        if (!$document || !$document->academy_specific || $document->candidate_id !== null) {
+            if ($document) {
+                Log::warning('LF-101009: day document is not Academy material, not issued', ['schedule_id' => $schedule->id, 'document_id' => $document->id]);
+            }
+
             return null;
         }
 
@@ -283,7 +291,7 @@ class AcademyTestAutomationService
                 'module_name' => $attempt->quiz?->module?->nome
                     ?? $schedule->module?->nome
                     ?? 'N/A',
-                'document_url' => route('academy.trainee.documents'),
+                'document_url' => \App\Support\AppUrl::route('academy.trainee.documents'),
                 'date' => now()->format('d/m/Y'),
             ], $attempt, $trainee->user->email);
         } catch (\Throwable $e) {

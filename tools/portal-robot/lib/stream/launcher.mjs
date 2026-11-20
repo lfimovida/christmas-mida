@@ -10,7 +10,12 @@
 //    proxy, `docker rm -fv` at the end. Built from the same flags; NOT run in
 //    the tests (see the PR's threat model).
 //
-// Both return {cdp, pid|container, kill()}. kill() is idempotent.
+//  - RemoteDockerLauncher (LF-100699): the same containers, but this service
+//    holds no Docker socket — it asks the internal launcher service
+//    (launcher-service.mjs, the only container with the socket) to start,
+//    locate and remove them, by name only.
+//
+// All return {cdp, pid|container, kill()}. kill() is idempotent.
 //
 // MED-3 (review of #805): a session browser must not outlive the service.
 //  - local: Chrome runs under a small sh watchdog in its own process group;
@@ -31,6 +36,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { VIEWPORT } from './input.mjs';
+import { SIGNATURE_HEADER, signRequest } from './sign.mjs';
 
 const execFileP = promisify(execFile);
 
@@ -45,6 +51,8 @@ export function chromeArgs({ profileDir, proxyUrl, debugAddress = '127.0.0.1', d
     if (debugAddress === '0.0.0.0' || debugAddress === '::') throw new Error('CDP must never listen on every interface');
     return [
         '--headless=new',
+        // Live run 05/11/2026: the IRS «Comprovativo» button opens the PDF tab from a script
+        '--disable-popup-blocking',
         `--user-data-dir=${profileDir}`,
         // null: the docker entrypoint adds the container's own address
         ...(debugAddress ? [`--remote-debugging-address=${debugAddress}`] : []),
@@ -258,10 +266,13 @@ export const defaultInstance = () => String(process.env.PORTAL_STREAM_INSTANCE |
  * started by THIS instance (a previous run of it, so nothing of it is live) or
  * when it is older than maxSeconds + a minute (past its hard lifetime: stuck).
  * Another instance's younger containers are live sessions: left alone.
- * @param {{docker?: string, instance?: string, maxSeconds?: number, now?: number, run?: Function}} o
+ * `ownBefore` (ms): only this instance's containers created before it are
+ * leftovers; one created later belongs to the running process (a background
+ * reap must never remove a session that process has just opened).
+ * @param {{docker?: string, instance?: string, maxSeconds?: number, now?: number, ownBefore?: number, run?: Function}} o
  * @returns {Promise<number>} how many were removed
  */
-export async function reapOrphanContainers({ docker = 'docker', instance = defaultInstance(), maxSeconds = 1500, now = Date.now(), run = execFileP } = {}) {
+export async function reapOrphanContainers({ docker = 'docker', instance = defaultInstance(), maxSeconds = 1200, now = Date.now(), ownBefore = Infinity, run = execFileP } = {}) {
     const { stdout } = await run(docker, ['ps', '-a', '--filter', `label=${SESSION_LABEL}`, '--format', `{{.ID}}\t{{.Label "${INSTANCE_LABEL}"}}\t{{.CreatedAt}}`], { timeout: 30_000 });
     const stale = [];
     for (const line of String(stdout).split('\n')) {
@@ -271,7 +282,8 @@ export async function reapOrphanContainers({ docker = 'docker', instance = defau
         const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) ([+-]\d\d)(\d\d)/.exec(String(createdAt || '').trim());
         const created = m ? Date.parse(`${m[1]}T${m[2]}${m[3]}:${m[4]}`) : NaN;
         const tooOld = Number.isFinite(created) && now - created > (maxSeconds + 60) * 1000;
-        if ((owner || '').trim() === instance || tooOld) stale.push(id.trim());
+        const ownLeftover = (owner || '').trim() === instance && (ownBefore === Infinity || (Number.isFinite(created) && created < ownBefore));
+        if (ownLeftover || tooOld) stale.push(id.trim());
     }
     if (stale.length) await run(docker, ['rm', '-fv', ...stale], { timeout: 60_000 });
     return stale.length;
@@ -313,10 +325,43 @@ export function dockerRunArgs({ name, network, image, proxyUrl, memory, cpus, ma
 }
 
 /** The container's IPv4 address on `network` (empty until Docker has assigned it). */
-async function containerIp(docker, name, network) {
-    const { stdout } = await execFileP(docker, ['inspect', '-f', `{{with index .NetworkSettings.Networks "${network}"}}{{.IPAddress}}{{end}}`, name], { timeout: 10_000 });
+export async function containerIp(docker, name, network, run = execFileP) {
+    const { stdout } = await run(docker, ['inspect', '-f', `{{with index .NetworkSettings.Networks "${network}"}}{{.IPAddress}}{{end}}`, name], { timeout: 10_000 });
     const ip = String(stdout).trim();
     return /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) ? ip : null;
+}
+
+/** LF-100699: the only container names the launcher service accepts. */
+export const SESSION_NAME_RE = /^lf1560-session-[a-zA-Z0-9]{1,40}$/;
+
+/** The container name of a session (both launchers). */
+export const sessionContainerName = (sid) => `lf1560-session-${String(sid).replace(/[^a-zA-Z0-9]/g, '').slice(0, 40)}`;
+
+/**
+ * Waits until the session container's Chrome answers on its DevTools port and
+ * returns the session handle. The stream service shares the network, but Chrome
+ * refuses DevTools requests whose Host is a name (only an IP or localhost:
+ * «Host header is specified and is not an IP address or localhost»), so the
+ * container is reached by its IP on that network.
+ */
+async function connectSession({ name, getIp, kill, cdpPort = 9222, timeoutMs = 20_000 }) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+        try {
+            const ip = await getIp();
+            if (ip) {
+                const r = await fetch(`http://${ip}:${cdpPort}/json/version`);
+                if (r.ok) return { cdp: (await r.json()).webSocketDebuggerUrl.replace(/ws:\/\/[^/]+/, `ws://${ip}:${cdpPort}`), container: name, kill };
+            }
+        } catch {
+            /* not up yet */
+        }
+        if (Date.now() > deadline) {
+            await kill();
+            throw new Error('session container did not start');
+        }
+        await new Promise((r) => setTimeout(r, 300));
+    }
 }
 
 /**
@@ -325,13 +370,13 @@ async function containerIp(docker, name, network) {
  * `internal: true` with the egress proxy as its only other member.
  */
 export class DockerLauncher {
-    constructor({ image, network, proxyUrl, memory = '768m', cpus = '1', docker = 'docker', maxSeconds = 1500, instance = defaultInstance() }) {
+    constructor({ image, network, proxyUrl, memory = '768m', cpus = '1', docker = 'docker', maxSeconds = 1200, instance = defaultInstance() }) {
         if (!image || !network || !proxyUrl) throw new Error('DockerLauncher needs image, network and proxyUrl');
         Object.assign(this, { image, network, proxyUrl, memory, cpus, docker, maxSeconds, instance });
     }
 
     async launch(sid) {
-        const name = `lf1560-session-${String(sid).replace(/[^a-zA-Z0-9]/g, '').slice(0, 40)}`;
+        const name = sessionContainerName(sid);
         const args = dockerRunArgs({ name, network: this.network, image: this.image, proxyUrl: this.proxyUrl, memory: this.memory, cpus: this.cpus, maxSeconds: this.maxSeconds, instance: this.instance });
         await execFileP(this.docker, args, { timeout: 30_000 });
         const docker = this.docker;
@@ -341,26 +386,99 @@ export class DockerLauncher {
             killed = true;
             await execFileP(docker, ['rm', '-fv', name], { timeout: 30_000 }).catch(() => {});
         };
-        // The stream service shares the network, but Chrome refuses DevTools
-        // requests whose Host is a name (only an IP or localhost is accepted:
-        // «Host header is specified and is not an IP address or localhost»),
-        // so the container is reached by its IP on that network.
-        const deadline = Date.now() + 20_000;
-        for (;;) {
-            try {
-                const ip = await containerIp(docker, name, this.network);
-                if (ip) {
-                    const r = await fetch(`http://${ip}:9222/json/version`);
-                    if (r.ok) return { cdp: (await r.json()).webSocketDebuggerUrl.replace(/ws:\/\/[^/]+/, `ws://${ip}:9222`), container: name, kill };
-                }
-            } catch {
-                /* not up yet */
-            }
-            if (Date.now() > deadline) {
-                await kill();
-                throw new Error('session container did not start');
-            }
-            await new Promise((r) => setTimeout(r, 300));
+        return connectSession({ name, getIp: () => containerIp(docker, name, this.network), kill });
+    }
+}
+
+/** A signed request to the launcher service; resolves with {status, body}. */
+async function launcherCall(url, key, method, path, payload, timeoutMs = 35_000) {
+    const body = payload === undefined ? '' : JSON.stringify(payload);
+    const r = await fetch(`${url}${path}`, {
+        method,
+        headers: { 'content-type': 'application/json', [SIGNATURE_HEADER]: signRequest(key, method, path, body) },
+        body: body === '' ? undefined : body,
+        signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await r.text();
+    let json = null;
+    try {
+        json = text ? JSON.parse(text) : null;
+    } catch {
+        /* not JSON */
+    }
+    return { status: r.status, body: json };
+}
+
+/**
+ * LF-100699: the stream service's launcher when it has no Docker socket. Every
+ * Docker call goes through the internal launcher service (launch.mjs), which
+ * owns the socket and decides image, network and limits itself; this side only
+ * names the session.
+ */
+export class RemoteDockerLauncher {
+    constructor({ url, key, instance = defaultInstance(), cdpPort = 9222, retryMs = 1_000, startedAt = Date.now() }) {
+        if (!url || !key) throw new Error('RemoteDockerLauncher needs the launcher url and key');
+        Object.assign(this, { url: String(url).replace(/\/+$/, ''), key, instance, cdpPort, retryMs, startedAt });
+    }
+
+    /**
+     * Asks the launcher to remove a session container. The launcher is a separate
+     * service that can be restarting, so a failure is retried: a container left
+     * behind would hold its memory until its hard lifetime ends.
+     */
+    async remove(name, attempts = 3) {
+        for (let i = 1; i <= attempts; i++) {
+            const r = await launcherCall(this.url, this.key, 'DELETE', `/sessions/${name}`).catch(() => ({ status: 0 }));
+            if (r.status === 204) return true;
+            if (i < attempts) await new Promise((res) => setTimeout(res, this.retryMs * i));
+        }
+        return false;
+    }
+
+    async launch(sid) {
+        const name = sessionContainerName(sid);
+        let created;
+        try {
+            // longer than the launcher's worst case (name check, count, run, clean-up)
+            created = await launcherCall(this.url, this.key, 'POST', '/sessions', { name, instance: this.instance }, 90_000);
+        } catch (e) {
+            created = { status: 0 };
+        }
+        if (created.status !== 201) {
+            // `docker run -d` can create the container and still fail or time out: never leave it behind
+            if (created.status === 0 || created.status >= 500) await this.remove(name);
+            throw new Error(`launcher refused the session (${created.status})`);
+        }
+        let killed = false;
+        const kill = async () => {
+            if (killed) return;
+            killed = true;
+            await this.remove(name);
+        };
+        const getIp = async () => {
+            const r = await launcherCall(this.url, this.key, 'GET', `/sessions/${name}/ip`);
+            return r.status === 200 && typeof r.body?.ip === 'string' ? r.body.ip : null;
+        };
+        return connectSession({ name, getIp, kill, cdpPort: this.cdpPort });
+    }
+
+    /** Startup: the launcher removes this instance's leftovers and stuck containers. */
+    async reap() {
+        // Docker reports creation to the second: one second of margin, so a session
+        // this process opened in its first second is never taken for a leftover
+        const before = Math.floor(this.startedAt / 1000) * 1000 - 1000;
+        const r = await launcherCall(this.url, this.key, 'POST', '/reap', { instance: this.instance, before });
+        if (r.status !== 200) throw new Error(`launcher reap failed (${r.status})`);
+        return Number(r.body?.count) || 0;
+    }
+
+    /** True when the launcher service answers its health check. */
+    async healthy() {
+        try {
+            const r = await fetch(`${this.url}/healthz`, { signal: AbortSignal.timeout(2_000) });
+            return r.ok;
+        } catch {
+            return false;
         }
     }
 }

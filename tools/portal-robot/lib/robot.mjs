@@ -49,6 +49,9 @@ export function parseDocs(spec) {
  * @param {boolean} [o.logout]     end the portal sessions at the end (default true)
  * @param {string} [o.expectNifHmac] HMAC-SHA256(o.identityKey, holder NIF): fetch only from the holder's own account
  * @param {string} [o.identityKey]
+ * @param {Record<string, 'ok'|'failed'>} [o.logoutReport] LF-1628: filled per portal as each logout ends, so the
+ *        caller knows the outcome even when the run throws half-way
+ * @returns {Promise<{manifest: object, browser: object, logout: Record<string, 'ok'|'failed'>}>}
  */
 export async function runRobot(o) {
     const log = o.log || makeLogger();
@@ -63,7 +66,7 @@ export async function runRobot(o) {
     const browser = await chromium.connectOverCDP(o.cdp, { timeout: timeouts.nav });
     const context = browser.contexts()[0];
     if (!context) throw new Error('the Chrome on that endpoint has no browsing context');
-    const page = await context.newPage();
+    let page = await context.newPage();
 
     const results = [];
     const sessionGone = { at: false, ss: false };
@@ -71,6 +74,7 @@ export async function runRobot(o) {
     // MED-2: whose account is logged in, checked once per portal before any document
     const identity = { salt: crypto.randomBytes(16).toString('hex') };
     const verdicts = {};
+    const logout = o.logoutReport || {};
 
     try {
         for (const doc of docs) {
@@ -81,6 +85,11 @@ export async function runRobot(o) {
                 continue;
             }
             touched.add(portal);
+            // Live run 05/11/2026: a document that closed the robot's tab took every later one with it.
+            if (page.isClosed()) {
+                page = await context.newPage();
+                log('page_reopened', { doc });
+            }
             const ctx = { page, context, hosts, timeouts, portal, doc, log, allowIssue: !!o.allowIssue, year: o.year || null };
 
             if (!(portal in verdicts)) {
@@ -136,10 +145,15 @@ export async function runRobot(o) {
     } finally {
         if (o.logout !== false) {
             for (const portal of touched) {
+                // LF-1628: the outcome goes back to the platform, which tells the client
+                // whether the portal session was really ended (never «terminada» without «ok»)
                 try {
+                    if (page.isClosed()) page = await context.newPage();
                     await page.goto(logoutUrl(portal, hosts), { waitUntil: 'load', timeout: timeouts.nav });
+                    logout[portal] = 'ok';
                     log('logout', { step: portal, path: page.url() });
                 } catch (e) {
+                    logout[portal] = 'failed';
                     log('logout_failed', { step: portal, reason: safeErrorNote(e) });
                 }
             }
@@ -156,5 +170,5 @@ export async function runRobot(o) {
         results,
     };
     await fs.writeFile(path.join(outDir, MANIFEST), JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600 });
-    return { manifest, browser };
+    return { manifest, browser, logout };
 }

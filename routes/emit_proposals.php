@@ -47,7 +47,9 @@ Route::middleware(['auth', 'proposal'])->group(function () {
             Route::post('/emitir-post', [FundingProposalEmissionController::class, 'emitPost'])->name('proposal.funding-emit-post');
         });
 
-        Route::group(['prefix' => 'seguros'], function () {
+        // LF-100707 — a step whose earlier steps are not in the session goes
+        // back to the first missing one instead of a 500.
+        Route::group(['prefix' => 'seguros', 'middleware' => \App\Http\Middleware\EnsureInsuranceStepPrerequisites::class], function () {
             Route::get('/tipo-de-seguro', [InsuranceProposalEmissionController::class, 'insuranceType'])->name('proposal.insurance-type');
 
             Route::post('/tipo-de-seguro-post', [InsuranceProposalEmissionController::class, 'insuranceTypePost'])->name('proposal.insurance-type-post');
@@ -119,6 +121,8 @@ Route::middleware(['auth', 'proposal'])->group(function () {
         // CC Document upload routes
         Route::post('/upload-cc', [CCDocumentController::class, 'uploadDuringCreation'])->name('proposal.upload-cc');
         Route::delete('/delete-cc', [CCDocumentController::class, 'deleteDuringCreation'])->name('proposal.delete-cc');
+        // LF-1591 — o CC de um titular cujos dados mudaram demais: mantém ou remove.
+        Route::post('/confirmar-cc-titular', [CCDocumentController::class, 'confirmFundingHolderDocuments'])->name('proposal.funding-cc-confirm');
 
         // LF-1556 — o CC como primeiro passo de cada pessoa (com a leitura ativa).
         Route::post('/cc-primeiro/ler', [EmissionCitizenCardController::class, 'read'])->middleware('throttle:emission-cc-first-read')->name('proposal.cc-first.read');

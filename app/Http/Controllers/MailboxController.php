@@ -193,7 +193,7 @@ class MailboxController extends Controller
         $proposal = self::processRoute($user, $original);
         if ($proposal) {
             if ($proposal->stage === 'Recusado RGPD') {
-                abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+                abort(403, \App\Models\Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
             }
             $email = $processSender->send(
                 $user,

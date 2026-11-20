@@ -173,10 +173,34 @@ async function atIssueCertificate(ctx, tipo) {
         // e.g. a refusal or a message the map has not seen (debt, Predial Negativa with property)
         throw stop('unexpected_screen', 'after_confirm');
     }
-    const obter = page.locator('form[name="doc"] [name="obterBtn"]');
-    if (!(await appears(obter, timeouts.element))) throw stop('unexpected_screen', 'no_obter_button');
+    // Live run 05/11/2026: on the real page «Obter» belongs to form «doc» (form owner)
+    // but is not inside it in the DOM, so «form[name=doc] [name=obterBtn]» found nothing.
+    const obter = page.locator('#obterBtn, [name="obterBtn"]').first();
+    const shown = await appears(obter, timeouts.element);
+    const present = shown ? 1 : await obter.count().catch(() => 0);
+    if (!shown) {
+        // Live run 05/11/2026: the robot saw no visible «Obter» here while a person saw it.
+        // What the page had, through the logger's allowed fields (no page text): form names,
+        // «Obter» controls found, whether «obterBtn» is in the markup, frames and the address.
+        const seen = await page
+            .evaluate(() => ({
+                forms: [...document.forms].map((f) => f.getAttribute('name') || f.id || '?').join('+'),
+                html: document.documentElement.outerHTML.includes('obterBtn') ? 1 : 0,
+                frames: window.frames.length,
+            }))
+            .catch(() => ({ forms: '?', html: '?', frames: '?' }));
+        ctx.log('issue_page', { doc: ctx.doc, path: page.url(), count: present, reason: `forms=${seen.forms};obterBtn_in_html=${seen.html};frames=${seen.frames}` });
+    }
+    if (!shown && present === 0) {
+        // the certificate, if issued, from the list
+        const listed = await atActiveCertificate(ctx, tipo);
+        if (listed.parts) return listed.parts.map((p) => ({ ...p, note: 'issued' }));
+        throw stop('unexpected_screen', 'no_obter_button');
+    }
 
-    const pdf = await capturePdf(ctx, () => obter.click(), {
+    // present but not shown: submit it from the page (the form opens the PDF in a new tab)
+    const click = shown ? () => obter.click() : () => obter.evaluate((b) => b.click());
+    const pdf = await capturePdf(ctx, click, {
         match: (u) => u.origin === hosts.www && u.pathname.endsWith('/consultaCertidao.action'),
     });
     return [{ buf: pdf.buf, note: 'issued' }];

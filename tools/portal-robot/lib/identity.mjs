@@ -33,15 +33,45 @@ function sameHex(a, b) {
 
 async function readAt(ctx) {
     await open(ctx, `${ctx.hosts.www}/pt/emissaoCertidaoForm.action`);
+    // The real certificate form (first live run, 05/11/2026) shows the NIF as text
+    // after «Nº Contribuinte:», with no form field; the hidden field is kept as a fallback.
+    // The line can be filled in after load (second live run): wait for it instead of reading once.
+    const re = /N\.?\s*º\s*(?:de\s+)?Contribuinte\s*:?\s*(\d{9})\b/i;
+    await ctx.page
+        .waitForFunction(
+            (src) => new RegExp(src, 'i').test((document.body?.innerText || '') + '\n' + (document.body?.textContent || '')),
+            re.source,
+            { timeout: ctx.timeouts.element },
+        )
+        .catch(() => {});
+    const text = await ctx.page.evaluate(() => (document.body?.innerText || '') + '\n' + (document.body?.textContent || '')).catch(() => '');
+    const m = re.exec(text);
+    if (m) return normaliseNif(m[1]);
     const field = ctx.page.locator('form[name="main"] input[name="nif"]').first();
-    return normaliseNif(await field.inputValue({ timeout: ctx.timeouts.element }).catch(() => null));
+    if ((await field.count().catch(() => 0)) > 0) {
+        const nif = normaliseNif(await field.inputValue({ timeout: ctx.timeouts.element }).catch(() => null));
+        if (nif) return nif;
+    }
+    // What the robot saw, with no page text and no numbers: where it was and what the page had.
+    ctx.log('identity_page', { step: 'at', path: ctx.page.url(), count: text.length, reason: `label=${/Contribuinte/i.test(text) ? 1 : 0};nine_digit_runs=${(text.match(/\d{9}/g) || []).length}` });
+    return null;
 }
 
 async function readSs(ctx) {
+    // the home first: an expired session ends here as login_required, as before
     await open(ctx, `${ctx.hosts.ss}/ptss/pssd/home`);
+    // Live run 05/11/2026: the home shows the NISS, never the NIF. The NIF is on
+    // Perfil > Dados pessoais > «Obter comprovativo de contactos» (dados-identificacao).
+    await open(ctx, `${ctx.hosts.ss}/ptss/id/contactos-base/dados-identificacao`);
+    const re = /\bNIF\b\D{0,20}(\d{9})\b/;
+    await ctx.page
+        .waitForFunction((src) => new RegExp(src).test(document.body?.innerText || ''), re.source, { timeout: ctx.timeouts.element })
+        .catch(() => {});
     const text = await ctx.page.locator('body').innerText({ timeout: ctx.timeouts.element }).catch(() => '');
-    const m = /\bNIF\b\D{0,20}(\d{9})\b/.exec(text);
-    return m ? normaliseNif(m[1]) : null;
+    const m = re.exec(text);
+    if (m) return normaliseNif(m[1]);
+    ctx.log('identity_page', { step: 'ss', path: ctx.page.url(), count: text.length, reason: `label=${/\bNIF\b/.test(text) ? 1 : 0};nine_digit_runs=${(text.match(/\d{9}/g) || []).length}` });
+    return null;
 }
 
 /**

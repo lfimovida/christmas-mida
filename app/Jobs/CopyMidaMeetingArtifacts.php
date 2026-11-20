@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Support\ExecutionTime;
 use App\Models\MidaMeeting;
 use App\Services\MidaMeet\MeetingArtifacts;
 use App\Services\MidaMeet\MeetingLock;
@@ -41,9 +42,7 @@ class CopyMidaMeetingArtifacts implements ShouldQueue
             return;
         }
 
-        if (function_exists('set_time_limit')) {
-            @set_time_limit($this->timeout);
-        }
+        ExecutionTime::extend($this->timeout);
 
         try {
             MeetingLock::run($meeting->id, function () use ($meeting, $artifacts, $worker) {

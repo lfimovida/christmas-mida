@@ -190,6 +190,8 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         const phases = [];
         let frames = 0;
         let firstFrame = null;
+        const frameTimes = []; // LF-100686: when each frame arrived
+        const phaseTimes = []; // LF-100686: when each phase arrived, and how many frames had arrived by then
         const waiters = [];
         const check = () => {
             for (const w of [...waiters]) if (w.pred()) {
@@ -202,10 +204,14 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         ws.on('message', (data, isBinary) => {
             if (isBinary) {
                 frames += 1;
+                frameTimes.push(Date.now());
                 firstFrame = firstFrame || data;
             } else {
                 const m = JSON.parse(String(data));
-                if (m.type === 'phase') phases.push(m);
+                if (m.type === 'phase') {
+                    phases.push(m);
+                    phaseTimes.push({ phase: m.phase, at: Date.now(), frames }); // LF-100686
+                }
             }
             check();
         });
@@ -229,7 +235,7 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             send({ t: 'm', a: 'up', x: nx, y: ny, b: 'left', c: 1 });
         };
         return {
-            ws, phases, send, click, until,
+            ws, phases, send, click, until, frameTimes, phaseTimes,
             get frames() { return frames; },
             get firstFrame() { return firstFrame; },
             get closed() { return closed; },
@@ -272,9 +278,16 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             // the keystrokes reached the portal — and only the portal
             assert.deepEqual(mock.state.humanLogins, [{ portal: 'at', username: NIF, password: PASSWORD }]);
 
-            // the robot's work went to Laravel, signed
+            // the robot's work went to Laravel, signed; LF-1628: `closed` last, once the browser is gone
+            await waitFor(() => laravel.calls.some((x) => x.sid === sid && x.kind === 'closed'), 15_000);
             const mine = laravel.calls.filter((x) => x.sid === sid);
-            assert.deepEqual(mine.map((x) => x.kind), ['streaming', 'authenticated', 'result']);
+            assert.deepEqual(mine.map((x) => x.kind), ['streaming', 'authenticated', 'result', 'closed']);
+            assert.deepEqual(mine.at(-1).body, { state: 'done', reason: null, entered: true, logout: 'ok' });
+            assert.ok(mock.state.atLoggedOut, 'the robot logged out of the portal');
+            const events = logLines.map((l) => JSON.parse(l));
+            const destroyedAt = events.findIndex((l) => l.event === 'session_destroyed' && l.sid === sid);
+            const closedAt = events.findIndex((l) => l.event === 'callback' && l.sid === sid && l.step === 'closed');
+            assert.ok(destroyedAt >= 0 && closedAt > destroyedAt, '`closed` is sent after the session browser is destroyed');
             assert.ok(mine.every((x) => x.signed));
             const result = mine.find((x) => x.kind === 'result').body;
             assert.deepEqual(result.manifest.results.map((r) => [r.doc, r.status]), [['at_irs', 'ok'], ['at_domicilio', 'ok']]);
@@ -351,8 +364,137 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             assert.deepEqual(failed.body, { reason: 'idle_timeout', phase: 'login' });
             await waitFor(() => s2.sessions.size === 0, 15_000);
             assert.equal(s2.sessions.size, 0);
+            // LF-1628: nobody got in, so nothing to log out of — and the platform is told so
+            await waitFor(() => laravel.calls.some((x) => x.sid === sid && x.kind === 'closed'), 10_000);
+            assert.deepEqual(laravel.calls.find((x) => x.sid === sid && x.kind === 'closed').body, { state: 'failed', reason: 'idle_timeout', entered: false, logout: 'none' });
         } finally {
             await s2.close();
+        }
+    });
+
+    test('LF-1628: the client got in but the login time ran out first: the portal session is ended before the browser goes', async () => {
+        // the login is never «detected» (authStable huge), so the login timer ends the session on an authenticated page
+        const s4 = await startStreamServer({
+            secret: SECRET,
+            callbackBase: laravel.url,
+            launcher: { launch: async (sid) => { const h = await new LocalChromeLauncher({ proxyUrl: egress.url }).launch(sid); launched.push(h.pid, h.chromePid); return h; } },
+            hosts: mock.hosts,
+            allowedOrigins: [ORIGIN],
+            log: () => {},
+            timeouts: { ...FAST, authStable: 600_000, login: 8_000 },
+        });
+        try {
+            mock.state.atLoggedOut = false;
+            const sid = newSid();
+            const raw = JSON.stringify({ sid, portal: 'at', docs: ['at_irs'], nif_hmac: HOLDER_HMAC });
+            const r = await fetch(`${s4.url}/sessions`, { method: 'POST', headers: { [SIGNATURE_HEADER]: signRequest(SECRET, 'POST', '/sessions', raw) }, body: raw });
+            assert.equal(r.status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: s4.url });
+            await c.phase('login');
+            await login(c);
+            await c.phase('ended');
+            await waitFor(() => laravel.calls.some((x) => x.sid === sid && x.kind === 'closed'), 20_000);
+            assert.ok(!laravel.calls.some((x) => x.sid === sid && x.kind === 'result'), 'the robot never ran');
+            assert.deepEqual(laravel.calls.find((x) => x.sid === sid && x.kind === 'closed').body, { state: 'failed', reason: 'login_timeout', entered: false, logout: 'ok' });
+            assert.ok(mock.state.atLoggedOut, 'logged out of the portal before the kill');
+        } finally {
+            await s4.close();
+        }
+    });
+
+    // LF-100686 — right after the login the AT sometimes shows its own error page («HTTP Status 404»)
+    // for a moment; the client must never see it (nor the dashboard): the screen goes dark on the
+    // first page off the login, while the stability check still decides when the robot starts.
+    test('LF-100686: after the login no frame of the portal reaches the client, an AT error page included; the first pages are logged', async () => {
+        const lines = [];
+        const side = await sideServer(undefined, { timeouts: { ...FAST, authStable: 1_500 }, log: makeLogger((l) => lines.push(l)) });
+        try {
+            mock.state.atAfterLogin = 'error404';
+            mock.state.errorPageServedAt = null;
+            const sid = newSid();
+            assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] }, { base: side.srv.url })).status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: side.srv.url });
+            await c.phase('login');
+            await login(c);
+            await c.phase('done');
+            assert.ok(mock.state.errorPageServedAt, 'the mock showed its error page');
+            const late = c.frameTimes.filter((t) => t > mock.state.errorPageServedAt + 200).length;
+            assert.equal(late, 0, `frames of the portal reached the client after the login: ${late}`);
+            // the screen goes dark as the error page arrives, and not one frame follows it
+            const confirming = c.phaseTimes.find((p) => p.phase === 'confirming');
+            assert.ok(confirming.at <= mock.state.errorPageServedAt + 200, `covered ${confirming.at - mock.state.errorPageServedAt} ms after the error page`);
+            assert.equal(c.frames, confirming.frames, 'no frame after the screen was covered');
+            const names = c.phases.map((p) => p.phase);
+            assert.ok(names.includes('confirming') && names.indexOf('confirming') < names.indexOf('collecting'), names.join(','));
+            const pages = lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'post_login_page');
+            assert.ok(pages.some((p) => p.path.endsWith('/geral/erro') && p.status === 404), JSON.stringify(pages));
+            assert.ok(pages.some((p) => p.path.endsWith('/geral/dashboard') && p.status === 200), JSON.stringify(pages));
+        } finally {
+            await side.close();
+        }
+    });
+
+    test('LF-100686: the portal goes back to its login page: the screen and the input come back', async () => {
+        const side = await sideServer(undefined, { timeouts: { ...FAST, authStable: 1_500 } });
+        try {
+            mock.state.atAfterLogin = 'backToLogin';
+            const loginsBefore = (mock.state.humanLogins || []).length;
+            const sid = newSid();
+            assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] }, { base: side.srv.url })).status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: side.srv.url });
+            await c.phase('login');
+            await login(c);
+            await c.phase('confirming');
+            await c.until(() => c.phases.filter((p) => p.phase === 'login').length >= 2, 30_000, 'back to the login');
+            const framesBack = c.frames;
+            await c.until(() => c.frames > framesBack, 10_000, 'the login page on screen again');
+            await login(c);
+            await c.phase('done');
+            assert.equal((mock.state.humanLogins || []).length - loginsBefore, 2, 'the second login, typed through the stream, reached the portal');
+            assert.ok(!c.phases.some((p) => p.phase === 'ended'));
+        } finally {
+            await side.close();
+        }
+    });
+
+    test('LF-100686: the portal drops the session to a page that is not the login (its public home): the screen comes back', async () => {
+        const side = await sideServer(undefined, { timeouts: { ...FAST, authStable: 1_500 } });
+        try {
+            mock.state.atAfterLogin = 'dropToHome';
+            const sid = newSid();
+            assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] }, { base: side.srv.url })).status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: side.srv.url });
+            await c.phase('login');
+            await login(c);
+            await c.phase('confirming');
+            await c.until(() => c.phases.filter((p) => p.phase === 'login').length >= 2, 15_000, 'the screen back after the drop');
+            const framesBack = c.frames;
+            await c.until(() => c.frames > framesBack, 10_000, 'the public home on screen');
+            c.send({ t: 'cancel' }); // the client is in control again
+            await c.until(() => c.phases.some((p) => p.phase === 'ended' && p.reason === 'cancelled_by_client'), 15_000, 'cancelled');
+        } finally {
+            await side.close();
+        }
+    });
+
+    test('LF-100686: a second step on acesso.gov.pt (a code) stays on screen and takes input', async () => {
+        const side = await sideServer(undefined, { timeouts: { ...FAST, authStable: 1_500 } });
+        try {
+            mock.state.atAfterLogin = 'secondFactor';
+            mock.state.secondFactorServedAt = null;
+            const sid = newSid();
+            assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] }, { base: side.srv.url })).status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: side.srv.url });
+            await c.phase('login');
+            await login(c);
+            await waitFor(() => mock.state.secondFactorServedAt, 15_000);
+            const at = mock.state.secondFactorServedAt;
+            await c.until(() => c.frameTimes.some((t) => t > at + 500), 10_000, 'frames of the second step');
+            assert.ok(!c.phases.some((p) => p.phase === 'confirming'), 'the screen stays on during the second step');
+            await login(c); // the code goes in through the stream, like the password did
+            await c.phase('done');
+        } finally {
+            await side.close();
         }
     });
 

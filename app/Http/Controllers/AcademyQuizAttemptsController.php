@@ -254,7 +254,9 @@ class AcademyQuizAttemptsController extends Controller
 
         $validated = $request->validate([
             'answers' => 'required|array',
-            'answers.*.question_id' => 'required|exists:academy_quiz_questions,id',
+            // LF-100399 — `distinct`: o mesmo id duas vezes batia no índice único
+            // (attempt_id, question_id) e dava 500; passa a ser erro de validação.
+            'answers.*.question_id' => 'required|distinct|exists:academy_quiz_questions,id',
             'answers.*.selected_option_id' => 'nullable|exists:academy_quiz_question_options,id',
             // LF-100225 — perguntas com várias respostas certas enviam o conjunto.
             'answers.*.selected_option_ids' => 'nullable|array',
@@ -419,7 +421,7 @@ class AcademyQuizAttemptsController extends Controller
                     'module_name' => $attempt->quiz->module?->nome ?? 'N/A',
                     // The management "show" URI is shadowed by the trainee route of the
                     // same path; the DA reaches the attempt through the formador route.
-                    'attempt_url' => route('academy.trainer.quiz-attempts.show', $attempt->id),
+                    'attempt_url' => \App\Support\AppUrl::route('academy.trainer.quiz-attempts.show', $attempt->id),
                     'date' => now()->format('d/m/Y'),
                 ], $attempt);
             } catch (\Throwable $e) {

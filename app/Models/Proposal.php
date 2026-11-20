@@ -726,6 +726,21 @@ class Proposal extends Model
      * responsibleCreditManager() above: cycles in supervisor_id must not hang
      * the request, and preventLazyLoading is on outside production.
      */
+    /**
+     * LF-1773 (D) — Email Settings recipient field: the consultant who declared
+     * the emission wizard's CC reading that a person of this insurance
+     * proposal said they did not authorise (the latest such contest).
+     */
+    public function getEmissionCcReadDeclarerIdAttribute(): ?int
+    {
+        $id = InsuranceRgpdConsent::where('proposal_id', $this->id)
+            ->whereNotNull('emission_cc_read_contested_at')
+            ->orderByDesc('emission_cc_read_contested_at')
+            ->value('emission_cc_read_by');
+
+        return $id === null ? null : (int) $id;
+    }
+
     public function getStructureDdjIdAttribute(): ?int
     {
         $node = $this->responsibleConsultant();
@@ -981,6 +996,26 @@ class Proposal extends Model
      * `withdraw()` responde `already_withdrawn` a uma segunda passagem, por isso
      * um ficheiro que entrasse agora não teria expurgo nenhum à frente.
      */
+    public const RGPD_WRITE_REFUSAL_WITHDRAWN = 'O titular retirou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.';
+    public const RGPD_WRITE_REFUSAL_NOT_GIVEN = 'O consentimento RGPD deste processo expirou ou não foi dado (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.';
+    public const RGPD_CLOSED_REFUSAL_WITHDRAWN = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+    public const RGPD_CLOSED_REFUSAL_NOT_GIVEN = 'O consentimento RGPD deste processo expirou ou não foi dado: este processo já não aceita dados novos do cliente.';
+
+    /**
+     * LF-100600: o texto de um processo fechado pelo RGPD. «Retirou» só quando
+     * o titular assinou e depois saiu (assinada + rejeitada); uma recusa ou
+     * expiração nunca teve assinatura.
+     */
+    public static function rgpdClosedRefusalFor(int $proposalId): string
+    {
+        $withdrawn = ProposalRgpdConsent::where('proposal_id', $proposalId)
+            ->whereNotNull('signed_at')
+            ->whereNotNull('rejected_at')
+            ->exists();
+
+        return $withdrawn ? self::RGPD_CLOSED_REFUSAL_WITHDRAWN : self::RGPD_CLOSED_REFUSAL_NOT_GIVEN;
+    }
+
     public function rgpdWithdrawn(): bool
     {
         if ($this->stage === 'Recusado RGPD') {
@@ -1016,9 +1051,14 @@ class Proposal extends Model
      */
     public function rgpdRefusedWriteRefusal(): ?string
     {
-        return in_array($this->stage, self::WRITE_LOCKED_STAGES, true)
-            ? 'O titular recusou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.'
-            : null;
+        if (! in_array($this->stage, self::WRITE_LOCKED_STAGES, true)) {
+            return null;
+        }
+
+        // LF-100600: «retirou» só se assinou e saiu; senão expirou ou não foi dado.
+        return self::rgpdClosedRefusalFor((int) $this->id) === self::RGPD_CLOSED_REFUSAL_WITHDRAWN
+            ? self::RGPD_WRITE_REFUSAL_WITHDRAWN
+            : self::RGPD_WRITE_REFUSAL_NOT_GIVEN;
     }
 
     /**

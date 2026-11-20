@@ -706,17 +706,19 @@ export default function DocumentsRequest({
                     </div>
                 )}
 
+                {/* LF-1560 (fatia 2) — obter das Finanças / SS: o cliente entra no
+                    portal real e o robô traz os documentos já submetidos.
+                    LF-100687: always above the document lists, also in the
+                    property phase (it used to sit below the «Imóvel» section). */}
+                {portalRobot && !awaitingRgpd && (
+                    <PortalAutoFetch token={token} portalRobot={portalRobot} />
+                )}
+
                 {/* LF-1460 — secção «Imóvel»: os documentos que o banco precisa
                     para a avaliação. Outro pedido, com as suas guardas: continua
                     aberta depois de a documentação da análise estar validada. */}
                 {propertyRequest && !awaitingRgpd && (
                     <PropertyDocumentsSection token={token} propertyRequest={propertyRequest} />
-                )}
-
-                {/* LF-1560 (fatia 2) — obter das Finanças / SS: o cliente entra no
-                    portal real e o robô traz os documentos já submetidos. */}
-                {portalRobot && !awaitingRgpd && (
-                    <PortalAutoFetch token={token} portalRobot={portalRobot} />
                 )}
 
                 {/* Edit mode: shown when nothing is submitted (incl. after a rejection) */}
@@ -760,6 +762,20 @@ export default function DocumentsRequest({
                                             </h4>
                                             {req.subtitle && (
                                                 <p className="text-sm text-neutral-700 mt-1">{req.subtitle}</p>
+                                            )}
+                                            {/* LF-1792 — o formulário que a gestora anexou: descarregar,
+                                                assinar e carregar aqui mesmo. */}
+                                            {req.template_url && (
+                                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                                    <a
+                                                        href={req.template_url}
+                                                        className="inline-flex items-center gap-1 rounded-full bg-neutral-900 px-4 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
+                                                        title={req.template_name || undefined}
+                                                    >
+                                                        ⬇ Descarregar formulário
+                                                    </a>
+                                                    <span className="text-xs text-neutral-700">Assina-o e carrega-o aqui, neste pedido.</span>
+                                                </div>
                                             )}
                                             {DOC_INSTRUCTIONS[req.title] && (
                                                 <details className="mt-2 group">

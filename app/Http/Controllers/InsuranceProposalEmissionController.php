@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\FamilyRelationship;
 use App\Models\Gender;
+use App\Models\InsuranceRgpdConsent;
 use App\Models\InsuranceType;
 use App\Models\Lead;
 use App\Models\User;
@@ -17,6 +18,8 @@ use App\Models\InsuranceRisk;
 use App\Models\Proposal;
 use App\Support\EmissionCitizenCard;
 use Illuminate\Http\Request;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Illuminate\Support\Facades\Route;
@@ -198,7 +201,23 @@ class InsuranceProposalEmissionController extends Controller
     private function getInsuranceIDFromProposal()
     {
         $proposal = session()->get('proposal');
-        return $proposal['steps']['proposal.insurance-type']['insurance'];
+        $insuranceId = $proposal['steps']['proposal.insurance-type']['insurance'] ?? null;
+
+        // LF-1670: every later page reads the chosen insurance type, but the
+        // session can lose it (switching the sector to Financiamentos clears
+        // all steps; a bookmark or browser history then reopens a later
+        // insurance page). Send the user back to choose it instead of failing;
+        // when the session is no longer an insurance proposal, back to the
+        // sector chooser, or the type would be picked under the wrong sector
+        // and the submission would fail at the end.
+        if ($insuranceId === null) {
+            $sector = $proposal['steps']['proposal.business-sector']['business_sector'] ?? null;
+            $route = (int) $sector === 1 ? 'proposal.insurance-type' : 'proposal.business-sector';
+
+            throw new HttpResponseException(redirect()->route($route));
+        }
+
+        return $insuranceId;
     }
 
     private function fillFieldsForPerson($person, $data)
@@ -246,6 +265,33 @@ class InsuranceProposalEmissionController extends Controller
         $person->height = $isCompanyHolder ? null : ($data['height'] ?? '');
         $person->health_issues = $isCompanyHolder ? null : ($data['health_issues'] ?? '');
     }
+    /**
+     * LF-1773 — the consultant's WhatsApp answer on the policyholder's step,
+     * as the first history row. No email row: email counts as authorised
+     * until the client answers (19/11). A draft saved before LF-1773 has no
+     * answer: the proposal then reads «por perguntar». Off with the flag.
+     */
+    private function recordContactConsent(Policyholder $policyholder, array $data): void
+    {
+        if (! \App\Models\ClientContactConsent::insuranceEnabled()) {
+            return;
+        }
+        $answer = $data['contact_consent_whatsapp'] ?? null;
+        if ($answer === null || $answer === '') {
+            return;
+        }
+
+        \App\Models\ClientContactConsent::record(
+            $policyholder,
+            [\App\Models\ClientContactConsent::CHANNEL_WHATSAPP => filter_var($answer, FILTER_VALIDATE_BOOLEAN)],
+            \App\Models\ClientContactConsent::SOURCE_CONSULTANT_DECLARED,
+            \App\Models\ClientContactConsent::WIZARD_QUESTIONS,
+            Auth::user(),
+            request()->ip(),
+            request()->userAgent(),
+        );
+    }
+
     private function createPolicyholderObject($data): Policyholder
     {
         $person = new Policyholder();
@@ -422,6 +468,8 @@ class InsuranceProposalEmissionController extends Controller
             'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             'isPolicyHolder' => true,
+            // LF-1773 — the WhatsApp question on the policyholder's step.
+            'asksContactConsent' => \App\Models\ClientContactConsent::insuranceEnabled(),
             'stepData' => $this->getStepStoredData() ?? $this->leadPrefill($proposal),
             'previousRoute' => $proposal['previous_route'],
             'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
@@ -441,9 +489,17 @@ class InsuranceProposalEmissionController extends Controller
         return redirect()->intended(route('proposal.first-insured-person'));
     }
 
-    public function firstInsuredPerson(): Response
+    public function firstInsuredPerson(): Response|RedirectResponse
     {
         $proposal = session()->get('proposal');
+
+        // LF-1668: this page reads the answer to "o tomador é a 1.ª pessoa
+        // segura?". Re-submitting the insurance type clears every later step,
+        // so a browser back/forward (or a bookmark) can land here without it:
+        // send the user back to the question instead of failing.
+        if (! isset($proposal['steps']['proposal.policyholder-question']['is_first_insured'])) {
+            return redirect()->route('proposal.policyholder-question');
+        }
 
         $proposal['previous_route'] = $proposal['steps']['proposal.policyholder-question']['is_first_insured'] ? 'proposal.policyholder-question' : 'proposal.policyholder';
         $proposal['current_route'] = Route::currentRouteName();
@@ -461,6 +517,8 @@ class InsuranceProposalEmissionController extends Controller
             'currentInsuredPerson' => 1,
             'allowMoreInsuredPersons' => true,
             'policyHolderIsAnInsuredPerson' => $policyHolderIsAnInsuredPerson,
+            // LF-1773 — asked here when the policyholder is this person.
+            'asksContactConsent' => $policyHolderIsAnInsuredPerson && \App\Models\ClientContactConsent::insuranceEnabled(),
             'policyHolderIsCompany' => ($proposal['steps']['proposal.policyholder']['entity_type'] ?? null) === 'company',
             'familyRelationships' => FamilyRelationship::where('rv_code', '!=', 1)->orderBy('id')->get(),
             'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
@@ -892,6 +950,9 @@ class InsuranceProposalEmissionController extends Controller
     }
 
 
+    /** LF-1773 — the insured people the last store created, by wizard step (for the CC reads). */
+    private array $storedInsuredPeopleByStep = [];
+
     private function storeProposalInformationOnDatabase()
     {
         $proposal = session()->get('proposal');
@@ -913,6 +974,7 @@ class InsuranceProposalEmissionController extends Controller
                 $data = $steps['proposal.policyholder'];
                 $policyholder = $this->createPolicyholderObject($data);
                 $insuranceProposal->policyHolder()->save($policyholder);
+                $this->recordContactConsent($policyholder, $data);
             }
 
             // The identity documents are linked to these rows by the step they
@@ -924,11 +986,13 @@ class InsuranceProposalEmissionController extends Controller
                     if ($key === 'proposal.first-insured-person' && $isPolicyholderFirstInsured) {
                         $policyholder = $this->createPolicyholderObject($data);
                         $insuranceProposal->policyHolder()->save($policyholder);
+                        $this->recordContactConsent($policyholder, $data);
                         $data['family_relationship_id'] = 1;
                     }
                     $person = $this->createInsuredPersonObject($data);
                     $insuranceProposal->insuredPeople()->save($person);
                     $insuredPeopleByStep[$key] = $person;
+                    $this->storedInsuredPeopleByStep[$key] = $person;
                 }
             }
 
@@ -1079,7 +1143,162 @@ class InsuranceProposalEmissionController extends Controller
             'importantDocument' => $importantDocument,
             'discardedIdentityDocuments' => $discardedIdentityDocuments,
             'discardedImportantDocument' => $discardedImportantDocument,
+            // LF-1113 fase 1b — o bloco «Consentimento RGPD» (null com a flag desligada).
+            // In training mode nothing is sent (handleMockProposalSubmission): the block says so.
+            'rgpdConsent' => InsuranceRgpdConsent::enabled() ? [
+                'people' => self::rgpdPeopleFromSteps($steps),
+                'mock' => MockModeService::isMockModeEnabled(),
+                // LF-1773 — the holder's request also asks how they prefer to be contacted.
+                'contact' => \App\Models\ClientContactConsent::insuranceEnabled(),
+            ] : null,
+            // LF-1773 — a holder without an RGPD request of their own (company,
+            // or the RGPD flag off) gets the contact-preferences email on
+            // submit; the page says so. Never in training mode (nothing is sent).
+            'contactPreferencesNotice' => \App\Models\ClientContactConsent::insuranceEnabled()
+                && ! MockModeService::isMockModeEnabled()
+                && (! InsuranceRgpdConsent::enabled() || self::holderIsCompany($steps)),
         ]);
+    }
+
+    /** LF-1773 — the wizard's holder is a company (it has no RGPD request of its own). */
+    private static function holderIsCompany(array $steps): bool
+    {
+        return ! ($steps['proposal.policyholder-question']['is_first_insured'] ?? false)
+            && ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
+    }
+
+    /**
+     * LF-1113 fase 1b — as pessoas DISTINTAS que recebem o pedido de
+     * consentimento ao submeter, na ordem em que a emissão as grava (e em que
+     * InsuranceRgpdConsent::peopleFor() as devolve): o tomador (que, sendo a
+     * 1.ª pessoa segura, aparece uma vez), depois as pessoas seguras; um tomador
+     * empresa não tem consentimento pessoal.
+     *
+     * @return list<array{index: int, name: ?string, role: string, email: ?string, email_valid: bool}>
+     */
+    public static function rgpdPeopleFromSteps(array $steps): array
+    {
+        $people = [];
+        $push = function (array $step, string $role) use (&$people) {
+            $email = trim((string) ($step['email'] ?? ''));
+            $people[] = [
+                'index' => count($people),
+                'name' => $step['name'] ?? null,
+                'role' => $role,
+                'email' => $email !== '' ? $email : null,
+                'email_valid' => filter_var($email, FILTER_VALIDATE_EMAIL) !== false,
+            ];
+        };
+
+        $isFirstInsured = (bool) ($steps['proposal.policyholder-question']['is_first_insured'] ?? false);
+        $insuredKeys = array_values(array_filter(array_keys($steps), fn ($key) => strpos($key, 'insured-person') !== false));
+
+        if ($isFirstInsured) {
+            if (isset($steps['proposal.first-insured-person'])) {
+                $push($steps['proposal.first-insured-person'], 'Tomador e 1.ª pessoa segura');
+            }
+            $insuredKeys = array_values(array_filter($insuredKeys, fn ($key) => $key !== 'proposal.first-insured-person'));
+            $offset = 2;
+        } else {
+            if (isset($steps['proposal.policyholder']) && ($steps['proposal.policyholder']['entity_type'] ?? null) !== 'company') {
+                $push($steps['proposal.policyholder'], 'Tomador');
+            }
+            $offset = 1;
+        }
+
+        foreach ($insuredKeys as $position => $key) {
+            $push($steps[$key], ($position + $offset).'.ª pessoa segura');
+        }
+
+        return $people;
+    }
+
+    /**
+     * Depois de a proposta estar gravada: um pedido por pessoa (as linhas só
+     * existem a partir daqui; o assistente vive na sessão). Sai SEMPRE a todas
+     * (LF-1773, 19/11: o consultor já não desliga ninguém; um «skip» no pedido
+     * é ignorado). Nunca bloqueia a submissão: o que falhar fica no histórico
+     * de emails e no cartão da proposta («Reenviar pedido»).
+     */
+    private function dispatchRgpdConsents(Proposal $proposal): void
+    {
+        try {
+            $proposal->unsetRelations();
+            $sent = 0;
+            foreach (InsuranceRgpdConsent::peopleFor($proposal) as $person) {
+                $consent = InsuranceRgpdConsent::dispatchForPerson($proposal, $person, Auth::id());
+                if ($consent->sent_at !== null) {
+                    $sent++;
+                }
+            }
+            if ($sent > 0) {
+                InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedidos de consentimento RGPD enviados ('.$sent.')');
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Pedidos de consentimento RGPD do seguro não enviados (não bloqueia): '.$e->getMessage());
+        }
+    }
+
+    /**
+     * LF-1773 (addendum 19/11) — the wizard's CC readings (LF-1556) go onto
+     * the consent row of the person they were made for: when, and which
+     * consultant declared the authorisation. Holder = 1st insured: one row,
+     * the earliest read. Never blocks the submit.
+     */
+    private function recordEmissionCcReads(Proposal $proposal, array $session): void
+    {
+        try {
+            $holder = InsuranceProposal::where('proposal_id', $proposal->id)->first()?->policyHolder;
+            // A separate holder's step the consultant left behind (he went back
+            // and answered that the holder is the 1st insured person) is not
+            // this holder: its read is never written onto them.
+            $holderIsFirstInsured = (bool) ($session['steps']['proposal.policyholder-question']['is_first_insured'] ?? false);
+            foreach (\App\Support\EmissionCitizenCard::boundReads($session) as $step => $read) {
+                if ($step === 'proposal.policyholder' && $holderIsFirstInsured) {
+                    continue;
+                }
+                $person = $step === 'proposal.policyholder'
+                    ? ($holder ? [InsuranceRgpdConsent::PERSON_POLICYHOLDER, (int) $holder->id] : null)
+                    : (isset($this->storedInsuredPeopleByStep[$step])
+                        ? InsuranceRgpdConsent::canonicalPerson($proposal, InsuranceRgpdConsent::PERSON_INSURED, (int) $this->storedInsuredPeopleByStep[$step]->id)
+                        : null);
+                $consent = $person ? InsuranceRgpdConsent::activeFor($proposal, $person[0], $person[1]) : null;
+                if ($consent === null) {
+                    continue;
+                }
+                $at = \Carbon\Carbon::parse($read['at']);
+                if ($consent->emission_cc_read_at === null || $at->lt($consent->emission_cc_read_at)) {
+                    $consent->forceFill(['emission_cc_read_at' => $at, 'emission_cc_read_by' => $read['by']])->save();
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Seguro: leituras do CC da emissão não registadas (não bloqueia): '.$e::class);
+        }
+    }
+
+    /**
+     * LF-1773 (19/11) — a holder without an RGPD request of their own (a
+     * company, or any holder while the RGPD flag is off) still gets the one
+     * message on submit, with the contact-preferences page as its link. A
+     * singular holder with the RGPD flag on gets it from dispatchForPerson.
+     */
+    private function dispatchContactPreferencesRequest(Proposal $proposal): void
+    {
+        if (! \App\Models\ClientContactConsent::insuranceEnabled()) {
+            return;
+        }
+        try {
+            $holder = InsuranceProposal::where('proposal_id', $proposal->id)->first()?->policyHolder;
+            if ($holder === null) {
+                return;
+            }
+            if (InsuranceRgpdConsent::enabled() && $holder->entity_type !== 'company') {
+                return;
+            }
+            \App\Services\Insurance\ProposalReceivedMessage::sendContactOnly($proposal, $holder);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Seguro: o pedido de preferências de contacto não saiu (não bloqueia): '.$e->getMessage());
+        }
     }
 
     /**
@@ -1150,6 +1369,14 @@ class InsuranceProposalEmissionController extends Controller
 
             $proposalDB = $this->storeProposalInformationOnDatabase();
 
+            // LF-1113 fase 1b — com a flag desligada nada disto corre (0 linhas, 0 emails).
+            if (InsuranceRgpdConsent::enabled()) {
+                $this->dispatchRgpdConsents($proposalDB);
+                $this->recordEmissionCcReads($proposalDB, $proposal);
+            }
+            // LF-1773 — the holder without an RGPD request (off with its flag).
+            $this->dispatchContactPreferencesRequest($proposalDB);
+
             $this->linkLeadToEmittedProposal($proposal, $proposalDB);
 
             // LF-324 — the draft this session continued is now a proposal.
@@ -1158,17 +1385,13 @@ class InsuranceProposalEmissionController extends Controller
             // Clear session after successful submission
             session()->forget('proposal');
 
-            // For Inertia requests, return back() with flash data
-            // Frontend uses only: [] to prevent navigation, so popup stays visible
             if ($request->header('X-Inertia')) {
                 // Store flash data in session
                 session()->flash('proposal_submitted', true);
                 session()->flash('proposal_id', $proposalDB->id);
                 session()->flash('success', 'Proposta de seguro emitida com sucesso!');
 
-                // Return back() - frontend uses only: [] to prevent navigation
-                // This keeps all existing props intact
-                return back();
+                return $this->afterIssueRedirect();
             }
 
             // For non-Inertia requests, redirect normally
@@ -1184,6 +1407,19 @@ class InsuranceProposalEmissionController extends Controller
 
             throw $e;
         }
+    }
+
+    /**
+     * LF-1756 — where a sent insurance proposal lands. Not back(): that is
+     * «carregar-cc», whose wizard session was just cleared, so the `proposal`
+     * middleware answered «A sessão da proposta expirou» and LF-1622's global
+     * toast showed it instead of the success. Same rule the page used to
+     * apply on its own (LF-1503): «Rever Propostas» when the role may open
+     * it, else the home page — never a 404 after issuing.
+     */
+    private function afterIssueRedirect(): \Illuminate\Http\RedirectResponse
+    {
+        return redirect()->route(\App\Support\ReviewProposalsAccess::allows(Auth::user()) ? 'proposal.review' : 'homepage');
     }
 
     /**
@@ -1212,14 +1448,13 @@ class InsuranceProposalEmissionController extends Controller
         // Clear session proposal data
         session()->forget('proposal');
 
-        // For Inertia requests, return back() with flash data
         if ($request->header('X-Inertia')) {
             session()->flash('proposal_submitted', true);
             session()->flash('proposal_id', $mockId);
             session()->flash('success', 'Proposta de seguro (Modo de Treino) emitida com sucesso!');
             session()->flash('is_mock', true);
 
-            return back();
+            return $this->afterIssueRedirect();
         }
 
         // For non-Inertia requests, redirect normally

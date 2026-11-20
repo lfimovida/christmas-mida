@@ -178,6 +178,8 @@ class EmissionCitizenCardFirstTest extends TestCase
             'gender' => 2,
             'marital_status' => 'Solteira',
             'profession' => 'Teste',
+            // LF-1773: the holder's step asks for the WhatsApp authorisation.
+            'contact_consent_whatsapp' => true,
         ];
     }
 
@@ -264,6 +266,147 @@ class EmissionCitizenCardFirstTest extends TestCase
         $this->read('proposal.policyholder', ['front' => UploadedFile::fake()->create('cc.docx', 10, 'application/msword')])
             ->assertStatus(422)->assertJsonPath('message', 'A frente tem de ser uma imagem JPG/PNG ou um PDF.');
         $this->assertSame([], $this->calls);
+    }
+
+    // ── LF-1773: the read is recorded (when + who, never what) ───────────
+
+    public function test_a_read_sent_to_the_model_is_noted_with_when_and_who_only(): void
+    {
+        config(['services.insurance_rgpd.consent_enabled' => true]);
+        $this->insuranceSession();
+        $this->travelTo(now()->setDate(2026, 11, 19)->setTime(10, 0));
+
+        // Refused declaration / invalid file: nothing goes to the model, nothing is noted.
+        $this->read('proposal.policyholder', ['holder_authorised' => ''])->assertStatus(422);
+        $this->read('proposal.policyholder', ['front' => UploadedFile::fake()->create('cc.docx', 10, 'application/msword')])->assertStatus(422);
+        $this->assertArrayNotHasKey('cc_reads_pending', session('proposal'));
+
+        $this->read('proposal.policyholder')->assertOk();
+        $this->assertCount(1, $this->calls);
+        $pending = session('proposal')['cc_reads_pending']['proposal.policyholder'];
+        $this->assertSame(['at', 'by'], array_keys($pending));
+        $this->assertSame($this->consultant->id, $pending['by']);
+        // Nothing of what was read is kept.
+        $this->assertStringNotContainsString('MARIA DA SILVA SINTÉTICA', json_encode(session('proposal'), JSON_UNESCAPED_UNICODE));
+
+        // Read again later: the earliest read stays.
+        $this->travel(5)->minutes();
+        $this->read('proposal.policyholder')->assertOk();
+        $this->assertSame($pending['at'], session('proposal')['cc_reads_pending']['proposal.policyholder']['at']);
+    }
+
+    public function test_with_the_rgpd_flag_off_no_read_is_noted(): void
+    {
+        config(['services.insurance_rgpd.consent_enabled' => false]);
+        $this->insuranceSession();
+        $this->read('proposal.policyholder')->assertOk();
+
+        $this->assertArrayNotHasKey('cc_reads_pending', session('proposal'));
+    }
+
+    public function test_on_submit_the_read_lands_on_that_persons_consent_row_only(): void
+    {
+        config(['services.insurance_rgpd.consent_enabled' => true]);
+        \Illuminate\Support\Facades\Notification::fake();
+        \App\Models\GeneralSetting::setValue('cc_upload_mandatory', false);
+        DB::table('proposal_statuses')->insert(['name' => 'Pendente de validação', 'slug' => 'insurance-pending-validation', 'business_sector_id' => 1]);
+        DB::table('family_relationships')->insertOrIgnore(['id' => 1, 'name' => 'O próprio', 'rv_code' => 'P']);
+        $this->insuranceSession();
+        $this->get(route('proposal.policyholder'))->assertOk();
+        $this->read('proposal.policyholder')->assertOk();
+        $this->post(route('proposal.policyholder-post'), $this->person(['cc_read_reviewed' => true]))->assertSessionHasNoErrors();
+        $this->assertSame(['at', 'by', 'fingerprint'], array_keys(session('proposal')['cc_reads']['proposal.policyholder']));
+
+        $proposal = session('proposal');
+        $proposal['steps']['proposal.first-insured-person'] = $this->person([
+            'name' => 'Diana Segura', 'taxpayer_number' => '200000006', 'citizen_card' => '11111111', 'email' => 'diana@example.invalid',
+            'weight' => 70, 'height' => 170, 'health_issues' => 'Nenhum', 'family_relationship_id' => 1,
+        ]);
+        $proposal['steps']['proposal.full-life-insurance-step-1'] = [
+            'iban' => 'PT50000000000000000000000', 'payment_splitting' => 1, 'start_date' => '2026-11-01', 'insured_amount' => 50000, 'selected_coverages' => [],
+        ];
+        $proposal['current_route'] = 'proposal.insurance-cc-upload';
+        $this->withSession(['proposal' => $proposal])->post(route('proposal.insurance-submit'))->assertRedirect();
+
+        $holderConsent = \App\Models\InsuranceRgpdConsent::whereNotNull('policyholder_id')->sole();
+        $this->assertNotNull($holderConsent->emission_cc_read_at);
+        $this->assertSame($this->consultant->id, (int) $holderConsent->emission_cc_read_by);
+        $this->assertNull(\App\Models\InsuranceRgpdConsent::whereNotNull('insured_person_id')->sole()->emission_cc_read_at, 'no read for the insured person');
+    }
+
+    /** Review F5: a separate holder's read, then the consultant goes back and makes the holder the 1st insured: the abandoned read never lands. */
+    public function test_an_abandoned_separate_holder_read_is_not_written_onto_the_real_holder(): void
+    {
+        config(['services.insurance_rgpd.consent_enabled' => true]);
+        \Illuminate\Support\Facades\Notification::fake();
+        \App\Models\GeneralSetting::setValue('cc_upload_mandatory', false);
+        DB::table('proposal_statuses')->insert(['name' => 'Pendente de validação', 'slug' => 'insurance-pending-validation', 'business_sector_id' => 1]);
+        DB::table('family_relationships')->insertOrIgnore(['id' => 1, 'name' => 'O próprio', 'rv_code' => 'P']);
+        $this->insuranceSession();
+        $this->get(route('proposal.policyholder'))->assertOk();
+        $this->read('proposal.policyholder')->assertOk();
+        $this->post(route('proposal.policyholder-post'), $this->person(['cc_read_reviewed' => true]))->assertSessionHasNoErrors();
+        $this->assertArrayHasKey('proposal.policyholder', session('proposal')['cc_reads'], 'premise: the separate holder was read');
+
+        // Back: the holder is the 1st insured person after all (no read in that step).
+        // The abandoned holder's uploads go (the stale-documents guard covers them); its read record stays behind.
+        $proposal = session('proposal');
+        unset($proposal['cc_first']['proposal.policyholder'], $proposal['cc_documents']['proposal.policyholder']);
+        $proposal['cc_documents'] = array_filter((array) ($proposal['cc_documents'] ?? []), fn ($k) => ! str_contains((string) $k, 'policyholder'), ARRAY_FILTER_USE_KEY);
+        $proposal['steps']['proposal.policyholder-question'] = ['is_first_insured' => true];
+        $proposal['steps']['proposal.first-insured-person'] = $this->person([
+            'name' => 'Diana Segura', 'taxpayer_number' => '200000006', 'citizen_card' => '11111111', 'email' => 'diana@example.invalid',
+            'weight' => 70, 'height' => 170, 'health_issues' => 'Nenhum', 'family_relationship_id' => 1,
+        ]);
+        $proposal['steps']['proposal.full-life-insurance-step-1'] = [
+            'iban' => 'PT50000000000000000000000', 'payment_splitting' => 1, 'start_date' => '2026-11-01', 'insured_amount' => 50000, 'selected_coverages' => [],
+        ];
+        $proposal['current_route'] = 'proposal.insurance-cc-upload';
+        $this->withSession(['proposal' => $proposal])->post(route('proposal.insurance-submit'))->assertRedirect();
+
+        $this->assertNull(\App\Models\InsuranceRgpdConsent::whereNotNull('policyholder_id')->sole()->emission_cc_read_at);
+    }
+
+    /** Holder = 1st insured: the read of that step lands on the one (policyholder) consent row. */
+    public function test_when_the_holder_is_the_first_insured_person_the_read_lands_on_the_single_row(): void
+    {
+        config(['services.insurance_rgpd.consent_enabled' => true]);
+        \Illuminate\Support\Facades\Notification::fake();
+        \App\Models\GeneralSetting::setValue('cc_upload_mandatory', false);
+        DB::table('proposal_statuses')->insert(['name' => 'Pendente de validação', 'slug' => 'insurance-pending-validation', 'business_sector_id' => 1]);
+        DB::table('family_relationships')->insertOrIgnore(['id' => 1, 'name' => 'O próprio', 'rv_code' => 'P']);
+        $this->insuranceSession(['proposal.policyholder-question' => ['is_first_insured' => true]]);
+        $this->get(route('proposal.first-insured-person'))->assertOk();
+        $this->read('proposal.first-insured-person')->assertOk();
+        $this->post(route('proposal.first-insured-person-post'), $this->person([
+            'cc_read_reviewed' => true, 'weight' => 70, 'height' => 170, 'health_issues' => 'Nenhum', 'add_new_insured_person' => 0,
+        ]))->assertSessionHasNoErrors();
+
+        $proposal = session('proposal');
+        $proposal['steps']['proposal.full-life-insurance-step-1'] = [
+            'iban' => 'PT50000000000000000000000', 'payment_splitting' => 1, 'start_date' => '2026-11-01', 'insured_amount' => 50000, 'selected_coverages' => [],
+        ];
+        $proposal['current_route'] = 'proposal.insurance-cc-upload';
+        $this->withSession(['proposal' => $proposal])->post(route('proposal.insurance-submit'))->assertRedirect();
+
+        $consent = \App\Models\InsuranceRgpdConsent::sole();
+        $this->assertNotNull($consent->policyholder_id);
+        $this->assertNotNull($consent->emission_cc_read_at);
+    }
+
+    /** The person in the step changed after the read (another NIF): the read no longer belongs to them. */
+    public function test_a_read_of_someone_no_longer_in_the_step_is_not_kept(): void
+    {
+        config(['services.insurance_rgpd.consent_enabled' => true]);
+        $this->insuranceSession();
+        $this->get(route('proposal.policyholder'))->assertOk();
+        $this->read('proposal.policyholder')->assertOk();
+        $this->post(route('proposal.policyholder-post'), $this->person(['cc_read_reviewed' => true]))->assertSessionHasNoErrors();
+
+        $proposal = session('proposal');
+        $this->assertArrayHasKey('proposal.policyholder', \App\Support\EmissionCitizenCard::boundReads($proposal));
+        $proposal['steps']['proposal.policyholder']['taxpayer_number'] = '200000006';
+        $this->assertSame([], \App\Support\EmissionCitizenCard::boundReads($proposal));
     }
 
     // ── Reading and prefill suggestions ──────────────────────────────────
@@ -408,6 +551,24 @@ class EmissionCitizenCardFirstTest extends TestCase
         $this->assertSame(0, $documents['account_holder_0_cc_front']['titular_index']);
     }
 
+    /** LF-1591 — the CC read at the holder step is still hers on the CC page (it carried no owner, so the page dropped it). */
+    public function test_the_funding_holders_cc_from_the_reading_survives_the_cc_page(): void
+    {
+        $this->fundingSession();
+        $this->get(route('proposal.first-holder'))->assertOk();
+        $this->read('proposal.first-holder')->assertOk();
+        $this->post(route('proposal.first-holder-post'), [
+            'name' => 'Maria da Silva Sintética', 'birth_date' => '1985-03-02',
+            'email' => 'maria.sintetica@example.invalid', 'phone_number' => '910000000', 'add_next_holder' => false,
+            'cc_read_reviewed' => true,
+        ])->assertSessionHasNoErrors();
+
+        $props = $this->get(route('proposal.funding-cc-upload'))->assertOk()->viewData('page')['props'];
+        $this->assertCount(2, $props['existingDocuments']);
+        $this->assertSame([], $props['discardedIdentityDocuments']);
+        $this->assertCount(2, Storage::disk('local')->allFiles(CCDocumentController::CC_TEMP_DIR));
+    }
+
     public function test_discarding_the_cc_step_deletes_its_files(): void
     {
         $this->insuranceSession();
@@ -443,6 +604,7 @@ class EmissionCitizenCardFirstTest extends TestCase
             'address' => 'Rua das Empresas 1',
             'zip_code' => '1000-001',
             'resides_in_portugal' => true,
+            'contact_consent_whatsapp' => true,
         ])->assertSessionHasNoErrors()->assertRedirect(route('proposal.first-insured-person'));
 
         $proposal = session('proposal');

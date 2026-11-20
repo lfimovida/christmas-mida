@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "Mida – navegador assistido",
+  "version": "0.4.0",
+  "description": "Lets Mida (L&F platform) drive one tab with your own session: read pages, follow links, download documents. Real Vida by default; the whole web only if you turn it on in the options. You see everything and can stop it.",
+  "minimum_chrome_version": "114",
+  "permissions": ["tabs", "tabGroups", "scripting", "storage", "downloads", "declarativeNetRequestWithHostAccess"],
+  "host_permissions": [
+    "https://*.realvidaseguros.pt/*",
+    "https://lf.outsmartis.dev/*",
+    "https://lfimovida.pt/*",
+    "https://www.lfimovida.pt/*"
+  ],
+  "optional_host_permissions": ["https://*/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://lf.outsmartis.dev/*",
+        "https://lfimovida.pt/*",
+        "https://www.lfimovida.pt/*"
+      ],
+      "js": ["lib.js", "bridge.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "options_page": "options.html"
+}

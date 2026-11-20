@@ -34,6 +34,16 @@ export function makePdf(label, pages = 1) {
 export function defaultScenario() {
     return {
         nif: '999999990', // the logged-in taxpayer
+        // How the AT certificate form shows the NIF. 'text' is the real portal
+        // (05/11/2026: «<strong>Nº Contribuinte: </strong> NIF <br>», no field);
+        // 'input' is the hidden field the first map assumed.
+        atNifMarkup: 'text',
+        // > 0: the NIF line is filled in by a script this long after load (the robot must wait for it)
+        atNifDelayMs: 0,
+        // the issue page as the robot may get it: 'hidden' = «Obter» present but not shown,
+        // 'missing' = no «Obter» at all, the certificate already on «Consultar Certidões»
+        issueObter: 'shown',
+        listedIssued: null,
         atLoggedIn: true,
         ssLoggedIn: true,
         // AT
@@ -60,6 +70,9 @@ export const LOGIN_FIELDS = `<input id="username" name="username" autocomplete="
   <input id="password" name="password" type="password" style="position:absolute;left:100px;top:160px;width:300px;height:30px">
   <button id="submitBtn" style="position:absolute;left:100px;top:220px;width:120px;height:30px">Autenticar</button>`;
 export const LOGIN_POINTS = Object.freeze({ username: [250, 115], password: [250, 175], submit: [160, 235] });
+
+// a page that keeps changing, so a screencast keeps sending frames while it is shown
+const ANIMATE = "setInterval(() => { const t = document.getElementById('tick'); if (t) t.textContent = String(Date.now()); }, 30)";
 
 const html = (title, body, script = '') =>
     `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
@@ -113,8 +126,33 @@ export async function startMockPortal(initial = {}) {
                 state.loginFormPosted = true;
                 const body = new URLSearchParams(await readBody(req));
                 state.humanLogins = [...(state.humanLogins || []), { portal: 'at', username: body.get('username'), password: body.get('password') }];
+                // LF-100686: what the AT shows right after this login (once)
+                const after = state.atAfterLogin;
+                state.atAfterLogin = null;
+                if (after === 'secondFactor') return redirect(res, `${hosts.acesso}/v2/segundoFator`);
+                state.atLoggedIn = true;
+                if (after === 'error404') return redirect(res, `${hosts.sitfiscal}/geral/erro`);
+                if (after === 'backToLogin') return redirect(res, `${hosts.sitfiscal}/geral/sessaoPerdida`);
+                if (after === 'dropToHome') return redirect(res, `${hosts.sitfiscal}/geral/sessaoLargada`);
+                return redirect(res, `${hosts.sitfiscal}/geral/dashboard`);
+            }
+            // LF-100686: a second step on acesso.gov.pt itself (a code), which the client must see and answer
+            if (u.pathname === '/v2/segundoFator' && req.method === 'POST') {
+                await readBody(req);
                 state.atLoggedIn = true;
                 return redirect(res, `${hosts.sitfiscal}/geral/dashboard`);
+            }
+            if (u.pathname === '/v2/segundoFator') {
+                state.secondFactorServedAt = Date.now();
+                return send(
+                    res,
+                    200,
+                    html(
+                        'Código de confirmação',
+                        `<p id="tick">0</p><form method="post" action="/v2/segundoFator">${LOGIN_FIELDS}</form>`,
+                        ANIMATE,
+                    ),
+                );
             }
             if (u.pathname === '/logout') {
                 state.atLoggedOut = true;
@@ -189,6 +227,26 @@ export async function startMockPortal(initial = {}) {
         async sitfiscal(req, res, u) {
             if (!state.atLoggedIn) return toAtLogin(res, u.pathname);
             if (u.pathname === '/geral/dashboard') return send(res, 200, html('Portal das Finanças', '<p>Bem-vindo</p>'));
+            // LF-100686: the AT's own error page right after the login (a moving page, so the
+            // screencast keeps producing frames while it is shown), then on to the dashboard
+            if (u.pathname === '/geral/erro') {
+                state.errorPageServedAt = Date.now();
+                return send(
+                    res,
+                    404,
+                    html('HTTP Status 404', '<h1>HTTP Status 404 – Not Found</h1><p id="tick">0</p>', `${ANIMATE};setTimeout(() => { location.href = '/geral/dashboard'; }, ${state.atErrorMs || 1500});`),
+                );
+            }
+            // LF-100686: the portal drops the new session and sends the client back to the login
+            if (u.pathname === '/geral/sessaoPerdida') {
+                state.atLoggedIn = false;
+                return send(res, 200, html('Portal das Finanças', '<p id="tick">0</p>', `${ANIMATE};setTimeout(() => { location.href = '/geral/dashboard'; }, 800);`));
+            }
+            // LF-100686: the portal drops the new session to its public home (not to the login form)
+            if (u.pathname === '/geral/sessaoLargada') {
+                state.atLoggedIn = false;
+                return send(res, 200, html('Portal das Finanças', '<p id="tick">0</p>', `${ANIMATE};setTimeout(() => { location.href = '${hosts.www}/at/html/index.html'; }, 800);`));
+            }
             if (u.pathname === '/pessoal/contactos/dadosPessoais') {
                 return send(
                     res,
@@ -213,10 +271,11 @@ export async function startMockPortal(initial = {}) {
                     200,
                     html(
                         'Portal das Finanças - Efectuar Pedido',
-                        `<form name="main" action="emissaoCertidaoCheck.action" method="get"><input type="hidden" name="nif" value="${state.nif}">
+                        `<div class="blueBoxIn"><br><strong>Nº Contribuinte: </strong> <span id="nifValue">${state.atNifMarkup === 'text' && !state.atNifDelayMs ? state.nif : ''}</span> <br></div>
+                         <form name="main" action="emissaoCertidaoCheck.action" method="get">${state.atNifMarkup === 'input' ? `<input type="hidden" name="nif" value="${state.nif}">` : ''}
                          <select id="tipoCertidao" name="tipoCertidao" onchange="display(this)"><option value="">--</option>${opts}</select>
                          <input id="ano" name="ano" style="display:none"><button id="confirmarBtn" type="submit">Confirmar</button></form>`,
-                        'function display(){}',
+                        'function display(){}' + (state.atNifMarkup === 'text' && state.atNifDelayMs ? `;setTimeout(function(){document.getElementById('nifValue').textContent='${state.nif}';}, ${Number(state.atNifDelayMs)});` : ''),
                     ),
                 );
             }
@@ -229,15 +288,21 @@ export async function startMockPortal(initial = {}) {
             }
             if (u.pathname === '/pt/emissaoCertidao.action') {
                 const t = u.searchParams.get('tipoCertidao');
+                if (state.issueObter === 'missing') {
+                    state.listedIssued = t;
+                    return send(res, 200, html('Identificação do Sujeito Passivo', '<p>Pedido registado.</p><form name="pesquisa"></form>'));
+                }
+                const hide = state.issueObter === 'hidden' ? ' style="display:none"' : '';
                 return send(
                     res,
                     200,
                     html(
                         'Identificação do Sujeito Passivo',
                         `<p>NIF: 999999990 Nome: CONTRIBUINTE TESTE</p>
-                         <form name="doc" action="consultaCertidao.action" method="post" target="_blank">
-                           <input type="hidden" name="nif" value="${state.nif}"><input type="hidden" name="tipoCertidao" value="${t}"><input type="hidden" name="certidaoId" value="">
-                           <button name="obterBtn" type="submit">Obter</button></form>`,
+                         <form name="doc" id="doc" action="consultaCertidao.action" method="post" target="_blank">
+                           <input type="hidden" name="nif" value="${state.nif}"><input type="hidden" name="tipoCertidao" value="${t}"><input type="hidden" name="certidaoId" value=""></form>
+                         <!-- the real page (05/11/2026): «Obter» belongs to form «doc» but sits outside it in the DOM -->
+                         <input type="submit" form="doc" id="obterBtn" name="obterBtn" value="Obter"${hide}>`,
                     ),
                 );
             }
@@ -271,6 +336,7 @@ export async function startMockPortal(initial = {}) {
                 if (state.certListBroken) return send(res, 200, html('Consultar Certidões', '<p>Pedido inválido.</p>'));
                 const all = [['21', 'Expirada', 'C1']];
                 if (state.domicilioListed) all.push(['O', state.domicilioActive ? 'Activa' : 'Expirada', 'C2']);
+                if (state.listedIssued) all.push([state.listedIssued, 'Activa', 'C3']);
                 // reached without the form: an empty list
                 const rows = (state.certFormSeen ? all : [])
                     .map(
@@ -343,7 +409,14 @@ export async function startMockPortal(initial = {}) {
             }
             if (u.pathname === '/ptss/pssd/home') {
                 if (!state.ssLoggedIn) return redirect(res, '/sso/login');
-                return send(res, 200, html('Segurança Social Direta', `<p>Visão integrada</p><p>NIF: ${state.nif}</p>`));
+                // the real home (05/11/2026) shows the NISS, never the NIF
+                return send(res, 200, html('Segurança Social Direta', `<p>Visão integrada</p><p>NISS: 12345678901</p>`));
+            }
+            // Perfil > Dados pessoais > «Obter comprovativo de contactos»: where the real SS Direta shows the NIF
+            if (u.pathname === '/ptss/id/contactos-base/dados-identificacao') {
+                if (!state.ssLoggedIn) return redirect(res, '/sso/login');
+                if (!u.searchParams.get('dswid')) return redirect(res, '/ptss/id/contactos-base/dados-identificacao?dswid=-1234');
+                return send(res, 200, html('Dados de identificação', `<dl><dt>NISS</dt><dd>12345678901</dd><dt>NIF</dt><dd>${state.nif}</dd></dl>`));
             }
             if (u.pathname === '/ptss/ascd/pesquisa-entidade' && req.method === 'POST') {
                 const body = new URLSearchParams(await readBody(req));

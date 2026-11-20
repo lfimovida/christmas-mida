@@ -48,7 +48,7 @@ class MailboxLinker
             abort(403, 'Sem permissão para ligar emails a este processo.');
         }
         if ($proposal->stage === 'Recusado RGPD') {
-            abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
+            abort(403, \App\Models\Proposal::rgpdClosedRefusalFor((int) $proposal->id), ['X-Refusal-Reason' => '1']);
         }
 
         $mailbox = UserMailbox::where('user_id', $user->id)->first();
@@ -106,6 +106,11 @@ class MailboxLinker
                     'truncated'   => false,
                     'updated_at'  => now(),
                 ]);
+
+                // LF-100590 (R2) — again, now that the email is off the process and
+                // the process row is locked: a day summary written between the
+                // call above and this transaction (it read this email) goes too.
+                ProcessEmailSummaryInvalidator::forgetDaySummary((int) $email->proposal_id, $email);
             });
         });
 

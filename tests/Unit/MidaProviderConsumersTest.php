@@ -24,7 +24,8 @@ use Tests\TestCase;
  * LF-100059 (H2 of the #761 review) — which AI provider each consumer answers
  * with, under MIXED switches. Only the Mida chat follows MIDA_AI_PROVIDER;
  * email/process summaries follow MIDA_EMAIL_SUMMARY_PROVIDER, ticket drafts
- * MIDA_TICKET_DRAFTS_PROVIDER, and everything else stays on Azure.
+ * MIDA_TICKET_DRAFTS_PROVIDER, the FINE extraction MIDA_FINE_PROVIDER
+ * (LF-100612), and everything else stays on Azure.
  *
  * The expected map is written out here on purpose, apart from
  * MidaProviderFactory::CONSUMERS: the test is the spec, the factory the code.
@@ -38,17 +39,24 @@ class MidaProviderConsumersTest extends TestCase
         EmailAiSummarizer::class => 'services.mida.email_summary_provider',
         ProcessEmailSummarizer::class => 'services.mida.email_summary_provider',
         MidaTicketSuggestionService::class => 'services.mida.ticket_drafts_provider',
-        \App\Services\ProcessEmail\EmailTriageSuggester::class => null,
-        RealEstateCpcvClauseWriter::class => null,
-        RealEstateListingTextWriter::class => null,
-        FineExtractionService::class => null,
-        FineReportWriter::class => null,
+        \App\Services\ProcessEmail\EmailTriageSuggester::class => 'services.mida.triage_provider',
+        RealEstateCpcvClauseWriter::class => 'services.mida.real_estate_text_provider',
+        RealEstateListingTextWriter::class => 'services.mida.real_estate_text_provider',
+        FineExtractionService::class => 'services.mida.fine_provider',
+        FineReportWriter::class => 'services.mida.fine_report_provider',
+        // LF-1656 — documentos da contabilidade (LF-1846: Azure por omissão).
+        \App\Services\Accounting\AccountingDocumentReader::class => 'services.mida.vision_accounting_provider',
     ];
 
     private const SWITCHES = [
         'services.mida.provider',
         'services.mida.email_summary_provider',
         'services.mida.ticket_drafts_provider',
+        'services.mida.fine_provider',
+        'services.mida.triage_provider',
+        'services.mida.real_estate_text_provider',
+        'services.mida.fine_report_provider',
+        'services.mida.vision_accounting_provider',
     ];
 
     protected function setUp(): void
@@ -82,6 +90,11 @@ class MidaProviderConsumersTest extends TestCase
             'only the chat on fireworks' => [['services.mida.provider']],
             'only email summaries on fireworks' => [['services.mida.email_summary_provider']],
             'only ticket drafts on fireworks' => [['services.mida.ticket_drafts_provider']],
+            'only the FINE on fireworks' => [['services.mida.fine_provider']],
+            'only the triage on fireworks' => [['services.mida.triage_provider']],
+            'only the real-estate writers on fireworks' => [['services.mida.real_estate_text_provider']],
+            'only the FINE report on fireworks' => [['services.mida.fine_report_provider']],
+            'only accounting documents on fireworks' => [['services.mida.vision_accounting_provider']],
             'every switch on fireworks' => [self::SWITCHES],
         ];
     }

@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
-    FaChevronDown, FaEnvelope, FaVideo, FaFileSignature, FaPaperclip, FaPaperPlane, FaReply, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
+    FaChevronDown, FaEnvelope, FaVideo, FaFileSignature, FaPaperclip, FaPaperPlane, FaReply, FaRobot, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
 } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
 import { useCollapseMemory } from "@/lib/collapseMemory";
@@ -43,6 +43,10 @@ const SOURCES = {
     client_email: { label: "Emails", one: "Email ao cliente", Icon: FaEnvelope, dot: "bg-sky-100 text-sky-700 ring-sky-200", bar: "border-sky-200" },
     client_reply: { label: "Emails", one: "Resposta do cliente", Icon: FaFileSignature, dot: "bg-violet-100 text-violet-700 ring-violet-200", bar: "border-violet-200" },
     platform: { label: "Automáticos", one: "Automático", Icon: FaPaperPlane, dot: "bg-neutral-100 text-neutral-600 ring-neutral-200", bar: "border-neutral-200" },
+    // LF-1628: a entrada e a saída do robô dos portais (do histórico do processo)
+    // LF-1646: a permissão de WhatsApp dada/retirada (do histórico do processo)
+    whatsapp_consent: { label: "WhatsApp", one: "Consentimento WhatsApp", Icon: FaWhatsapp, dot: "bg-emerald-100 text-emerald-700 ring-emerald-200", bar: "border-emerald-200" },
+    portal_robot: { label: "Automáticos", one: "Robô dos portais", Icon: FaRobot, dot: "bg-neutral-100 text-neutral-600 ring-neutral-200", bar: "border-neutral-200" },
 };
 
 // Os ícones dos filtros (as chaves de CHIPS).
@@ -88,7 +92,7 @@ function Body({ item, expanded }) {
             <p className="line-clamp-2 break-words text-sm text-neutral-700">{item.preview || "Sem texto."}</p>
         );
     }
-    if (source === "client_email" && meta.purged) return <p className="text-sm italic text-gray-500">Conteúdo removido (o {holderNouns.one} retirou o consentimento).</p>;
+    if (source === "client_email" && meta.purged) return <p className="text-sm italic text-neutral-500">Conteúdo removido (o {holderNouns.one} retirou o consentimento).</p>;
     if (source === "client_reply") return null;
     const text = expanded ? item.body : item.preview;
     if (!text) return source === "whatsapp" && meta.media ? null : <p className="text-sm italic text-neutral-500">Sem texto.</p>;
@@ -118,7 +122,7 @@ function WhatsAppRun({ items, userId, highlight, renderEntry }) {
     const last = items[0];
     return (
         <li className="relative pb-4 last:pb-0" data-testid="timeline-whatsapp-run">
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2">
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2">
                 <p className="text-sm font-bold text-emerald-800">
                     Conversa WhatsApp · {items.length} mensagens
                     {shut && last.at_formatted && <span className="ml-2 text-xs font-normal text-emerald-700">{last.at_formatted}</span>}
@@ -153,7 +157,7 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm font-bold text-neutral-900 break-words">{item.author.name}</span>
                     {item.author.role && <span className="text-[11px] text-neutral-500">{item.author.role}</span>}
-                    <span className="text-[11px] text-neutral-400">· {src.one}</span>
+                    <span className="text-[11px] text-neutral-500">· {src.one}</span>
                     {item.direction && DIRECTIONS[item.direction] && <Chip>{clientNote || DIRECTIONS[item.direction]}</Chip>}
                     {meta.whatsapp && <Chip tone={meta.whatsapp.tone}>WhatsApp: {meta.whatsapp.label}</Chip>}
                     {item.status && <Chip tone={item.status.tone}>{item.status.label}</Chip>}
@@ -197,11 +201,11 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                         {meta.cc?.length ? ` · Cc: ${meta.cc.join(", ")}` : ""}
                     </p>
                 )}
-                {source === "whatsapp" && meta.phone && <p className="text-[11px] text-neutral-400">{meta.to_holder ? `(para ${meta.to_holder}) · ` : ""}{meta.phone}</p>}
+                {source === "whatsapp" && meta.phone && <p className="text-[11px] text-neutral-500">{meta.to_holder ? `(para ${meta.to_holder}) · ` : ""}{meta.phone}</p>}
                 {/* LF-1469 (decisão 5): por onde saiu ou entrou. */}
-                {item.channel?.label && <p className="text-[11px] text-gray-400" data-testid="tl-channel">{item.channel.label}</p>}
+                {item.channel?.label && <p className="text-[11px] text-neutral-500" data-testid="tl-channel">{item.channel.label}</p>}
                 {source === "client_email" && meta.attachments_count > 0 && (
-                    <p className="mt-1 text-[11px] text-gray-500 break-words">
+                    <p className="mt-1 text-[11px] text-neutral-500 break-words">
                         <FaPaperclip className="inline mr-1" aria-hidden="true" />
                         {meta.attachment_names?.length ? meta.attachment_names.join(", ") : `${meta.attachments_count} ${meta.attachments_count === 1 ? "anexo" : "anexos"}`}
                     </p>
@@ -218,13 +222,13 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                 )}
                 {source === "client_reply" && (
                     meta.documents?.length > 0 ? (
-                        <ul className="mt-1 space-y-1 text-xs text-gray-600">
+                        <ul className="mt-1 space-y-1 text-xs text-neutral-600">
                             {meta.documents.map((d) => (
                                 <ReplyDocument key={d.id} doc={d} canValidate={meta.can_validate} validating={clientActions?.validating} onValidate={clientActions?.validate} />
                             ))}
                         </ul>
                     ) : (
-                        <p className="mt-1 text-xs text-gray-500">
+                        <p className="mt-1 text-xs text-neutral-500">
                             {meta.purged
                                 ? "Documento removido (RGPD)."
                                 : `${meta.files_count} ${meta.files_count === 1 ? "documento assinado devolvido" : "documentos assinados devolvidos"}${meta.can_view_documents ? " — abre-o em Documentos do processo." : "."}`}
@@ -232,7 +236,7 @@ export function Entry({ item, highlighted = false, expanded, onToggle, proposalI
                     )
                 )}
                 {(audience || via) && (
-                    <p className="mt-1 text-[11px] text-neutral-400">
+                    <p className="mt-1 text-[11px] text-neutral-500">
                         {audience && <>Para: {audience}</>}
                         {audience && via && " · "}
                         {via && <>Via: {via}</>}
@@ -332,11 +336,11 @@ export function ComposerButtons({ canWrite, canEmailClient, active = null, whats
                 </>
             )}
             {canEmailClient && zoomAsk && (
-                <div className="basis-full rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm" role="alertdialog" aria-label="Zoom" data-testid="tl-zoom-confirm">
-                    <p className="mb-2 text-gray-700">Funcionalidade em preparação. Registar o pedido na timeline?</p>
+                <div className="basis-full rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm" role="alertdialog" aria-label="Zoom" data-testid="tl-zoom-confirm">
+                    <p className="mb-2 text-neutral-700">Funcionalidade em preparação. Registar o pedido na timeline?</p>
                     <div className="flex gap-2">
                         <button type="button" onClick={onZoomConfirm} disabled={zoomBusy} className="min-h-[36px] rounded-full bg-primary px-4 py-1.5 text-sm font-bold text-white disabled:opacity-50">Registar</button>
-                        <button type="button" onClick={onZoomCancel} disabled={zoomBusy} className="min-h-[36px] rounded-full border border-gray-300 px-4 py-1.5 text-sm font-bold text-gray-600 hover:bg-gray-100">Cancelar</button>
+                        <button type="button" onClick={onZoomCancel} disabled={zoomBusy} className="min-h-[36px] rounded-full border border-neutral-300 px-4 py-1.5 text-sm font-bold text-neutral-600 hover:bg-neutral-100">Cancelar</button>
                     </div>
                 </div>
             )}
@@ -372,11 +376,11 @@ export function FilterChips({ chips, total, active, onPick }) {
                         role="tab"
                         aria-selected={on}
                         onClick={() => onPick(c.key)}
-                        className={`inline-flex shrink-0 min-h-[36px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${on ? "bg-primary text-white" : "border border-gray-300 text-gray-600 hover:bg-gray-50"}`}
+                        className={`inline-flex shrink-0 min-h-[36px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${on ? "bg-primary text-white" : "border border-neutral-300 text-neutral-600 hover:bg-neutral-50"}`}
                     >
                         {Icon && <Icon aria-hidden="true" />}
                         {c.label}
-                        <span className={on ? "text-white/80" : "text-gray-400"}>{c.count}</span>
+                        <span className={on ? "text-white/80" : "text-neutral-500"}>{c.count}</span>
                     </button>
                 );
             })}
@@ -644,7 +648,7 @@ export default function ProcessTimeline({
                         active={composer}
                         whatsappOk={whatsappOk}
                         whatsappHint={whatsappHint}
-                        emailBlocked={clientState?.refusal || (data.withdrawn ? `O ${holderNouns.one} retirou o consentimento RGPD.` : null)}
+                        emailBlocked={clientState?.refusal || (data.withdrawn ? (data.withdrawn_signed === false ? 'O consentimento RGPD deste processo expirou ou não foi dado.' : `O ${holderNouns.one} retirou o consentimento RGPD.`) : null)}
                         pendingSigned={clientEmail.pending}
                         onNote={() => setComposer("note")}
                         onWhatsApp={() => setComposer("whatsapp")}
@@ -735,7 +739,7 @@ export default function ProcessTimeline({
                         <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
                             {groups.map((g) => (
                                 <section key={g.day} aria-label={dayLabel(g.day)} className="mb-2">
-                                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-neutral-400">{dayLabel(g.day)}</p>
+                                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-neutral-500">{dayLabel(g.day)}</p>
                                     {/* LF-100578: o resumo do dia da MIDA, como no antigo «Email do processo»:
                                         só nos dias com emails da caixa à vista e para quem vê o email do processo. */}
                                     {emailCtx && dayHasMailboxEmail(g) && (
@@ -805,7 +809,7 @@ export default function ProcessTimeline({
                     {emailCtx && (
                     <details className="mt-5 rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 px-4 py-3" data-testid="timeline-candidates">
                         <summary className="cursor-pointer text-sm font-bold text-neutral-700">
-                            Emails que podem ser deste processo <span className="font-normal text-neutral-400">({data.candidates.length})</span>
+                            Emails que podem ser deste processo <span className="font-normal text-neutral-500">({data.candidates.length})</span>
                         </summary>
                         {data.candidates.length === 0 ? (
                             <p className="mt-2 text-xs text-neutral-500">Quando a triagem encontrar emails que possam pertencer a este processo, aparecem aqui para confirmares ou rejeitares. Nada entra na timeline sem a tua confirmação.</p>
@@ -882,5 +886,6 @@ function pickFirst(d) {
         ...("email" in d ? { email: d.email } : {}),
         ...(d.candidates ? { candidates: d.candidates } : {}),
         ...("withdrawn" in d ? { withdrawn: d.withdrawn } : {}),
+        ...("withdrawn_signed" in d ? { withdrawn_signed: d.withdrawn_signed } : {}),
     };
 }

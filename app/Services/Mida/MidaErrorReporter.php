@@ -2,7 +2,9 @@
 
 namespace App\Services\Mida;
 
+use App\Logging\RedactClientData;
 use App\Models\User;
+use App\Support\PublicTokenScrubber;
 use Illuminate\Support\Facades\Log;
 use Sentry\ExceptionDataBag;
 use Sentry\Frame;
@@ -37,6 +39,76 @@ class MidaErrorReporter
      */
     public const SCRUBBED_HEADERS = ['x-portal-tab', 'x-portal-robot-signature'];
 
+    /**
+     * LF-100645 (auditoria #33) — a exceção não tratada chega ao SDK do
+     * Sentry/GlitchTip pela integração do handler, fora do Monolog, e por isso
+     * ao lado da RedactClientData (LF-100153): o `getMessage()` de uma
+     * QueryException traz o SQL com os bindings (NIF, email). Aqui o texto de
+     * cada exceção e a mensagem do evento passam pelo mesmo redactor.
+     */
+    private static function redactClientData(\Sentry\Event $event): void
+    {
+        $redactor = new RedactClientData();
+        $clean = static fn (string $text): string => PublicTokenScrubber::scrub($redactor->redactString($text));
+        $cleanArray = static fn (array $values): array => $redactor->redactContext(PublicTokenScrubber::scrubArray($values));
+
+        foreach ($event->getExceptions() as $exception) {
+            $exception->setValue($clean($exception->getValue()));
+        }
+        $message = $event->getMessage();
+        if ($message !== null && $message !== '') {
+            $formatted = $event->getMessageFormatted();
+            $event->setMessage($clean($message), $event->getMessageParams(), $formatted === null ? null : $clean($formatted));
+        }
+
+        // Pedido: URL, query string, Referer/Origin e o resto com o código do link.
+        if ($event->getRequest() !== []) {
+            $event->setRequest($cleanArray($event->getRequest()));
+        }
+        if ($event->getTransaction() !== null) {
+            $event->setTransaction(PublicTokenScrubber::scrub($event->getTransaction()));
+        }
+        $event->setTags(PublicTokenScrubber::scrubArray($event->getTags()));
+
+        // Spans das transações (pedidos http.client, SQL, vistas): descrição e URLs.
+        foreach ($event->getSpans() as $span) {
+            if ($span->getDescription() !== null) {
+                $span->setDescription($clean($span->getDescription()));
+            }
+            $span->setData($cleanArray($span->getData()));
+            $span->setTags(PublicTokenScrubber::scrubArray($span->getTags()));
+        }
+
+        // Breadcrumbs, extra e contexts também não passam pelo Monolog.
+        $crumbs = [];
+        foreach ($event->getBreadcrumbs() as $crumb) {
+            if ($crumb->getMessage() !== null) {
+                $crumb = $crumb->withMessage($clean($crumb->getMessage()));
+            }
+            foreach ($cleanArray($crumb->getMetadata()) as $name => $value) {
+                $crumb = $crumb->withMetadata((string) $name, $value);
+            }
+            $crumbs[] = $crumb;
+        }
+        $event->setBreadcrumb($crumbs);
+        $event->setExtra($cleanArray($event->getExtra()));
+        foreach ($event->getContexts() as $name => $data) {
+            $event->setContext((string) $name, $cleanArray($data));
+        }
+    }
+
+    /**
+     * LF-100645 — before_send_transaction: as transações (SENTRY_TRACES_SAMPLE_RATE)
+     * não passam pelo before_send e levam o mesmo pedido, Referer e spans. Só
+     * limpa; não reconstrói o evento como a via Mida de boundedEvent.
+     */
+    public static function boundedTransaction(#[\SensitiveParameter] \Sentry\Event $event): \Sentry\Event
+    {
+        self::redactClientData($event);
+
+        return $event;
+    }
+
     public static function boundedEvent(#[\SensitiveParameter] \Sentry\Event $event): \Sentry\Event
     {
         $request = $event->getRequest();
@@ -48,6 +120,8 @@ class MidaErrorReporter
             }
             $event->setRequest($request);
         }
+
+        self::redactClientData($event);
 
         $message = $event->getMessage() ?? '';
         $isMida = str_starts_with($message, 'Mida') || str_starts_with($message, 'Azure OpenAI')
@@ -80,7 +154,7 @@ class MidaErrorReporter
         if ($exceptions !== []) {
             $safe->setExceptions($exceptions);
         }
-        foreach (['mida.kind', 'mida.tool', 'mida.provider', 'mida.stage', 'mida.exception', 'mida.azure_status', 'mida.streaming'] as $key) {
+        foreach (['mida.kind', 'mida.tool', 'mida.provider', 'mida.stage', 'mida.exception', 'mida.azure_status', 'mida.azure_code', 'mida.streaming'] as $key) {
             $value = $event->getTags()[$key] ?? null;
             if (! is_string($value)) {
                 continue;
@@ -92,6 +166,7 @@ class MidaErrorReporter
                 'mida.stage' => in_array($value, ['turn', 'send', 'persist', 'stream', 'memory_recall', 'runtime', 'validation', 'unhandled'], true),
                 'mida.exception' => class_exists($value, false) && is_a($value, Throwable::class, true),
                 'mida.azure_status' => preg_match('/^[1-5][0-9]{2}$/', $value) === 1,
+                'mida.azure_code' => preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $value) === 1,
                 'mida.streaming' => in_array($value, ['true', 'false'], true),
                 default => false,
             };
@@ -155,12 +230,14 @@ class MidaErrorReporter
      * The Azure call failed. $status is the HTTP status when we have one (the
      * useful signal: 429 = throttled, 401 = key rotated, 404 = deployment gone).
      */
-    public function captureProviderFailure(#[\SensitiveParameter] Throwable $e, #[\SensitiveParameter] string $provider, ?int $status, #[\SensitiveParameter] ?User $user, ?int $conversationId, bool $streaming = false): void
+    public function captureProviderFailure(#[\SensitiveParameter] Throwable $e, #[\SensitiveParameter] string $provider, ?int $status, #[\SensitiveParameter] ?User $user, ?int $conversationId, bool $streaming = false, ?string $errorCode = null): void
     {
         $this->capture($e, array_filter([
             'mida.kind' => 'provider',
             'mida.provider' => $this->safeIdentifier($provider),
             'mida.azure_status' => $status !== null ? (string) $status : null,
+            // LF-100895: «content_filter» vs «invalid_request» etc.; identifier-shaped only.
+            'mida.azure_code' => $errorCode !== null && preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $errorCode) === 1 ? $errorCode : null,
             'mida.streaming' => $streaming ? 'true' : 'false',
         ], fn ($v) => $v !== null), $user, $conversationId, 'Mida provider failed');
     }

@@ -116,9 +116,9 @@ class LeadNotificationDedupeTest extends TestCase
         $second = $this->simulate();
 
         Notification::fake();
-        $this->askForContact($second, 'segundo@invalid.example');
+        $this->askForContact($second, 'primeiro@invalid.example');
 
-        $this->assertSame(1, Lead::count(), 'âncora: o segundo pedido fundiu-se na mesma lead (mesmo telefone)');
+        $this->assertSame(1, Lead::count(), 'âncora: o segundo pedido fundiu-se na mesma lead (os dois contactos coincidem, LF-100637)');
         Notification::assertSentToTimes($marketing, LeadWantsContactNotification::class, 1);
         Notification::assertNotSentTo($marketing, NewLeadCreatedNotification::class);
     }
@@ -136,12 +136,29 @@ class LeadNotificationDedupeTest extends TestCase
         $second = $this->simulate();
 
         Notification::fake();
-        $this->askForContact($second, 'segundo@invalid.example');
+        $this->askForContact($second, 'primeiro@invalid.example');
 
         $this->assertSame(1, Lead::count(), 'âncora: fundiu-se na mesma lead');
         Notification::assertSentToTimes($ceo, NewLeadCreatedNotification::class, 1);
         Notification::assertSentToTimes($marketing, LeadWantsContactNotification::class, 1);
         Notification::assertNotSentTo($marketing, NewLeadCreatedNotification::class);
+    }
+
+    /** LF-100637 — o estado por confirmar vem da linha da simulação. */
+    public function test_a_contactless_flip_after_an_unconfirmed_quote_sends_no_unflagged_alert(): void
+    {
+        $this->notificationType('lead_wants_contact', ['MarketingDirector']);
+        $marketing = $this->user('MarketingDirector');
+
+        $this->askForContact($this->simulate(), 'primeiro@invalid.example');
+        $token = $this->simulate(['email' => 'outro@invalid.example', 'phone' => self::PHONE]);
+        $this->assertNotNull(\App\Models\Simulation::where('public_token', $token)->sole()->unconfirmed_lead_id, 'âncora: passo 1 por confirmar');
+
+        Notification::fake();
+        $this->postJson(route('simulations.update-contact', $token), ['wants_contact' => true])->assertOk();
+
+        $this->assertTrue(\App\Models\Simulation::where('public_token', $token)->sole()->wants_contact);
+        Notification::assertNotSentTo($marketing, LeadWantsContactNotification::class);
     }
 
     public function test_who_gets_each_type_does_not_change(): void

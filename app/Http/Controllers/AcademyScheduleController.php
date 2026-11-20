@@ -16,6 +16,7 @@ use App\Models\Document;
 use App\Services\Academy\AcademyAbsenceService;
 use App\Services\Academy\AcademyTestAutomationService;
 use App\Services\EmailNotificationService;
+use App\Support\AcademyRecordScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -59,6 +60,21 @@ class AcademyScheduleController extends Controller
             ->get(['id', 'name']);
     }
 
+    /**
+     * LF-101009 — the day's document must be one of academyDocumentOptions().
+     * `documents` also holds the clients' process files (bank statements,
+     * payslips, IRS), and issueDayDocument() hands this document to every
+     * trainee who finishes the module's test (assignedUsers, which
+     * DocumentsController honours). A bare exists:documents,id let a crafted
+     * request from any Trainer pick one of those.
+     */
+    protected function dayDocumentRule(): \Illuminate\Validation\Rules\Exists
+    {
+        return \Illuminate\Validation\Rule::exists('documents', 'id')
+            ->where('academy_specific', true)
+            ->whereNull('candidate_id');
+    }
+
     public function create()
     {
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
@@ -81,7 +97,7 @@ class AcademyScheduleController extends Controller
             'schedule_type' => 'required|in:aula,other',
             'class_id' => 'required_if:schedule_type,aula|nullable|exists:academy_classes,id',
             'module_id' => 'required_if:schedule_type,aula|nullable|exists:academy_modules,id',
-            'document_id' => 'nullable|exists:documents,id',
+            'document_id' => ['nullable', 'integer', $this->dayDocumentRule()],
             'formador_id' => 'nullable|exists:academy_trainers,id',
             'trainee_id' => 'nullable|exists:academy_trainees,id',
             'title' => 'required|string|max:255',
@@ -92,6 +108,8 @@ class AcademyScheduleController extends Controller
             'sessions.*.start_time' => 'required|date',
             'sessions.*.end_time' => 'nullable|date|after:sessions.*.start_time',
         ]);
+
+        $this->assertTrainerMayUseClass($request, $validated);
 
         // For 'aula' type, clear trainer and trainee
         $responsibleTrainerId = null;
@@ -217,7 +235,7 @@ class AcademyScheduleController extends Controller
         }
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $user = Auth::user();
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
@@ -226,6 +244,7 @@ class AcademyScheduleController extends Controller
             'academyClass', 'module', 'trainer.user:id,name', 'trainee.user:id,name', 'trainee.candidate:id,nome_completo',
             'sessions.responsibleTrainer.user:id,name', 'sessions.attendances',
         ])->findOrFail($id);
+        $this->authorizeTrainerSchedule($request, $schedule);
 
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
@@ -361,12 +380,13 @@ class AcademyScheduleController extends Controller
     public function update(Request $request, $id)
     {
         $schedule = AcademySchedule::findOrFail($id);
+        $this->authorizeTrainerSchedule($request, $schedule);
 
         $validated = $request->validate([
             'schedule_type' => 'required|in:aula,other',
             'class_id' => 'required_if:schedule_type,aula|nullable|exists:academy_classes,id',
             'module_id' => 'required_if:schedule_type,aula|nullable|exists:academy_modules,id',
-            'document_id' => 'nullable|exists:documents,id',
+            'document_id' => ['nullable', 'integer', $this->dayDocumentRule()],
             'formador_id' => 'nullable|exists:academy_trainers,id',
             'trainee_id' => 'nullable|exists:academy_trainees,id',
             'title' => 'required|string|max:255',
@@ -377,6 +397,8 @@ class AcademyScheduleController extends Controller
             'sessions.*.start_time' => 'required|date',
             'sessions.*.end_time' => 'nullable|date|after:sessions.*.start_time',
         ]);
+
+        $this->assertTrainerMayUseClass($request, $validated);
 
         // For 'aula' type, clear trainer and trainee
         if ($validated['schedule_type'] === 'aula') {
@@ -433,6 +455,7 @@ class AcademyScheduleController extends Controller
     public function destroy(Request $request, $id)
     {
         $schedule = AcademySchedule::findOrFail($id);
+        $this->authorizeTrainerSchedule($request, $schedule);
 
         // Explicitly remove children (attendances + sessions) — the DB-level cascade
         // isn't reliably enforced here, which would otherwise orphan session/attendance rows.
@@ -560,6 +583,7 @@ class AcademyScheduleController extends Controller
     public function updateStatus(Request $request, $id)
     {
         $schedule = AcademySchedule::findOrFail($id);
+        $this->authorizeTrainerSchedule($request, $schedule);
 
         $validated = $request->validate([
             'status' => 'required|in:scheduled,in_progress,completed,cancelled',
@@ -581,9 +605,10 @@ class AcademyScheduleController extends Controller
     /**
      * Mark schedule as complete (shortcut method)
      */
-    public function markAsComplete($id)
+    public function markAsComplete(Request $request, $id)
     {
         $schedule = AcademySchedule::findOrFail($id);
+        $this->authorizeTrainerSchedule($request, $schedule);
 
         if ($schedule->status === 'completed') {
             return redirect()->back()->with('error', 'Este agendamento já está marcado como concluído.');
@@ -613,6 +638,7 @@ class AcademyScheduleController extends Controller
     public function recordAttendance(Request $request, $id)
     {
         $schedule = AcademySchedule::findOrFail($id);
+        $this->authorizeTrainerSchedule($request, $schedule);
 
         if ($schedule->schedule_type !== 'aula' || !$schedule->class_id) {
             return redirect()->back()->with('error', 'Presenças só podem ser registadas para aulas.');
@@ -764,6 +790,66 @@ class AcademyScheduleController extends Controller
             : ($savedResponsible ? 'Formador responsável guardado com sucesso.' : 'Guardado com sucesso.');
 
         return redirect()->back()->with('success', $message);
+    }
+
+    /**
+     * LF-100495 (auditoria #13): nas rotas do formador, um formador só mexe nas
+     * sessões que são dele — as mesmas que o trainerIndex lhe lista. Quem gere
+     * a Academia passa por cima. As rotas de gestão já têm a sua guarda de papel.
+     */
+    protected function authorizeTrainerSchedule(Request $request, AcademySchedule $schedule): void
+    {
+        if (!$request->routeIs('academy.trainer.schedule.*') || AcademyRecordScope::manages($request->user())) {
+            return;
+        }
+
+        if (!$this->trainerOwnsSchedule($request->user(), $schedule)) {
+            abort(403, 'Não tem acesso a este agendamento.');
+        }
+    }
+
+    /**
+     * LF-100495: sessão do formador = formador_id é a ficha dele, ou a turma é
+     * uma das dele (principal ou adicional) ou global — como no trainerIndex.
+     */
+    protected function trainerOwnsSchedule($user, AcademySchedule $schedule): bool
+    {
+        $trainerId = AcademyRecordScope::trainerId($user);
+        if ($trainerId === null) {
+            return false;
+        }
+
+        if ($schedule->formador_id !== null && (int) $schedule->formador_id === $trainerId) {
+            return true;
+        }
+
+        return $schedule->class_id !== null
+            && AcademyClass::forTrainer($trainerId, includeGlobal: true)->whereKey($schedule->class_id)->exists();
+    }
+
+    /**
+     * LF-100495: ao criar ou editar uma aula pela rota do formador, a turma tem
+     * de ser uma das dele (ou global); o formulário só oferece essas.
+     */
+    protected function assertTrainerMayUseClass(Request $request, array $validated): void
+    {
+        if (!$request->routeIs('academy.trainer.schedule.*') || AcademyRecordScope::manages($request->user())) {
+            return;
+        }
+
+        if ($validated['schedule_type'] !== 'aula' || empty($validated['class_id'])) {
+            return;
+        }
+
+        $trainerId = AcademyRecordScope::trainerId($request->user());
+        $allowed = $trainerId !== null
+            && AcademyClass::forTrainer($trainerId, includeGlobal: true)->whereKey($validated['class_id'])->exists();
+
+        if (!$allowed) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'class_id' => 'Só pode agendar aulas para as suas turmas.',
+            ]);
+        }
     }
 
     /**

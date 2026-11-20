@@ -16,6 +16,7 @@ use App\Services\Tickets\MidaAutomaticTicketSupport;
 use App\Services\Tickets\MidaTicketSuggestionService;
 use App\Services\Tickets\ProjectsTasksTicketSync;
 use App\Services\Tickets\SupportTicketReplyNotifier;
+use App\Services\Tickets\TicketEscalation;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -89,11 +90,17 @@ class SupportTicketController extends Controller
             'attachment.mimes' => 'O anexo tem de ser um PDF ou uma imagem (JPG ou PNG).',
             'attachment.max' => 'O anexo não pode exceder 10 MB.',
         ]);
+        // LF-100391 Slice 2: the exact pair the RGPD anonymisation writes is reserved, as stored
+        // (trimmed); a ticket saved with it would be read as anonymised. Nothing is created.
+        if (SupportTicket::isRgpdPlaceholderPair(trim($validated['title']), trim($validated['description']))) {
+            throw ValidationException::withMessages(['description' => 'Este título e esta descrição, juntos, são um texto reservado da plataforma (anonimização RGPD). Altere o título ou a descrição.']);
+        }
 
         $reference = trim((string) ($validated['process_reference'] ?? '')) ?: null;
         [$proposalId, $realEstateProcessId] = self::resolveProcess($reference);
 
-        $ticket = SupportTicket::create([
+        // LF-100391 Slice 2: the card mode is decided here, once (forceCreate: it is not fillable).
+        $ticket = SupportTicket::forceCreate([
             'user_id' => $user->id,
             'category' => $validated['category'],
             'title' => trim($validated['title']),
@@ -105,6 +112,7 @@ class SupportTicketController extends Controller
             'page_url' => self::samePageUrl($validated['page_url'] ?? null),
             'user_agent' => mb_substr((string) $request->userAgent(), 0, 255) ?: null,
             'author_role' => SupportTicket::roleLabelFor($user),
+            'projectstasks_card_mode' => ProjectsTasksTicketSync::cardModeFor($validated['category']),
         ]);
 
         if ($file = $request->file('attachment')) {
@@ -277,7 +285,10 @@ class SupportTicketController extends Controller
                 'status_from' => $from !== $ticket->status ? $from : null,
                 'status_to' => $from !== $ticket->status ? $ticket->status : null]);
             if (! $resolved) {
-                SupportTicketReplyNotifier::notifySupport($ticket, $audit['fingerprint'].':feedback');
+                // LF-100391 Slice 2 (PR-2): the central escalation, recorded with the feedback; the
+                // card is pushed after the response (syncAfterResponse below).
+                TicketEscalation::mark($ticket->id, TicketEscalation::AUTHOR_UNRESOLVED);
+                TicketEscalation::notifySupport($ticket);
             }
 
             return true;
@@ -317,23 +328,31 @@ class SupportTicketController extends Controller
             return redirect()->back()->withErrors(['body' => 'Este ticket está fechado. Abra um novo ticket se o assunto continuar.']);
         }
 
-        $ticket = DB::transaction(function () use ($ticket, $user, $validated, $canManage) {
+        [$ticket, $escalated] = DB::transaction(function () use ($ticket, $user, $validated, $canManage) {
             $ticket = SupportTicket::whereKey($ticket->id)->lockForUpdate()->firstOrFail();
             abort_unless($ticket->isVisibleTo($user), 404);
             if ($ticket->isClosed() && ! $canManage) {
                 throw ValidationException::withMessages(['body' => 'Este ticket está fechado. Abra um novo ticket se o assunto continuar.']);
             }
             $ticket->comments()->create(['user_id' => $user->id, 'body' => trim($validated['body'])]);
+            // LF-100391 Slice 2 (PR-3, D3/D4): a reply on a ticket Mida still holds hands it to a
+            // human, under this lock and before the invalidation below.
+            $escalated = TicketEscalation::fromHumanAction($ticket, (int) $ticket->user_id === (int) $user->id
+                ? TicketEscalation::AUTHOR_COMMENT : TicketEscalation::MANAGER_COMMENT);
             $ticket->invalidateMidaAutomation();
             $ticket->touch();
 
-            return $ticket;
+            return [$ticket, $escalated];
         });
+        if ($escalated) {
+            self::syncAfterResponse($ticket);
+        }
 
         if ((int) $ticket->user_id !== (int) $user->id) {
             // Quem gere respondeu: o autor sabe-o no sino (e por email, se ligado).
             $this->notifyAuthor($ticket, SupportTicketSiteAlertNotification::REPLY);
-        } else {
+        } elseif (! $escalated) {
+            // (Escalated: the escalation alert, sent with the comment, went to the same people.)
             // O autor respondeu: avisa quem está atribuído, ou quem gere.
             $recipients = $ticket->assigned_to
                 ? User::whereKey($ticket->assigned_to)->get()
@@ -458,6 +477,16 @@ class SupportTicketController extends Controller
             if ($from !== $to) {
                 $ticket->resolved_at = $to === SupportTicket::STATUS_RESOLVED ? now() : ($to === SupportTicket::STATUS_CLOSED ? $ticket->resolved_at : null);
                 $ticket->closed_at = $to === SupportTicket::STATUS_CLOSED ? now() : null;
+                // LF-100391 PR-4: closure_reason describes the current closure only, like closed_at.
+                // The previous one stays in the history (closure comment, mida_automation.closed_no_reply_at).
+                if ($from === SupportTicket::STATUS_CLOSED) {
+                    $ticket->closure_reason = null;
+                }
+                // LF-100391 Slice 2 (PR-3, D4): a move to an open status (taken into review,
+                // reopened) hands a ticket Mida still holds to a human, under this lock and before
+                // the invalidation below. A resolution or closure does not (no card is due), and
+                // neither does an assignment alone.
+                TicketEscalation::fromHumanAction($ticket, TicketEscalation::MANAGER_STATUS);
             }
             if ($ticket->isDirty(['status', 'assigned_to'])) {
                 $ticket->invalidateMidaAutomation();

@@ -198,6 +198,16 @@ class RgpdRetentionInventoryTest extends TestCase
         'rgpd_withdrawal_requests' => 'registo das retiradas parciais (crédito escriturado) e do imobiliário: só ids, o tipo, a lista do que parou e datas; nenhum dado da pessoa. É a prova do pedido e o que mantém a Mida/WhatsApp/marketing parados',
         'commission_policies' => 'base de comissões sobre apólices concretizadas — retenção fiscal',
         'commission_receipts' => 'recibo de comissão do consultor (documento interno/fiscal)',
+        // LF-1656 — o pacote mensal para a contabilidade: faturas, recibos e
+        // extratos da EMPRESA (ficheiro cifrado, nome original, entidade/NIF e
+        // número lidos pela IA), sem ligação a um processo de crédito. Retenção
+        // fiscal de 10 anos (art. 123.º CIRC, art. 52.º CIVA —
+        // AccountingDocument::RETENTION_YEARS); sem expurgo automático.
+        // LF-1657 — mais os anexos de faturação captados das caixas de email
+        // de quem tem a Contabilidade (email_from/email_subject/email_message_id:
+        // de onde veio a fatura). Os que a IA ou ela põem de fora perdem o
+        // ficheiro e todos esses campos (AccountingEmailCapture::forget).
+        'accounting_documents' => 'documentos de contabilidade da empresa (faturas, recibos, extratos; LF-1657: também captados das caixas de email, com remetente/assunto/Message-ID, que saem quando o documento é rejeitado ou descartado) — retenção fiscal 10 anos (AccountingDocument::RETENTION_YEARS), sem expurgo automático — LF-1656',
         'rvs_snapshot_receipts' => 'importação de recibos da RVS (apólices concretizadas) — retenção fiscal',
         // --- outro setor: a retirada de consentimento é por processo de CRÉDITO ---
         'insurance_proposals' => 'proposta do setor Seguros; uma proposta pertence a um setor só — retenção dos seguros é o LF-100135',
@@ -206,8 +216,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'policies' => 'apólice = contrato concretizado (setor Seguros), retenção 10 anos',
         'reminder_logs' => 'ledger de lembretes chaveado por NIF de apólice, sem ligação a um processo de crédito — LF-100135',
         'real_estate_rgpd_consents' => 'consentimento de um processo IMOBILIÁRIO (outro setor); a retirada do crédito não o alcança — retenção do imobiliário é o LF-100135',
+        // LF-1113 fase 1b — consentimento por pessoa e auditoria das correções nas propostas de SEGURO.
+        'insurance_rgpd_consents' => 'seguro: a retirada do crédito não o alcança; retenção do seguro é decisão à parte (LF-1113 P3 / LF-100135)',
+        'insurance_person_edits' => 'seguro: a retirada do crédito não o alcança; guarda o valor antigo e o novo do nome / data de nascimento corrigidos, retenção do seguro é decisão à parte (LF-1113 P3 / LF-100135)',
         // --- outro registo, fora do processo ---
-        'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; o currículo (linha em `documents`) é apagado pelo `academy:purge-candidate-cvs` — LF-319',
+        'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; os documentos do candidato não inscrito (currículo, cópia do CC, certidões: linhas em `documents` com `candidate_id`) são apagados pelo `academy:purge-candidate-cvs` ao fim da janela — LF-319 / LF-100803; os de um candidato com formando ficam (pergunta 1 do LF-100803)',
 
         'academy_consultant_contracts' => 'contrato de consultor de um formando da Academia, não titular de um processo de crédito; a cópia do BI/CC apaga-se na decisão ou pelo `academy:purge-contract-id-documents` — LF-100185 (o resto do contrato: LF-1159)',
         'business_partners' => 'parceiro de negócio (entidade), não titular',
@@ -272,6 +285,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_required_documents.subtitle' => self::PURGED_TEXT.' (purgeDocuments) nas linhas de um processo; nas da lista dos tipos é texto de referência',
         'funding_required_documents.financing_type' => 'mantida: o tipo de financiamento (ou o marcador #processo), sem dados do titular',
         'funding_required_documents.kind' => 'mantida: discriminador técnico (cc, imovel, extra), sem dados do titular',
+        // LF-1792 — o formulário que a gestora anexa a um pedido «Outros documentos» (pode vir preenchido com dados do cliente).
+        'funding_required_documents.template_path' => 'expurgada (purgeDocuments): o ficheiro é apagado do disco e o caminho anulado',
+        'funding_required_documents.template_name' => 'expurgada (purgeDocuments): o nome original do ficheiro, anulado',
         'fine_extractions.confidence' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.error_message' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.extracted' => self::PURGED_TEXT.' (purgeFines)',
@@ -320,6 +336,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'scheduled_bank_sends.note' => self::PURGED_TEXT.' (purgeDocuments)',
         'scheduled_bank_sends.recipients' => 'mantida: contactos profissionais dos bancos',
         'whatsapp_messages.body' => self::PURGED_TEXT.' (anonymiseWhatsAppMessages)',
+        'whatsapp_messages.transcription' => self::PURGED_TEXT.' (anonymiseWhatsAppMessages; LF-1465: o que o cliente disse numa nota de voz, transcrito a pedido; também em WhatsAppMediaService::PURGED_COLUMNS e SecondHolderService)',
+        'whatsapp_messages.transcription_status' => 'expurgada (anonymiseWhatsAppMessages/PURGED_COLUMNS/SecondHolderService): estado técnico da tentativa',
+        'whatsapp_messages.transcription_attempt' => 'expurgada (anonymiseWhatsAppMessages/PURGED_COLUMNS/SecondHolderService): UUID de fencing, sem conteúdo',
+        'whatsapp_messages.transcription_error' => 'expurgada (anonymiseWhatsAppMessages/PURGED_COLUMNS/SecondHolderService): código normalizado, nunca texto remoto',
         'whatsapp_messages.error' => self::PURGED_TEXT.' (anonymiseWhatsAppMessages: fica só o código do erro da Meta; o texto da resposta pode citar o número e os parâmetros do template)',
         'whatsapp_unmatched_messages.body' => self::PURGED_TEXT.' (anonymiseWhatsAppMessages, pelo telefone de um titular)',
 
@@ -382,10 +402,13 @@ class RgpdRetentionInventoryTest extends TestCase
         'portal_robot_sessions.reason' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_sessions.tab_key_hash' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_sessions.consent_version' => 'linha apagada (deletePortalRobotRuns)',
+        // LF-1628 — o que o serviço disse do fim da sessão no portal (ok | failed | none)
+        'portal_robot_sessions.logout_status' => 'linha apagada (deletePortalRobotRuns)',
         'fine_extractions.original_filename' => 'expurgada (purgeFines)',
         'fine_extractions.stored_path' => 'expurgada (purgeFines)',
         'fine_extractions.bank_name' => 'mantida: de que banco era a FINE',
         'fine_extractions.status' => 'mantida: se a análise correu',
+        'fine_extractions.ai_provider' => 'mantida: que fornecedor de IA leu a FINE (LF-100612), sem dado do titular',
         'funding_proposals.financing_type' => 'mantida: que tipo de crédito — facto do processo',
         'funding_simulation_maps.scenario_name' => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.scenario_type' => 'linha apagada (deleteSimulationMaps)',
@@ -425,6 +448,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'marketing_consents.token' => 'linha apagada (deleteMarketingConsents)',
         'marketing_consents.unsubscribe_token' => 'linha apagada (deleteMarketingConsents)',
         'marketing_consents.consentable_type' => 'linha apagada (deleteMarketingConsents)',
+        'mida_conversations.channel' => 'mantida: o canal por onde a conversa chegou (discord/whatsapp/telegram), sem texto livre; a conversa é expurgada como as outras',
         'mida_conversations.title' => 'expurgada (purgeMidaMessages) quando a conversa é deste processo',
         'mida_messages.role' => 'mantida: quem falou (utilizador/assistente)',
         'mida_messages.tool_call_id' => 'mantida: id técnico da chamada, sem conteúdo',
@@ -489,6 +513,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'support_tickets.author_role'                => 'mantida: o cargo de quem abriu o ticket',
         'support_tickets.projectstasks_task_id'      => 'mantida: id do card no quadro (o card só leva referência, categoria, estado, cargo do autor e link — nenhum texto do autor)',
         'support_tickets.projectstasks_synced_status' => 'mantida: último estado confirmado pelo quadro',
+        'support_tickets.projectstasks_card_mode'    => 'mantida: código fechado (immediate/on_escalation) de quando o card é criado, nenhum texto do autor',
+        'support_tickets.closure_reason'             => 'mantida: código fechado do encerramento automático (p. ex. no_reply), nenhum texto do autor',
+        'support_tickets.escalation_reason'          => 'mantida: código fechado do motivo de escalamento (TicketEscalation::REASONS), nenhum texto do autor',
         'support_ticket_comments.body'               => 'expurgada (anonymiseSupportTickets)',
         'support_ticket_comments.mida_provenance'    => 'expurgada (anonymiseSupportTickets): proveniência da resposta MIDA',
         'support_ticket_comments.mida_key'           => 'mantida: hash técnico de idempotência, sem texto do ticket',
@@ -543,6 +570,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_email_summaries.status' => 'linha apagada (purgeProcessEmails); estado fixo do resumo por lotes (LF-1550)',
         'process_email_summaries.generation' => 'linha apagada (purgeProcessEmails); uuid técnico da geração (LF-1550)',
         'process_email_summaries.coverage' => 'linha apagada (purgeProcessEmails); contagens e ids dos emails não lidos, sem texto (LF-1550)',
+        'process_email_summaries.content_hash' => 'linha apagada (purgeProcessEmails); sha256 da impressão do dia, sem texto (LF-100590)',
         'email_ai_summaries.criteria' => 'linha apagada (EmailAiSummary::purgeProposal)',
         'email_ai_summaries.coverage' => 'linha apagada (EmailAiSummary::purgeProposal)',
         'email_ai_summaries.summary' => 'linha apagada (EmailAiSummary::purgeProposal)',
@@ -615,8 +643,22 @@ class RgpdRetentionInventoryTest extends TestCase
 
     private const MAIL_GUARD = 'travão de logins de email (LF-100521): dados pessoais pseudonimizados das contas de email da equipa (sha256 sem sal do endereço na chave; valores: horas, ids aleatórios, pool), nunca de um titular; expurgo por expiração (contagens 1 h, versões 400 dias) e pelo mail-guard:prune diário';
 
+    /**
+     * LF-1558 — o Estúdio de Marketing: pedidos de imagens de cada colaborador
+     * (prompt, parâmetros, caminhos dos PNG gerados). Não pertence a um
+     * processo; o prompt pode nomear uma casa ou uma pessoa, por isso tem
+     * retenção própria por tempo — ver ::MARKETING_STUDIO_RETENTION.
+     */
+    private const ESTUDIO_MARKETING = 'Estúdio de Marketing (LF-1558): pedidos de imagens por IA de cada colaborador, sem ligação a um processo; retenção própria pelo marketing-studio:purge diário (MARKETING_STUDIO_RETENTION_DAYS, 365 d) — linha e ficheiros saem juntos, e pastas sem linha (pessoa apagada) também; apagar no histórico tira os ficheiros, o prompt e a casa e deixa só as contagens da quota (soft delete) até ao purge';
+
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
+        // LF-1784 (a) — uso de IA por chamada: user_id interno, classe do
+        // consumidor, fornecedor/modelo e contagens de tokens; nunca texto do
+        // pedido ou da resposta nem dados de um titular. Dado pessoal do
+        // colaborador: sai aos 90 dias (MidaAiUsageRecorder::prune) e com a conta.
+        'mida_ai_usage' => 'LF-1784: métricas técnicas de uso de IA por colaborador (ids, modelo, tokens), sem conteúdo nem dados de clientes; 90 dias + User::deleting',
+        'marketing_studio_generations' => self::ESTUDIO_MARKETING,
         // LF-100521 — o travão de logins de email e o disjuntor (MailGuardStore).
         // Dados pessoais PSEUDONIMIZADOS: as chaves levam um sha256 sem sal do
         // endereço de cada conta (quem tem a lista de endereços reverte-o);
@@ -738,6 +780,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'insurance_risks' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'insurance_types' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'mida_documents' => self::SITE.' (documentos de produto RVS)',
+        'mida_channel_identities' => 'LF-1843: contas externas (Discord/WhatsApp/Telegram) ligadas a um colaborador da L&F, não a um titular; apagadas com o utilizador (User::deleting)',
         'model_has_permissions' => 'papéis e permissões (Spatie), sem pessoas',
         'model_has_roles' => 'papéis e permissões (Spatie), sem pessoas',
         'months' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
@@ -783,6 +826,12 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_social_posts' => self::IMOBILIARIO,
         'real_estate_listing_contract_requests' => self::IMOBILIARIO,
         'real_estate_process_notes' => self::IMOBILIARIO,
+        'team_meetings' => 'reuniões marcadas nas Comunicações de uma apólice ou de um processo de imobiliário (LF-1772 fatia 2): plataforma, ligação (encriptada), hora, email do convite; apagadas com o registo (TeamMeetings::forgetSubject, chamado por TeamWhatsApp::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
+        // LF-1773 — autorização de contacto (email/WhatsApp) do cliente de seguros.
+        'client_contact_consents' => 'autorização de contacto por email e WhatsApp do tomador de seguros (LF-1773; o imobiliário entra no LF-1774): resposta, texto exato da pergunta, quem registou, nota, IP e user-agent (a prova, art. 7.º, 1); histórico só de acréscimo, apagado com o tomador (Policyholder::booted) — retenção dos seguros = LF-100135, prazo a confirmar pelo DPO',
+        'insurance_client_email_logs' => 'emails automáticos ao tomador de seguros (LF-1773): tipo, endereço, enviado/retido/falhado e motivo; apagado com a apólice e com o tomador (Policy::booted, Policyholder::booted) — retenção dos seguros = LF-100135',
+        'team_recording_consents' => 'consentimento do cliente para a Mida gravar as reuniões de um registo (LF-1772 fatia 2): token, datas, IP e user-agent da aceitação (a prova, art. 7.º, 1); apagado com o registo (TeamMeetings::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
+        'team_whatsapp_messages' => 'WhatsApp das equipas de Seguros e Imobiliário (LF-100389): conversa de uma apólice ou de um processo de imobiliário, apagada com eles (TeamWhatsApp::forgetSubject); fase 1 só simulação, nada enviado; a retirada de consentimento é do processo de crédito — retenção dos seguros e do imobiliário = LF-100135',
         'real_estate_process_stage_histories' => self::IMOBILIARIO,
         'real_estate_processes' => self::IMOBILIARIO,
         'real_estate_property_docs_requests' => self::IMOBILIARIO,
@@ -1169,6 +1218,28 @@ class RgpdRetentionInventoryTest extends TestCase
         '$meeting->eraseAssistantConversation();' => 'app/Models/MidaMeeting.php',
         '->deleteConversation($conversation,purgeOwnerQuarantine:false);' => 'app/Models/MidaMeeting.php',
     ];
+
+    /** LF-1558 — a retenção do Estúdio de Marketing, passo a passo (marcador => ficheiro). */
+    private const MARKETING_STUDIO_RETENTION = [
+        "Schedule::command('marketing-studio:purge')->dailyAt(" => 'routes/console.php',
+        "config('services.marketing_studio.retention_days',365)" => 'app/Console/Commands/PurgeMarketingStudio.php',
+        'MarketingStudioGeneration::withTrashed()->where(\'created_at\',\'<\',$cutoff)' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        '$row->forceDeleteWithFiles()' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        '$this->sweepOrphans($dry)' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        "'retention_days'=>max(1,(int)EnvDefault::get('MARKETING_STUDIO_RETENTION_DAYS',365))" => 'config/services.php',
+    ];
+
+    public function test_the_marketing_studio_has_its_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::MARKETING_STUDIO_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção do Estúdio de Marketing (LF-1558) perdeu um passo em {$file}: {$marker}",
+            );
+        }
+    }
 
     /**
      * LF-324 — a retenção dos rascunhos da emissão, passo a passo. Marcador =>

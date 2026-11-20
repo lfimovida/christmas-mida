@@ -59,6 +59,97 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'creator_id',
                 ],
             ],
+            // LF-1113 fase 1b — consentimento RGPD por pessoa nas propostas de seguro.
+            // A mesma lista vive na migração 2026_11_17_120100 (bases que só migram).
+            [
+                'key' => 'insurance_rgpd_consent_request',
+                'name' => 'Seguros — Pedido de Consentimento RGPD à Pessoa',
+                'description' => 'Email ao tomador / pessoa segura com o link público para dar (ou recusar) o consentimento RGPD de uma proposta de seguro.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'insurance_rgpd_consent_rejected',
+                'name' => 'Seguros — Consentimento RGPD Recusado ou Retirado (Notificação ao Consultor)',
+                'description' => 'Avisa o criador e o responsável da proposta de seguro quando uma pessoa recusa (ou retira) o consentimento RGPD.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            // LF-1773 — autorização de contacto do cliente de seguros.
+            // A mesma lista vive na migração 2026_11_19_120000 (bases que só migram).
+            [
+                'key' => 'insurance_proposal_received_client',
+                'name' => 'Seguros — Proposta Recebida: Falta um Passo (Cliente)',
+                'description' => 'Email (e WhatsApp, com o modelo aprovado na Meta) ao tomador quando a proposta de seguro é submetida: um só link para confirmar os dados e autorizar o seu tratamento, e escolher como prefere ser contactado (email, WhatsApp ou os dois).',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'insurance_contact_refused_all',
+                'name' => 'Seguros — Cliente Recusou Todas as Formas de Contacto (Notificação ao Consultor)',
+                'description' => 'Avisa o criador e o responsável da proposta de seguro quando o cliente recusa o email e o WhatsApp: sem apólice a proposta é cancelada automaticamente; com apólice, nada é cancelado.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            // LF-1773 (D) — the person contests the emission wizard's CC reading.
+            // The same type lives in the migration 2026_11_19_210000.
+            [
+                'key' => 'insurance_cc_read_contested',
+                'name' => 'Seguros — Pessoa Diz que Não Autorizou a Leitura do CC (Notificação ao Consultor)',
+                'description' => 'Avisa o consultor que declarou a leitura automática do Cartão de Cidadão no assistente de emissão e o responsável da proposta de seguro quando a pessoa diz, na página RGPD, que não a autorizou. A cópia do CC dessa pessoa é apagada.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'emission_cc_read_declarer_id',
+                ],
+            ],
+            // LF-1773 (A) — 7 days without the team's erasure. Also in migration 2026_11_19_220000.
+            [
+                'key' => 'insurance_rgpd_erasure_reminder',
+                'name' => 'Seguros — Dados por Apagar Há 7 Dias (Notificação ao Consultor)',
+                'description' => 'Lembra o criador e o responsável da proposta de seguro, uma vez, 7 dias depois de uma recusa ou retirada do consentimento RGPD sem a equipa ter confirmado no cartão da proposta se já foi enviada à Real Vida e apagado os dados.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
             [
                 'key' => 'new_funding_proposal',
                 'name' => 'Nova Proposta de Financiamento',
@@ -262,8 +353,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'rgpd_consent_rejected',
-                'name' => 'Proposta Recusada (RGPD não aceite)',
-                'description' => 'Email enviado ao cliente quando 7 dias passam sem aceitação do RGPD.',
+                'name' => 'Consentimento RGPD Recusado ou Retirado (cliente)',
+                'description' => 'Email enviado ao cliente quando o consentimento RGPD é recusado, não é aceite em 7 dias ou é retirado depois de assinado.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -276,8 +367,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'rgpd_consent_expired',
-                'name' => 'Consentimento RGPD Expirado',
-                'description' => 'Dispara quando o consentimento RGPD expira sem aceitação (após 7 dias sem resposta do cliente).',
+                'name' => 'Consentimento RGPD Recusado, Expirado ou Retirado (equipa)',
+                'description' => 'Dispara quando o consentimento RGPD é recusado, expira sem aceitação (após 7 dias sem resposta do cliente) ou é retirado pelo cliente.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -462,10 +553,11 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
-                // LF-1560 (fatia 2) — a mesma linha vive na migração 2026_10_30_210000.
+                // LF-1560 (fatia 2) — a mesma linha vive na migração 2026_10_30_210000;
+                // a descrição, na 2026_11_06_140000 (LF-1628).
                 'key' => 'funding_portal_documents_client',
                 'name' => 'Documentos Obtidos Automaticamente do Portal (Notificação ao Cliente)',
-                'description' => 'Email ao titular depois de o robô dos portais (AT / Segurança Social) recolher os documentos que ele pediu na página do pedido de documentos: o que foi obtido e o que tem de carregar à mão.',
+                'description' => 'Email ao titular quando termina uma sessão do robô dos portais (AT / Segurança Social) aberta na página do pedido de documentos: o que foi obtido, o que tem de carregar à mão, as horas de entrada e saída e a confirmação de que o acesso ao portal foi encerrado. Também quando a sessão é cancelada, expira ou é recusada.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -499,15 +591,16 @@ class EmailNotificationTypesSeeder extends Seeder
                 // este tipo estiver desligado.
                 'key' => 'client_report_sent',
                 'name' => 'Relatório enviado ao cliente',
-                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico) e desligá-la impede o envio ao cliente.',
+                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico; o consultor responsável só com a opção própria, desligada por omissão) e desligá-la impede o envio ao cliente.',
                 'category' => 'financing',
                 'is_active' => true,
+                // LF-1526: sem consultor por omissão (a opção é include_assigned).
                 'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'mixed',
                     'recipient_roles' => ['CEO'],
                     'recipient_emails' => [],
-                    'user_related_field' => 'creator_id',
+                    'user_related_field' => null,
                 ],
             ],
             [
@@ -545,17 +638,18 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => null,
                 ],
             ],
-            // LF-252 — aviso aos bancos quando o cliente retira o RGPD. DESLIGADO
-            // por omissão: o texto vai a terceiros e a L&F liga-o quando o
-            // aprovar. A mesma entrada vive na migração 2026_11_01_100000.
+            // LF-252 — aviso aos bancos quando o cliente retira o RGPD. LF-1598
+            // (André, 04/11): LIGADO por omissão nas instalações novas; nas
+            // existentes liga-o a migração 2026_11_05_110000, só se a linha
+            // ainda estiver como foi semeada. A L&F revê o texto.
             [
                 'key' => 'rgpd_withdrawal_bank_notice',
                 'name' => 'RGPD — Aviso aos Bancos de Retirada de Consentimento',
-                'description' => 'Quando um cliente retira o consentimento RGPD e os dados são apagados, avisa os bancos que receberam o dossier desse processo (RGPD art. 17.º, n.º 2, e art. 19.º) para pararem o tratamento e apagarem os dados, salvo obrigação legal. Os destinatários são os bancos a quem o processo foi enviado; aqui liga-se o envio e escolhe-se quem recebe cópia interna. Desligado por omissão.',
+                'description' => 'Quando um cliente retira o consentimento RGPD e os dados são apagados, avisa os bancos que receberam o dossier desse processo (RGPD art. 17.º, n.º 2, e art. 19.º) para pararem o tratamento e apagarem os dados, salvo obrigação legal. Os destinatários são os bancos a quem o processo foi enviado; aqui desliga-se o envio, se for preciso, e escolhe-se quem recebe cópia interna. Ligado por omissão.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
-                    'is_enabled' => false,
+                    'is_enabled' => true,
                     'recipient_type' => 'emails',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
@@ -1265,6 +1359,21 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email', // Dynamic email passed by MarketingConsent
                 ],
             ],
+            [
+                // LF-100637 — also registered by migration 2026_11_05_130000.
+                'key' => 'public_simulation_access_link',
+                'name' => 'Acesso às Simulações (link de uso único)',
+                'description' => 'Link de uso único enviado a quem pede, em «Consultar Simulações», para ver as simulações feitas no site com o seu email.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // The address typed in the lookup
+                ],
+            ],
 
             // Academy
             [
@@ -1662,6 +1771,21 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email',
                 ],
             ],
+            // LF-1772 (fatia 2) — convite para reunião marcada nas Comunicações.
+            [
+                'key' => 'team_meeting_invite',
+                'name' => 'Comunicações — Convite para Reunião ao Cliente',
+                'description' => 'Convite enviado ao cliente quando a equipa marca uma reunião (Zoom, Teams ou Google Meet) no separador Comunicações de uma apólice ou de um processo de imobiliário (LF-1772). Leva a ligação e, se a Mida fizer a ata, o pedido de consentimento para gravar.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
         ];
 
         // Internal process notifications (seguros + financiamentos) that should
@@ -1695,6 +1819,14 @@ class EmailNotificationTypesSeeder extends Seeder
         // Keys whose default also notifies the assigned user (responsável atribuído).
         $assignedKeys = [
             'funding_rgpd_signed',
+            // LF-1113: recusa/retirada do consentimento do seguro → criador e responsável
+            'insurance_rgpd_consent_rejected',
+            // LF-1773: o cliente recusou todas as formas de contacto → criador e responsável
+            'insurance_contact_refused_all',
+            // LF-1773 (D): the declaring consultant and the assigned user
+            'insurance_cc_read_contested',
+            // LF-1773 (A): the creator and the assigned user
+            'insurance_rgpd_erasure_reminder',
         ];
 
         // LF-100473: keys whose default also notifies the Gestora de Crédito

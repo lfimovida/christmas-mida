@@ -67,12 +67,12 @@ final class MidaProvenance
             if (count($ids) > 1) {
                 throw new \RuntimeException('Não foi possível separar os dados dos processos nesta resposta.');
             }
-            if ($ids === [] && empty($result['tool_evidence']) && ! in_array($tool, ['get_current_user', 'navigate_platform', 'open_page', 'search_product_docs', 'search_user_manual', 'search_dre', 'search_asf', 'search_bdp', 'search_impic', 'get_process_pipeline_counts', 'get_leads_pipeline_counts'], true)) {
+            if ($ids === [] && empty($result['tool_evidence']) && ! in_array($tool, ['get_current_user', 'navigate_platform', 'open_page', 'browser_fetch_policy_documents', 'browser_fetch_site_documents', 'search_product_docs', 'search_user_manual', 'search_dre', 'search_asf', 'search_bdp', 'search_impic', 'get_process_pipeline_counts', 'get_leads_pipeline_counts'], true)) {
                 return [];
             }
 
             $display = match ($tool) {
-                'get_process' => self::rowDisplay([$decoded['number'] ?? null, $decoded['stage'] ?? null, $decoded['priority'] ?? null]),
+                'get_process' => self::rowDisplay([$decoded['number'] ?? null, $decoded['stage'] ?? null, $decoded['priority_label'] ?? $decoded['priority'] ?? null]),
                 'get_current_user' => self::rowDisplay([$decoded['name'] ?? null]),
                 default => '',
             };
@@ -83,7 +83,7 @@ final class MidaProvenance
         $sources = [];
         if ($tool === 'list_processes') {
             $sources[] = ['proposal_id' => null, 'deterministic' => true,
-                'content' => 'Foram encontrados '.(int) ($decoded['total_matching'] ?? 0).' processos; apresentados '.count($decoded['processes'] ?? []).'.'];
+                'content' => self::processCountLine((int) ($decoded['total_matching'] ?? 0), count($decoded['processes'] ?? []))];
         }
         foreach ($decoded[$collection] ?? [] as $row) {
             $id = match ($tool) {
@@ -100,10 +100,10 @@ final class MidaProvenance
                 'tool_evidence' => isset($result['row_evidence'][(string) ($row['id'] ?? '')]) ? [$result['row_evidence'][(string) $row['id']]] : [],
                 'display' => $tool === 'list_leads'
                     ? self::rowDisplay([$row['name'] ?? null, $row['status'] ?? null, $row['interest'] ?? null])
-                    : ($tool === 'list_notifications' ? self::rowDisplay([$row['type'] ?? null, data_get($row, 'data.message')]) : ''),
+                    : ($tool === 'list_notifications' ? self::notificationDisplay($row) : ''),
                 'content' => $tool === 'list_processes'
                     ? '- '.implode(' — ', array_filter(array_map(static fn ($value) => str_replace(["\r", "\n"], ' ', (string) $value),
-                        [$row['number'] ?? $id, $row['stage'] ?? null, $row['priority'] ?? null, $row['assigned_to'] ?? null])))
+                        [$row['number'] ?? $id, $row['stage'] ?? null, $row['priority_label'] ?? $row['priority'] ?? null, $row['assigned_to'] ?? null])))
                     : json_encode([$collection => [$row]], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
         }
 
@@ -231,6 +231,19 @@ final class MidaProvenance
             ->distinct()->pluck('proposal_id')->map(fn ($id) => (int) $id)->all();
     }
 
+    /**
+     * LF-100962: what the user reads for a notification row. The stored
+     * notification keeps its text in data.title (data.message never existed);
+     * the class name is internal and never shown.
+     */
+    private static function notificationDisplay(#[SensitiveParameter] array $row): string
+    {
+        $text = data_get($row, 'data.title') ?: data_get($row, 'data.message') ?: 'Notificação';
+        $date = isset($row['created_at']) && strtotime((string) $row['created_at']) ? date('d/m/Y', strtotime((string) $row['created_at'])) : null;
+
+        return self::rowDisplay([is_string($text) ? $text : 'Notificação', $date]);
+    }
+
     private static function rowDisplay(array $values): string
     {
         return implode(' — ', array_filter(array_map(static fn ($value) => str_replace(["\r", "\n"], ' ', (string) $value), $values), static fn ($value) => $value !== ''));
@@ -264,5 +277,19 @@ final class MidaProvenance
         }
 
         return $ids[0] ?? 0;
+    }
+
+    /** LF-101078: pt-PT count line for list_processes (singular/plural, no «1 processos»). */
+    public static function processCountLine(int $total, int $shown): string
+    {
+        if ($total <= 0) {
+            return 'Não foram encontrados processos.';
+        }
+        $line = $total === 1 ? 'Foi encontrado 1 processo' : 'Foram encontrados '.$total.' processos';
+        if ($shown < $total) {
+            $line .= $shown === 1 ? '; mostra-se 1' : '; mostram-se '.$shown;
+        }
+
+        return $line.'.';
     }
 }

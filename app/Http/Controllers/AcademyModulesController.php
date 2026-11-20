@@ -58,6 +58,12 @@ class AcademyModulesController extends Controller
         ]);
     }
 
+    /** LF-100654: tipos (detetados no ficheiro) servidos inline; = VIDEO_MIMES. */
+    private const STREAM_INLINE_MIMES = [
+        'video/mp4', 'video/quicktime', 'video/x-msvideo', 'video/x-matroska',
+        'video/webm', 'video/mpeg', 'video/3gpp',
+    ];
+
     // Accepted video upload size: config-driven (ACADEMY_VIDEO_MAX_UPLOAD_MB),
     // bounded by PHP's own limits — see App\Support\UploadLimit (LF-100061).
     private const VIDEO_MIMES = 'mimetypes:video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm,video/mpeg,video/3gpp';
@@ -351,18 +357,25 @@ class AcademyModulesController extends Controller
             abort(404, 'Vídeo não encontrado.');
         }
 
-        $mime = $video->mime_type ?: ($disk->mimeType($video->path) ?: 'application/octet-stream');
+        // LF-100654: o tipo vem do CONTEÚDO do ficheiro, nunca do que o autor
+        // declarou no upload. Só se serve inline um video/* da lista; qualquer
+        // outra coisa (ex.: HTML com extensão .mp4) vai como descarga opaca.
+        $detected = $disk->mimeType($video->path) ?: 'application/octet-stream';
+        $inline = in_array($detected, self::STREAM_INLINE_MIMES, true);
 
         $response = response()->file($disk->path($video->path), [
-            'Content-Type' => $mime,
+            'Content-Type' => $inline ? $detected : 'application/octet-stream',
             'Accept-Ranges' => 'bytes',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
 
         // Content-Disposition via a API do Symfony: gera o filename* (RFC 5987)
         // correto para nomes com acentos (PT) + um fallback ASCII, em vez de um
         // cabeçalho montado à mão.
         $response->setContentDisposition(
-            \Symfony\Component\HttpFoundation\ResponseHeaderBag::DISPOSITION_INLINE,
+            $inline
+                ? \Symfony\Component\HttpFoundation\ResponseHeaderBag::DISPOSITION_INLINE
+                : \Symfony\Component\HttpFoundation\ResponseHeaderBag::DISPOSITION_ATTACHMENT,
             $video->original_name ?: basename($video->path)
         );
 
