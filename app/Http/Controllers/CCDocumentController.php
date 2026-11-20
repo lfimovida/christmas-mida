@@ -19,6 +19,9 @@ use Illuminate\Support\Facades\Storage;
 
 class CCDocumentController extends Controller
 {
+    /** LF-101110: the refusal of an identity document that is not a JPG, PNG or PDF (mimes:pdf,jpg,jpeg,png). */
+    public const IDENTITY_FORMAT_REFUSAL = 'Formato não aceite: carregue uma imagem JPG ou PNG, ou um PDF.';
+
     /**
      * Upload identity document during proposal creation (session-based)
      */
@@ -39,7 +42,8 @@ class CCDocumentController extends Controller
         ], [
             'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            // LF-101110: a file of another type is not a size problem — say what is accepted.
+            'file.mimes' => self::IDENTITY_FORMAT_REFUSAL,
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'titular_type.required' => 'Tipo de titular é obrigatório.',
             'titular_type.in' => 'Tipo de titular inválido.',
@@ -474,7 +478,8 @@ class CCDocumentController extends Controller
         ], [
             'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            // LF-101110: a file of another type is not a size problem — say what is accepted.
+            'file.mimes' => self::IDENTITY_FORMAT_REFUSAL,
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'titular_type.required' => 'Tipo de titular é obrigatório.',
             'titular_type.in' => 'Tipo de titular inválido.',

@@ -317,6 +317,27 @@ class InsuranceReviewCcNextToPassportTest extends TestCase
         $this->assertNotNull($passport->fresh());
     }
 
+    public function test_a_file_of_another_type_is_refused_for_its_format_and_a_large_one_for_its_size(): void
+    {
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $post = fn (UploadedFile $file) => $this->actingAs($this->consultant)->post(route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]), [
+            'file' => $file, 'titular_type' => 'insured_person', 'titular_id' => $diana->insured_person_id, 'document_type' => 'cc', 'side' => 'front',
+        ]);
+
+        // A text file named .pdf: the content is not a PDF (a real upload, so its content is sniffed).
+        $text = tempnam(sys_get_temp_dir(), 'lf101110');
+        file_put_contents($text, 'isto é texto, não um PDF');
+        $post(new UploadedFile($text, 'cartao.pdf', 'application/pdf', null, true))
+            ->assertSessionHasErrors(['file' => 'Formato não aceite: carregue uma imagem JPG ou PNG, ou um PDF.']);
+        // Over 16 MB: the size message stays.
+        $post(UploadedFile::fake()->create('grande.pdf', 17000, 'application/pdf'))
+            ->assertSessionHasErrors(['file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.']);
+
+        $this->assertCount(0, $this->ccRows($proposal, 'insured_person_id', $diana->insured_person_id));
+        $this->assertSame('passport', DB::table('insured_people')->where('id', $diana->insured_person_id)->value('identity_document_type'));
+    }
+
     public function test_replacing_the_passport_keeps_the_cc_and_the_cc_type(): void
     {
         $proposal = $this->proposal();

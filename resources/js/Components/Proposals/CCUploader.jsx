@@ -245,6 +245,7 @@ export default function CCUploader({
                     },
                     onError: (errors) => {
                         settle();
+                        serverErrors.current[side] = errors?.file || null;
                         handleToast({ message: errors?.file || errorMessage, type: 'error' });
                         reject(new Error('upload failed'));
                     },
@@ -305,20 +306,29 @@ export default function CCUploader({
                     || (result === 'compression-failed' ? 'A imagem excede os limites de processamento do browser. Redimensione-a e tente novamente.' : SIZE_ERROR_MESSAGE),
             }));
         }
-        setFocusAfter({ side, ok: result === 'uploaded' });
+        setFocusAfter({ side, ok: result === 'uploaded', at: Date.now() });
     };
 
+    // The uploaded file can reach the slot a render after the upload settles (the reload's props
+    // sync it in): until the target exists the request stays pending, for a couple of seconds.
     useEffect(() => {
         if (!focusAfter) return;
+        if (Date.now() - focusAfter.at > 2000) {
+            setFocusAfter(null);
+            return;
+        }
         const slots = { front: frontSlotRef, back: backSlotRef, single: singleSlotRef };
         const zoneOf = (side) => slots[side]?.current?.querySelector('[tabindex="0"]');
         const { side, ok } = focusAfter;
+        const nextEmpty = side === 'front' ? zoneOf('back') : side === 'back' ? zoneOf('front') : null;
         const target = ok
-            ? (side === 'front' && zoneOf('back')) || zoneOf('front') || slots[side]?.current?.querySelector('a, button')
+            // The next empty slot, else the slot just used («Substituir ficheiro» on its file).
+            ? nextEmpty || slots[side]?.current?.querySelector('[data-replace-file]')
             : zoneOf(side);
-        target?.focus();
+        if (!target) return;
+        target.focus();
         setFocusAfter(null);
-    }, [focusAfter]);
+    }, [focusAfter, frontFile, backFile, singleFile]);
 
     const slotError = (side) => slotErrors[side] ? (
         <p role="alert" className="flex items-start gap-1 text-xs text-red-700" data-testid="cc-slot-error">
@@ -594,6 +604,7 @@ export default function CCUploader({
                                     <button
                                         type="button"
                                         onClick={() => removeFile('front')}
+                                        data-replace-file
                                         disabled={isRemovingFront}
                                         className="mt-2 text-xs text-primary hover:text-primary-dark underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
                                     >
@@ -729,6 +740,7 @@ export default function CCUploader({
                                     <button
                                         type="button"
                                         onClick={() => removeFile('back')}
+                                        data-replace-file
                                         disabled={isRemovingBack}
                                         className="mt-2 text-xs text-primary hover:text-primary-dark underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
                                     >
@@ -836,6 +848,7 @@ export default function CCUploader({
                                 <button
                                     type="button"
                                     onClick={() => removeFile('single')}
+                                    data-replace-file
                                     disabled={isRemovingSingle}
                                     className="mt-2 text-xs text-primary hover:text-primary-dark underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
                                 >
