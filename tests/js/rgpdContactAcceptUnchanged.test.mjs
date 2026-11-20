@@ -10,6 +10,8 @@
 //   3. «Não aceito» sends only changed choices.
 //   5. Already answered by the client on this page, unchanged → nothing sent.
 //   6. Both «Não» unchanged → nothing sent, no warning.
+// Unchanged answers carry `unchanged: true` so the server can skip them when the
+// page is stale; changed answers keep their plain payload.
 //
 // The section renders in the react-reconciler harness, with Inertia's
 // `useForm`, the toggles and the warning replaced by plain elements.
@@ -135,13 +137,13 @@ const choose = (tree, field, value) => act(() => toggle(tree, field).props.onCha
 test('«Aceito» unchanged with both answers shown sends them as the client\'s answer', () => {
     const { tree, ref } = mount({ email: true, whatsapp: true });
     const calls = prepare(ref, ACEITO);
-    assert.deepEqual(calls, [{ email: true, whatsapp: true }]);
+    assert.deepEqual(calls, [{ email: true, whatsapp: true, unchanged: true }]);
     tree.unmount();
 });
 
 test('«Aceito» unchanged with a mixed answer (email Não, WhatsApp Sim) sends it too', () => {
     const { tree, ref } = mount({ email: false, whatsapp: true });
-    assert.deepEqual(prepare(ref, ACEITO), [{ email: false, whatsapp: true }]);
+    assert.deepEqual(prepare(ref, ACEITO), [{ email: false, whatsapp: true, unchanged: true }]);
     tree.unmount();
 });
 

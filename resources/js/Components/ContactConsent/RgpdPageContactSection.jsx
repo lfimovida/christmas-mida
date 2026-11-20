@@ -89,8 +89,9 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
             if (matchesSaved) {
                 // LF-1923: «Aceito» records the choices shown as the client's answer, unless
                 // the client already answered here, one is missing, or both are «Não».
+                // `unchanged` lets the server skip them when this page is stale.
                 const record = recordUnchanged && !contact.clientAnsweredAt && !missing && !bothNo;
-                onReady(record ? { email: data.email, whatsapp: data.whatsapp } : null);
+                onReady(record ? { email: data.email, whatsapp: data.whatsapp, unchanged: true } : null);
                 return;
             }
             if (missing) {
