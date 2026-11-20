@@ -259,7 +259,15 @@ class AcademyTestAutomationService
             ->first();
 
         $document = $schedule?->document;
-        if (!$document) {
+        // LF-101009 — only Academy library material is ever handed out: a row
+        // saved before the schedule form checked it could point at a client's
+        // process file, and attaching it here would open it to the trainee
+        // through DocumentsController (assignedUsers).
+        if (!$document || !$document->academy_specific || $document->candidate_id !== null) {
+            if ($document) {
+                Log::warning('LF-101009: day document is not Academy material, not issued', ['schedule_id' => $schedule->id, 'document_id' => $document->id]);
+            }
+
             return null;
         }
 

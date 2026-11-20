@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\MidaChannelInboundController;
 use App\Http\Controllers\MidaMeetAssistantController;
 use App\Http\Controllers\MidaMeetAuthorityController;
 use App\Http\Controllers\MidaMeetCallbackController;
@@ -28,3 +29,13 @@ Route::prefix('api/mida-meet/{uuid}')
         // LF-100582: o que pedem à Mida na reunião, feito na plataforma como o organizador.
         Route::post('/assistant', [MidaMeetAssistantController::class, 'handle'])->name('mida-meet.callback.assistant');
     });
+
+/*
+ * LF-1843 — a porta de canais da Mida (OpenClaw sem modelo → Mida). Também fora
+ * dos grupos web/api: sem sessão nem CSRF, autentica pela assinatura HMAC do
+ * corpo (no controlador) e tem o limitador próprio por conta externa e por
+ * utilizador.
+ */
+Route::post('/mida/channel/inbound', [MidaChannelInboundController::class, 'handle'])
+    ->middleware(['throttle:mida-channel-inbound', \Illuminate\Routing\Middleware\SubstituteBindings::class])
+    ->name('mida-channel.inbound');

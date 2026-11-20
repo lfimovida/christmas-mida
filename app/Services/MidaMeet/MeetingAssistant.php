@@ -11,6 +11,7 @@ use App\Services\Mida\MidaConfirmation;
 use App\Services\Mida\MidaFragmentStore;
 use App\Services\Mida\MidaWriteGate;
 use App\Support\MidaAccess;
+use App\Support\MidaLinkPolicy;
 use App\Support\MidaDailyLimit;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -163,6 +164,12 @@ final class MeetingAssistant
     /** The spoken yes, bound by the server to the one action it asked about. */
     private function confirm(MidaConversation $conversation, User $organizer, int $actionId, array $named): array
     {
+        // Pilot safety: with MIDA_MEET_VOICE_WRITES off a spoken yes executes nothing.
+        if (! filter_var(config('services.mida_meet.voice_writes', false), FILTER_VALIDATE_BOOL)) {
+            app(MidaWriteGate::class)->supersede($actionId, $organizer, (int) $conversation->id);
+
+            return self::reply(\App\Services\Mida\MidaChatService::MEETING_READ_ONLY.' Não fiz nada.');
+        }
         $action = DB::table('mida_write_actions')->where('id', $actionId)->where('user_id', $organizer->id)
             ->where('conversation_id', $conversation->id)->whereNotNull('presented_at')
             ->whereNull('consumed_at')->whereNull('superseded_at')->where('expires_at', '>', now())->first();
@@ -264,7 +271,10 @@ final class MeetingAssistant
         $links = [];
         if (preg_match_all('/\[([^\]]{1,120})\]\(((?:https?:\/\/|\/)[^)\s]{1,500})\)/u', $rendered, $matches, PREG_SET_ORDER)) {
             foreach ($matches as $m) {
-                $links[] = ['label' => $m[1], 'url' => $m[2]];
+                // LF-100882 — the worker shows these links in the meeting: only the allowed destinations.
+                if (MidaLinkPolicy::allows($m[2])) {
+                    $links[] = ['label' => $m[1], 'url' => $m[2]];
+                }
             }
         }
         $navigation = $message->navigation ?? null;

@@ -1368,6 +1368,8 @@ class ProposalsController extends Controller
             // LF-249 — mesma regra de privacidade que os cartões de cidadão:
             // escondido do Coordenador.
             'importantDocuments' => $isCoordinator ? [] : $importantDocuments,
+            // LF-1113 fase 1b — consentimento RGPD por pessoa + correção de nome / data (null com as flags desligadas).
+            'insuranceRgpd' => \App\Http\Controllers\InsuranceRgpdController::detailPayload($proposal, $user, $isCoordinator, (bool) $policy),
         ]);
     }
 
@@ -2233,6 +2235,11 @@ class ProposalsController extends Controller
                 $insuranceProposal->delete();
             }
 
+            // LF-1113 fase 1b — consentimentos por pessoa e auditoria das correções.
+            // Explícito: a dev tem tabelas MyISAM, onde o cascade é um no-op.
+            DB::table('insurance_rgpd_consents')->where('proposal_id', $proposal->id)->delete();
+            DB::table('insurance_person_edits')->where('proposal_id', $proposal->id)->delete();
+
             // Delete proposal status history
             ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
 
@@ -2693,6 +2700,57 @@ class ProposalsController extends Controller
     /**
      * Read-only detail page for imported policies (no proposal).
      */
+    /** Roles that may open a policy's detail page (LF-1374 added NationalCoordinator). */
+    public const POLICY_VIEW_ROLES = ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
+
+    /**
+     * Why $user may not open $policy's detail page: [status, message], or null
+     * when they may. One rule for the page and for whatever hangs off it (the
+     * team WhatsApp conversation, LF-100389), so the two can never diverge.
+     * Same order and codes as reviewPolicy always had.
+     */
+    public static function policyViewDenial(User $user, Policy $policy): ?array
+    {
+        $user_role = $user->getRoleNames()->first();
+
+        if (! in_array($user_role, self::POLICY_VIEW_ROLES, true)) {
+            return [404, ''];
+        }
+
+        // Consultant can only view their own policies
+        if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
+            return [403, 'Só pode ver as suas próprias apólices.'];
+        }
+
+        // LF-100341 — um coordenador não abre uma apólice da produção pessoal
+        // do CEO (ProductionScope), nem digitando o id.
+        if (! \App\Support\ProductionScope::viewerMaySee($user, $policy->user_id !== null ? (int) $policy->user_id : null)) {
+            return [404, ''];
+        }
+
+        // DE and DDJ can view their own and team's policies
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            $teamMemberIds = $user->getTeamViewScope()->pluck('id')->toArray();
+            $teamMemberIds[] = $user->id;
+
+            if (! in_array($policy->user_id, $teamMemberIds)) {
+                return [403, 'Só pode ver apólices da sua equipa.'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether $user sees the CLIENT of $policy (name, NIF) on its page: a
+     * coordinator does not, unless they own the policy (LF-1374 / LF-100353).
+     */
+    public static function policyShowsClientTo(User $user, Policy $policy): bool
+    {
+        return ! self::anonymisesClientData($user->getRoleNames()->first())
+            || ClientContactVisibility::ownsClient($user, $policy->user_id);
+    }
+
     public function reviewPolicy($id): Response
     {
         $user = Auth::user();
@@ -2700,32 +2758,14 @@ class ProposalsController extends Controller
 
         // LF-1374 — NationalCoordinator alongside Coordinator: the C's tab of
         // the national dashboard links here for every policy in the network.
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+        if (!in_array($user_role, self::POLICY_VIEW_ROLES, true)) {
             abort(404);
         }
 
         $policy = Policy::with(['policyStatus', 'insuranceType', 'user.roles', 'paymentSplitting', 'priceHistory'])->findOrFail($id);
 
-        // Consultant can only view their own policies
-        if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
-            abort(403, 'Só pode ver as suas próprias apólices.');
-        }
-
-        // LF-100341 — um coordenador não abre uma apólice da produção pessoal
-        // do CEO (ProductionScope), nem digitando o id.
-        if (! \App\Support\ProductionScope::viewerMaySee($user, $policy->user_id !== null ? (int) $policy->user_id : null)) {
-            abort(404);
-        }
-
-        // DE and DDJ can view their own and team's policies
-        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
-            $teamMembers = $user->getTeamViewScope();
-            $teamMemberIds = $teamMembers->pluck('id')->toArray();
-            $teamMemberIds[] = $user->id;
-
-            if (!in_array($policy->user_id, $teamMemberIds)) {
-                abort(403, 'Só pode ver apólices da sua equipa.');
-            }
+        if ($denial = self::policyViewDenial($user, $policy)) {
+            abort($denial[0], $denial[1]);
         }
 
         $numberHistory = \Illuminate\Support\Facades\DB::table('policy_number_changes as pnc')
@@ -2780,6 +2820,9 @@ class ProposalsController extends Controller
             // null quando não há razão para ligar (ou para Coordenadores):
             // o campo nem aparece na página.
             'clientContact' => $clientContact,
+            // LF-100389 — conversa WhatsApp da equipa de Seguros (null com a
+            // flag desligada ou para quem não vê o cliente desta apólice).
+            'teamWhatsApp' => \App\Services\TeamWhatsApp\TeamWhatsApp::panelForPolicy($user, $policy),
         ]);
     }
 

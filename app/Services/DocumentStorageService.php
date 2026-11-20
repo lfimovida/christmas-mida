@@ -258,14 +258,36 @@ class DocumentStorageService
      */
     public static function getDecryptedContents(Document $document): string
     {
-        $disk = self::diskFor($document->path);
+        return self::readContents($document->path, (bool) $document->encrypted);
+    }
+
+    /**
+     * LF-1792 — the same read (and the same served type) for a file that has
+     * no `documents` row: the form a credit manager attaches to an «Outros
+     * documentos» request lives on its funding_required_documents row. The
+     * caller authorizes first, exactly as for a Document.
+     *
+     * @return array{contents: string, mime_type: string}
+     * @throws Exception
+     */
+    public static function getFileStreamForPath(string $path, bool $encrypted): array
+    {
+        return [
+            'contents' => self::readContents($path, $encrypted),
+            'mime_type' => self::getMimeType($path),
+        ];
+    }
+
+    private static function readContents(?string $path, bool $encrypted): string
+    {
+        $disk = self::diskFor($path);
         if (!$disk) {
-            throw new Exception("File not found: {$document->path}");
+            throw new Exception("File not found: {$path}");
         }
 
-        $encryptedContents = Storage::disk($disk)->get($document->path);
+        $encryptedContents = Storage::disk($disk)->get($path);
 
-        if ($document->encrypted) {
+        if ($encrypted) {
             try {
                 return Crypt::decrypt($encryptedContents);
             } catch (Exception $e) {
