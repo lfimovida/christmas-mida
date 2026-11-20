@@ -123,9 +123,27 @@ class MidaRealtimeBreakerTest extends TestCase
         $this->assertTrue($b->reportClientFailure(9));
         $this->assertSame('open', $b->state(), 'three people whose WebRTC failed: open');
 
+        $this->assertFalse($b->reportClientFailure(10), 'open: a report is not counted');
+    }
+
+    public function test_a_client_report_never_reopens_a_half_open_breaker(): void
+    {
+        // a1 LOW-4 (#1575): one person's report each window must not keep realtime off for everyone.
+        $b = new MidaRealtimeBreaker;
+        $b->recordFailure();
+        $b->recordFailure();
+        $b->recordFailure();
         $this->travel(300)->seconds();
-        $this->assertTrue($b->reportClientFailure(7), 'a new window counts the person again');
-        $this->assertSame('open', $b->state(), 'a report during half-open can only trip it');
+        $this->assertSame('half_open', $b->state());
+
+        $this->assertFalse($b->reportClientFailure(7), 'half-open: the report is ignored');
+        $this->assertSame('half_open', $b->state(), 'still half-open, the probe decides');
+        $this->assertTrue($b->allowsAttempt(), 'the server probe still gets its try');
+
+        $b->recordSuccess();
+        $this->assertSame('closed', $b->state());
+        $this->assertTrue($b->reportClientFailure(7), 'closed again: the same person counts (window was not used up)');
+        $this->assertSame(1, $b->failures());
     }
 
     // ------------------------------------------------------------ clamping --

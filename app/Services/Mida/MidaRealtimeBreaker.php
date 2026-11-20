@@ -16,10 +16,13 @@ use Illuminate\Support\Facades\Cache;
  *  half-open — after the cooldown ONE request (an atomic Cache::add) may try;
  *              its success closes the breaker, its failure opens it again.
  *
- * A browser-reported WebRTC failure (reportClientFailure) counts as a failure,
- * but at most one per user per cooldown window, and it can only add failures —
- * no client call ever resets or closes the breaker. With the default threshold
- * of 3, one person alone cannot open it.
+ * A browser-reported WebRTC failure (reportClientFailure) counts as a failure
+ * only while the breaker is CLOSED, at most one per user per cooldown window, and
+ * it can only add failures — no client call ever resets or closes the breaker.
+ * With the default threshold of 3, one person alone cannot open it; and a report
+ * never re-opens a half-open breaker (a1 LOW-4: one person could otherwise keep
+ * realtime off for everyone, cooldown after cooldown). Only the server's own
+ * probe decides a half-open breaker.
  */
 final class MidaRealtimeBreaker
 {
@@ -100,10 +103,14 @@ final class MidaRealtimeBreaker
 
     /**
      * The browser says WebRTC never came up. Counts once per user per cooldown
-     * window; returns whether it was counted. Never resets anything.
+     * window and only while closed; returns whether it was counted. Never resets
+     * anything, never touches an open or half-open breaker.
      */
     public function reportClientFailure(int $userId): bool
     {
+        if ($this->state() !== 'closed') {
+            return false;
+        }
         if (! Cache::add(self::CLIENT.$userId, 1, self::cooldown())) {
             return false;
         }
