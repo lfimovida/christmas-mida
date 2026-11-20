@@ -2341,11 +2341,14 @@ class ProcessManagementController extends Controller
      * never anyone else's, and what he can see always matches what he can
      * assign. The GC herself is left out: she already sees exactly her own list.
      */
+    /** LF-1862: shared with Mida (the GC badge follows the same roles there). */
+    public const CREDIT_MANAGER_GROUPING_ROLES = ['CEO', 'CreditManager', 'JuniorDistrictDirector'];
+
     private function canViewCreditManagerGrouping(): bool
     {
         return in_array(
             Auth::user()?->getRoleNames()->first(),
-            ['CEO', 'CreditManager', 'JuniorDistrictDirector'],
+            self::CREDIT_MANAGER_GROUPING_ROLES,
             true
         );
     }
