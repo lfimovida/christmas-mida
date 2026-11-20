@@ -164,20 +164,20 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                     {holderKeys(recipients).map((key) => recipientRow(key, recipients[key], key === "holder1" ? null : "opcional"))}
                     {bankOptions.length > 0 && (
                         <div data-testid="client-email-banks">
-                            <p className="text-xs font-bold text-gray-600 pt-1">Bancos do processo</p>
+                            <p className="text-xs font-bold text-neutral-600 pt-1">Bancos do processo</p>
                             {bankOptions.map((b) => (
-                                <label key={b.id} className="mt-1.5 flex items-start gap-2 text-sm text-gray-700 cursor-pointer">
+                                <label key={b.id} className="mt-1.5 flex items-start gap-2 text-sm text-neutral-700 cursor-pointer">
                                     <input
                                         type="checkbox"
                                         name="bank"
                                         value={b.id}
                                         checked={chosenBanks.includes(b.id)}
                                         onChange={() => toggleBank(b.id)}
-                                        className="mt-0.5 w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent"
+                                        className="mt-0.5 w-5 h-5 rounded-lg border-neutral-300 text-accent focus:ring-accent"
                                     />
                                     <span className="min-w-0">
                                         <span className="font-semibold">{b.bank_name}</span>
-                                        <span className="block text-xs text-gray-500 break-all">{b.gestor_nome ? `${b.gestor_nome} · ` : ""}{b.email}</span>
+                                        <span className="block text-xs text-neutral-500 break-all">{b.gestor_nome ? `${b.gestor_nome} · ` : ""}{b.email}</span>
                                     </span>
                                 </label>
                             ))}
@@ -376,7 +376,7 @@ export function ReplyDocument({ doc, canValidate, validating, onValidate }) {
             <span className="truncate max-w-[60%]" title={doc.name}>{doc.name}</span>
             <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${badge.cls}`}>{badge.text}</span>
             {doc.view_url && (
-                <a href={doc.view_url} target="_blank" rel="noreferrer" className="rounded-full border border-gray-200 px-2 py-0.5 font-semibold text-gray-700 hover:bg-gray-50">Ver</a>
+                <a href={doc.view_url} target="_blank" rel="noreferrer" className="rounded-full border border-neutral-200 px-2 py-0.5 font-semibold text-neutral-700 hover:bg-neutral-50">Ver</a>
             )}
             {canValidate && onValidate && doc.review_status === "pending" && (
                 <button type="button" disabled={validating === doc.id} onClick={() => onValidate(doc.id)} className="rounded-full bg-green-600 px-2.5 py-0.5 font-bold text-white hover:bg-green-700 disabled:opacity-60">
@@ -390,11 +390,11 @@ export function ReplyDocument({ doc, canValidate, validating, onValidate }) {
 /** Por titular: o estado do link de resposta, «Fechar link» e o que ele devolveu. */
 export function ClientEmailLinks({ links = [], canValidate = false, validating = null, closing = null, onValidate = null, onClose = null }) {
     return (links || []).map((l) => (
-        <div key={l.id} className="mt-1.5 rounded-lg bg-gray-50 px-2.5 py-1.5 text-xs text-gray-600">
+        <div key={l.id} className="mt-1.5 rounded-lg bg-neutral-50 px-2.5 py-1.5 text-xs text-neutral-600">
             <div className="flex flex-wrap items-center gap-2">
-                <span className="text-gray-600">{replyStateLabel(l)}</span>
+                <span className="text-neutral-600">{replyStateLabel(l)}</span>
                 {l.can_close && onClose && (
-                    <button type="button" disabled={closing === l.id} onClick={() => onClose(l.id)} className="rounded-full border border-gray-300 px-2 py-0.5 font-bold text-gray-600 hover:bg-white disabled:opacity-60">
+                    <button type="button" disabled={closing === l.id} onClick={() => onClose(l.id)} className="rounded-full border border-neutral-300 px-2 py-0.5 font-bold text-neutral-600 hover:bg-white disabled:opacity-60">
                         {closing === l.id ? "A fechar…" : "Fechar link"}
                     </button>
                 )}
@@ -441,7 +441,7 @@ export default function ClientEmailPanel({ proposalId }) {
                                 {e.sent_at}{e.sent_by ? ` · ${e.sent_by}` : ""} · Para: {e.to.join(", ")}
                                 {e.attachments_count > 0 ? ` · ${e.attachments_count} ${e.attachments_count === 1 ? "anexo" : "anexos"}` : ""}
                             </p>
-                            {e.attachments.length > 0 && <p className="text-gray-500 break-words">📎 {e.attachments.join(", ")}</p>}
+                            {e.attachments.length > 0 && <p className="text-neutral-500 break-words">📎 {e.attachments.join(", ")}</p>}
                             <ClientEmailLinks links={e.links} canValidate={state.can_validate} validating={validating} closing={closing} onValidate={validate} onClose={closeLink} />
                         </div>
                     ))}

@@ -165,7 +165,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                         <p className="mt-8 font-bold text-black">
                                             Empresa que representas, como sócio-gerente:
                                         </p>
-                                        <dl className="mt-3 overflow-hidden rounded-xl">
+                                        <dl className="mt-3 overflow-hidden rounded-lg">
                                             {[
                                                 ["Empresa", company.name],
                                                 ["NIF da empresa", company.nif],
@@ -173,7 +173,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             ].map(([label, value]) => (
                                                 <div
                                                     key={label}
-                                                    className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0"
+                                                    className="flex items-center justify-between gap-4 border-b border-white bg-neutral-100 px-5 py-3 last:border-0"
                                                 >
                                                     <dt className="text-sm font-bold text-black">{label}</dt>
                                                     <dd className="min-w-0 break-all text-right text-sm text-neutral-700">{value || "—"}</dd>

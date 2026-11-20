@@ -1923,6 +1923,8 @@ class MidaToolRegistry
             'fundings' => $commission->commissionFundings->count(),
             'has_receipt' => $commission->hasReceipt(),
             'is_paid' => $commission->isPaid(),
+            // LF-100952 (t44): mês gerado sem pagamento («recebe comissões» desligado): sem valor nem recibo a emitir.
+            'payout_off' => (bool) $commission->payout_off,
         ]);
     }
 
@@ -1953,6 +1955,7 @@ class MidaToolRegistry
             'month' => (int) $c->month,
             'status' => optional($c->commissionStatus)->name,
             'net_amount' => round((float) $c->net_amount + (float) $c->adjustments->sum('amount'), 2),
+            'payout_off' => (bool) $c->payout_off,
         ])->values();
 
         return $this->ok([
@@ -2098,8 +2101,35 @@ class MidaToolRegistry
             'user' => $target->name,
             'cancellation_debt_balance' => round(CancellationDebtBalance::latestBalanceFor($target->id), 2),
             'retention_fund_total' => round($retention, 2),
+            'retention_rules' => $this->retentionRules($retention),
             'recent_entries' => $ledger,
         ]);
+    }
+
+    /**
+     * The retention rule the platform actually applies
+     * (BaseCommissionCalculator::computeRetentionFund): a percentage of the gross
+     * commission every month until the accumulated total reaches the cap, then
+     * nothing. There is no release mechanism anywhere in the platform, so Mida
+     * must say so instead of inventing one (LF-101032: 5/8 roles made up a
+     * release date/condition in the 16/11 evaluation).
+     */
+    private function retentionRules(float $accumulated): array
+    {
+        $percentage = CommissionSetting::getRetentionPercentage();
+        $cap = CommissionSetting::getRetentionFundCap();
+        $hasCap = $cap > 0;
+
+        return [
+            'percentage_of_gross' => round($percentage * 100, 2),
+            'cap' => $hasCap ? round($cap, 2) : null,
+            'remaining_to_cap' => $hasCap ? round(max(0.0, $cap - $accumulated), 2) : null,
+            'withholding_stopped' => $hasCap && $accumulated >= $cap,
+            'rule' => $hasCap
+                ? 'Em cada mês é retida esta percentagem da comissão bruta até o total acumulado chegar ao teto; a partir daí deixa de ser retido.'
+                : 'Em cada mês é retida esta percentagem da comissão bruta (sem teto definido).',
+            'release' => 'A plataforma não regista libertações nem devoluções do fundo de retenção. Quando e como é devolvido é decidido pela LF: não indique datas nem condições; sugira falar com o Diretor Financeiro.',
+        ];
     }
 
     // ------------------------------------------------- READ: CARTEIRA / RVS --
@@ -2495,15 +2525,24 @@ class MidaToolRegistry
                 ->orWhere('phone', 'like', $term)
                 ->orWhere('phone_normalized', 'like', $term));
         }
+        $stale = isset($args['no_contact_days']) && is_numeric($args['no_contact_days']);
+        if ($stale) {
+            $cutoff = now()->subDays(min(max((int) $args['no_contact_days'], 1), 365));
+            $query->where(fn ($q) => $q->where('leads.last_contacted_at', '<', $cutoff)
+                ->orWhere(fn ($never) => $never->whereNull('leads.last_contacted_at')->where('leads.created_at', '<', $cutoff)));
+        }
+        $order = fn ($q) => $stale
+            ? $q->orderByRaw('COALESCE(leads.last_contacted_at, leads.created_at) asc')->orderBy('leads.id')
+            : $q->orderByDesc('updated_at');
 
         $total = (clone $query)->count();
         $limit = min(max((int) ($args['limit'] ?? 15), 1), 40);
 
-        $discovered = (clone $query)->orderByDesc('updated_at')->limit($limit)->get(['id', 'proposal_id']);
+        $discovered = $order(clone $query)->limit($limit)->get(['id', 'proposal_id']);
         $discoveredSources = $discovered->pluck('proposal_id')->filter()->map(fn ($id) => (int) $id)->unique()->all();
         $versions = $discoveredSources === [] ? [] : app(MidaFragmentStore::class)->snapshot($discoveredSources, $user);
-        $records = $this->withoutWithdrawnLeads(clone $query)->whereKey($discovered->modelKeys())->with(['assignedConsultant:id,name', 'owner:id,name'])
-            ->orderByDesc('updated_at')->limit($limit)->get();
+        $records = $this->withoutWithdrawnLeads(clone $query)->whereKey($discovered->modelKeys())->with(['assignedConsultant:id,name', 'owner:id,name']);
+        $records = $order($records)->limit($limit)->get();
         $records = $records->filter(fn (Lead $lead) => ! $lead->proposal_id || (int) ($versions[$lead->proposal_id] ?? 0) > 0)->values();
         $currentIds = $this->currentLeadIds($records);
         $countBeforeValidation = $records->count();
@@ -3801,6 +3840,31 @@ class MidaToolRegistry
      * It deliberately does NOT claim to emit a policy. Saying so in the tool description matters:
      * without it the model offers to "create the insurance proposal" and then cannot finish.
      */
+    /**
+     * LF-100939 — the ONE insurance type a name means, or null. Case, accents and a leading
+     * «Seguro (de)» do not count; then an exact name wins, else a name that contains the asked
+     * words as a whole, but only when exactly one does: «vida» (Vida Habitação and Vida Pleno)
+     * stays unresolved, so the form asks instead of guessing.
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\InsuranceType>  $types
+     */
+    private static function insuranceTypeMatch(\Illuminate\Support\Collection $types, string $asked): ?\App\Models\InsuranceType
+    {
+        $norm = fn (string $s): string => trim((string) preg_replace(['/^seguros?\s+(?:de\s+)?/', '/\s+/'], ['', ' '],
+            mb_strtolower(\Illuminate\Support\Str::ascii(trim($s)))));
+        $want = $norm($asked);
+        if ($want === '') {
+            return null;
+        }
+        $exact = $types->filter(fn ($t) => $norm((string) $t->name) === $want);
+        if ($exact->count() === 1) {
+            return $exact->first();
+        }
+        $words = $types->filter(fn ($t) => preg_match('/(?:^|\s)'.preg_quote($want, '/').'(?:\s|$)/', $norm((string) $t->name)) === 1);
+
+        return $words->count() === 1 ? $words->first() : null;
+    }
+
     private function startInsuranceProposal(array $args, User $user): array
     {
         $types = \App\Models\InsuranceType::orderBy('id')->get();
@@ -3810,8 +3874,9 @@ class MidaToolRegistry
 
         // Canonicalise the name before the allowed-list check, which is strict: the model tends to
         // send "vida" for "Vida" and would otherwise be told its own valid answer is invalid.
+        // LF-100939: and «Vida Habitação» for «Seguro de Vida Habitação» (DEV round 8, 4 of 5 roles).
         if (! empty($args['insurance_type'])) {
-            $match = $types->first(fn ($t) => mb_strtolower($t->name) === mb_strtolower(trim((string) $args['insurance_type'])));
+            $match = self::insuranceTypeMatch($types, (string) $args['insurance_type']);
             if ($match) {
                 $args['insurance_type'] = $match->name;
             }
@@ -3838,7 +3903,7 @@ class MidaToolRegistry
             return $form;
         }
 
-        $type = $types->first(fn ($t) => mb_strtolower($t->name) === mb_strtolower(trim((string) $args['insurance_type'])));
+        $type = self::insuranceTypeMatch($types, (string) $args['insurance_type']);
         if (! $type) {
             return $this->fail('Tipo de seguro não reconhecido. Os disponíveis são: '.$types->pluck('name')->implode(', ').'.');
         }
@@ -5282,7 +5347,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_debt_and_retention',
-                    'description' => 'Saldo da dívida de cancelados e total acumulado do fundo de retenção, com os últimos movimentos do razão.',
+                    'description' => 'Saldo da dívida de cancelados e total acumulado do fundo de retenção, com os últimos movimentos do razão e a regra de retenção em vigor (percentagem, teto, quanto falta). A plataforma não tem regra de libertação do fundo: nunca invente quando ou como é libertado; diga que isso é decidido pela LF (Diretor Financeiro).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -5369,7 +5434,8 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_leads',
-                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem, data de criação e último contacto. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para períodos («esta semana», «este mês») use created_from/created_to em vez de filtrar as datas à mão. `pool` traz as leads do Centro que o utilizador tem ativas e o máximo (active_count/max_active), como o ecrã de Leads.',
+                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem, data de criação e último contacto. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para períodos («esta semana», «este mês») use created_from/created_to em vez de filtrar as datas à mão. `pool` traz as leads do Centro que o utilizador tem ativas e o máximo (active_count/max_active), como o ecrã de Leads. '
+                        .'Para «sem contacto há X dias/semanas» use no_contact_days (não filtre as datas de cabeça) e responda com total_matching.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -5377,6 +5443,8 @@ class MidaToolRegistry
                             'interest' => ['type' => 'string', 'enum' => ['seguro', 'financiamento', 'imobiliario']],
                             'source' => ['type' => 'string', 'enum' => ['pessoal', 'centro_lf', 'microsite', 'simulador_credito'], 'description' => 'Origem da lead, como o filtro do quadro de Leads.'],
                             'search' => ['type' => 'string', 'description' => 'Nome, email ou telefone.'],
+                            // LF-100991 — a ronda 22/23 viu a CEO receber uma lead de há 3 dias como «sem contacto há mais de uma semana».
+                            'no_contact_days' => ['type' => 'integer', 'description' => 'Só leads sem contacto há pelo menos N dias (1-365): último contacto anterior a hoje − N dias, ou nunca contactadas e criadas antes disso. Ordena das mais antigas para as mais recentes.'],
                             'created_from' => ['type' => 'string', 'description' => 'Só leads criadas nesta data ou depois (AAAA-MM-DD, inclusive).'],
                             'created_to' => ['type' => 'string', 'description' => 'Só leads criadas até esta data (AAAA-MM-DD, inclusive).'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de leads (1-40, por omissão 15).'],

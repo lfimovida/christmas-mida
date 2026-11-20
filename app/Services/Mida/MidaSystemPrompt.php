@@ -25,6 +25,22 @@ use Illuminate\Support\Carbon;
 class MidaSystemPrompt
 {
     /**
+     * LF-100952 (ronda 9, 16/11): sem isto a Mida disse a um diretor e a um formando que «não é preciso
+     * emitir recibo» (um mês publicado espera pelo recibo da pessoa; sem ele não é pago) e inventou
+     * datas de pagamento («em dezembro», «nos primeiros dias do mês seguinte») que a plataforma não tem.
+     * Só para quem tem uma página de comissões. Revisão t44: mês sem pagamento (payout_off) não tem recibo; a direção
+     * financeira/CEO também carregam o recibo e marcam como pago.
+     */
+    public const COMMISSION_FACTS = 'Comissões, como funcionam: um mês publicado com valor a receber fica «Pendente de Recibo» até ser '
+        .'carregado o recibo desse mês (recibo verde ou fatura-recibo), normalmente pela própria pessoa na área de comissões (a direção '
+        .'financeira ou o CEO também o podem carregar por ela); depois fica «Pendente de Pagamento» até a direção financeira ou o CEO o '
+        .'marcarem como pago, e então «Pago». Um mês gerado sem pagamento (payout_off verdadeiro nas ferramentas: «recebe comissões» '
+        .'desligado nesse mês) não tem valor a receber nem recibo a emitir. Fora disso, nunca diga que não é preciso emitir ou '
+        .'carregar recibo. A plataforma não define uma data de pagamento: nunca indique uma data ou prazo; diga que depende da direção '
+        .'financeira. Produção (prémios, escrituras) não é comissão: se não tiver ferramenta de produção, diga que com este perfil não '
+        .'vê a produção, sem responder com dados de comissões.';
+
+    /**
      * LF-1553 (validação do #793) — «como faço para ver os meus processos?»
      * não chamava search_user_manual: a Mida ia a uma ferramenta de dados ou
      * respondia de cor, e a pessoa ficava sem o artigo nem a visita guiada.
@@ -335,6 +351,7 @@ class MidaSystemPrompt
             $lines[] = $commissions === 'commissions.financial'
                 ? 'Comissões → /comissoes/financeira (comissões da rede por mês).'
                 : 'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área.';
+            $lines[] = self::COMMISSION_FACTS;
         }
         // LF-1399 — a mesma regra do `role:` da rota (HierarchyFinanceScope).
         if (\App\Support\HierarchyFinanceScope::allows($user)) {
@@ -389,7 +406,13 @@ class MidaSystemPrompt
         }
         // LF-100512 — só a quem a definição «Quem abre as reuniões da Mida» dá o painel.
         if (\App\Support\MidaMeetingAccess::allows($user)) {
-            $lines[] = 'Reuniões da Mida → /mida/reunioes (enviar a Mida a uma reunião Zoom, Meet ou Teams; estado, ata e gravação).';
+            // LF-100969 — os passos são os campos do MidaMeetingController::store:
+            // sem artigo no manual, a CEO ouvia «não encontrei no manual».
+            $lines[] = 'Reuniões da Mida → /mida/reunioes (enviar a Mida a uma reunião Zoom, Meet ou Teams; estado, ata e gravação). '
+                .'Para a Mida gravar uma reunião: em /mida/reunioes, dar um título, escolher a plataforma (Zoom, Google Meet ou Microsoft Teams), '
+                .'colar o link https da reunião, escolher a aparência (avatar 3D ou retrato 2D), confirmar a informação aos participantes '
+                .'e a declaração do organizador; a Mida entra na reunião como participante, grava, transcreve e prepara a ata, '
+                .'que se abre na mesma página. A Mida não entra sozinha: é sempre a pessoa que a envia.';
         }
         // LF-1132 — a mesma lista de papéis da rota (WhatsAppUnmatchedAccess).
         if (\App\Support\WhatsAppUnmatchedAccess::allowsByRoleNames($user)) {
@@ -397,6 +420,15 @@ class MidaSystemPrompt
         }
         if ($dashboard('dashboard.payments')) {
             $lines[] = 'Pagamentos → /painel/pagamentos.';
+        }
+        // LF-101041 — o painel do agente de imobiliário (LF-100326): a mesma lista
+        // de papéis da rota (RealEstateAgentController::VIEWER_ROLES). Sem esta
+        // linha a Mida dizia ao agente que só teria leads «depois de ser
+        // convertido em consultor».
+        if ($routeRoles('real-estate-agent.leads')) {
+            $lines[] = 'Painel do agente de imobiliário → /agente-imobiliario/leads (as leads de imobiliário'
+                .($role === 'RealEstateAgent' ? ' do próprio: criar, editar e apagar' : ' dos agentes, só leitura')
+                .') e /agente-imobiliario/estatisticas (estatísticas). Não é o Centro de Leads (/leads) do crédito e seguros.';
         }
 
         return 'MAPA DA PLATAFORMA (os ecrãs que este perfil tem; para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '

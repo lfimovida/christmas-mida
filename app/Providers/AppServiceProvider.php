@@ -632,6 +632,12 @@ class AppServiceProvider extends ServiceProvider
             'team-whatsapp' => 60,
             // LF-1772 fatia 2 — o cliente dá / retira o consentimento de gravação (página pública).
             'team-recording-consent' => 20,
+            // LF-1113 fase 1b — reenviar o pedido RGPD e corrigir uma pessoa da proposta de
+            // seguro (os 30/minuto do throttle:30,1 de #1451; LF-100482 quer limitadores com nome).
+            'insurance-rgpd-resend' => 30,
+            'insurance-person-edit' => 30,
+            // LF-1773 — the team confirms the RGPD erasure of an insurance proposal.
+            'insurance-rgpd-erase' => 30,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));
