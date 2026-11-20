@@ -12,9 +12,9 @@ use Illuminate\Console\Command;
  */
 class MidaChannelLink extends Command
 {
-    protected $signature = 'mida:channel-link {email} {channel : discord|whatsapp|telegram} {external_id} {--revoke : revoke the link instead}';
+    protected $signature = 'mida:channel-link {email} {channel : discord|whatsapp|telegram|phone} {external_id} {--revoke : revoke the link instead}';
 
-    protected $description = 'Link or revoke an external chat account (Discord/WhatsApp/Telegram) for a user of the Mida channel doorway';
+    protected $description = 'Link or revoke an external account (Discord/WhatsApp/Telegram, or a phone number in E.164 for the calls worker) for a user of the Mida channel doorway';
 
     public function handle(): int
     {
@@ -24,6 +24,22 @@ class MidaChannelLink extends Command
             $this->error('Unknown channel; use '.implode(', ', MidaChannelIdentity::CHANNELS).'.');
 
             return self::FAILURE;
+        }
+        if ($channel === 'phone') {
+            // LF-100390 (t43 a2): the calls worker always sends E.164 («+351912345678»), so the link
+            // is stored in that form whatever was typed («912 345 678», «00351…»), or refused.
+            $externalId = (string) preg_replace('/[\s().-]/', '', $externalId);
+            if (str_starts_with($externalId, '00')) {
+                $externalId = '+'.substr($externalId, 2);
+            }
+            if (preg_match('/^\d{9}$/', $externalId) === 1) {
+                $externalId = '+351'.$externalId;
+            }
+            if (preg_match('/^\+\d{8,15}$/', $externalId) !== 1) {
+                $this->error('A phone number must be E.164, e.g. +351912345678.');
+
+                return self::FAILURE;
+            }
         }
         if ($externalId === '' || strlen($externalId) > 191) {
             $this->error('external_id must be 1-191 characters.');

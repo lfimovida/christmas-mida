@@ -45,6 +45,8 @@ export default function MidaMount() {
     const avatar = useLivePageFlag("midaAvatar");
     const voice = useLivePageFlag("midaVoice");
     const speech = useLivePageFlag("midaSpeech");
+    // LF-1919 — MIDA_VOICE_ENGINE=realtime: the voice is gpt-realtime instead of the speech chain.
+    const realtime = useLivePageFlag("midaRealtime");
     const userId = useLivePageUserId();
     const visualAssets = useLivePageVisualAssets();
     const visualAssetsEnabled = useLivePageFlag("midaVisualAssetsEnabled");
@@ -52,5 +54,5 @@ export default function MidaMount() {
     const chatUploads = useLivePageFlag("midaChatUploads");
 
     // Visual preview explicitly unmounts voice, digest and conversation effects.
-    return suppress ? null : <MidaWidget enabled={enabled} avatar={avatar} voice={voice} speech={speech} userId={userId} visualAssets={visualAssets} visualAssetsEnabled={visualAssetsEnabled} chatUploads={chatUploads} />;
+    return suppress ? null : <MidaWidget enabled={enabled} avatar={avatar} voice={voice} speech={speech} realtime={realtime} userId={userId} visualAssets={visualAssets} visualAssetsEnabled={visualAssetsEnabled} chatUploads={chatUploads} />;
 }

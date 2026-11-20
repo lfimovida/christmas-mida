@@ -41,6 +41,15 @@ Schedule::command('mida:purge-attachments')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA chat attachments cleanup failed; retry required.'));
 
+// LF-101089 — as chamadas da Mida ao telefone (conversa cifrada) ficam 90 dias.
+Schedule::command('mida-phone:prune')
+    ->dailyAt('03:20')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('Mida phone-call retention prune failed; retry required.'));
+
 // Activation requires approved scope, a first dry-run and a runtime opt-in.
 Schedule::command('mida:prune-private-history')
     ->dailyAt('03:30')

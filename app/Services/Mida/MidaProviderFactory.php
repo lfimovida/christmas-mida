@@ -92,6 +92,8 @@ final class MidaProviderFactory
      */
     public const CONSUMERS = [
         \App\Services\Mida\MidaChatService::class => 'chat',
+        // LF-101089 — a Mida ao telefone com clientes: o mesmo modelo do chat, sem ferramentas.
+        \App\Services\Mida\Phone\MidaPhoneClientAssistant::class => 'chat',
         \App\Services\ProcessEmail\EmailAiSummarizer::class => 'email_summary',
         \App\Services\ProcessEmail\ProcessEmailSummarizer::class => 'email_summary',
         \App\Services\Tickets\MidaTicketSuggestionService::class => 'ticket_drafts',
@@ -123,6 +125,9 @@ final class MidaProviderFactory
         // LF-1558 — the Marketing Studio's image model (images/generations and
         // images/edits); the prompt can carry a house's data and its photo.
         \App\Services\MarketingStudio\AzureOpenAIImageGenerator::class => 'images',
+        // LF-1919 — gpt-realtime voice sessions: the session carries Mida's prompt for
+        // the user and the audio goes browser → Azure directly. Azure only.
+        \App\Services\Mida\MidaRealtimeSession::class => self::AZURE_ONLY,
     ];
 
     /**
