@@ -194,6 +194,17 @@ class MidaDreFeedClientTest extends TestCase
         $this->assertNull($this->client->normalizePdfUrl('https://data.dre.pt/eli/aviso/1/2022/06/06/p/dre/pt/pdf', 'I'));
     }
 
+    public function test_the_distribution_manifest_carries_the_insurance_distribution_regime(): void
+    {
+        // LF-101012: without it, «regras da ASF para a distribuição de seguros»
+        // was answered with the only ASF acts indexed (DORA, pension funds).
+        $items = $this->client->parseManifest(config('mida_dre_history.manifests.lf-distribution-2026-11'));
+
+        $this->assertCount(1, $items);
+        $this->assertStringContainsString('Lei n.º 7/2019', $items[0]['title']);
+        $this->assertSame('https://data.dre.pt/eli/lei/7/2019/01/16/p/dre/pt/pdf', $items[0]['official_url']);
+    }
+
     public function test_it_parses_a_curated_manifest_through_the_normal_policy_and_deduplicates_semantically(): void
     {
         $entry = [

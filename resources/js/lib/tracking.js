@@ -36,6 +36,60 @@ let authenticated = false;
  */
 let bootedAuthenticated = false;
 
+/**
+ * LF-100874 — a path segment that looks like a link token: 24+ characters of
+ * the alphabet our tokens use (Str::random is [A-Za-z0-9]; ulids/uuids/hex too).
+ * Real page names in this app are words with hyphens, never that long in one
+ * piece without one, so the rule errs on the side of hiding.
+ */
+const TOKEN_SEGMENT = /^[A-Za-z0-9_]{24,}$|^[0-9a-fA-F-]{32,}$/;
+
+/**
+ * Second net behind the server (MarketingTagsScope): the server publishes no
+ * tag IDs on the client's token pages, and this refuses to load the tags there
+ * anyway. Same rule: nothing under /publico/ except the simulators, and no
+ * path with a token-like segment anywhere.
+ */
+export function isTagFreePath(pathname) {
+    const path = String(pathname || '/');
+    const segments = path.split('/').filter(Boolean);
+
+    if (segments[0] === 'publico' && segments[1] !== 'simular') {
+        return true;
+    }
+
+    return segments.some((segment) => TOKEN_SEGMENT.test(segment));
+}
+
+/**
+ * The URL we let Google see: origin + path with token-like segments replaced,
+ * and no query string or fragment (a token can travel there too). Returns ''
+ * for anything that does not parse, so a broken referrer reports nothing.
+ */
+export function scrubUrl(href) {
+    if (!href) {
+        return '';
+    }
+
+    let url;
+    try {
+        url = new URL(String(href));
+    } catch {
+        return '';
+    }
+
+    const path = url.pathname
+        .split('/')
+        .map((segment) => (TOKEN_SEGMENT.test(segment) ? ':token' : segment))
+        .join('/');
+
+    return `${url.origin}${path}`;
+}
+
+function currentPath() {
+    return (typeof window !== 'undefined' && window.location && window.location.pathname) || '/';
+}
+
 function config() {
     return (typeof window !== 'undefined' && window.__lfTracking) || {};
 }
@@ -75,7 +129,16 @@ function loadGoogleAds(id) {
         window.dataLayer.push(arguments);
     };
     window.gtag('js', new Date());
-    window.gtag('config', id);
+    // LF-100874: never the raw URL. gtag's default page_view sends
+    // location.href and document.referrer; send the scrubbed ones instead.
+    // `set` makes them the default for every later event too (conversions),
+    // `config` for the page_view it fires itself.
+    const scrubbed = {
+        page_location: scrubUrl(window.location && window.location.href),
+        page_referrer: scrubUrl(typeof document !== 'undefined' ? document.referrer : ''),
+    };
+    window.gtag('set', scrubbed);
+    window.gtag('config', id, scrubbed);
 }
 
 function loadMetaPixel(id) {
@@ -96,6 +159,10 @@ function loadMetaPixel(id) {
     'https://connect.facebook.net/en_US/fbevents.js');
     /* eslint-enable */
 
+    // LF-100874 — the pixel fires its own PageView on every pushState (an
+    // Inertia visit), with the NEW url, before our reload net can run. Off:
+    // only the full-load PageView below is sent.
+    window.fbq.disablePushState = true;
     window.fbq('init', id);
     window.fbq('track', 'PageView');
 }
@@ -158,6 +225,12 @@ function applyConsent() {
         return;
     }
 
+    // LF-100874 — the Meta pixel takes no URL override (it reads
+    // document.location itself), so on a token page nothing loads at all.
+    if (isTagFreePath(currentPath())) {
+        return;
+    }
+
     const { googleAdsId, metaPixelId } = config();
 
     if (hasConsent('marketing')) {
@@ -204,6 +277,16 @@ export function initTracking({ authenticated: signedIn = false } = {}) {
  */
 export function setTrackingAuthenticated(signedIn) {
     if (typeof window === 'undefined') {
+        return;
+    }
+
+    // LF-100874 — an Inertia visit from a tagged page (a simulator) onto a
+    // token page keeps the loaded tags, and the pixel follows history changes
+    // on its own. Only a full load unloads them, and the server publishes no
+    // IDs for that page.
+    if ((googleLoaded || metaLoaded) && isTagFreePath(currentPath())) {
+        window.location.reload();
+
         return;
     }
 

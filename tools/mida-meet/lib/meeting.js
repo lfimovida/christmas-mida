@@ -266,7 +266,7 @@ export class Meeting {
     /** No pause came within turn.maxWaitMs: keep the answer, say only a neutral cue at the next pause. */
     holdAnswer(plan) {
         if (this.held) this.droppedJob(null, false, 'a newer answer replaced the one kept for later');
-        this.held = { sentences: plan.sentences, bridge: plan.bridge, onDone: plan.onDone, confirmation: plan.confirmation, private: plan.private, at: Date.now(), cued: false };
+        this.held = { sentences: plan.sentences, bridge: plan.bridge, onDone: plan.onDone, confirmation: plan.confirmation, private: plan.private, heardAt: plan.heardAt, at: Date.now(), cued: false };
         this.decision('turn-held', { reason: `nobody paused for ${config.turn.maxWaitMs} ms: answer kept, cue at the next pause` });
         this.watchHeld();
         return 'held';
@@ -310,7 +310,7 @@ export class Meeting {
         const gen = this.generation;
         this.decision('held-delivered', { speaker, reason: `kept answer said ${Math.round((Date.now() - held.at) / 1000)} s later` });
         this.chain = this.chain.then(async () => {
-            const out = await this.speakNow(null, gen, { sentences: held.sentences, bridge: held.bridge, onDone: held.onDone, confirmation: held.confirmation, private: held.private });
+            const out = await this.speakNow(null, gen, { sentences: held.sentences, bridge: held.bridge, onDone: held.onDone, confirmation: held.confirmation, private: held.private, heardAt: held.heardAt });
             if (out === 'completed') held.onDone?.();
         }).catch((e) => { if (this.speechAllowed(gen)) { this.error('held answer failed: ' + e.message); this.setState('idle'); } });
         return true;
@@ -495,7 +495,7 @@ export class Meeting {
     resumeSpeech(it) {
         const gen = this.generation;
         if (!this.speechAllowed(gen)) return;
-        const rest = { sentences: it.sentences.slice(it.index), bridge: true, onDone: it.onDone, confirmation: it.confirmation, private: it.private };
+        const rest = { sentences: it.sentences.slice(it.index), bridge: true, onDone: it.onDone, confirmation: it.confirmation, private: it.private, heardAt: it.heardAt };
         this.chain = this.chain.then(async () => {
             const out = await this.speakNow(null, gen, rest);
             if (out === 'completed') it.onDone?.();
@@ -507,6 +507,14 @@ export class Meeting {
         log(this.sid, `decision ${kind}`);
         // "none" fires on every utterance without a wake word: it stays in decisions.jsonl, not in callbacks.
         if (kind !== 'none') this.emit({ kind: 'decision', decision: kind, speaker: detail.speaker, text: `${kind}${detail.reason ? ': ' + detail.reason : ''}` });
+    }
+
+    /**
+     * LF-101018 — per-stage latency of an answer (speech end → Mida's voice), for measuring only.
+     * decisions.jsonl only: no platform event, no log line, no change to what Mida does.
+     */
+    timing(stage, fields) {
+        store.append(this.sid, 'decisions.jsonl', { at: new Date().toISOString(), kind: 'timing', stage, ...fields });
     }
 
     /** Queue one event for the platform (no-op for meetings that were not created by the platform). */
@@ -902,6 +910,7 @@ export class Meeting {
             det = { kind: 'addressed', rest: answer, reason: 'answer to a spoken confirmation', command: null, weak: false };
         }
         this.decision(det.kind, { speaker, reason: det.reason, command: det.command, text });
+        if (det.kind !== 'none') this.timing('heard', { speaker, speech_start_rel: +s.toFixed(2), speech_end_rel: +e.toFixed(2), heard_at_ms: heardAt, live_at: this.meta.liveAt || null });
 
         if (this.held && !followUp && (det.kind === 'bare' || (det.kind === 'addressed' && !det.weak && isContinueText(det.rest)))) {
             if (!this.speechAllowed(gen)) return;
@@ -926,7 +935,9 @@ export class Meeting {
             // Muted meetings still transcribe and accept an explicit resume, but do no answer work.
             if (this.meta.muted && det.command !== 'resume') return;
             if (det.weak) {
+                const wakeT0 = Date.now();
                 const ok = await this.confirmAddressed(speaker, text, gen);
+                this.timing('wake_check', { speaker, wake_ms: Date.now() - wakeT0, addressed: ok });
                 if (gen !== this.generation || this.closed || !this.avatarAllowed()) return;
                 this.decision(ok ? 'weak-confirmed' : 'weak-rejected', { speaker, reason: 'LLM check of look-alike/third-person wake word' });
                 if (!ok) return this.afterFinal();
@@ -1002,6 +1013,7 @@ export class Meeting {
             if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
             const t0 = Date.now();
             const snippets = await this.countedSearch(question, 4, 0.3);
+            const kbMs = Date.now() - t0;
             if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
             const kbText = snippets.length
                 ? snippets.map((s, i) => `[${i + 1}] ${s.src}${s.h ? ' — ' + s.h : ''}\n${s.c.slice(0, 1200)}`).join('\n\n')
@@ -1012,8 +1024,9 @@ export class Meeting {
             ], { maxTokens: 220, temperature: 0.4 });
             if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
             this.decision('answer', { speaker, reason: `LLM ${Date.now() - t0} ms, ${snippets.length} kb snippets`, sources: snippets.map((s) => s.src) });
+            this.timing('answer_text', { speaker, path: 'kb', kb_ms: kbMs, llm_ms: Date.now() - t0 - kbMs, heard_to_text_ms: Date.now() - heardAt });
             const onDone = () => { this.lastAnswerAt = Date.now(); };
-            const out = await this.speakNow(answer, gen, { onDone });
+            const out = await this.speakNow(answer, gen, { onDone, heardAt });
             if (out === 'completed' || out === 'chat') onDone();
         }).catch((e) => { if (this.speechAllowed(gen)) { this.error('answer failed: ' + e.message); this.setState('idle'); } });
     }
@@ -1031,6 +1044,7 @@ export class Meeting {
         try { r = await this.deps.askPlatformAssistant(this.meta, { text: question, speaker, followUp, heardAt }); }
         catch (e) { log(this.sid, `assistant unavailable (${String(e.message).slice(0, 80)})`); }
         finally { this.assistantInFlight--; }
+        this.timing('platform', { speaker, platform_ms: Date.now() - t0, handled: !!r?.handled, heard_to_text_ms: Date.now() - heardAt });
         if (!this.speechAllowed(gen)) { this.droppedJob(speaker, followUp, 'speech was cancelled while the platform answered'); return true; }
         if (!r?.handled) {
             if (!followUp) {
@@ -1039,7 +1053,7 @@ export class Meeting {
             }
             // Never answer a «sim» from the knowledge base: say what we know about the action.
             this.decision('assistant', { speaker, reason: 'confirmation not delivered to the platform' });
-            await this.speakNow('Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.', gen, { private: true });
+            await this.speakNow('Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.', gen, { private: true, heardAt });
             return true;
         }
         // A new request (not a yes/no) cancels the pending action on the platform: close the window.
@@ -1061,7 +1075,7 @@ export class Meeting {
             if (!r.awaitingConfirmation && r.reply.trim().endsWith('?')) this.pendingBare.set(speaker, Date.now() + config.followUpWindowMs);
         };
         // private: a platform reply may carry client data; it is spoken, never written to the meeting chat.
-        const out = await this.speakNow(r.reply, gen, { onDone, confirmation: r.awaitingConfirmation, private: true });
+        const out = await this.speakNow(r.reply, gen, { onDone, confirmation: r.awaitingConfirmation, private: true, heardAt });
         if (out === 'completed') onDone();
         return true;
     }
@@ -1078,9 +1092,10 @@ export class Meeting {
      * Speak `text` (or `opts.sentences`) sentence by sentence: the next sentence is synthesised while the
      * current one plays, and a barge-in knows which sentence it cut. Before the first sentence she waits for
      * a real pause (LF-100584); if none comes within turn.maxWaitMs the answer is kept (see holdAnswer).
-     * @param {{ sentences?: string[], bridge?: boolean, onDone?: Function, confirmation?: boolean, private?: boolean, cue?: boolean }} opts
+     * @param {{ sentences?: string[], bridge?: boolean, onDone?: Function, confirmation?: boolean, private?: boolean, cue?: boolean, heardAt?: number }} opts
      *   bridge = resumed after an interruption: the first sentence starts with «Como dizia, …».
      *   private = a platform reply: never written to the meeting chat. cue = the neutral «Tenho uma resposta» line.
+     *   heardAt = when the question was heard (LF-101018): one `timing` row «speech» per answer, kept across a hold or a resume.
      * @returns {Promise<string|undefined>} 'completed' | 'interrupted' (barge-in) | 'held' | 'chat' | 'withheld' | a playback failure
      */
     async speakNow(text, gen, opts = {}) {
@@ -1117,15 +1132,18 @@ export class Meeting {
             p.catch(() => { /* awaited below; a prefetch abandoned by a barge-in must not be unhandled */ });
             return p;
         };
-        const plan = { gen, sentences, index: 0, bridge: !!opts.bridge, said: [], onDone: opts.onDone || null, confirmation: !!opts.confirmation, private: !!opts.private, bargedIn: false };
+        const plan = { gen, sentences, index: 0, bridge: !!opts.bridge, said: [], onDone: opts.onDone || null, confirmation: !!opts.confirmation, private: !!opts.private, heardAt: opts.heardAt ?? null, bargedIn: false };
         let next = synth(0);
         let finished = false;
+        // LF-101018: tts_ms = the first sentence ready; audio_sent_ms = the first sentence sent; playback until the end.
+        const stat = { ttsMs: null, sentAt: null, bytes: 0, outcome: null };
         try {
             for (let i = 0; i < sentences.length; i++) {
                 let synthesized;
                 // A barge-in aborts the prefetched sentence: that rejection is the stop, not an error.
                 try { synthesized = await next; } catch (error) { if (plan.bargedIn) return 'interrupted'; throw error; }
                 const { audio, visemes } = synthesized;
+                if (i === 0) stat.ttsMs = Date.now() - t0;
                 if (!this.speechAllowed(gen)) return;
                 if (i === 0) {
                     const floor = await this.waitForFloor(gen);
@@ -1156,7 +1174,10 @@ export class Meeting {
                 try {
                     const payload = JSON.stringify({ type: 'speak', id, text: say(i), audio: audio.toString('base64'), visemes });
                     for (const ws of targets) ws.send(payload);
+                    if (stat.sentAt === null) stat.sentAt = Date.now();
+                    stat.bytes += audio.length;
                     outcome = await done;
+                    stat.outcome = outcome;
                 } finally {
                     clearTimeout(timer);
                     if (this.speakDone?.id === id) this.speakDone = null;
@@ -1177,6 +1198,11 @@ export class Meeting {
             finished = true;
         } finally {
             if (this.speaking === plan) this.speaking = null;
+            if (stat.sentAt !== null) {
+                this.timing('speech', { tts_ms: stat.ttsMs, chars: full.length, audio_bytes: stat.bytes, audio_sent_ms: stat.sentAt,
+                    heard_to_audio_sent_ms: plan.heardAt ? stat.sentAt - plan.heardAt : null, playback_ms: Date.now() - stat.sentAt,
+                    outcome: plan.bargedIn ? 'interrupted' : stat.outcome });
+            }
             // Cut by a failure or a stop after some sentences: the minutes still get what she said
             // (a barge-in writes its own line).
             if (!finished && !plan.bargedIn && plan.said.length && !this.deleted) {
