@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\FamilyRelationship;
 use App\Models\Gender;
+use App\Models\InsuranceRgpdConsent;
 use App\Models\InsuranceType;
 use App\Models\Lead;
 use App\Models\User;
@@ -1105,7 +1106,127 @@ class InsuranceProposalEmissionController extends Controller
             'importantDocument' => $importantDocument,
             'discardedIdentityDocuments' => $discardedIdentityDocuments,
             'discardedImportantDocument' => $discardedImportantDocument,
+            // LF-1113 fase 1b — o bloco «Consentimento RGPD» (null com a flag desligada).
+            // In training mode nothing is sent (handleMockProposalSubmission): the block says so.
+            'rgpdConsent' => InsuranceRgpdConsent::enabled() ? [
+                'people' => self::rgpdPeopleFromSteps($steps),
+                'mock' => MockModeService::isMockModeEnabled(),
+            ] : null,
         ]);
+    }
+
+    /**
+     * LF-1113 fase 1b — as pessoas DISTINTAS que recebem o pedido de
+     * consentimento ao submeter, na ordem em que a emissão as grava (e em que
+     * InsuranceRgpdConsent::peopleFor() as devolve): o tomador (que, sendo a
+     * 1.ª pessoa segura, aparece uma vez), depois as pessoas seguras; um tomador
+     * empresa não tem consentimento pessoal.
+     *
+     * @return list<array{index: int, name: ?string, role: string, email: ?string, email_valid: bool}>
+     */
+    public static function rgpdPeopleFromSteps(array $steps): array
+    {
+        $people = [];
+        $push = function (array $step, string $role) use (&$people) {
+            $email = trim((string) ($step['email'] ?? ''));
+            $people[] = [
+                'index' => count($people),
+                'name' => $step['name'] ?? null,
+                'role' => $role,
+                'email' => $email !== '' ? $email : null,
+                'email_valid' => filter_var($email, FILTER_VALIDATE_EMAIL) !== false,
+            ];
+        };
+
+        $isFirstInsured = (bool) ($steps['proposal.policyholder-question']['is_first_insured'] ?? false);
+        $insuredKeys = array_values(array_filter(array_keys($steps), fn ($key) => strpos($key, 'insured-person') !== false));
+
+        if ($isFirstInsured) {
+            if (isset($steps['proposal.first-insured-person'])) {
+                $push($steps['proposal.first-insured-person'], 'Tomador e 1.ª pessoa segura');
+            }
+            $insuredKeys = array_values(array_filter($insuredKeys, fn ($key) => $key !== 'proposal.first-insured-person'));
+            $offset = 2;
+        } else {
+            if (isset($steps['proposal.policyholder']) && ($steps['proposal.policyholder']['entity_type'] ?? null) !== 'company') {
+                $push($steps['proposal.policyholder'], 'Tomador');
+            }
+            $offset = 1;
+        }
+
+        foreach ($insuredKeys as $position => $key) {
+            $push($steps[$key], ($position + $offset).'.ª pessoa segura');
+        }
+
+        return $people;
+    }
+
+    /**
+     * LF-1113 fase 1b — o que o consultor decidiu no assistente: por pessoa,
+     * enviar o pedido (omissão: sim) ou não, e neste caso com um motivo curto.
+     * Devolve [decisões por índice, mensagem de erro ou null]. Corre ANTES de
+     * gravar a proposta: um «não enviar» sem motivo recusa a submissão.
+     *
+     * @return array{0: array<int, array{send: bool, reason: ?string}>, 1: ?string}
+     */
+    private function rgpdDecisions(Request $request, array $steps): array
+    {
+        $raw = (array) $request->input('rgpd', []);
+        $decisions = [];
+
+        foreach (self::rgpdPeopleFromSteps($steps) as $person) {
+            // No valid email: the wizard cannot offer the request, so there is
+            // no choice and no reason to give. Dispatch is still attempted so
+            // the failure is recorded and the detail card reads «Email inválido».
+            if (! $person['email_valid']) {
+                $decisions[$person['index']] = ['send' => true, 'reason' => null];
+
+                continue;
+            }
+            $entry = (array) ($raw[$person['index']] ?? []);
+            $send = ! array_key_exists('send', $entry) || filter_var($entry['send'], FILTER_VALIDATE_BOOLEAN);
+            $reason = trim((string) ($entry['reason'] ?? ''));
+            if (! $send && $reason === '') {
+                return [[], 'Indique o motivo para não enviar o pedido de consentimento RGPD a '.($person['name'] ?? 'esta pessoa').'.'];
+            }
+            $decisions[$person['index']] = ['send' => $send, 'reason' => $send ? null : mb_substr($reason, 0, 255)];
+        }
+
+        return [$decisions, null];
+    }
+
+    /**
+     * Depois de a proposta estar gravada: um pedido por pessoa (as linhas só
+     * existem a partir daqui; o assistente vive na sessão). Nunca bloqueia a
+     * submissão: o que falhar fica no histórico de emails e no cartão da
+     * proposta («Reenviar pedido»).
+     *
+     * @param  array<int, array{send: bool, reason: ?string}>  $decisions
+     */
+    private function dispatchRgpdConsents(Proposal $proposal, array $decisions): void
+    {
+        try {
+            $proposal->unsetRelations();
+            $people = InsuranceRgpdConsent::peopleFor($proposal)->values();
+            $sent = 0;
+            foreach ($people as $index => $person) {
+                $decision = $decisions[$index] ?? ['send' => true, 'reason' => null];
+                if (! $decision['send']) {
+                    InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD não enviado ('.($person['role'] ?? 'uma pessoa').'): '.$decision['reason']);
+
+                    continue;
+                }
+                $consent = InsuranceRgpdConsent::dispatchForPerson($proposal, $person, Auth::id());
+                if ($consent->sent_at !== null) {
+                    $sent++;
+                }
+            }
+            if ($sent > 0) {
+                InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedidos de consentimento RGPD enviados ('.$sent.')');
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Pedidos de consentimento RGPD do seguro não enviados (não bloqueia): '.$e->getMessage());
+        }
     }
 
     /**
@@ -1174,7 +1295,23 @@ class InsuranceProposalEmissionController extends Controller
                 }
             }
 
+            // LF-1113 fase 1b — com a flag desligada nada disto corre (0 linhas, 0 emails).
+            $rgpdDecisions = [];
+            if (InsuranceRgpdConsent::enabled()) {
+                [$rgpdDecisions, $rgpdError] = $this->rgpdDecisions($request, $proposal['steps']);
+                if ($rgpdError !== null) {
+                    if ($request->header('X-Inertia')) {
+                        return redirect()->back()->withErrors(['general' => $rgpdError]);
+                    }
+                    return response()->json(['error' => $rgpdError], 422);
+                }
+            }
+
             $proposalDB = $this->storeProposalInformationOnDatabase();
+
+            if (InsuranceRgpdConsent::enabled()) {
+                $this->dispatchRgpdConsents($proposalDB, $rgpdDecisions);
+            }
 
             $this->linkLeadToEmittedProposal($proposal, $proposalDB);
 
@@ -1184,17 +1321,13 @@ class InsuranceProposalEmissionController extends Controller
             // Clear session after successful submission
             session()->forget('proposal');
 
-            // For Inertia requests, return back() with flash data
-            // Frontend uses only: [] to prevent navigation, so popup stays visible
             if ($request->header('X-Inertia')) {
                 // Store flash data in session
                 session()->flash('proposal_submitted', true);
                 session()->flash('proposal_id', $proposalDB->id);
                 session()->flash('success', 'Proposta de seguro emitida com sucesso!');
 
-                // Return back() - frontend uses only: [] to prevent navigation
-                // This keeps all existing props intact
-                return back();
+                return $this->afterIssueRedirect();
             }
 
             // For non-Inertia requests, redirect normally
@@ -1210,6 +1343,19 @@ class InsuranceProposalEmissionController extends Controller
 
             throw $e;
         }
+    }
+
+    /**
+     * LF-1756 — where a sent insurance proposal lands. Not back(): that is
+     * «carregar-cc», whose wizard session was just cleared, so the `proposal`
+     * middleware answered «A sessão da proposta expirou» and LF-1622's global
+     * toast showed it instead of the success. Same rule the page used to
+     * apply on its own (LF-1503): «Rever Propostas» when the role may open
+     * it, else the home page — never a 404 after issuing.
+     */
+    private function afterIssueRedirect(): \Illuminate\Http\RedirectResponse
+    {
+        return redirect()->route(\App\Support\ReviewProposalsAccess::allows(Auth::user()) ? 'proposal.review' : 'homepage');
     }
 
     /**
@@ -1238,14 +1384,13 @@ class InsuranceProposalEmissionController extends Controller
         // Clear session proposal data
         session()->forget('proposal');
 
-        // For Inertia requests, return back() with flash data
         if ($request->header('X-Inertia')) {
             session()->flash('proposal_submitted', true);
             session()->flash('proposal_id', $mockId);
             session()->flash('success', 'Proposta de seguro (Modo de Treino) emitida com sucesso!');
             session()->flash('is_mock', true);
 
-            return back();
+            return $this->afterIssueRedirect();
         }
 
         // For non-Inertia requests, redirect normally

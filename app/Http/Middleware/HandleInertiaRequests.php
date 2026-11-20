@@ -8,7 +8,11 @@ use App\Support\MidaVisualAssets;
 use App\Support\RouteRoleGate;
 use App\Support\VisualDesignerAccess;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Inertia\Middleware;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class HandleInertiaRequests extends Middleware
 {
@@ -112,6 +116,8 @@ class HandleInertiaRequests extends Middleware
                 // LF-100372 — o envelope do topo (caixa inteligente): a mesma
                 // guarda da rota process-email.inbox.
                 'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
+                // LF-1558 — Marketing → Estúdio (flag + Configurações Gerais).
+                'marketingStudio' => \App\Support\MarketingStudioAccess::allows($user),
                 // LF-100512 — «Reuniões da Mida» no menu: a mesma regra da
                 // MidaMeetingPolicy::viewAny (Definições Gerais, só CEO por omissão).
                 'midaMeetings' => \App\Support\MidaMeetingAccess::allows($user),
@@ -226,13 +232,15 @@ class HandleInertiaRequests extends Middleware
             // read from DashboardAccess's own route→roles map so a homepage
             // card and the gate can never disagree. DashboardCard and
             // ContractsCard render nothing for a denied target instead of
-            // leading to "Acesso Negado". Homepage only — the only page that
-            // draws those cards; null everywhere else.
+            // leading to "Acesso Negado". Homepage and the /painel routes
+            // (CEODashboard hides denied tabs, LF-1795); null everywhere else.
             // Route::has(): o mapa pode classificar uma rota antes de ela
             // existir (uma rota que chega noutro PR em voo — ver o comentário
             // de 'dashboard.close'). Nomear ao cliente uma rota que não existe
             // não esconde cartão nenhum e rebenta em quem tente route($nome).
-            'deniedDashboardPanels' => $user && $request->routeIs('homepage')
+            // LF-1795: também nas rotas do painel, onde o CEODashboard (que serve
+            // o CEO e o SuperAdmin) esconde os separadores recusados.
+            'deniedDashboardPanels' => $user && $request->routeIs('homepage', 'dashboard*')
                 ? array_keys(array_filter(
                     DashboardAccess::ROUTE_ROLES,
                     fn (array $roles, string $name) => \Illuminate\Support\Facades\Route::has($name)
@@ -262,7 +270,27 @@ class HandleInertiaRequests extends Middleware
             // resposta nos dois lados, por construção.
             'features' => [
                 'experimental' => Features::experimental(),
+                // LF-1683 — banda escura da Plataforma 2.0 (desligada por omissão).
+                'platformV2Shell' => Features::platformV2Shell(),
             ],
         ];
+    }
+
+    /**
+     * LF-1835 — uma visita Inertia que acaba num ficheiro (PDF/imagem servido
+     * em stream ou como download) tem `getContent()` vazio, e o Inertia
+     * responde-lhe com `back()`. Quando o «anterior» da sessão é esse mesmo
+     * ficheiro (aberto noutro separador; o site não manda Referer), o 302
+     * aponta para si próprio e o browser desiste ao fim de 20 voltas com
+     * status 0 — o «Pedido sem resposta (Network Error)». Um ficheiro não é
+     * uma página Inertia: abre-se com uma visita normal do browser.
+     */
+    public function onEmptyResponse(Request $request, Response $response): Response
+    {
+        if ($response instanceof StreamedResponse || $response instanceof BinaryFileResponse) {
+            return Inertia::location($request->fullUrl());
+        }
+
+        return parent::onEmptyResponse($request, $response);
     }
 }

@@ -65,12 +65,16 @@ export default function CancellationDebt({
     const [editRetention, setEditRetention] = useState(String(opening_retention_fund ?? 0));
     const [editSubmitting, setEditSubmitting] = useState(false);
     const [editError, setEditError] = useState('');
+    // LF-1819 — a confirmação aparece no próprio cartão dos saldos iniciais
+    // (antes ia para o cartão «Registar Abate», mais abaixo, e não se via).
+    const [openingMsg, setOpeningMsg] = useState('');
 
     const submitOpeningBalances = async (e) => {
         e.preventDefault();
         setEditSubmitting(true);
         setEditError('');
         setSuccessMsg('');
+        setOpeningMsg('');
 
         try {
             // LF-100722 — só o que mudou: guardar o fundo de retenção não pode
@@ -81,6 +85,7 @@ export default function CancellationDebt({
             if (debt !== Number(opening_debt ?? 0)) payload.opening_debt = debt;
             if (retention !== Number(opening_retention_fund ?? 0)) payload.opening_retention = retention;
             if (Object.keys(payload).length === 0) {
+                setOpeningMsg('Sem alterações: os saldos iniciais ficam como estavam.');
                 setEditOpening(false);
                 setEditSubmitting(false);
                 return;
@@ -88,7 +93,7 @@ export default function CancellationDebt({
             const res = await window.axios.post(route('cancellation-debt.opening-balances', agent.id), payload);
             const data = res.data;
             if (data.success) {
-                setSuccessMsg('Saldos iniciais atualizados.');
+                setOpeningMsg('Saldos iniciais guardados.');
                 setEditOpening(false);
                 router.reload({ only: ['debt_balance', 'retention_fund', 'opening_debt', 'opening_credit', 'opening_retention_fund', 'ledger'] });
             } else {
@@ -129,7 +134,7 @@ export default function CancellationDebt({
     };
 
     return (
-        <ComissoesLayout auth={auth}>
+        <ComissoesLayout auth={auth} documentTitle={`Gestão de Cancelados — ${agent.name}`}>
             <div className="space-y-6">
                 {/* Header */}
                 <div className="flex items-center gap-4">
@@ -270,18 +275,23 @@ export default function CancellationDebt({
                     <CardHeader className="flex flex-row items-center justify-between">
                         <CardTitle className="text-base">Saldos Iniciais</CardTitle>
                         {!editOpening && (
-                            <Button variant="secondary" size="sm" onClick={() => setEditOpening(true)}>
+                            <Button variant="secondary" size="sm" onClick={() => { setOpeningMsg(''); setEditOpening(true); }}>
                                 <Pencil size={14} className="mr-1" />
                                 Editar
                             </Button>
                         )}
                     </CardHeader>
                     <CardContent>
+                        {openingMsg && !editOpening && (
+                            <div role="status" className="mb-4 p-3 bg-green-50 border border-green-200 rounded-lg text-green-700 text-sm">
+                                {openingMsg}
+                            </div>
+                        )}
                         {!editOpening ? (
                             <div className="text-sm text-neutral-700">
                                 Os saldos iniciais foram importados dos ficheiros da Liliana
-                                (<code className="text-xs">Comissões em atraso</code> para a dívida e
-                                <code className="text-xs ml-1">Saldos dos Cancelados</code> para o fundo de retenção).
+                                (<code className="text-xs">Comissões em atraso</code> para a dívida e{' '}
+                                <code className="text-xs">Saldos dos Cancelados</code> para o fundo de retenção).
                                 Carrega em <strong>Editar</strong> para ajustar manualmente qualquer um deles.
                             </div>
                         ) : (
@@ -304,7 +314,7 @@ export default function CancellationDebt({
                                             onChange={(e) => setEditDebt(e.target.value)}
                                             className={cn(fieldClass(), "w-full")}
                                         />
-                                        <p className="text-xs text-neutral-600 mt-1">Substitui a entrada `imported` no ledger.</p>
+                                        <p className="text-xs text-neutral-600 mt-1">Substitui o saldo inicial importado do ficheiro «Comissões em atraso».</p>
                                     </div>
                                     <div>
                                         <label className="block text-sm font-medium mb-1">
@@ -318,7 +328,7 @@ export default function CancellationDebt({
                                             onChange={(e) => setEditRetention(e.target.value)}
                                             className={cn(fieldClass(), "w-full")}
                                         />
-                                        <p className="text-xs text-neutral-600 mt-1">Atualiza users.opening_retention_fund.</p>
+                                        <p className="text-xs text-neutral-600 mt-1">Substitui o saldo inicial importado do ficheiro «Saldos dos Cancelados».</p>
                                     </div>
                                 </div>
                                 <div className="flex gap-2">

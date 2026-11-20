@@ -4,7 +4,7 @@ import MeetingCosts from "@/Components/Mida/MeetingCosts";
 import MeetingNavigation from "@/Components/Mida/MeetingNavigation";
 import { handleToast } from "@/Components/toast";
 import { Head, Link, router, useForm, usePage } from "@inertiajs/react";
-import { useEffect } from "react";
+
 import { meetingDate, statusClass } from "@/lib/midaMeetings";
 
 // LF-100512 — «Reuniões da Mida»: enviar a Mida a uma reunião e as três
@@ -47,7 +47,7 @@ function MeetingList({ title, items, empty }) {
 }
 
 export default function MidaReunioesIndex({ auth, finance = null, live = [], scheduled = [], finished = [], workerConfigured = false, platforms = [], variants = [], informationNotice = {}, authorityNotice = {} }) {
-    const { flash, routeAccess = {} } = usePage().props;
+    const { routeAccess = {} } = usePage().props;
     const form = useForm({
         title: "",
         platform: platforms[0]?.value ?? "zoom",
@@ -60,11 +60,6 @@ export default function MidaReunioesIndex({ auth, finance = null, live = [], sch
         authority_version: authorityNotice.version || "",
         invitee_emails: "",
     });
-
-    useEffect(() => {
-        if (flash?.success) handleToast({ message: flash.success, type: "success" });
-        if (flash?.error) handleToast({ message: flash.error, type: "error" });
-    }, [flash]);
 
     const submit = (e) => {
         e.preventDefault();

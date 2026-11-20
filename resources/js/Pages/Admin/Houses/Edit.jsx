@@ -214,16 +214,6 @@ export default function HousesEdit({ auth, house, agents, canManageHouses }) {
             forceFormData: true,
             preserveState: false,
             preserveScroll: false,
-            onSuccess: (page) => {
-                // LF-1502 — «gravada, mas fora do ar» chega como aviso do
-                // servidor; o «sucesso» aqui contradizia-o.
-                if (page?.props?.flash?.warning) return;
-                handleToast({
-                    message: 'Casa atualizada com sucesso!',
-                    type: 'success',
-                    description: 'As alterações foram guardadas.'
-                });
-            },
             onError: (errors) => {
                 handleToast({
                     message: 'Erro ao atualizar casa',
@@ -499,11 +489,9 @@ export default function HousesEdit({ auth, house, agents, canManageHouses }) {
             onSuccess: () => {
                 setShowRejectModal(false);
                 resetReject();
-                handleToast({
-                    message: 'Casa rejeitada',
-                    type: 'info',
-                    description: 'A casa foi rejeitada e o agente foi notificado.'
-                });
+                // LF-1819 — o aviso vem do servidor (flash), com o texto certo para
+                // alteração vs. casa nova; o toast daqui duplicava-o e dizia que
+                // «o agente foi notificado», o que reject() não faz.
             },
         });
     };
@@ -1353,7 +1341,9 @@ export default function HousesEdit({ auth, house, agents, canManageHouses }) {
                 labelledBy="reject-house-title"
                 panelClassName="mb-0 p-6"
             >
-                            <h3 id="reject-house-title" className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
+                            <h3 id="reject-house-title" className="text-lg font-bold text-primary mb-4">
+                                {house.pending_changes ? 'Rejeitar alterações' : 'Rejeitar casa'}
+                            </h3>
                             <form onSubmit={submitReject}>
                                 <div className="mb-4">
                                     <label htmlFor="reject-house-reason" className="block text-sm font-medium text-neutral-700 mb-2">

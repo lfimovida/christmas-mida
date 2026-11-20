@@ -105,7 +105,12 @@ test.describe('Biblioteca de documentos — carregar, atribuir, apagar', () => {
     await form.getByRole('button', { name: 'Guardar Documento' }).click();
     expect((await store).status()).toBeLessThan(400);
     created = true;
-    await expect(page.getByText('Documento criado com sucesso!')).toBeVisible();
+    // LF-1622: a mensagem do servidor ganha ao texto da página (ponto final, não «!»).
+    await expect(page.getByText('Documento criado com sucesso.')).toBeVisible();
+    // LF-1622: o texto da própria página («…sucesso!», Documents/Create.jsx)
+    // não aparece ao lado: um aviso só. Contado já, sem retry (ver credit-manager).
+    expect(await page.getByText('Documento criado com sucesso!').count()).toBe(0);
+    expect(await page.locator('[data-sonner-toast]').filter({ hasText: /Documento criado com sucesso/ }).count()).toBe(1);
 
     // Persistência: recarregar a gestão e encontrar o cartão pelo nome.
     await gotoReady(page, '/admin/documentos');

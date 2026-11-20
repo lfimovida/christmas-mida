@@ -609,6 +609,24 @@ class RgpdConsentWithdrawalService
         \App\Models\FundingRequiredDocument::where('proposal_id', $proposal->id)
             ->update(['title' => self::PURGED_PLACEHOLDER, 'subtitle' => null]);
 
+        // LF-1792 — o formulário anexado a esses pedidos pode vir já
+        // preenchido com os dados do cliente: o ficheiro sai do disco e a linha
+        // deixa de apontar para ele. Um delete recusado (os discos não lançam)
+        // deixa o caminho, para a próxima passagem ou o «Eliminar processo» o
+        // encontrar; o nome do ficheiro sai sempre.
+        \App\Models\FundingRequiredDocument::where('proposal_id', $proposal->id)
+            ->whereNotNull('template_path')
+            ->each(function ($request) {
+                $deleted = DocumentStorageService::deleteFile($request->template_path);
+                if (! $deleted) {
+                    Log::warning('RGPD withdraw: extra-request template kept on disk', ['request_id' => $request->id]);
+                }
+                $request->update([
+                    'template_path' => $deleted ? null : $request->template_path,
+                    'template_name' => null,
+                ]);
+            });
+
         // Files the Gestora de Crédito attached by hand to an email for a bank
         // live outside the `documents` table, so walking that table alone left
         // client paperwork on disk after a withdrawal. They carry no row to
@@ -967,7 +985,7 @@ class RgpdConsentWithdrawalService
         // telefone e o NIF (colunas, form_data e a resposta da seguradora), e os
         // alertas sobre elas apontam para a Simulation. Saem as duas, como no
         // LeadController::purgeLinkedSimulations().
-        $simulationIds = DB::table('simulations')->whereIn('lead_id', $leads->pluck('id'))->pluck('id');
+        $simulationIds = \App\Models\Simulation::idsForErasedLeads($leads->pluck('id'));
         if ($simulationIds->isNotEmpty()) {
             DB::table('notifications')
                 ->where('data->related_model_type', (new \App\Models\Simulation)->getMorphClass())
@@ -1646,6 +1664,13 @@ class RgpdConsentWithdrawalService
             ->update([
                 'phone' => self::PURGED_PLACEHOLDER,
                 'body' => self::PURGED_PLACEHOLDER,
+                // LF-1465 — a transcrição de uma nota de voz é texto do cliente.
+                'transcription_status' => null,
+                'transcription_attempt' => null,
+                'transcription_started_at' => null,
+                'transcription_error' => null,
+                'transcription' => null,
+                'transcribed_at' => null,
                 'updated_at' => now(),
             ]);
 
@@ -2152,6 +2177,8 @@ class RgpdConsentWithdrawalService
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'bank_name' => $bank['bank_name'] ?? null,
+                // LF-1755: L&F's own number at this bank, quoted in the notice.
+                'bank_internal_number' => \App\Support\BankInternalNumber::for(null, $bank['bank_name'] ?? null, $proposal->id),
                 'withdrawn_at' => now()->format('d-m-Y'),
             ];
             try {

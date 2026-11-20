@@ -479,7 +479,11 @@ class ProcessClientEmailController extends Controller
         $gcSender = ! empty($sender['is_gc']) ? $sender : null;
         // Aos bancos o assunto leva o [LF-n] (BankEmailCorrelation::subject, como
         // no envio aos bancos e no #450): a resposta do banco volta ao processo.
-        $bankSubject = BankEmailCorrelation::subject($proposal, '', $email->subject);
+        // LF-1755: per bank, with L&F's own number at that bank after the token.
+        $bankSubjectFor = fn (?string $bankName) => BankEmailCorrelation::subject(
+            $proposal, '', $email->subject,
+            \App\Support\BankInternalNumber::for(null, $bankName, $proposal->id)
+        );
         // LF-252: each titular's email carries HIS withdrawal link (his consent,
         // his NIF). Only the titular's own email: banks and copies get none.
         // An address two titulares share gets none (withdrawUrlForHolder).
@@ -588,7 +592,7 @@ class ProcessClientEmailController extends Controller
             try {
                 if ($isBank) {
                     $greeting = collect($banks)->firstWhere('email', $link->recipient_email)['greeting'] ?? null;
-                    $deliver([['email' => $link->recipient_email, 'name' => $greeting ?: $link->recipient_name]], null, null, $link->message_id, null, $bankSubject);
+                    $deliver([['email' => $link->recipient_email, 'name' => $greeting ?: $link->recipient_name]], null, null, $link->message_id, null, $bankSubjectFor($link->recipient_name));
                 } else {
                     $deliver(
                         [['email' => $link->recipient_email, 'name' => $link->recipient_name]],
@@ -611,7 +615,7 @@ class ProcessClientEmailController extends Controller
                     ProcessManagementController::logBankEmail($proposal, [
                         'recipient_email' => $link->recipient_email,
                         'recipient_name'  => $link->recipient_name,
-                        'subject'         => $bankSubject,
+                        'subject'         => $bankSubjectFor($link->recipient_name),
                         'context'         => [
                             'bank_name'       => $link->recipient_name,
                             'failed'          => true,
@@ -670,7 +674,7 @@ class ProcessClientEmailController extends Controller
         // Message-ID desse email — é por ele que a resposta por email volta ao
         // processo. A linha do tempo (LF-100452) lê esta mesma tabela.
         foreach ($delivered as $link) {
-            self::logSent($proposal, $email, ['email' => $link->recipient_email, 'name' => $link->recipient_name, 'cc' => false, 'bank_name' => $link->account_holder_id === null ? $link->recipient_name : null], count($files), $link->message_id, $withdrawn(), $link->account_holder_id === null ? $bankSubject : null);
+            self::logSent($proposal, $email, ['email' => $link->recipient_email, 'name' => $link->recipient_name, 'cc' => false, 'bank_name' => $link->account_holder_id === null ? $link->recipient_name : null], count($files), $link->message_id, $withdrawn(), $link->account_holder_id === null ? $bankSubjectFor($link->recipient_name) : null);
         }
 
         // A cópia ao consultor: um email à parte, SEM link de resposta (quem

@@ -113,7 +113,9 @@ class HouseApprovalScreenFollowsPolicyTest extends TestCase
 
         $this->actingAs($manager)
             ->post(route('admin.houses.reject', $house->id), ['rejection_reason' => 'Fotografias em falta'])
-            ->assertRedirect();
+            ->assertRedirect()
+            // LF-1819 — só a alteração foi rejeitada: o aviso não diz «Casa rejeitada.».
+            ->assertSessionHas('success', 'Alterações rejeitadas. A casa fica como estava.');
         $house->refresh();
         $this->assertSame('approved', $house->status);
         $this->assertSame('Rejeitado: Fotografias em falta', $house->private_notes, 'no leading blank lines on empty notes');
@@ -215,7 +217,8 @@ class HouseApprovalScreenFollowsPolicyTest extends TestCase
 
         $this->actingAs($manager)
             ->post(route('admin.houses.reject', $house->id), ['rejection_reason' => 'Sem certificado'])
-            ->assertRedirect();
+            ->assertRedirect()
+            ->assertSessionHas('success', 'Casa rejeitada.'); // LF-1819 — contraste: casa nova
 
         $house->refresh();
         $this->assertSame('rejected', $house->status);

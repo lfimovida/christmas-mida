@@ -1,5 +1,5 @@
-import { Head, Link, router, useForm, usePage } from "@inertiajs/react";
-import { useEffect, useState } from "react";
+import { Head, Link, router, useForm } from "@inertiajs/react";
+import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -10,25 +10,8 @@ import SelectInput from "@/Components/SelectInput";
 import { roomCountLabel } from "@/lib/propertyDisplay";
 import { Button } from "@/Components/ui/button";
 import { useSessionFilter } from "@/Utils/useSessionFilter";
-import { handleToast } from "@/Components/toast";
 
 export default function HousesIndex({ auth, houses: initialHouses, agents, canManageHouses }) {
-    const { flash } = usePage().props;
-    useEffect(() => {
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: "error" });
-        }
-
-        if (flash?.warning) {
-            handleToast({
-                message: flash.warning,
-                description: flash.success || undefined,
-                type: "warning",
-            });
-        } else if (flash?.success) {
-            handleToast({ message: flash.success, type: "success" });
-        }
-    }, [flash]);
     // LF-279 — o separador e os filtros mantêm-se até o browser fechar.
     const [activeTab, setActiveTab] = useSessionFilter("tab", "ativas"); // "ativas", "inativas", or "pendentes"
     const [showRejectModal, setShowRejectModal] = useState(false);
@@ -112,6 +95,8 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
         setRejectingHouseId(id);
         setShowRejectModal(true);
     };
+
+    const rejectingHouse = initialHouses.find((h) => h.id === rejectingHouseId) || null;
 
     const submitReject = (e) => {
         e.preventDefault();
@@ -338,13 +323,17 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
                                                             )}
                                                             {house.status && (
                                                                 <span className={`px-2 py-1 rounded-lg text-xs font-semibold ${
+                                                                    house.status === 'pending' && house.has_pending_changes ? 'bg-orange-100 text-orange-800' :
                                                                     house.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
                                                                     house.status === 'pending_changes' ? 'bg-orange-100 text-orange-800' :
                                                                     house.status === 'approved' ? 'bg-green-100 text-green-800' :
                                                                     house.status === 'rejected' ? 'bg-red-100 text-red-800' :
                                                                     'bg-neutral-50 text-neutral-900'
                                                                 }`}>
-                                                                    {house.status === 'pending' ? 'Pendente' :
+                                                                    {/* LF-1819 — uma alteração a uma casa publicada fica `pending`
+                                                                        como uma casa nova; o selo distingue-as. */}
+                                                                    {house.status === 'pending' && house.has_pending_changes ? 'Alterações pendentes' :
+                                                                     house.status === 'pending' ? 'Pendente' :
                                                                      house.status === 'pending_changes' ? 'Alterações Pendentes' :
                                                                      house.status === 'approved' ? 'Aprovada' :
                                                                      house.status === 'rejected' ? 'Rejeitada' : house.status}
@@ -482,7 +471,10 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
                 labelledBy="reject-house-title"
                 panelClassName="mb-0 p-6"
             >
-                            <h3 id="reject-house-title" className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
+                            {/* LF-1819 — numa casa publicada só se rejeita a alteração. */}
+                            <h3 id="reject-house-title" className="text-lg font-bold text-primary mb-4">
+                                {rejectingHouse?.has_pending_changes ? 'Rejeitar alterações' : 'Rejeitar casa'}
+                            </h3>
                             <form onSubmit={submitReject}>
                                 <div className="mb-4">
                                     <label htmlFor="reject-house-reason" className="block text-sm font-medium text-neutral-700 mb-2">

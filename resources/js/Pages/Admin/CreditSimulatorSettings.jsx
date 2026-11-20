@@ -164,11 +164,6 @@ export default function CreditSimulatorSettings({
         dpa_composicao: dpaRowsToForm(settings.dpa_composicao),
     });
 
-    useEffect(() => {
-        if (flash?.success) handleToast({ message: flash.success, type: "success" });
-        if (flash?.error) handleToast({ message: flash.error, type: "error" });
-    }, [flash]);
-
     // ------------------------------------------------------------------- H-A
     // A confirmação da L&F está presa aos valores confirmados. Enquanto o
     // formulário está a ser editado avisamos ANTES de guardar; depois de

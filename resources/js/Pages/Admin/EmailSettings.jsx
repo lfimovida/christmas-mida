@@ -1,4 +1,4 @@
-import { Head, useForm, router, usePage } from "@inertiajs/react";
+import { Head, useForm, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -21,6 +21,7 @@ import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/l
 import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import TeamWhatsAppNumbers from "@/Components/TeamWhatsApp/TeamWhatsAppNumbers";
 
 // Notifications whose look changes by day: the "Testar Email (customizado)"
 // modal shows a variant picker so the client can preview each version with
@@ -38,8 +39,7 @@ const TEST_VARIANTS = {
     ],
 };
 
-export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp }) {
-    const { flash } = usePage().props;
+export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp, whatsappTeams = null }) {
     const [expanded, setExpanded] = useState(() =>
         initialExpandedFor(
             notificationTypes,
@@ -128,24 +128,6 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         setHasChanges(changed);
     }, [settings, originalSettings]);
 
-    // Show flash messages (only for test emails - save uses its own toast)
-    useEffect(() => {
-        if (flash?.success) {
-            handleToast({
-                type: "success",
-                message: "Sucesso",
-                description: flash.success,
-            });
-        }
-        if (flash?.error) {
-            handleToast({
-                type: "error",
-                message: "Erro",
-                description: flash.error,
-            });
-        }
-    }, [flash]);
-
     // LF-1406: categorias e tipos abrem colapsados; cada caixa abre/fecha por si.
     const toggleCategory = (category) => setExpanded((prev) => toggleCategoryState(prev, category));
     const toggleTypeBox = (typeId) => setExpanded((prev) => toggleTypeState(prev, typeId));
@@ -228,11 +210,6 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                     // Update original settings to match current
                     setOriginalSettings(JSON.parse(JSON.stringify(settings)));
                     setHasChanges(false);
-                    handleToast({
-                        type: "success",
-                        message: "Configurações atualizadas",
-                        description: "Todas as configurações foram guardadas com sucesso.",
-                    });
                 },
                 onError: (errors) => {
                     handleToast({
@@ -524,6 +501,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                 específicos ou utilizadores relacionados (ex: criador da proposta).
                             </p>
                         </div>
+
+                        {/* LF-100389 — números de WhatsApp das equipas (flag). */}
+                        <TeamWhatsAppNumbers teams={whatsappTeams} />
 
                         {/* Search and Filter */}
                         <div className="bg-white rounded-lg shadow-sm p-4 mb-6">
