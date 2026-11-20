@@ -136,6 +136,90 @@ class MidaProcessRouteParityTest extends TestCase
         $this->assertSame(count($routeIds), json_decode($pipeline['content'], true)['total'], "{$role}: pipeline ≠ /processos");
     }
 
+    private function holder(Proposal $proposal, string $name): void
+    {
+        $details = FundingProposal::where('proposal_id', $proposal->id)->firstOrFail();
+        (new \App\Models\AccountHolder())->forceFill(['funding_proposal_id' => $details->id, 'name' => $name,
+            'email' => 'holder.'.uniqid().'@example.test', 'phone_number' => '912 000 000', 'nif' => '245678913', 'first_holder' => true])->save();
+    }
+
+    private function runTool(string $tool, array $args, User $user): array
+    {
+        $r = app(MidaToolRegistry::class)->execute($tool, $args, $user);
+        $this->assertTrue($r['ok'], (string) $r['content']);
+
+        return json_decode($r['content'], true);
+    }
+
+    /** LF-1862 — a linha da Mida traz o que a linha de /processos mostra (transformProposal). */
+    public function test_mida_process_rows_carry_the_screen_fields(): void
+    {
+        $gc = $this->user('CreditManager', ['name' => 'Gestora Sintética']);
+        $person = $this->process(['credit_manager_id' => $gc->id, 'escriturado_at' => '2026-10-05 10:00:00']);
+        $this->holder($person, 'Joana Sintética');
+        FundingProposal::where('proposal_id', $person->id)->update(['requested_capital' => 150000]);
+        $company = $this->process();
+        FundingProposal::where('proposal_id', $company->id)->update(['financing_type' => 'Crédito Empresarial', 'company_name' => 'Empresa Sintética Lda']);
+        $this->holder($company, 'Sócio Sintético');
+
+        $rows = collect($this->runTool('list_processes', [], $this->manager)['processes'])->keyBy('id');
+        $this->assertSame('Joana Sintética', $rows[$person->id]['client_name']);
+        $this->assertEqualsWithDelta(150000, $rows[$person->id]['requested_capital'], 0.001);
+        $this->assertSame('2026-10-05', $rows[$person->id]['deed_date']);
+        $this->assertSame('Gestora Sintética', $rows[$person->id]['credit_manager']);
+        $this->assertSame('Empresa Sintética Lda', $rows[$company->id]['client_name'], 'processo de empresa = a empresa (LF-1494)');
+
+        $one = $this->runTool('get_process', ['id' => $person->id], $this->manager);
+        $this->assertSame('Joana Sintética', $one['client_name']);
+        $this->assertSame('Gestora Sintética', $one['credit_manager']);
+    }
+
+    /** LF-1862 — o «GC» só para os papéis que veem esse distintivo em /processos. */
+    public function test_the_credit_manager_name_follows_the_screen_badge_roles(): void
+    {
+        $gc = $this->user('CreditManager', ['name' => 'Gestora Sintética']);
+        $director = $this->user('TeamDirector');
+        $p = $this->process(['creator_id' => $director->id, 'credit_manager_id' => $gc->id]);
+        $this->assertContains('TeamDirector', ProcessManagementAccess::midaRoles());
+        $this->assertNotContains('TeamDirector', \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES);
+
+        $row = collect($this->runTool('list_processes', [], $director)['processes'])->firstWhere('id', $p->id);
+        $this->assertNotNull($row);
+        $this->assertArrayNotHasKey('credit_manager', $row);
+    }
+
+    /** LF-1862 — a pesquisa encontra pelo titular, como a de /processos, e nunca fora do âmbito. */
+    /** #1491 a1 LOW 1 (Francisco seq 19): like gcTeamMap, a GC who lost the credit role is not named. */
+    public function test_a_credit_manager_who_lost_the_role_is_not_named(): void
+    {
+        $gc = $this->user('CreditManager', ['name' => 'Antiga Gestora Sintética']);
+        $p = $this->process(['credit_manager_id' => $gc->id]);
+        $gc->syncRoles([]);
+        app(\Spatie\Permission\PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $rows = collect($this->runTool('list_processes', [], $this->manager)['processes'])->keyBy('id');
+        $this->assertNull($rows[$p->id]['credit_manager'] ?? null);
+        $this->assertNull($this->runTool('get_process', ['id' => $p->id], $this->manager)['credit_manager'] ?? null);
+    }
+
+    public function test_mida_searches_processes_by_holder_name_inside_the_scope(): void
+    {
+        $director = $this->user('TeamDirector');
+        $mine = $this->process(['creator_id' => $director->id]);
+        $this->holder($mine, 'Marta Sintética Pinto');
+        $foreign = $this->process(['creator_id' => $this->user('Consultant')->id]);
+        $this->holder($foreign, 'Marta Sintética Alheia');
+        $this->process(['creator_id' => $director->id]);
+
+        $found = $this->runTool('list_processes', ['search' => 'Sintética'], $director);
+        $this->assertSame([$mine->id], array_column($found['processes'], 'id'));
+        $this->assertSame(1, $found['total_matching']);
+        $this->assertSame([], $this->runTool('list_processes', ['search' => 'Alheia'], $director)['processes']);
+        // o número continua a encontrar
+        $mine->update(['number' => 'LFS.11.777']);
+        $this->assertSame([$mine->id], array_column($this->runTool('list_processes', ['search' => '11.777'], $director)['processes'], 'id'));
+    }
+
     public function test_the_credit_team_manager_reads_her_pipeline_and_annotates_her_assigned_case(): void
     {
         // O caso do título: abre /processos, cria processos pela Mida, e a
