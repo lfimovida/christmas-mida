@@ -36,7 +36,7 @@ class ClientIdentityScrubber
         'health_issues', 'health_questionnaire', 'weight', 'height',
         'client_email', 'secondary_email', 'client_phone',
         'phone', 'phone_number', 'mobile_phone', 'telephone', 'contact',
-        'address', 'zip_code', 'postal_code', 'city', 'county', 'district',
+        'address', 'morada', 'zip_code', 'postal_code', 'city', 'county', 'district', // morada: LF-100916
         'iban', 'swift', 'bank_account',
     ];
 
