@@ -49,6 +49,10 @@ class MidaRealtimeHybridTest extends TestCase
         config()->set('services.mida.speech.key', 'chave-speech-de-teste');
         config()->set('services.mida.speech.region', 'swedencentral');
         config()->set('services.mida.speech.voice', 'pt-PT-RaquelNeural');
+        // t44 a1: the speech token takes the voice from Definições Gerais / the catalogue first;
+        // with neither, the env voice above is the chain's voice.
+        config()->set('services.mida.speech.voices', []);
+        GeneralSetting::where('key', 'mida_speech_voice')->delete();
         config()->set('services.mida.realtime.endpoint', 'https://lf-teste.openai.azure.com/');
         config()->set('services.mida.realtime.api_key', 'chave-realtime-de-teste');
         config()->set('services.mida.realtime.deployment', 'gpt-realtime-2.1');
