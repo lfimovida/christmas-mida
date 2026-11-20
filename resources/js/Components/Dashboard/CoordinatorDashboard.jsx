@@ -3,6 +3,7 @@ import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
 import WalletsDashboard from "@/Components/Dashboard/WalletsDashboard";
 import ProductionDashboard from "@/Components/Dashboard/ProductionDashboard";
+import LeadsDashboard from "@/Components/Dashboard/Leads";
 
 /**
  * O painel do Coordenador — e dos Coordenadores Norte e Sul, que o usam tal e
@@ -36,6 +37,8 @@ export default function CoordinatorDashboard({ role, reference, resultados }) {
             {reference === "people" && <PersonalDashboard resultados={resultados} />}
             {reference === "wallets" && <WalletsDashboard resultados={resultados} />}
             {reference === "production" && <ProductionDashboard resultados={resultados} />}
+            {/* LF-1796: cartão «Leads» da página inicial; sem separador novo. */}
+            {reference === "leads" && <LeadsDashboard resultados={resultados} />}
             {["cs", "des", "ddjs"].includes(reference) && <TeamDashboard resultados={resultados} />}
         </>
     );

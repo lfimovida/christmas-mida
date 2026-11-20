@@ -288,3 +288,44 @@ test('a imagem Docker copia todos os ficheiros que o tailwind.config.js importa'
     const copies = readFileSync(join(root, 'Dockerfile'), 'utf8').split('\n').filter((l) => /^COPY\s/.test(l)).join(' ');
     for (const f of locais) assert.match(copies, new RegExp(`\\s${f.replace('.', '\\.')}(\\s|$)`), `Dockerfile não copia ${f}`);
 });
+
+// ── Componentes 2.0 só com tokens 2.0 (LF-1682, A3) ─────────────────────────
+// Components/ui/v2 é a base da 2.0: cor só pelos grupos 2.0 (surface, fg,
+// line, action, status, chart, icon). Um `text-neutral-600`, `bg-accent` ou
+// `text-green-700` aqui volta a amarrar a 2.0 aos nomes antigos.
+// (Nas âncoras, cada amostra é uma atribuição: uma string solta no topo de um
+// programa é uma «directive» para o babel, não um StringLiteral.)
+const PALETAS_PROIBIDAS = 'slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|black|white|primary|secondary|accent|success|warning|error|danger|info|brand';
+const COR_ANTIGA = new RegExp(`^-?(?:bg|text|border(?:-[trblxyse])?|ring|ring-offset|divide|outline|from|via|to|fill|stroke|decoration|placeholder|caret|accent|shadow)-(?:${PALETAS_PROIBIDAS})(?:-|/|$)`);
+
+export function legacyColourClasses(src) {
+    const ast = parse(src, { sourceType: 'module', plugins: ['jsx'], errorRecovery: true });
+    const out = [];
+    const check = (node) => {
+        for (const raw of src.slice(node.start, node.end).replace(/^[`'"]|[`'"]$/g, '').split(/\s+/)) {
+            // Variantes: hover:, sm:, [&_svg]:, data-[state=open]:, min-[400px]:,
+            // group-hover/row:; e o `!` de important.
+            const cls = raw.replace(/^(?:\*:|[a-z0-9-]*(?:\[[^\]\s]+\])?(?:\/[a-z0-9-]+)?:)*!?/, '');
+            if (COR_ANTIGA.test(cls)) out.push(`${raw} (linha ${node.loc.start.line})`);
+        }
+    };
+    traverse(ast, { StringLiteral: (p) => check(p.node), TemplateElement: (p) => check(p.node) });
+    return out;
+}
+
+test('âncora: cores antigas ou da paleta do Tailwind são apanhadas; tokens 2.0 não', () => {
+    for (const s of ['"text-neutral-600"', '"hover:bg-accent"', '"focus-visible:ring-primary"', '"text-green-700"', '"bg-white"', '"border-t-neutral-200"', '"bg-black/50"', '"data-[state=open]:bg-white"', '"aria-[current=page]:bg-accent"', '"group-hover/row:text-neutral-600"', '"!bg-white"', '"hover:!text-red-500"', '"supports-[backdrop-filter]:bg-white/80"', '"min-[400px]:text-neutral-500"', '"*:bg-white"']) {
+        assert.equal(legacyColourClasses(`c = ${s}`).length, 1, `«${s}» devia ser apanhada`);
+    }
+    for (const s of ['"bg-surface-raised text-fg-primary border-line-subtle"', '"hover:bg-action-secondary-hover ring-fg-primary ring-offset-surface-raised"', '"text-xs text-center border ring-2 shadow-sm outline-none"', '"stroke-status-positive bg-status-accent"', '"data-[state=active]:bg-surface-raised group-hover/row:text-fg-primary !text-fg-secondary"']) {
+        assert.deepEqual(legacyColourClasses(`c = ${s}`), [], `«${s}» não devia ser apanhada`);
+    }
+});
+
+test('Components/ui/v2 usa só tokens 2.0', () => {
+    const dir = join(root, 'resources', 'js', 'Components', 'ui', 'v2');
+    const files = walk(dir);
+    assert.ok(files.length >= 5, `premissa: os componentes 2.0 foram vistos (${files.length})`);
+    const bad = files.flatMap((f) => legacyColourClasses(readFileSync(f, 'utf8')).map((v) => `${relative(root, f)}: ${v}`));
+    assert.deepEqual(bad, []);
+});

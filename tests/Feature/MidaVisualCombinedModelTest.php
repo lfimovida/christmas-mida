@@ -126,7 +126,7 @@ class MidaVisualCombinedModelTest extends TestCase
             'note' => 'Estático', 'model_glb' => $this->upload(self::syntheticGlb([], 'smile')),
         ])->assertSessionHasNoErrors()->assertRedirect();
         $release = DB::table('mida_visual_releases')->sole();
-        $expected = [MidaGlb::WARNING_NO_ANIMATIONS, MidaGlb::WARNING_NO_SKIN, MidaGlb::WARNING_NO_MOUTH];
+        $expected = [MidaGlb::WARNING_NO_ANIMATIONS, MidaGlb::WARNING_NO_SKIN, MidaGlb::WARNING_NO_MOUTH, MidaGlb::WARNING_NO_BLINK];
         $this->assertSame($expected, json_decode($release->bust, true)['warnings']);
         $this->assertSame($expected, MidaVisualAssets::warnings($release));
 
@@ -161,15 +161,23 @@ class MidaVisualCombinedModelTest extends TestCase
     public function test_the_synthetic_fixture_is_a_valid_combined_model_and_the_contract_holds(): void
     {
         $path = $this->upload(self::syntheticGlb())->getRealPath();
-        // The synthetic model animates a morph, not a skeleton: only the skin is missing.
-        $this->assertSame([MidaGlb::WARNING_NO_SKIN], MidaGlb::validate($path, 'model'));
-        $this->assertSame([MidaGlb::WARNING_NO_SKIN], MidaGlb::validate($path, 'full'));
+        // The synthetic model animates a morph (jawOpen), not a skeleton: no skin, and since LF-101082
+        // the face contract too: no visemes (only the mouth-open fallback), no blink, and clips that
+        // animate the mouth morph (they fight the lip-sync).
+        $face = [
+            MidaGlb::WARNING_NO_SKIN,
+            'Sem os 22 visemas da Azure (sufixos _00 a _21): o lip-sync só abre a boca (jawOpen).',
+            MidaGlb::WARNING_NO_BLINK,
+        ];
+        $mouthClip = fn (string $clip) => "A animação «{$clip}» mexe na boca (morphs): durante a fala luta com o lip-sync.";
+        $this->assertSame([...$face, $mouthClip('stand'), $mouthClip('talk')], MidaGlb::validate($path, 'model'));
+        $this->assertSame([...$face, $mouthClip('stand'), $mouthClip('talk')], MidaGlb::validate($path, 'full'));
         $this->assertSame(
-            ['Faltam as animações stand, talk: nesses estados a Mida usa outra animação.', MidaGlb::WARNING_NO_SKIN],
+            ['Faltam as animações stand, talk: nesses estados a Mida usa outra animação.', ...$face, $mouthClip('idle'), $mouthClip('speaking')],
             MidaGlb::validate($this->upload(self::syntheticGlb(['idle', 'speaking']))->getRealPath(), 'model'),
         );
         $this->assertSame(
-            [MidaGlb::WARNING_NO_ANIMATIONS, MidaGlb::WARNING_NO_SKIN, MidaGlb::WARNING_NO_MOUTH],
+            [MidaGlb::WARNING_NO_ANIMATIONS, MidaGlb::WARNING_NO_SKIN, MidaGlb::WARNING_NO_MOUTH, MidaGlb::WARNING_NO_BLINK],
             MidaGlb::validate($this->upload(self::syntheticGlb([], 'smile'))->getRealPath(), 'model'),
             'a static mesh like the artist\'s first deliveries',
         );
@@ -241,6 +249,34 @@ class MidaVisualCombinedModelTest extends TestCase
         ])->assertSessionHasErrors('model_glb');
         $this->assertSame(0, DB::table('mida_visual_releases')->count());
         $this->assertSame([], Storage::disk('private')->files('mida-visual'));
+    }
+
+    /**
+     * 16/11, release #4: a texture with no image. LF-101082: the viewer now drops it before loading
+     * (the material keeps its colour), so the upload is accepted and SAYS so, naming material + texture.
+     */
+    public function test_a_model_whose_material_uses_a_texture_without_image_is_accepted_with_a_warning_naming_it(): void
+    {
+        $glb = self::syntheticGlb();
+        $jsonLength = unpack('V', substr($glb, 12, 4))[1];
+        $json = json_decode(substr($glb, 20, $jsonLength), true);
+        // What the artist's WebP export left behind: a material whose texture has no image.
+        $json['materials'] = [['name' => 'MidaCollar', 'pbrMetallicRoughness' => ['baseColorTexture' => ['index' => 0]]]];
+        $json['textures'] = [['name' => 'sem imagem']];
+        $json['meshes'][0]['primitives'][0]['material'] = 0;
+        $text = json_encode($json, JSON_THROW_ON_ERROR);
+        $text .= str_repeat(' ', (4 - strlen($text) % 4) % 4);
+        $bin = substr($glb, 20 + $jsonLength);
+        $broken = 'glTF'.pack('V2', 2, 20 + strlen($text) + strlen($bin)).pack('V', strlen($text)).'JSON'.$text.$bin;
+
+        $this->actingAs($this->manager())->post(route('admin.mida-assets.store'), [
+            'note' => 'Texturas WebP partidas', 'model_glb' => $this->upload($broken),
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $release = DB::table('mida_visual_releases')->sole();
+        $this->assertContains(
+            'O material «MidaCollar» não tem a imagem da textura «sem imagem» (cor base): a Mida carrega com a cor do material. Volte a exportar o GLB com as imagens incluídas.',
+            MidaVisualAssets::warnings($release),
+        );
     }
 
     public function test_reuse_a_combined_model_and_reuse_one_slot_of_it_as_a_plain_file(): void

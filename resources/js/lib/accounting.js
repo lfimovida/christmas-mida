@@ -103,6 +103,29 @@ export const retryable = (documents) => documents.filter((doc) => !doc.excluded 
     (doc.read_status === "failed" && !doc.not_retryable) || (readStatus(doc).label === "Parado")
 ));
 
+/**
+ * LF-1781 — o que o «Descarregar ZIP» leva, contado como o servidor
+ * (AccountingDocument::scopeIncluded): não excluído e, se veio do email,
+ * já confirmado. `unread` = desses, os que ainda não foram lidos (saem com o
+ * nome original e sem valores no Excel).
+ */
+// Espelha AccountingDocument::scopeIncluded (o que AccountingExport::zip mete na pasta «documentos»).
+export function zipSummary(documents) {
+    const included = documents.filter((doc) => !doc.excluded && (!doc.email?.status || doc.email.status === "confirmed"));
+    return { included: included.length, unread: included.filter((doc) => doc.read_status !== "read").length };
+}
+
+/** As frases debaixo dos botões de exportação (LF-1781). */
+export function zipSummaryText({ included, unread }) {
+    const contents = included === 0
+        ? "O ZIP leva só o Excel do mês: ainda não há documentos incluídos."
+        : `O ZIP leva o Excel do mês e ${included === 1 ? "o documento incluído" : `os ${included} documentos incluídos`} (pasta «documentos», com nomes por data e entidade). Excluídos e por confirmar ficam de fora.`;
+    const warning = unread === 0
+        ? null
+        : `${unread === 1 ? "1 ainda por ler: sai" : `${unread} ainda por ler: saem`} com o nome original e sem valores no Excel.`;
+    return { contents, warning };
+}
+
 /** O valor de um campo como fica no formulário (texto; null → ""). */
 export const formValue = (value) => (value === null || value === undefined ? "" : String(value));
 
