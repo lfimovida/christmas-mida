@@ -11,6 +11,8 @@
  *
  *   docsOpen        /publico/docs/{token}      «Documentos requisitados», RGPD assinado
  *   docsClosed      /publico/docs/{token}      «Escriturado» (link fechado)
+ *   docsFlowA/B     /publico/docs/{token}      dois pedidos abertos para links-docs-fluxo.spec.ts
+ *                   (LF-101053): a spec CARREGA ficheiros; cada corrida apaga-os
  *   choiceOpen      /publico/escolha/{token}   mapa de 2 bancos (CGD, BPI), FINE nos dois
  *   choiceClosed    /publico/escolha/{token}   «Cancelado» (link fechado)
  *   cpcvPending     /publico/cpcv-imobiliario/{token}  pedido aberto, sem ficheiro
@@ -114,7 +116,7 @@ $dry = getenv('E2E_SEED_DRY_RUN') === '1';
 // staging semeada. As linhas acham-se por um marcador estável (`number` nos
 // processos de crédito, `recipient_email` nos pedidos de CPCV), nunca pelo
 // token, e cada reposição SOBRESCREVE o token — os da corrida anterior morrem.
-$KEYS = ['docsOpen', 'docsClosed', 'choiceOpen', 'choiceClosed', 'cpcvPending', 'cpcvExpired'];
+$KEYS = ['docsOpen', 'docsClosed', 'docsFlowA', 'docsFlowB', 'choiceOpen', 'choiceClosed', 'cpcvPending', 'cpcvExpired'];
 $T = [];
 foreach ($KEYS as $k) {
     $T[$k] = bin2hex(random_bytes(32));
@@ -140,7 +142,7 @@ function oneOrNone($query, string $what)
 }
 
 if ($dry) {
-    foreach (['docsOpen', 'docsClosed', 'choiceOpen', 'choiceClosed'] as $k) {
+    foreach (['docsOpen', 'docsClosed', 'docsFlowA', 'docsFlowB', 'choiceOpen', 'choiceClosed'] as $k) {
         $n = Proposal::where('number', creditNumber($k))->count();
         say("dry-run: {$k} " . ($n === 1 ? 'existe (seria reposto, token novo)' : ($n === 0 ? 'seria criado' : "RECUSARIA ({$n} linhas)")));
     }
@@ -235,6 +237,16 @@ DB::transaction(function () use ($T, $status, &$toDelete) {
 
     $credit('docsOpen', 'docs_request_token', 'Documentos requisitados', 'Docs Aberto E2E');
     $credit('docsClosed', 'docs_request_token', 'Escriturado', 'Docs Fechado E2E');
+
+    // LF-101053 — os dois links que links-docs-fluxo.spec.ts usa para CARREGAR e
+    // remover ficheiros. Repor = apagar os ficheiros da corrida anterior (só os
+    // destes dois processos), depois do commit: o disco não faz rollback.
+    foreach (['docsFlowA' => 'Docs Fluxo A E2E', 'docsFlowB' => 'Docs Fluxo B E2E'] as $key => $name) {
+        $p = $credit($key, 'docs_request_token', 'Documentos requisitados', $name);
+        foreach (\App\Models\Document::where('proposal_id', $p->id)->get() as $old) {
+            $toDelete[] = [$key, $old];
+        }
+    }
 
     foreach (['choiceOpen' => ['Simulação de Bancos Enviada', 'Escolha Aberta E2E'], 'choiceClosed' => ['Cancelado', 'Escolha Fechada E2E']] as $key => [$stage, $name]) {
         $p = $credit($key, 'bank_choice_token', $stage, $name);

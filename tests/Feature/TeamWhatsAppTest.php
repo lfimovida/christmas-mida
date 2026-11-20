@@ -79,6 +79,21 @@ class TeamWhatsAppTest extends TestCase
         ]);
     }
 
+    /**
+     * LF-1772: free text needs the 24 h window open, i.e. a client message in
+     * the last 24 h. Phase-1 tests that write free text open it first.
+     */
+    private function openWindow(string $subjectType, int $subjectId, string $team): void
+    {
+        TeamWhatsApp::recordSimulatedInbound($team, $subjectType, $subjectId, null, 'Olá, tenho uma dúvida.');
+    }
+
+    /** The team's own messages (the window-opening inbound row is not one). */
+    private function outbound()
+    {
+        return TeamWhatsAppMessage::where('direction', 'outbound');
+    }
+
     private function propsOf($response): array
     {
         return $response->assertOk()->viewData('page')['props'];
@@ -126,19 +141,20 @@ class TeamWhatsAppTest extends TestCase
         $this->assertSame('seguros', $panel['team']);
         $this->assertTrue($panel['can_write']);
         $this->assertTrue($panel['simulation']);
+        $this->openWindow('policy', $policy->id, 'seguros');
 
         $this->actingAs($consultant)
             ->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => '  O seu recibo vence amanhã.  '])
             ->assertRedirect()->assertSessionHasNoErrors();
 
-        $row = TeamWhatsAppMessage::sole();
+        $row = $this->outbound()->sole();
         $this->assertSame(['seguros', 'policy', $policy->id, 'outbound', 'simulated', 'O seu recibo vence amanhã.', $consultant->id],
             [$row->team, $row->subject_type, $row->subject_id, $row->direction, $row->status, $row->body, $row->user_id]);
         $this->assertNothingLeft();
 
         $after = $this->propsOf($this->actingAs($consultant)->get(route('proposal.review-policy', ['id' => $policy->id])))['teamWhatsApp'];
-        $this->assertSame('Simulação — não enviado', $after['messages'][0]['status_label']);
-        $this->assertSame($consultant->name, $after['messages'][0]['author']);
+        $this->assertSame('Simulação — não enviado', $after['messages'][1]['status_label']);
+        $this->assertSame($consultant->name, $after['messages'][1]['author']);
     }
 
     public function test_who_may_not_open_the_policy_gets_neither_the_panel_nor_the_route(): void
@@ -184,6 +200,7 @@ class TeamWhatsAppTest extends TestCase
         $owner = $this->insuranceUser('Consultant', $director);
         $policy = $this->policy($owner);
         $url = route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]);
+        $this->openWindow('policy', $policy->id, 'seguros');
         $panel = fn (User $u) => $this->propsOf($this->actingAs($u)->get(route('proposal.review-policy', ['id' => $policy->id])))['teamWhatsApp'];
 
         foreach ([$owner, $this->insuranceUser('CEO'), $this->insuranceUser('AdministrativeCoordinator')] as $writer) {
@@ -239,8 +256,9 @@ class TeamWhatsAppTest extends TestCase
         $this->assertStringNotContainsString('+351912345678', json_encode($panel, JSON_UNESCAPED_UNICODE));
 
         // The row keeps the real number (phase 2 needs it), the page never shows it.
+        $this->openWindow('policy', $policy->id, 'seguros');
         $this->actingAs($owner)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'Olá']);
-        $this->assertSame('+351912345678', TeamWhatsAppMessage::sole()->phone);
+        $this->assertSame('+351912345678', $this->outbound()->sole()->phone);
     }
 
     public function test_the_policy_page_still_refuses_as_before(): void
@@ -267,8 +285,9 @@ class TeamWhatsAppTest extends TestCase
         $this->assertSame('imobiliario', $panel['team']);
         $this->assertSame('+351912345678', $panel['client_phone']);
         $this->assertTrue($panel['can_write']);
+        $this->openWindow('real_estate_process', $process->id, 'imobiliario');
         $send($consultant)->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame('+351912345678', TeamWhatsAppMessage::sole()->phone);
+        $this->assertSame('+351912345678', $this->outbound()->sole()->phone);
 
         // Not visible to another consultant: 404, as the page.
         $send($this->userWithRole('Consultant'))->assertNotFound();
@@ -283,7 +302,7 @@ class TeamWhatsAppTest extends TestCase
         $send($fd)->assertForbidden();
         $this->actingAs($fd)->post(route('team-whatsapp.simulate-inbound', ['subject' => 'imobiliario', 'id' => $process->id]), ['body' => 'x'])->assertForbidden();
 
-        $this->assertSame(1, TeamWhatsAppMessage::count());
+        $this->assertSame(1, $this->outbound()->count());
         $this->assertNothingLeft();
     }
 
@@ -388,9 +407,10 @@ class TeamWhatsAppTest extends TestCase
 
         $panel = $this->propsOf($this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id])))['teamWhatsApp'];
         $this->assertSame('+351910000001', $panel['team_phone']);
+        $this->openWindow('real_estate_process', $process->id, 'imobiliario');
 
         $this->actingAs($consultant)->post(route('team-whatsapp.send', ['subject' => 'imobiliario', 'id' => $process->id]), ['body' => 'Olá']);
-        $this->assertSame('+351910000001', TeamWhatsAppMessage::sole()->team_phone);
+        $this->assertSame('+351910000001', $this->outbound()->sole()->team_phone);
     }
 
     // ------------------------------------------------------------ lifecycle

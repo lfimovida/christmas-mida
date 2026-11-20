@@ -7,6 +7,7 @@
 //
 // Correr: `node tests/js/teamWhatsAppPanel.test.mjs`.
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { loadModule, renderPage } from './renderPage.mjs';
 
 let passed = 0;
@@ -17,6 +18,7 @@ function test(name, fn) {
 }
 
 const Panel = (await loadModule('Components/TeamWhatsApp/TeamWhatsAppPanel.jsx')).default;
+const { defaultTemplateKey } = await loadModule('lib/whatsappPanel.js');
 
 const panel = {
     team: 'imobiliario', team_label: 'Imobiliário', team_phone: '+351910000001', team_active: true,
@@ -78,6 +80,154 @@ test('conversa longa começa recolhida (como o crédito, > 10)', () => {
     const html = renderPage(Panel, { panel: { ...panel, messages: many }, userId: 1 });
     assert.ok(html.includes('Mostrar conversa (<!-- -->11<!-- -->)') || html.includes('Mostrar conversa (11)'), html);
     assert.ok(!html.includes('data-testid="team-whatsapp-messages"'), html);
+});
+
+// ---------------------------------------------------------------- LF-1772
+
+const comms = {
+    ...panel,
+    timeline: [
+        { key: 'wa-2', channel: 'whatsapp', direction: 'inbound', author: 'Maria Proprietária', body: 'Quinta está ótimo.', status_label: 'Simulação — recebida', at_formatted: '11/11/2026 10:05' },
+        { key: 'email-7', channel: 'email', direction: 'outbound', author: 'Envio automático', body: 'Assunto: Lembrete', status_label: 'Lembrete automático', at_formatted: '10/11/2026 12:00' },
+    ],
+    window: { open: true, until: '2026-11-12T10:05:00+00:00', until_formatted: '12/11/2026 10:05' },
+    templates: [
+        { key: 'cpcv_assinado', label: 'Falta o CPCV assinado', from_email: 'CPCV assinado', text: 'Olá Maria! Falta o CPCV. Ana, Grupo L&F', meta_approved: false },
+    ],
+};
+
+test('LF-1772: «Comunicações» mostra a linha do tempo do servidor, pela ordem dada, com o canal de cada item', () => {
+    const html = renderPage(Panel, { panel: comms, userId: 1 });
+    assert.ok(html.includes('>Comunicações</h2>'), html);
+    assert.ok(html.includes('data-testid="team-communications-timeline"'), html);
+    const wa = html.indexOf('Quinta está ótimo.');
+    const mail = html.indexOf('Assunto: Lembrete');
+    assert.ok(wa > -1 && mail > wa, 'newest first, as the server sorted it');
+    assert.ok(html.includes('data-channel="email"') && html.includes('data-channel="whatsapp"'), html);
+    for (const chip of ['Tudo', 'WhatsApp', 'Email']) assert.ok(html.includes(`>${chip}</button>`), chip);
+    assert.ok(html.includes('aria-pressed="true"'), html);
+});
+
+test('LF-1772: janela aberta = texto livre permitido e o modelo é opcional', () => {
+    const html = renderPage(Panel, { panel: comms, userId: 1 });
+    assert.ok(/data-open="true"/.test(html) && /12\/11\/2026 10:05/.test(html), html);
+    assert.ok(html.includes('Sem modelo (texto livre)'), html);
+    assert.ok(!/<option value=""[^>]*disabled/.test(html), html);
+    assert.ok(!/<textarea[^>]*readonly/i.test(html), html);
+    assert.ok(html.includes('por aprovar na Meta'), html);
+});
+
+test('LF-1772: janela fechada = só modelo; o texto do modelo aparece e não se edita', () => {
+    const html = renderPage(Panel, { panel: { ...comms, window: { open: false, until: null, until_formatted: null } }, userId: 1 });
+    assert.ok(/data-open="false"/.test(html) && html.includes('só pode enviar um modelo'), html);
+    assert.ok(/<option value=""[^>]*disabled/.test(html), html);
+    // #1240 validation: the chosen template shows its whole text (not a scrolling
+    // read-only box), says it cannot be edited, and there is no free-text box.
+    assert.ok(/data-testid="team-whatsapp-template-text"[^>]*>Olá Maria! Falta o CPCV\. Ana, Grupo L&amp;F</.test(html), html);
+    assert.ok(html.includes('O texto do modelo não se altera'), html);
+    assert.ok(!/<textarea/.test(html), html);
+});
+
+test('#1240: a escolha do modelo acompanha a janela (aberta = texto livre; fechada = primeiro modelo)', () => {
+    assert.strictEqual(defaultTemplateKey(true, comms.templates), '');
+    assert.strictEqual(defaultTemplateKey(false, comms.templates), 'cpcv_assinado');
+    assert.strictEqual(defaultTemplateKey(false, []), '');
+    const src = readFileSync(new URL('../../resources/js/Components/TeamWhatsApp/TeamWhatsAppPanel.jsx', import.meta.url), 'utf8');
+    // the choice is recomputed when the window changes, not only on mount
+    assert.ok(/if \(lastWindowOpen !== windowOpen\)[\s\S]{0,120}setTemplate\(defaultTemplateKey\(windowOpen, templates\)\)/.test(src), 'window change resets the choice');
+});
+
+test('#1240: recolhido conta todas as comunicações (emails incluídos), não só o WhatsApp', () => {
+    const onlyEmails = { ...comms, messages: [], timeline: [comms.timeline[1]] };
+    const store = { getItem: () => 'collapsed', setItem: () => {} };
+    globalThis.window = { localStorage: store };
+    try {
+        const html = renderPage(Panel, { panel: onlyEmails, userId: 1 });
+        assert.ok(html.includes('Mostrar comunicações (1)'), html);
+        assert.ok(!html.includes('(0)'), html);
+    } finally {
+        delete globalThis.window;
+    }
+});
+
+test('#1240: as etiquetas de canal têm largura fixa (mensagens alinhadas)', () => {
+    const html = renderPage(Panel, { panel: comms, userId: 1 });
+    const chips = html.match(/<span class="mt-1 w-20 shrink-0[^"]*"/g) || [];
+    assert.strictEqual(chips.length, 2, html);
+});
+
+test('LF-1772: quem só lê não vê a janela nem os modelos; sem timeline (painel antigo) fica como antes', () => {
+    const ro = renderPage(Panel, { panel: { ...comms, can_write: false, can_simulate_inbound: false }, userId: 1 });
+    assert.ok(!ro.includes('data-testid="team-whatsapp-window"') && !ro.includes('data-testid="team-whatsapp-template"'), ro);
+    assert.ok(ro.includes('Assunto: Lembrete'), 'reading the timeline is still allowed');
+    const old = renderPage(Panel, { panel, userId: 1 });
+    assert.ok(!old.includes('>Comunicações</h2>') && !old.includes('team-communications-timeline'), old);
+});
+
+
+// LF-1772 (fatia 2) — separador «Reunião».
+const { MeetingForm } = await loadModule('Components/TeamWhatsApp/TeamWhatsAppPanel.jsx');
+const meeting = {
+    platforms: [{ key: 'zoom', label: 'Zoom' }, { key: 'meet', label: 'Google Meet' }, { key: 'teams', label: 'Microsoft Teams' }],
+    consent: { state: 'pending', label: 'Consentimento para gravar pedido, à espera do cliente: sem ele a Mida não entra.', at_formatted: '01/07/2026 09:00' },
+    has_email: true, authority_text: 'Confirmo que informei todos os participantes.', route: '/whatsapp-equipas/imobiliario/5/reunioes',
+};
+
+test('Reunião: separadores só com can_write e meeting; sem meeting fica só o WhatsApp', () => {
+    const withTab = renderPage(Panel, { panel: { ...panel, meeting }, userId: 1 });
+    assert.ok(withTab.includes('data-testid="team-composer-tab-meeting"'), withTab);
+    assert.ok(withTab.includes('data-testid="team-composer-tab-whatsapp"'), withTab);
+    // WhatsApp is the tab shown first.
+    assert.ok(withTab.includes('Mensagem para o cliente') && !withTab.includes('data-testid="team-meeting-form"'), withTab);
+
+    assert.ok(!renderPage(Panel, { panel, userId: 1 }).includes('team-composer-tab-meeting'));
+    assert.ok(!renderPage(Panel, { panel: { ...panel, meeting, can_write: false, can_simulate_inbound: false }, userId: 1 }).includes('team-composer-tab-meeting'));
+});
+
+test('Reunião: o formulário tem plataformas, ligação, hora de Lisboa, a Mida e o estado do consentimento', () => {
+    const html = renderPage(MeetingForm, { meeting, team: 'imobiliario' });
+    for (const p of ['Zoom', 'Google Meet', 'Microsoft Teams']) assert.ok(html.includes(`>${p}</button>`), p);
+    assert.ok(html.includes('type="url"') && html.includes('type="datetime-local"'), html);
+    assert.ok(html.includes('hora de Lisboa'), html);
+    assert.ok(html.includes('A Mida entra e faz a ata'), html);
+    assert.ok(/data-state="pending"/.test(html) && html.includes('à espera do cliente') && html.includes('(01/07/2026 09:00)'), html);
+    assert.ok(html.includes('O convite segue por email e por WhatsApp'), html);
+    // Submit is off until there is a link and a time.
+    assert.ok(/<button type="submit" disabled=""/.test(html), html);
+    // The organiser declaration only appears once «A Mida» is ticked (client state).
+    assert.ok(!html.includes('Confirmo que informei'), html);
+
+    const noMail = renderPage(MeetingForm, { meeting: { ...meeting, has_email: false }, team: 'seguros' });
+    assert.ok(noMail.includes('por WhatsApp (sem email do cliente)'), noMail);
+});
+
+test('Reunião: consentimento retirado desliga «A Mida entra»', () => {
+    const html = renderPage(MeetingForm, { meeting: { ...meeting, consent: { state: 'withdrawn', label: 'O cliente retirou o consentimento para gravar: a Mida não entra.', at_formatted: null } }, team: 'imobiliario' });
+    assert.ok(/id="team-meet-mida-imobiliario" type="checkbox" disabled=""/.test(html), html);
+    assert.ok(html.includes('text-danger') && html.includes('retirou o consentimento'), html);
+    const ok = renderPage(MeetingForm, { meeting, team: 'imobiliario' });
+    assert.ok(!/id="team-meet-mida-imobiliario" type="checkbox" disabled=""/.test(ok), ok);
+});
+
+// #1247 validation: a refusal is its own state, and blocks the Mida the same way.
+test('Reunião: consentimento recusado também desliga «A Mida entra»', () => {
+    const html = renderPage(MeetingForm, { meeting: { ...meeting, consent: { state: 'refused', label: 'O cliente recusou a gravação: a Mida não entra.', at_formatted: null } }, team: 'imobiliario' });
+    assert.ok(/id="team-meet-mida-imobiliario" type="checkbox" disabled=""/.test(html), html);
+    assert.ok(html.includes('text-danger') && html.includes('recusou a gravação'), html);
+});
+
+test('Linha do tempo: reuniões com selo próprio, filtro «Reuniões» e «Abrir ligação»', () => {
+    const timeline = [
+        { key: 'meet-3', channel: 'meeting', direction: 'outbound', author: 'Ana Consultora', body: 'Reunião Zoom marcada para 03/07/2026 15:30 · convite por email e WhatsApp (simulação)', status_label: 'A Mida faz a ata', join_url: 'https://zoom.us/j/1', at_formatted: '01/07/2026 09:00' },
+        { key: 'wa-1', channel: 'whatsapp', direction: 'outbound', author: 'Ana Consultora', body: 'Olá', status_label: 'Simulação — não enviado', at_formatted: '01/07/2026 08:00' },
+    ];
+    const html = renderPage(Panel, { panel: { ...panel, timeline, meeting }, userId: 1 });
+    assert.ok(html.includes('>Reuniões</button>'), html);
+    assert.ok(html.includes('bg-violet-100') && html.includes('>Reunião</span>'), html);
+    assert.ok(html.includes('href="https://zoom.us/j/1"') && html.includes('Abrir ligação'), html);
+    assert.ok(html.includes('rel="noopener noreferrer"'), html);
+    // A WhatsApp row has no link.
+    assert.strictEqual((html.match(/Abrir ligação/g) || []).length, 1, html);
 });
 
 console.log(`${passed} passed`);

@@ -20,7 +20,9 @@ var state = { stopped: false, runTabId: null, hosts: [], offHost: false, web: fa
   // LF-100714 (Vitor, #1168) — pauses so far, and how many there had been when the platform last saw the page.
   pauses: 0, pausesSeen: 0,
   // Vitor (2nd re-test): the open pause's id (from the driver) and the ids already resolved by «Continuar».
-  pauseId: null, resolved: [] };
+  pauseId: null, resolved: [],
+  // #1176 (Vitor 17/11): the pages this run left, most recent last («Voltar» goes back to them).
+  trail: [] };
 var builtIn = L.DEFAULT_HOSTS.slice();
 // LF-100716 — «Permitir a web inteira» (options, off by default).
 var webSwitch = false;
@@ -217,6 +219,22 @@ async function endRun(offHost) {
   await save();
   if (offHost) await setRunRules(null);
   log('run_ended');
+}
+
+/**
+ * #1176 (Vitor 17/11) — Chrome skips a history entry the page left through a
+ * script navigation without a user gesture (the driver's location.assign), so
+ * chrome.tabs.goBack finds nothing («no_history»). The run remembers the pages
+ * it left itself and «Voltar» opens the last one again.
+ */
+async function rememberLeft(from, res) {
+  var to = res && res.ok && res.result ? res.result.url : null;
+  if (typeof from !== 'string' || typeof to !== 'string' || from === to) return res;
+  if (!Array.isArray(state.trail)) state.trail = [];
+  state.trail.push(from);
+  if (state.trail.length > L.LIMITS.runActions) state.trail.shift();
+  await save();
+  return res;
 }
 
 async function snapshotOf(tabId, ctx) {
@@ -520,6 +538,7 @@ async function handle(cmd) {
     state.pausesSeen = 0;
     state.pauseId = null;
     state.resolved = [];
+    state.trail = [];
     state.startedAt = Date.now();
     state.actions = 1; // the start itself
     state.web = web;
@@ -568,7 +587,7 @@ async function handle(cmd) {
   if (cmd.type === 'open') {
     if (!L.urlAllowed(p.url, ctx)) return fail('host_not_allowed');
     await chrome.tabs.update(tabId, { url: p.url });
-    return afterLoad(tabId, await waitComplete(tabId, L.LIMITS.loadTimeoutMs), ctx);
+    return rememberLeft(rt.tab.url, await afterLoad(tabId, await waitComplete(tabId, L.LIMITS.loadTimeoutMs), ctx));
   }
 
   // A pause that landed after the checks above, before the driver was called: same rule.
@@ -596,10 +615,10 @@ async function handle(cmd) {
       if (p.allowPostback !== true) { watch.cancel(); return fail('postback_not_allowed'); }
       var pb = await withPostback(tabId, r.target, r.argument, function () { watch.arm(); return watch.promise; });
       if (pb.error) { watch.cancel(); return fail(pb.error); }
-      return afterLoad(tabId, pb.outcome, ctx);
+      return rememberLeft(rt.tab.url, await afterLoad(tabId, pb.outcome, ctx));
     }
     watch.arm();
-    return afterLoad(tabId, await watch.promise, ctx);
+    return rememberLeft(rt.tab.url, await afterLoad(tabId, await watch.promise, ctx));
   }
 
   if (cmd.type === 'fetch') {
@@ -663,6 +682,17 @@ async function handle(cmd) {
   }
 
   if (cmd.type === 'back') {
+    var trail = Array.isArray(state.trail) ? state.trail : [];
+    var prev = null;
+    while (trail.length && prev === null) { var u = trail.pop(); if (u !== rt.tab.url) prev = u; }
+    if (prev !== null) {
+      await save();
+      // Same rule as any navigation of this command: never back onto a host it does not allow.
+      if (!L.urlAllowed(prev, ctx)) return fail('host_not_allowed');
+      await chrome.tabs.update(tabId, { url: prev });
+      return afterLoad(tabId, await waitComplete(tabId, L.LIMITS.loadTimeoutMs), ctx);
+    }
+    // Nothing the run left (e.g. the person browsed during a pause): the tab's own history.
     var back = watchNavigation(tabId);
     try { await chrome.tabs.goBack(tabId); } catch (e) { back.cancel(); return fail('no_history'); }
     back.arm();

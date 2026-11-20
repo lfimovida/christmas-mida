@@ -200,14 +200,19 @@ class WhatsAppInboundBellTest extends TestCase
         $this->assertSame(3, $this->bells($this->gc)->first()->data['data']['count']);
     }
 
-    public function test_a_withdrawn_process_alerts_nobody(): void
+    public function test_a_withdrawn_process_sends_no_client_text_only_the_rgpd_warning(): void
     {
+        // LF-100656: a mensagem não fica no processo e a gestora é avisada no
+        // sino, sem o texto; nenhum email (o deste tipo leva o texto).
         $this->proposal->forceFill(['stage' => 'Recusado RGPD'])->save();
 
         Notification::fake();
         $this->text();
 
-        $this->assertSame(0, DatabaseNotification::count());
+        $this->assertCount(1, $this->bells($this->gc));
+        $this->assertSame('whatsapp_rgpd_refused_inbound', $this->bells($this->gc)->first()->data['type']);
+        $this->assertStringNotContainsString('245678913', json_encode($this->bells($this->gc)->first()->data));
+        $this->assertCount(0, $this->bells($this->creator));
         Notification::assertNothingSent();
     }
 
