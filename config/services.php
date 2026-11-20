@@ -409,9 +409,17 @@ return [
         // as the Azure request header: the browser gets an ephemeral client secret plus the
         // non-secret values it needs, in the session response (MidaController::realtimeSession).
         'realtime' => [
-            // `speech` (today's chain: Azure Speech STT → the chat → Azure TTS with visemes)
-            // or `realtime`. Anything else, "" included, is `speech`.
+            // `speech` (today's chain: Azure Speech STT → the chat → Azure TTS with visemes),
+            // `realtime` (gpt-realtime listens, thinks and speaks) or `hybrid` (gpt-realtime
+            // listens and thinks in text; MIDA_REALTIME_SPEECH speaks it). Anything else,
+            // "" and `chain` included, is `speech`.
             'engine' => EnvDefault::get('MIDA_VOICE_ENGINE', 'speech'),
+            // Hybrid only: who speaks Mida's answer, `azure` (the chain's pt-PT neural voice,
+            // sentence by sentence) or `realtime` (the model's voice). azure needs MIDA_SPEECH_KEY.
+            'speech' => EnvDefault::get('MIDA_REALTIME_SPEECH', 'azure'),
+            // Hybrid + azure: the Azure voice name (e.g. pt-PT-RaquelNeural). "" = the chain's
+            // voice (Definições Gerais → MIDA_SPEECH_VOICE).
+            'hybrid_azure_voice' => EnvDefault::get('MIDA_HYBRID_AZURE_VOICE', ''),
             // Endpoint and key reuse the chat's Azure OpenAI resource unless overridden.
             'endpoint' => EnvDefault::get('MIDA_REALTIME_ENDPOINT', fn () => EnvDefault::get('MIDA_AZURE_ENDPOINT')),
             'api_key' => EnvDefault::get('MIDA_REALTIME_API_KEY', fn () => EnvDefault::get('MIDA_AZURE_API_KEY')),

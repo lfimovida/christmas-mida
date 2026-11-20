@@ -533,6 +533,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // mid-sentence instead of the mic only reopening once she has finished.
         continuous: conversation,
         onSpeechEnd: () => {
+            // LF-1919 option 1: when this voice speaks for the hybrid engine, the realtime
+            // session decides whether the turn is over.
+            realtimeVoiceRef.current?.speakerIdle?.();
             if (conversationRef.current && open && !voiceRef.current?.listening) {
                 startListeningRef.current?.();
             }
@@ -560,6 +563,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             stageAvatarRef.current?.applyViseme?.(id);
         },
         continuous: conversation,
+        // LF-1919 option 1 (MIDA_VOICE_ENGINE=hybrid, MIDA_REALTIME_SPEECH=azure): the
+        // chain's Azure pt-PT voice speaks the realtime model's text.
+        speaker: speech ? azureVoice : null,
         onRealtimeMessage: (message) => {
             const { id, role, content } = message;
             setMessages((m) => (m.some((x) => x.id === id)

@@ -135,6 +135,16 @@ class MidaController extends Controller
             $rate = $meta['rate'] ?? '0%';
         }
 
+        // LF-1919 option 1: the hybrid engine speaks with its own Azure voice when one is
+        // set (MIDA_HYBRID_AZURE_VOICE); a raw voice name has no catalogue style or pitch.
+        $hybridVoice = MidaRealtimeSession::engine() === MidaRealtimeSession::ENGINE_HYBRID ? MidaRealtimeSession::hybridAzureVoice() : '';
+        if ($hybridVoice !== '') {
+            $voice = $hybridVoice;
+            $style = null;
+            $meta = ['pitch' => '0%'];
+            $rate = preg_match('/^[+-]?\d{1,2}%$/', (string) GeneralSetting::getValue('mida_speech_rate', '')) ? $rate : '0%';
+        }
+
         return response()->json([
             'token' => $token,
             // Absoluto, em segundos unix, e vindo do próprio token: é isto que

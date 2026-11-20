@@ -62,6 +62,12 @@ final class MidaRealtimeSession
 
     public const ENGINE_REALTIME = 'realtime';
 
+    public const ENGINE_HYBRID = 'hybrid';
+
+    public const SPEAKER_AZURE = 'azure';
+
+    public const SPEAKER_REALTIME = 'realtime';
+
     public const DEFAULT_VOICES = ['marin', 'cedar', 'coral', 'shimmer'];
 
     /**
@@ -120,17 +126,55 @@ final class MidaRealtimeSession
         return array_values(array_unique(array_filter(array_map(fn ($v) => trim((string) $v), $items), fn ($v) => $v !== '')));
     }
 
-    /** `realtime` only when configured so; anything else (unset, "", a typo) is today's chain. */
+    /**
+     * `realtime` or `hybrid` only when configured so; anything else (unset, "",
+     * `chain`, a typo) is today's chain (`speech`).
+     *  - realtime: gpt-realtime listens, thinks and speaks with its own voice.
+     *  - hybrid (LF-1919 option 1): gpt-realtime listens and thinks with TEXT output;
+     *    who speaks it is speaker() — by default the chain's Azure pt-PT neural voice,
+     *    sentence by sentence as the text streams in.
+     */
     public static function engine(): string
     {
         $value = strtolower(trim((string) self::cfg('engine', self::ENGINE_SPEECH)));
 
-        return $value === self::ENGINE_REALTIME ? self::ENGINE_REALTIME : self::ENGINE_SPEECH;
+        return in_array($value, [self::ENGINE_REALTIME, self::ENGINE_HYBRID], true) ? $value : self::ENGINE_SPEECH;
     }
 
+    /** gpt-realtime runs the conversation (realtime or hybrid). */
     public static function enabled(): bool
     {
-        return self::engine() === self::ENGINE_REALTIME;
+        return self::engine() !== self::ENGINE_SPEECH;
+    }
+
+    /**
+     * Who speaks Mida's answer: `azure` (the chain's neural voice) or `realtime`
+     * (the model's own voice). `realtime` engine: always the model. `hybrid`:
+     * MIDA_REALTIME_SPEECH (default azure), and `realtime` when Azure Speech is not
+     * configured here (no key), so the conversation never goes silent.
+     */
+    public static function speaker(): string
+    {
+        if (self::engine() !== self::ENGINE_HYBRID) {
+            return self::SPEAKER_REALTIME;
+        }
+        $value = strtolower(trim((string) self::cfg('speech', self::SPEAKER_AZURE)));
+        if ($value === self::SPEAKER_REALTIME) {
+            return self::SPEAKER_REALTIME;
+        }
+
+        return config('services.mida.speech.key') ? self::SPEAKER_AZURE : self::SPEAKER_REALTIME;
+    }
+
+    /**
+     * The Azure voice for the hybrid engine (MIDA_HYBRID_AZURE_VOICE, e.g.
+     * pt-PT-RaquelNeural); '' = the chain's voice (Definições Gerais, else MIDA_SPEECH_VOICE).
+     */
+    public static function hybridAzureVoice(): string
+    {
+        $value = trim((string) self::cfg('hybrid_azure_voice', ''));
+
+        return preg_match('/^[A-Za-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z0-9:]+$/', $value) ? $value : '';
     }
 
     /** @return list<string> */
@@ -382,6 +426,8 @@ final class MidaRealtimeSession
             'turn_detection' => self::turnDetectionType(),
             // LF-1919: whether Azure will send the person's words back (user bubbles in the chat).
             'transcription' => self::transcriptionModel() !== '',
+            // LF-1919 option 1: who speaks (azure = the browser sends the text to the chain's voice).
+            'speech' => self::speaker(),
             'connect_timeout_ms' => self::connectTimeout() * 1000,
             'tool_timeout_ms' => self::toolTimeout() * 1000,
             'fallback' => self::fallback(),
@@ -460,6 +506,11 @@ final class MidaRealtimeSession
                 'output' => ['voice' => self::voice(), 'format' => ['type' => 'audio/pcm', 'rate' => 24000]],
             ],
         ];
+        if (self::speaker() === self::SPEAKER_AZURE) {
+            // Hybrid: the model answers in text; the browser speaks it with the Azure voice.
+            $session['output_modalities'] = ['text'];
+            $session['audio'] = ['input' => $input];
+        }
         if (($max = self::maxOutputTokens()) !== null) {
             $session['max_output_tokens'] = $max;
         }

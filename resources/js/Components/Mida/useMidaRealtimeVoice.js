@@ -4,6 +4,8 @@ import {
     userTurnMessage,
     amplitudeToViseme,
     bargeInEvents,
+    createSentenceStream,
+    hybridBargeInEvents,
     createRealtimeDispatcher,
     createToolTurn,
     DATA_CHANNEL,
@@ -58,7 +60,7 @@ import {
  *   continuous?: boolean,
  * }} opts
  */
-export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage, onFallback, continuous = false } = {}) {
+export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage, onFallback, continuous = false, speaker = null } = {}) {
     const [listening, setListening] = useState(false);
     const [speaking, setSpeaking] = useState(false);
     const [error, setError] = useState(null);
@@ -73,6 +75,10 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
     onFallbackRef.current = onFallback;
     const continuousRef = useRef(continuous);
     continuousRef.current = continuous;
+    // LF-1919 option 1 (hybrid, session `speech: azure`): the chain's Azure voice
+    // ({ speakNext, cancelSpeech }) speaks the model's text, sentence by sentence.
+    const speakerRef = useRef(speaker);
+    speakerRef.current = speaker;
 
     // One live session at a time: { pc, channel, mic, audio, ctx, raf, turn }.
     const sessionRef = useRef(null);
@@ -103,6 +109,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         const session = sessionRef.current;
         sessionRef.current = null;
         transcriptsRef.current.clear();
+        if (session?.speech === "azure") speakerRef.current?.cancelSpeech?.();
         if (session) {
             stopMouth(session);
             session.turn?.reset();
@@ -133,7 +140,13 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
     /** Barge-in or an explicit stop: she stops talking, the session stays open. */
     const cancelSpeech = useCallback(() => {
         const session = sessionRef.current;
-        if (session) {
+        if (session?.speech === "azure") {
+            hybridBargeInEvents({ responseActive: session.turn.responseActive }).forEach((event) => send(session, event));
+            session.stream?.reset();
+            session.awaitingSpeech = false;
+            speakerRef.current?.cancelSpeech?.();
+            stopMouth(session);
+        } else if (session) {
             bargeInEvents({ responseActive: session.turn.responseActive, speaking: speakingRef.current })
                 .forEach((event) => send(session, event));
             stopMouth(session);
@@ -143,6 +156,34 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         if (speakingRef.current) setSpeakingBoth(false);
     }, []);
 
+
+    /** She finished speaking (WebRTC audio stopped, or the Azure voice went idle at the end of the answer). */
+    const finishSpeech = (session) => {
+        if (sessionRef.current !== session) return;
+        setSpeakingBoth(false);
+        stopMouth(session);
+        onSpeechEndRef.current?.();
+        // Push-to-talk with voice detection: one question, one answer, then the
+        // mic is released. Manual turns keep the session (the button drives it).
+        if (!continuousRef.current && !session.manual && session.turn.pending === 0 && !session.turn.responseActive) closeSession();
+    };
+
+    /**
+     * hybrid: the Azure voice has nothing left to say (MidaWidget forwards the
+     * Azure hook's onSpeechEnd). Between two sentences of an answer still being
+     * written this only lowers `speaking`; after the last one it ends the turn.
+     */
+    const speakerIdle = useCallback(() => {
+        const session = sessionRef.current;
+        if (!session || session.speech !== "azure") return;
+        session.awaitingSpeech = false;
+        if (session.turn.responseActive || session.turn.pending > 0) {
+            if (speakingRef.current) setSpeakingBoth(false);
+            return;
+        }
+        finishSpeech(session);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     /** Loudness of her voice → the avatar's mouth, every frame, only while she speaks. */
     const startMouth = (session) => {
@@ -185,6 +226,8 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             // From the session response (MIDA_REALTIME_*); defaults until it arrives.
             lipsync: lipsyncThresholds(null), toolTimeoutMs: 60000, manual: false, fallback: null, connected: false,
             transcription: true,
+            // hybrid: who speaks, the sentence stream and whether a sentence is still being spoken.
+            speech: "realtime", stream: null, awaitingSpeech: false,
         };
         // MIDA_REALTIME_FALLBACK=speech: hand over to today's speech chain instead of failing.
         // WebRTC never came up after a good mint: tell the server's breaker (it counts
@@ -221,6 +264,13 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             session.toolTimeoutMs = timeoutMs(data.tool_timeout_ms, 60000);
             session.manual = data.turn_detection === "none";
             session.transcription = data.transcription !== false;
+            session.speech = data.speech === "azure" && speakerRef.current?.speakNext ? "azure" : "realtime";
+            session.stream = createSentenceStream((sentence) => {
+                if (sessionRef.current !== session) return;
+                session.awaitingSpeech = true;
+                if (!speakingRef.current) setSpeakingBoth(true);
+                speakerRef.current?.speakNext?.(sentence);
+            });
             session.fallback = data.fallback ?? null;
             const mic = await navigator.mediaDevices.getUserMedia({
                 audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -265,17 +315,21 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                 onResponseCreated: () => session.turn.responseStarted(),
                 onResponseDone: (_id, usage) => {
                     session.turn.responseDone();
+                    // hybrid: the answer's text is complete; if the voice already finished it, the turn is over.
+                    if (session.speech === "azure" && !session.awaitingSpeech) finishSpeech(session);
                     // The audio goes browser → Azure, so only the browser sees the usage:
                     // it is reported (fire and forget) and recorded as client-reported.
                     const body = usagePayload(usage);
                     if (body) window.axios.post(apiUrl(USAGE_URL), body, { timeout: session.toolTimeoutMs }).catch(() => {});
                 },
                 onAssistantDelta: (id, delta) => {
+                    if (session.speech === "azure") session.stream.push(delta);
                     const text = (transcriptsRef.current.get(id) || "") + delta;
                     transcriptsRef.current.set(id, text);
                     onMessageRef.current?.({ id: `rt-${id}`, role: "assistant", content: text, done: false });
                 },
                 onAssistantDone: (id, text) => {
+                    if (session.speech === "azure") session.stream.end();
                     const final = text || transcriptsRef.current.get(id) || "";
                     transcriptsRef.current.delete(id);
                     if (final) onMessageRef.current?.({ id: `rt-${id}`, role: "assistant", content: final, done: true });
@@ -292,15 +346,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                     setSpeakingBoth(true);
                     startMouth(session);
                 },
-                onAudioStopped: () => {
-                    if (sessionRef.current !== session) return;
-                    setSpeakingBoth(false);
-                    stopMouth(session);
-                    onSpeechEndRef.current?.();
-                    // Push-to-talk with voice detection: one question, one answer, then the
-                    // mic is released. Manual turns keep the session (the button drives it).
-                    if (!continuousRef.current && !session.manual && session.turn.pending === 0 && !session.turn.responseActive) closeSession();
-                },
+                onAudioStopped: () => finishSpeech(session),
                 onFunctionCall: (call) => {
                     void runTool(session, call);
                 },
@@ -406,5 +452,6 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         speak,
         speakNext,
         cancelSpeech,
+        speakerIdle,
     };
 }

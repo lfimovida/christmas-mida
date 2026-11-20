@@ -201,6 +201,46 @@ export function userTurnMessage(itemId, stage, { text = "", transcription = true
     return { id, role: "user", content: USER_FAILED_TEXT, done: true };
 }
 
+// ── Hybrid speech (LF-1919 option 1) ────────────────────────────────────────
+
+/**
+ * Cuts the streamed text of an answer into sentences for the Azure voice, so she
+ * starts speaking after the first sentence instead of after the whole answer. A
+ * sentence ends at . ! ? … : ; or a newline FOLLOWED by a space (so «1.500 €» and
+ * «14:30» are not cut); `end()` speaks whatever is left. Empty pieces are dropped.
+ *
+ * @param {(sentence: string) => void} emit
+ */
+export function createSentenceStream(emit) {
+    let buffer = "";
+    const cut = /[.!?…:;\n](?=\s)/g;
+    return {
+        push(delta) {
+            buffer += String(delta ?? "");
+            let end = -1;
+            cut.lastIndex = 0;
+            for (let m = cut.exec(buffer); m; m = cut.exec(buffer)) end = m.index + 1;
+            if (end <= 0) return;
+            const sentence = buffer.slice(0, end).trim();
+            buffer = buffer.slice(end);
+            if (sentence) emit(sentence);
+        },
+        end() {
+            const rest = buffer.trim();
+            buffer = "";
+            if (rest) emit(rest);
+        },
+        reset() {
+            buffer = "";
+        },
+    };
+}
+
+/** Barge-in when the Azure voice speaks: only the model's generation is cancelled (there is no WebRTC audio to clear). */
+export function hybridBargeInEvents({ responseActive }) {
+    return responseActive ? [{ type: "response.cancel" }] : [];
+}
+
 // ── History (LF-101111) ─────────────────────────────────────────────────────
 
 /** A bubble with no words of its own (pending, not transcribed, failed): shown, never saved. */
@@ -284,10 +324,14 @@ export function createRealtimeDispatcher(h) {
                 call("onResponseDone", evt.response?.id ?? null, evt.response?.usage ?? null);
                 break;
             case "response.output_audio_transcript.delta":
+            case "response.output_text.delta":   // hybrid: text-only output (LF-1919 option 1)
                 call("onAssistantDelta", evt.response_id ?? evt.item_id ?? "rt", String(evt.delta ?? ""));
                 break;
             case "response.output_audio_transcript.done":
                 call("onAssistantDone", evt.response_id ?? evt.item_id ?? "rt", String(evt.transcript ?? ""));
+                break;
+            case "response.output_text.done":
+                call("onAssistantDone", evt.response_id ?? evt.item_id ?? "rt", String(evt.text ?? ""));
                 break;
             case "input_audio_buffer.committed":
                 call("onUserCommitted", evt.item_id ?? "u");
