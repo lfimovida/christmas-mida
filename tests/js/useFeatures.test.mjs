@@ -20,7 +20,8 @@ const withProps = (props) => {
 // LF-100828: o hook devolve TODAS as flags (LF-1683 juntou platformV2Shell e o
 // teste, que comparava o objeto inteiro com { experimental }, ficou vermelho em
 // main desde 0c8abe807). Cada flag tem a mesma regra: só um `true` verdadeiro liga.
-const FLAGS = ['experimental', 'platformV2Shell', 'needsYou'];
+// LF-1681 (main 186cfac3d) juntou platformV2Type ao hook sem o pôr aqui: este teste estava vermelho em main.
+const FLAGS = ['experimental', 'platformV2Shell', 'needsYou', 'platformV2Type'];
 const allOff = Object.fromEntries(FLAGS.map((f) => [f, false]));
 
 test('o hook devolve exatamente as flags conhecidas', () => {
