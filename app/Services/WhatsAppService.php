@@ -68,6 +68,18 @@ class WhatsAppService
         return $number ? "{$financingLabel} (N° GC {$number})" : $financingLabel;
     }
 
+    /**
+     * LF-1773 — the Phone Number ID insurance messages leave from: the
+     * insurance sender when configured (WHATSAPP_INSURANCE_PHONE_NUMBER_ID,
+     * per environment), else the default number.
+     */
+    public static function insuranceSenderId(): ?string
+    {
+        $id = trim((string) config('services.whatsapp.insurance_phone_number_id'));
+
+        return $id !== '' ? $id : config('services.whatsapp.phone_number_id');
+    }
+
     /** Meta credentials present. */
     public static function configured(): bool
     {
@@ -268,6 +280,10 @@ class WhatsAppService
      * row on an attempt (sent/failed), or null when a gate stopped the send.
      *
      * @param  array<int|string, mixed>  $templateParams  Positional body variables ({{1}}, {{2}}…).
+     * @param  string|null  $phoneNumberId  LF-1773: the sender (Phone Number ID) when it is not the
+     *              default one, e.g. insuranceSenderId(). Null = WHATSAPP_PHONE_NUMBER_ID.
+     * @param  string|null  $buttonUrlSuffix  LF-1773: the dynamic part of the template's URL button
+     *              (button 0), for templates whose link is a button rather than a body variable.
      */
     public static function sendTemplateForType(
         string $typeKey,
@@ -277,7 +293,9 @@ class WhatsAppService
         ?string $bodySnapshot = null,
         ?Proposal $proposal = null,
         ?int $accountHolderId = null,
-        ?int $userId = null
+        ?int $userId = null,
+        ?string $phoneNumberId = null,
+        ?string $buttonUrlSuffix = null,
     ): ?WhatsAppMessage {
         try {
             if (! self::enabled()) {
@@ -354,13 +372,13 @@ class WhatsAppService
             ]);
 
             $version = config('services.whatsapp.api_version', 'v21.0');
-            $phoneNumberId = config('services.whatsapp.phone_number_id');
+            $phoneNumberId = $phoneNumberId ?: config('services.whatsapp.phone_number_id');
 
             $response = Http::withToken(config('services.whatsapp.token'))
                 ->timeout(15)
                 ->post(
                     "https://graph.facebook.com/{$version}/{$phoneNumberId}/messages",
-                    self::buildTemplatePayload($phone, $templateName, $templateParams)
+                    self::buildTemplatePayload($phone, $templateName, $templateParams, $buttonUrlSuffix)
                 );
 
             if ($response->successful()) {
@@ -1024,7 +1042,7 @@ class WhatsAppService
      * @param  array<int|string, mixed>  $params
      * @return array<string, mixed>
      */
-    protected static function buildTemplatePayload(string $phone, string $templateName, array $params): array
+    protected static function buildTemplatePayload(string $phone, string $templateName, array $params, ?string $buttonUrlSuffix = null): array
     {
         $payload = [
             'messaging_product' => 'whatsapp',
@@ -1053,6 +1071,17 @@ class WhatsAppService
                     array_values($params)
                 ),
             ]];
+        }
+
+        // LF-1773: a template whose link is a URL button with a dynamic
+        // suffix (the approved mould holds the fixed start of the URL).
+        if ($buttonUrlSuffix !== null && $buttonUrlSuffix !== '') {
+            $payload['template']['components'][] = [
+                'type'       => 'button',
+                'sub_type'   => 'url',
+                'index'      => '0',
+                'parameters' => [['type' => 'text', 'text' => $buttonUrlSuffix]],
+            ];
         }
 
         return $payload;

@@ -14,6 +14,14 @@ Schedule::command('mida:retry-withdrawal-purges --limit=25')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA withdrawal cleanup remains pending; retry required.'));
 
+// LF-1773 (A): one reminder 7 days after an insurance RGPD refusal the team has not erased.
+Schedule::command('insurance:remind-rgpd-erasures')
+    ->dailyAt('09:00')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->onFailure(fn () => Log::error('Insurance RGPD erasure reminders failed; retry required.'));
+
 // Write-confirmation rows: expired previews and orphans (hashes and ids only).
 Schedule::command('mida:prune-write-actions')
     ->dailyAt('03:15')

@@ -40,6 +40,7 @@ class TeamWhatsAppController extends Controller
         ], [], ['body' => 'mensagem', 'template' => 'modelo']);
 
         [$team, $type, $subjectId, $phone, $clientName] = $this->resolveWritable($subject, $id);
+        $this->refuseWithoutWhatsAppConsent($type, $subjectId);
 
         // LF-1772: com modelo, o texto é o do modelo, preenchido aqui (o que o
         // browser manda em `body` não conta). Sem modelo, só com a janela de
@@ -88,6 +89,8 @@ class TeamWhatsAppController extends Controller
         ]);
 
         [$team, $type, $subjectId, $phone, $clientName, $email, $related] = $this->resolveWritable($subject, $id, true);
+        // LF-1773: the invite goes by WhatsApp (policies have no client email).
+        $this->refuseWithoutWhatsAppConsent($type, $subjectId);
 
         $withMida = (bool) ($validated['with_mida'] ?? false);
         // A declaração do organizador da Mida Meet (André 29/10), só com a Mida.
@@ -186,6 +189,20 @@ class TeamWhatsAppController extends Controller
         }
 
         abort(404);
+    }
+
+    /**
+     * LF-1773 — the client of this policy answered «Não» to WhatsApp: nothing
+     * is written to them, whatever the browser sends. «Not asked» stays as in
+     * phase 1 (simulation only).
+     */
+    private function refuseWithoutWhatsAppConsent(string $type, int $subjectId): void
+    {
+        if ($type === TeamWhatsApp::SUBJECT_POLICY
+            && \App\Models\ClientContactConsent::insuranceEnabled()
+            && TeamWhatsApp::policyWhatsAppAnswer(Policy::findOrFail($subjectId)) === false) {
+            abort(403, 'O cliente não autorizou o contacto por WhatsApp.');
+        }
     }
 
     /**

@@ -326,6 +326,15 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
         ->middleware('throttle:rgpd-whatsapp-consent')
         ->name('public.rgpd.whatsapp');
 
+    // RGPD de uma pessoa numa proposta de SEGURO (LF-1113 fase 1b) — o mesmo
+    // mecanismo, tabela e texto próprios. Com a flag desligada responde 404.
+    Route::get('/rgpd-seguro/{token}', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'show'])->name('public.insurance-rgpd.show');
+    Route::post('/rgpd-seguro/{token}/aceitar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'accept'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.accept');
+    Route::post('/rgpd-seguro/{token}/recusar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'reject'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.reject');
+    Route::post('/rgpd-seguro/{token}/retirar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'withdraw'])->middleware('throttle:rgpd-withdrawal')->name('public.insurance-rgpd.withdraw');
+    // LF-1773 — the holder's «Como prefere ser contactado?» on the same page.
+    Route::post('/rgpd-seguro/{token}/contacto', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'updateContact'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.contact');
+
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
     // mecanismo do crédito, noutra tabela e com o âmbito da mediação.
     Route::get('/rgpd-imobiliario/{token}', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'show'])->name('public.real-estate-rgpd.show');
@@ -335,6 +344,14 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::post('/rgpd-imobiliario/{token}/retirar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'withdraw'])
         ->middleware('throttle:rgpd-withdrawal')
         ->name('public.real-estate-rgpd.withdraw');
+
+    // LF-1773: the insurance client confirms or changes whether we may
+    // contact them by email and by WhatsApp. 64-character token on the
+    // policyholder, no login; the same link can be used again.
+    Route::get('/contacto/{token}', [\App\Http\Controllers\ContactPreferencesController::class, 'show'])->name('public.contact-preferences.show');
+    Route::post('/contacto/{token}', [\App\Http\Controllers\ContactPreferencesController::class, 'update'])
+        ->middleware('throttle:public-token-action')
+        ->name('public.contact-preferences.update');
 
     // LF-1772 (fatia 2): o cliente autoriza (ou recusa / retira) que a Mida
     // grave as reuniões do seu registo e faça a ata. Token de 64 caracteres,
@@ -397,6 +414,9 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
     Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view')
         ->where('documentId', '[0-9]{1,18}'); // LF-100471: id não numérico/enorme era um 500
+    // LF-1792 — o formulário que a gestora anexou a um pedido «Outros documentos».
+    Route::get('/docs/{token}/formulario/{requestId}', [\App\Http\Controllers\DocumentUploadController::class, 'downloadExtraTemplate'])->name('public.docs.extra-template')
+        ->where('requestId', '[0-9]{1,18}');
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->middleware('throttle:public-token-upload')->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->middleware('throttle:public-token-upload')->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->middleware('throttle:public-token-action')->name('public.docs.submit');
@@ -869,6 +889,20 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canManageDocsValidation,canEditProposal')
             ->whereNumber('requestId')
             ->name('process.docs.extra-requests.destroy');
+        // LF-1792 — o formulário (opcional) de um pedido: anexar/substituir,
+        // tirar, e descarregar (este com a regra dos documentos do processo).
+        Route::post('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'storeExtraDocRequestTemplate'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.store');
+        Route::delete('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'destroyExtraDocRequestTemplate'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.destroy');
+        Route::get('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'showExtraDocRequestTemplate'])
+            ->middleware('authz:canViewProposalDocuments')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.show');
         // LF-1460 — documentos do imóvel para a avaliação: pedir/reenviar,
         // lembrar o cliente, e o estado «Avaliação pedida em <data>».
         Route::post('/{proposalId}/imovel/pedido', [\App\Http\Controllers\ProcessManagementController::class, 'sendPropertyDocsRequest'])
