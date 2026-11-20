@@ -6,10 +6,15 @@ use App\Models\RealEstateProcess;
 use App\Models\RealEstateRgpdConsent;
 use App\Models\User;
 use App\Notifications\RealEstateRgpdConsentRequestNotification;
+use App\Models\MidaConversation;
+use App\Services\Mida\MidaChatService;
+use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaToolRegistry;
+use App\Services\Mida\MidaWriteGate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Tests\Concerns\MakesRealEstateProcesses;
+use Tests\Fixtures\MidaFakeProvider;
 use Tests\TestCase;
 
 /**
@@ -186,5 +191,57 @@ class MidaRealEstateRgpdToolTest extends TestCase
         $this->assertFalse($ok);
         $this->assertSame('Indica um email válido do proprietário antes de enviar o pedido RGPD.', $data['error'] ?? null);
         $this->assertSame(0, RealEstateRgpdConsent::count());
+    }
+
+    /**
+     * LF-1831 follow-up (t3z LOW, withdrawn): the confirmation binds to the
+     * process, and the email the person saw is part of the preview, so the
+     * gate's replay at «confirmo» refuses when owner_email changed since.
+     * Control first: the same flow with nothing changed does send.
+     *
+     * @return array{0: MidaFakeProvider, 1: MidaConversation, 2: string}
+     */
+    private function previewInChat(): array
+    {
+        config(['services.mida.enabled' => true]);
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('send_real_estate_rgpd', $this->args(true))
+            ->willAnswer('PREVIEW')
+            ->willCallTool('send_real_estate_rgpd', $this->args(false), 'call_2')
+            ->willAnswer('AFTER_CONFIRM');
+        $this->app->instance(MidaProvider::class, $provider);
+        $this->actingAs($this->consultant);
+        $chat = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'RGPD']);
+        app(MidaChatService::class)->send($chat, $this->consultant, 'Envia o pedido RGPD ao proprietário.');
+        $reference = (string) \Illuminate\Support\Facades\DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+        $this->assertNotSame('', $reference, 'a preview was issued');
+
+        return [$provider, $chat, $reference];
+    }
+
+    public function test_confirming_in_the_chat_sends_to_the_email_that_was_previewed(): void
+    {
+        [, $chat, $reference] = $this->previewInChat();
+
+        app(MidaChatService::class)->send($chat->fresh(), $this->consultant, 'confirmo '.$reference);
+
+        $this->assertNotNull(RealEstateRgpdConsent::sole()->sent_at);
+        Notification::assertSentOnDemand(RealEstateRgpdConsentRequestNotification::class,
+            fn ($n, $channels, $notifiable) => $notifiable->routes['mail'] === 'maria.proprietaria@example.test');
+    }
+
+    public function test_an_owner_email_changed_after_the_preview_is_not_sent_on_confirm(): void
+    {
+        [$provider, $chat, $reference] = $this->previewInChat();
+        $this->process->forceFill(['owner_email' => 'outra.pessoa@example.test'])->save();
+
+        app(MidaChatService::class)->send($chat->fresh(), $this->consultant, 'confirmo '.$reference);
+
+        $this->assertNull(RealEstateRgpdConsent::query()->whereNotNull('sent_at')->first());
+        Notification::assertNothingSent();
+        $messages = $provider->requests[3]['messages'] ?? [];
+        $last = end($messages);
+        $this->assertSame('tool', $last['role'] ?? null);
+        $this->assertSame(MidaWriteGate::SOURCE_CHANGED, json_decode($last['content'], true)['error'] ?? null);
     }
 }
