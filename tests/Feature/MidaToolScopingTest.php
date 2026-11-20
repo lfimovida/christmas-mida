@@ -169,6 +169,25 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame(100.0, (float) $data['net_amount']);
     }
 
+    /** LF-100952 (t44) — a month generated without payment says so, so Mida does not ask for a recibo of 0 €. */
+    public function test_commission_tools_say_when_a_month_was_generated_without_payment(): void
+    {
+        $this->commissionFor($this->agent, 2026, 5, 100.00);
+        $this->commissionFor($this->agent, 2026, 4, 0.00)->forceFill(['payout_off' => true])->save();
+        GeneralSetting::publishCommissionMonth(2026, 4);
+        GeneralSetting::publishCommissionMonth(2026, 5);
+
+        [$ok, $paid] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 5], $this->agent);
+        [, $off] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 4], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertFalse($paid['payout_off']);
+        $this->assertTrue($off['payout_off']);
+
+        [$ok, $months] = $this->runTool('list_commission_months', [], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertSame([5 => false, 4 => true], collect($months['months'])->mapWithKeys(fn ($m) => [$m['month'] => $m['payout_off']])->all());
+    }
+
     public function test_an_unpublished_month_is_hidden_from_a_consultant_but_not_from_the_ceo(): void
     {
         $this->commissionFor($this->agent, 2026, 6, 250.00);

@@ -1892,6 +1892,8 @@ class MidaToolRegistry
             'fundings' => $commission->commissionFundings->count(),
             'has_receipt' => $commission->hasReceipt(),
             'is_paid' => $commission->isPaid(),
+            // LF-100952 (t44): mês gerado sem pagamento («recebe comissões» desligado): sem valor nem recibo a emitir.
+            'payout_off' => (bool) $commission->payout_off,
         ]);
     }
 
@@ -1922,6 +1924,7 @@ class MidaToolRegistry
             'month' => (int) $c->month,
             'status' => optional($c->commissionStatus)->name,
             'net_amount' => round((float) $c->net_amount + (float) $c->adjustments->sum('amount'), 2),
+            'payout_off' => (bool) $c->payout_off,
         ])->values();
 
         return $this->ok([
