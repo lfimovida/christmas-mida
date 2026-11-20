@@ -328,13 +328,13 @@ final class MidaRealtimeSession
         return $levels;
     }
 
-    /** Endpoint and key both present: the engine can mint sessions in this environment. */
     /** The model Azure uses to transcribe what the person says; '' = no transcription. */
     public static function transcriptionModel(): string
     {
         return trim((string) self::cfg('transcription_model', ''));
     }
 
+    /** Endpoint and key both present: the engine can mint sessions in this environment. */
     public static function configured(): bool
     {
         return self::endpoint() !== '' && (string) self::cfg('api_key', '') !== '';
