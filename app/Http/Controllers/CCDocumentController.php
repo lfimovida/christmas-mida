@@ -19,6 +19,9 @@ use Illuminate\Support\Facades\Storage;
 
 class CCDocumentController extends Controller
 {
+    /** LF-101110: the refusal of an identity document that is not a JPG, PNG or PDF (mimes:pdf,jpg,jpeg,png). */
+    public const IDENTITY_FORMAT_REFUSAL = 'Formato não aceite: carregue uma imagem JPG ou PNG, ou um PDF.';
+
     /**
      * Upload identity document during proposal creation (session-based)
      */
@@ -39,7 +42,8 @@ class CCDocumentController extends Controller
         ], [
             'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            // LF-101110: a file of another type is not a size problem — say what is accepted.
+            'file.mimes' => self::IDENTITY_FORMAT_REFUSAL,
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'titular_type.required' => 'Tipo de titular é obrigatório.',
             'titular_type.in' => 'Tipo de titular inválido.',
@@ -474,7 +478,8 @@ class CCDocumentController extends Controller
         ], [
             'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            // LF-101110: a file of another type is not a size problem — say what is accepted.
+            'file.mimes' => self::IDENTITY_FORMAT_REFUSAL,
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'titular_type.required' => 'Tipo de titular é obrigatório.',
             'titular_type.in' => 'Tipo de titular inválido.',
@@ -541,18 +546,29 @@ class CCDocumentController extends Controller
 
                 if ($existingDocument) {
                     // Replace existing document
-                    return [DocumentStorageService::replaceIdentityDocument($existingDocument, $file), 'Documento de identidade substituído com sucesso'];
+                    [$document, $message] = [DocumentStorageService::replaceIdentityDocument($existingDocument, $file), 'Documento de identidade substituído com sucesso'];
+                } else {
+                    // Create new document
+                    [$document, $message] = [DocumentStorageService::storeIdentityDocument(
+                        $file,
+                        $proposal,
+                        $titular,
+                        $validated['titular_type'],
+                        $validated['document_type'],
+                        $validated['side']
+                    ), 'Documento de identidade carregado com sucesso'];
                 }
 
-                // Create new document
-                return [DocumentStorageService::storeIdentityDocument(
-                    $file,
-                    $proposal,
-                    $titular,
-                    $validated['titular_type'],
-                    $validated['document_type'],
-                    $validated['side']
-                ), 'Documento de identidade carregado com sucesso'];
+                // LF-101110: once a CC front is stored for an insurance person (who may have been
+                // registered with a passport), the CC becomes their identity document, as the credit
+                // side already does for an account holder in storeIdentityDocument. Only the front:
+                // the reading and the client page's notice need it. Only after the file is stored:
+                // a failed store throws first, and on MyISAM tables nothing would roll it back.
+                if ($validated['document_type'] === IdentityDocumentTypeEnum::CC->value && $validated['side'] === 'front') {
+                    self::recordInsurancePersonCc($proposal, $titular);
+                }
+
+                return [$document, $message];
             });
 
             // Return Inertia-compatible response with document data
@@ -1412,6 +1428,36 @@ class CCDocumentController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * LF-101110: record Cartão de Cidadão as an insurance person's own identity document
+     * once the team has stored a CC front for them. The client RGPD page reads this column to name
+     * the person's document and to show the reading notice (LF-1925). A holder who is also
+     * the 1st insured person has a twin insured row, which is the same person: it follows.
+     * Account holders are left to storeIdentityDocument, unchanged.
+     */
+    private static function recordInsurancePersonCc(Proposal $proposal, object $titular): void
+    {
+        if (! $titular instanceof Policyholder && ! $titular instanceof InsuredPerson) {
+            return;
+        }
+
+        $people = [$titular];
+        if ($titular instanceof Policyholder) {
+            $coveredId = \App\Models\InsuranceRgpdConsent::peopleFor($proposal)
+                ->first(fn ($p) => $p['type'] === \App\Models\InsuranceRgpdConsent::PERSON_POLICYHOLDER && $p['id'] === (int) $titular->id)['covers_insured_id'] ?? null;
+            if ($coveredId) {
+                $people[] = InsuredPerson::find($coveredId);
+            }
+        }
+
+        foreach (array_filter($people) as $person) {
+            if ($person->identity_document_type !== IdentityDocumentTypeEnum::CC->value) {
+                $person->identity_document_type = IdentityDocumentTypeEnum::CC->value;
+                $person->save();
+            }
+        }
     }
 
     /**
