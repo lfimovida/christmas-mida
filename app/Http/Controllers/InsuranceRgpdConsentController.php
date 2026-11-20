@@ -142,8 +142,6 @@ class InsuranceRgpdConsentController extends Controller
         if ($holder === null) {
             return null;
         }
-        // Client pages record both channels together: the newest WhatsApp row tells who answered last.
-        $latest = ClientContactConsent::latestRowsFor($holder)[ClientContactConsent::CHANNEL_WHATSAPP];
 
         return [
             ...ContactPreferences::maskedContact($holder),
@@ -155,9 +153,7 @@ class InsuranceRgpdConsentController extends Controller
             // Whether both «Não» would cancel the proposal, and whether it already is cancelled.
             'proposalState' => ContactPreferences::proposalState($holder),
             // The client's last own answer, for the lasting summary («Preferências registadas em …»).
-            'clientAnsweredAt' => $latest?->source === ClientContactConsent::SOURCE_CLIENT_PAGE
-                ? $latest->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i')
-                : null,
+            'clientAnsweredAt' => ClientContactConsent::latestClientAnswer($holder)?->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
         ];
     }
 
@@ -216,7 +212,7 @@ class InsuranceRgpdConsentController extends Controller
      * LF-1923 — «Aceito» with the section untouched sends the answers the page
      * started from. They count as the holder's own only while the consent is
      * still pending, they are still the answers in force, and the latest answer
-     * is not already the holder's (the page's `clientAnsweredAt` rule).
+     * is not already the holder's (ClientContactConsent::latestClientAnswer, as `clientAnsweredAt`).
      *
      * @param  array<string, mixed>  $contact
      */
@@ -234,10 +230,8 @@ class InsuranceRgpdConsentController extends Controller
         if (in_array(null, $sent, true) || ! in_array(true, $sent, true)) {
             return false;
         }
-        $latest = ClientContactConsent::latestRowsFor($holder)[ClientContactConsent::CHANNEL_WHATSAPP];
-
         return ClientContactConsent::startingAnswersFor($holder) === $sent
-            && $latest?->source !== ClientContactConsent::SOURCE_CLIENT_PAGE;
+            && ClientContactConsent::latestClientAnswer($holder) === null;
     }
 
     /**

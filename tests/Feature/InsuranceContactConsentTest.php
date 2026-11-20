@@ -215,6 +215,33 @@ class InsuranceContactConsentTest extends TestCase
             ->assertInertia(fn ($page) => $page->where('answeredByClient', false)->where('answers.email', true)->where('answers.whatsapp', true));
     }
 
+    /**
+     * LF-101104 — the two meanings of «the client answered», side by side on
+     * the sequence where they part: wizard → client page → team «Alterar».
+     */
+    public function test_client_ever_answered_and_latest_client_answer_part_after_a_team_change(): void
+    {
+        [, , $holder] = $this->insuranceProposalReadyForApproval();
+        $this->assertFalse(ClientContactConsent::clientEverAnswered($holder), 'no row at all');
+        $this->assertNull(ClientContactConsent::latestClientAnswer($holder));
+
+        ClientContactConsent::record($holder, ['whatsapp' => true], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::WIZARD_QUESTIONS);
+        $this->assertFalse(ClientContactConsent::clientEverAnswered($holder), 'only the consultant declared');
+        $this->assertNull(ClientContactConsent::latestClientAnswer($holder));
+
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => false], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+        $clientRow = ClientContactConsent::where('consentable_id', $holder->id)->where('channel', 'whatsapp')->where('source', 'client_page')->sole();
+        $this->assertTrue(ClientContactConsent::clientEverAnswered($holder));
+        $latest = ClientContactConsent::latestClientAnswer($holder);
+        $this->assertNotNull($latest);
+        $this->assertTrue($latest->is($clientRow), 'the client\'s WhatsApp row, with its date');
+        $this->assertNotNull($latest->created_at);
+
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CONSULTANT_CHANGED, ClientContactConsent::CONSULTANT_QUESTIONS, User::factory()->create());
+        $this->assertTrue(ClientContactConsent::clientEverAnswered($holder), 'the earlier client answer still counts');
+        $this->assertNull(ClientContactConsent::latestClientAnswer($holder), 'the answers in force are the team\'s');
+    }
+
     public function test_an_unknown_or_malformed_token_is_a_404(): void
     {
         $this->get(route('public.contact-preferences.show', ['token' => str_repeat('a', 64)]))->assertNotFound();
