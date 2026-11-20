@@ -2,8 +2,11 @@
 
 namespace App\Services\Mida;
 
+use App\Models\MidaConversation;
+use App\Models\MidaMessage;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -229,6 +232,12 @@ final class MidaRealtimeSession
         return self::number('usage_rate_per_minute', 60, true, 1);
     }
 
+    /** LF-101111 — spoken turns saved in the history, per person per minute. */
+    public static function turnsRatePerMinute(): int
+    {
+        return self::number('turns_rate_per_minute', 60, true, 1);
+    }
+
     public static function usageMaxTokens(): int
     {
         return self::number('usage_max_tokens', 100000, true, 1);
@@ -245,6 +254,8 @@ final class MidaRealtimeSession
     public static function markSession(User $user): void
     {
         Cache::put(self::SESSION_MARK.$user->id, 1, self::reportWindow());
+        // LF-101111 — a new session starts with no sources of its own.
+        Cache::forget(self::SOURCES.$user->id);
     }
 
     public static function hasRecentSession(User $user): bool
@@ -528,6 +539,8 @@ final class MidaRealtimeSession
 
         $result = MidaProvenance::constrainResult($name, $this->tools->executeForChat($name, $args, $user));
         $content = (string) ($result['content'] ?? '');
+        // LF-101111 — what this call read, so the spoken turns saved later carry it.
+        $this->rememberSources($user, $name, $args, $result);
 
         if ($write && ($result['ok'] ?? false)) {
             $decoded = json_decode($content, true);
@@ -540,5 +553,106 @@ final class MidaRealtimeSession
         }
 
         return ['ok' => (bool) ($result['ok'] ?? false), 'output' => $content, 'write_preview' => $write && ($result['ok'] ?? false)];
+    }
+
+    // ------------------------------------------------------------ history --
+
+    private const SOURCES = 'mida.realtime.sources.';
+
+    /** How long the sources of one voice session are kept between its tool calls and its saved turns. */
+    private const SOURCES_TTL = 7200;
+
+    /** Title of a conversation that a voice session started (never the person's words: they may name a client). */
+    public const VOICE_TITLE = 'Conversa de voz';
+
+    /**
+     * LF-101111 — the processes (with their lifecycle version) and the tool
+     * receipts this person's voice tools touched since the session was minted.
+     * A process seen at two versions keeps 0, so a turn depending on it is
+     * refused instead of being linked to a version that no longer holds.
+     */
+    private function rememberSources(User $user, string $name, #[SensitiveParameter] array $args, #[SensitiveParameter] array $result): void
+    {
+        $proposals = MidaToolRegistry::proposalsTouched($name, $args, $result);
+        $receipts = (array) ($result['tool_evidence'] ?? []);
+        if ($proposals === [] && $receipts === []) {
+            return;
+        }
+        $sources = self::sources($user);
+        foreach (app(MidaFragmentStore::class)->snapshot($proposals, $user) as $id => $version) {
+            $sources['versions'][$id] = isset($sources['versions'][$id]) && $sources['versions'][$id] !== $version ? 0 : $version;
+        }
+        // A process the person can no longer read is not in the snapshot: keep it, at 0.
+        foreach ($proposals as $id) {
+            $sources['versions'][(int) $id] ??= 0;
+        }
+        if ($receipts !== []) {
+            $bound = app(MidaToolEvidence::class)->bindProcessContext($receipts, array_keys($sources['versions']));
+            $sources['evidence'] = array_values(array_unique(array_merge($sources['evidence'], $bound)));
+        }
+        Cache::put(self::SOURCES.$user->id, $sources, self::SOURCES_TTL);
+    }
+
+    /** @return array{versions: array<int, int>, evidence: list<string>} */
+    public static function sources(User $user): array
+    {
+        $sources = Cache::get(self::SOURCES.$user->id);
+
+        return [
+            'versions' => is_array($sources['versions'] ?? null) ? $sources['versions'] : [],
+            'evidence' => is_array($sources['evidence'] ?? null) ? $sources['evidence'] : [],
+        ];
+    }
+
+    /**
+     * LF-101111 — one finished utterance of a voice session, saved in the
+     * person's conversation like a typed turn. It is linked to every process,
+     * lead and property the session's tools touched, so an RGPD erasure finds
+     * it; Mida's side is untrusted (it never feeds a memory). Nothing is saved
+     * when one of those sources is no longer valid for this person (withdrawn,
+     * revoked, role changed): returns null.
+     */
+    public function saveTurn(MidaConversation $conversation, User $user, string $role, #[SensitiveParameter] string $content): ?MidaMessage
+    {
+        $content = trim($content);
+        if ($content === '' || ! in_array($role, ['user', 'assistant'], true)) {
+            return null;
+        }
+        ['versions' => $versions, 'evidence' => $evidence] = self::sources($user);
+        $receipts = app(MidaToolEvidence::class);
+
+        try {
+            return app(MidaFragmentStore::class)->emitValidated($conversation, $user, $versions, [],
+                function () use ($conversation, $user, $role, $content, $versions, $evidence, $receipts): MidaMessage {
+                    $fresh = $user->fresh();
+                    if ($evidence !== [] && (! $fresh || ! $receipts->valid($evidence, $fresh))) {
+                        throw new RuntimeException('O contexto da Mida deixou de estar disponível.');
+                    }
+                    $message = $conversation->messages()->create([
+                        'role' => $role, 'content' => $content, 'tokens_used' => 0,
+                        'tool_calls' => [
+                            'realtime' => true,
+                            'source_role' => MidaProvenance::roleFingerprint($user),
+                            'untrusted_content' => $role === 'assistant',
+                            'tool_evidence' => $evidence,
+                            'tool_lead_ids' => $receipts->leadIds($evidence),
+                            'tool_real_estate_ids' => $receipts->realEstateIds($evidence),
+                            'memory_ids' => [], 'memory_versions' => [],
+                        ],
+                    ]);
+                    foreach (array_keys($versions) as $id) {
+                        DB::table('mida_message_proposals')->insertOrIgnore(['mida_message_id' => $message->id, 'proposal_id' => (int) $id]);
+                    }
+                    if (in_array($conversation->title, ['Nova conversa', 'New Conversation'], true)) {
+                        $conversation->update(['title' => self::VOICE_TITLE]);
+                    } else {
+                        $conversation->touch();
+                    }
+
+                    return $message;
+                });
+        } catch (RuntimeException) {
+            return null;
+        }
     }
 }

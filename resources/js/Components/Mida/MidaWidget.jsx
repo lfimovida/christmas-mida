@@ -16,6 +16,7 @@ import MidaMessage, { MIDA_CLOSE_EVENT } from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
 import { useMidaAzureVoice } from "./useMidaAzureVoice";
 import { useMidaRealtimeVoice } from "./useMidaRealtimeVoice";
+import { createTurnSaver } from "./realtimeVoice.js";
 import MidaAvatar from "./Avatar/MidaAvatar";
 import MidaProactive from "./MidaProactive";
 import { Button } from "@/Components/ui/button";
@@ -540,16 +541,31 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // LF-1919 — gpt-realtime: what the person says goes to the model, never to
     // send(); both sides of the spoken conversation are shown in the chat like
     // a streamed reply, one bubble per utterance, updated as the transcript grows.
+    // LF-101111 — and each finished utterance is saved in the conversation, like a
+    // typed turn, in the order the chat shows it. The saver belongs to the person
+    // who spoke: after a change of identity its pending saves are dropped.
+    const ensureConversationRef = useRef(null);
+    ensureConversationRef.current = ensureConversation;
+    const newTurnSaver = (owner) => createTurnSaver(async (turn) => {
+        if (userRef.current !== undefined && userRef.current !== owner) return;
+        const id = await ensureConversationRef.current();
+        if (userRef.current !== undefined && userRef.current !== owner) return;
+        await window.axios.post(apiUrl(`/web-api/mida/conversations/${id}/realtime-turns`), turn);
+    });
+    const turnSaverRef = useRef(null);
+    if (!turnSaverRef.current) turnSaverRef.current = newTurnSaver(userId);
     const realtimeVoice = useMidaRealtimeVoice({
         onViseme: (id) => {
             avatarRef.current?.applyViseme?.(id);
             stageAvatarRef.current?.applyViseme?.(id);
         },
         continuous: conversation,
-        onRealtimeMessage: ({ id, role, content }) => {
+        onRealtimeMessage: (message) => {
+            const { id, role, content } = message;
             setMessages((m) => (m.some((x) => x.id === id)
                 ? m.map((x) => (x.id === id ? { ...x, content } : x))
                 : [...m, { id, role, content }]));
+            turnSaverRef.current?.track(message);
         },
         // MIDA_REALTIME_FALLBACK=speech: no session could be minted, or WebRTC never
         // came up. Only where today's speech chain exists (`speech`) does the widget
@@ -562,6 +578,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     });
     const [realtimeFallen, setRealtimeFallen] = useState(false);
     const fallbackStartRef = useRef(false);
+    // The session ended: what is done is saved, a bubble still waiting is not.
+    const realtimeListening = realtimeVoice.listening;
+    const realtimeWasListeningRef = useRef(false);
+    useEffect(() => {
+        if (realtimeWasListeningRef.current && !realtimeListening) turnSaverRef.current?.close();
+        realtimeWasListeningRef.current = realtimeListening;
+    }, [realtimeListening]);
     // Both hooks stay inert until one of their actions is called, so a role
     // without voice pays nothing for them beyond the state they hold.
     const voiceTier = !voice ? NO_VOICE : realtime && !realtimeFallen ? realtimeVoice : speech ? azureVoice : browserVoice;
@@ -669,6 +692,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // de voltar a encher a transcrição que estamos prestes a limpar.
         turnGenRef.current += 1;
         releaseVoice();
+        // LF-101111 — the spoken turns still waiting belonged to the previous person.
+        turnSaverRef.current = newTurnSaver(userId);
         // Tudo o que está preso à PESSOA. A conversa no servidor não é apagada
         // (é dela, e fica no histórico dela) — o que se corta é o acesso a ela
         // a partir deste separador.

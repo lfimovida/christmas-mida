@@ -308,6 +308,31 @@ class MidaController extends Controller
         return response()->json(['call_id' => $validated['call_id']] + $result);
     }
 
+    /**
+     * LF-101111 — one finished utterance of a realtime voice session (the
+     * person's transcript or Mida's spoken reply), saved in the person's own
+     * conversation like a typed turn. Same voice gate, only after this person
+     * minted a session; no model call, so no daily limit. `saved: false` when a
+     * source the session read is no longer valid (MidaRealtimeSession::saveTurn).
+     */
+    public function realtimeTurn(Request $request, int $id, MidaRealtimeSession $realtime): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
+            return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
+        }
+        $validated = $request->validate([
+            'role' => 'required|string|in:user,assistant',
+            'content' => 'required|string|max:8000',
+        ]);
+        $conversation = $this->ownedConversation($id);
+        $message = $realtime->saveTurn($conversation, $request->user(), $validated['role'], $validated['content']);
+
+        return response()->json(['saved' => $message !== null, 'id' => $message?->id]);
+    }
+
     /** Pede um token novo ao STS do Azure. Lança quando o Azure recusa. */
     private function mintSpeechToken(string $key, string $region): string
     {
