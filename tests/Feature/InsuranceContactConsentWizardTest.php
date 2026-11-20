@@ -603,7 +603,8 @@ class InsuranceContactConsentWizardTest extends TestCase
      */
     public function test_client_answered_at_shows_the_clients_latest_answer_and_clears_after_a_team_change(): void
     {
-        // Summer time: Lisbon is UTC+1, so the shown hour proves the conversion.
+        // Summer time: Lisbon is UTC+1. The app already runs on Lisbon time, so this
+        // pins today's shown value (10:30); it does not test the timezone() call.
         $this->travelTo(\Illuminate\Support\Carbon::parse('2027-07-15 09:30:00', 'UTC'));
         [$consent, $holder] = $this->issuedHolderConsent(whatsapp: true);
         $show = fn () => $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]));
