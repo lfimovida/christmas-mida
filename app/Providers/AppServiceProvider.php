@@ -268,6 +268,13 @@ class AppServiceProvider extends ServiceProvider
             $request->user() ? 'mida-browser-step:'.$request->user()->id : 'mida-browser-step-ip:'.$request->ip()
         ));
 
+        // LF-1919 — a voz em tempo real: sessões efémeras e as ferramentas que o
+        // modelo chama a meio da conversa. Balde próprio por utilizador; o limite
+        // diário da Mida (MidaDailyLimit) aplica-se por cima, como no chat.
+        RateLimiter::for('mida-realtime', fn (Request $request) => Limit::perMinute(30)->by(
+            $request->user() ? 'mida-realtime:'.$request->user()->id : 'mida-realtime-ip:'.$request->ip()
+        ));
+
         // LF-100649 — consultas de profissões/perguntas do simulador de
         // Acidentes Pessoais (falam com a Real Vida, também usadas pelo staff).
         // Balde próprio, por utilizador ou IP; 60/min cobre muito bem uma

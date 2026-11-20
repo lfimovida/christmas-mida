@@ -392,6 +392,29 @@ return [
             ],
         ],
 
+        // LF-1919 — which engine speaks for Mida: `speech` (today's chain: Azure Speech
+        // STT → the chat → Azure TTS with visemes) or `realtime` (Azure OpenAI
+        // gpt-realtime over WebRTC, speech-to-speech, tools run on the server). Anything
+        // else, "" included, is `speech` (MidaRealtimeSession::engine), so the default
+        // behaviour is exactly the chain that existed before this option.
+        'voice_engine' => EnvDefault::get('MIDA_VOICE_ENGINE', 'speech'),
+
+        // LF-1919 — gpt-realtime. Endpoint and key reuse the chat's Azure OpenAI
+        // resource unless the realtime deployment lives on another one. The key only
+        // ever leaves the server as the Azure request header; the browser gets an
+        // ephemeral client secret (MidaController::realtimeSession).
+        'realtime' => [
+            'endpoint' => EnvDefault::get('MIDA_REALTIME_ENDPOINT', fn () => EnvDefault::get('MIDA_AZURE_ENDPOINT')),
+            'api_key' => EnvDefault::get('MIDA_REALTIME_API_KEY', fn () => EnvDefault::get('MIDA_AZURE_API_KEY')),
+            'deployment' => EnvDefault::get('MIDA_REALTIME_DEPLOYMENT', 'gpt-realtime-2.1'),
+            // marin, cedar, coral or shimmer (the ones André listened to); anything
+            // else falls back to marin (MidaRealtimeSession::voice).
+            'voice' => EnvDefault::get('MIDA_REALTIME_VOICE', 'marin'),
+            // Optional: a transcription deployment for what the person says (shown in
+            // the chat). Empty = no input transcript; Mida's own words are always shown.
+            'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', ''),
+        ],
+
         'azure' => [
             'endpoint' => env('MIDA_AZURE_ENDPOINT'),
             'api_key' => env('MIDA_AZURE_API_KEY'),

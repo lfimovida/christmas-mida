@@ -173,6 +173,8 @@ class VisualDesignerAccessTest extends TestCase
             'mida.conversations.store',
             'mida.conversations.title',
             'mida.digest',
+            'mida.realtime.session',
+            'mida.realtime.tool',
             'mida.speech.token',
             'mida.visual-assets.current',
             'mida.visual-assets.environment',
