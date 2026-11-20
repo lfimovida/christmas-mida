@@ -52,7 +52,7 @@ final class InsurerProposalsStalledProvider extends AbstractProvider
             return $this->empty();
         }
 
-        $cutoff = $this->now()->subDays(Thresholds::INSURER_STALLED_DAYS)->utc()->toDateTimeString();
+        $cutoff = $this->dbCutoff($this->now()->subDays(Thresholds::INSURER_STALLED_DAYS));
         $count = (int) ReviewProposalsAccess::proposalsQuery($user)
             ->whereIn('proposals.proposal_status_id', $statusIds)
             ->whereRaw(

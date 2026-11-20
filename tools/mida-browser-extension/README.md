@@ -55,6 +55,12 @@ platform tab (the old bridge loses its connection when the extension reloads).
   swapped it, nothing is typed. If the person's click opens
   another page in the Mida tab, the banner comes back on that page, still paused.
 
+- «Voltar» (`go_back`, #1176): Chrome skips a history entry the page left through a
+  script navigation without a user gesture (how Mida follows a link), so the tab's
+  own history has nothing to go back to. The run remembers the pages it left and
+  reopens the last one (same host rules as any navigation); only when it remembers
+  none does it use the tab's history.
+
 ## What it cannot do (by design)
 
 - Type anything but a short search/filter term (`type_text`, LF-100715) into a

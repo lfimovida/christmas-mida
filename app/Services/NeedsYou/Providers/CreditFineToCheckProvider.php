@@ -37,7 +37,7 @@ final class CreditFineToCheckProvider extends AbstractGcProvider
     /** As análises por confirmar (base das duas subconsultas). */
     private function unconfirmed(): Builder
     {
-        $cutoff = $this->now()->subHours(Thresholds::FINE_UNCONFIRMED_HOURS)->utc()->toDateTimeString();
+        $cutoff = $this->dbCutoff($this->now()->subHours(Thresholds::FINE_UNCONFIRMED_HOURS));
 
         return FineExtraction::query()
             ->where('fine_extractions.status', FineExtraction::STATUS_COMPLETED)

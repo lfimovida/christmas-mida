@@ -322,6 +322,28 @@ final class MidaMeetAssistantTest extends TestCase
     }
 
     /**
+     * LF-101055 (t40 LOW on #1453): the forced navigate_platform case. The loop
+     * refuses every MEETING_EXCLUDED_TOOLS call; the test above only forces
+     * remember/forget, so dropping navigate_platform from the list stayed green.
+     */
+    public function test_a_forced_navigate_platform_in_a_meeting_is_refused_with_the_switch_off_or_on(): void
+    {
+        foreach ([false, true] as $on) {
+            config(['services.mida_meet.voice_writes' => $on]);
+            $provider = (new MidaFakeProvider)
+                ->willCallTool('navigate_platform', ['destination' => 'processos'])
+                ->willAnswer('Ok.');
+            $this->app->instance(MidaProvider::class, $provider);
+
+            $response = $this->say($this->meeting(), 'Mida, abre os processos.')[0]->assertOk();
+
+            $this->assertNotContains('navigate_platform', $provider->offeredTools(0));
+            $this->assertSame([['error' => \App\Services\Mida\MidaChatService::MEETING_READ_ONLY]], $provider->toolResults(1), $on ? 'on' : 'off');
+            $this->assertStringNotContainsString('A abrir', (string) $response->getContent(), $on ? 'on' : 'off');
+        }
+    }
+
+    /**
      * LF-101055 (Francisco, before the CEO's pilot meeting): the browser tools stay out of meetings. They
      * are offered to the CEO in a normal chat (control), not in a meeting turn, and a forced call is refused
      * with the read-only error whatever MIDA_MEET_VOICE_WRITES says: what was said in the meeting must not
