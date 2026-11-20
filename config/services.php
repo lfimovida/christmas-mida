@@ -432,7 +432,9 @@ return [
             'vad_eagerness' => EnvDefault::get('MIDA_REALTIME_VAD_EAGERNESS', ''),
             // Optional transcription deployment for what the person says (shown in the chat).
             // Empty = off; Mida's own words are always shown.
-            'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', ''),
+            // LF-1919: without it Azure never transcribes the person, so the chat showed only Mida's side.
+            // Accepted by the gpt-realtime-2.1 resource (client_secrets 200 on DEV, 20/11); '' turns it off.
+            'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', 'gpt-4o-mini-transcribe'),
             'transcription_language' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_LANGUAGE', 'pt'),
             // Seconds the ephemeral secret lives (sent as expires_after; 10..7200). Empty =
             // Azure's default, and the browser then assumes the shortest plausible life.

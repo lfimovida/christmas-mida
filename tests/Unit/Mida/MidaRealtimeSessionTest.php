@@ -95,7 +95,7 @@ class MidaRealtimeSessionTest extends TestCase
             'vad_prefix_padding_ms' => '',
             'vad_silence_ms' => '',
             'vad_eagerness' => '',
-            'transcription_model' => '',
+            'transcription_model' => 'gpt-4o-mini-transcribe',
             'transcription_language' => 'pt',
             'secret_ttl' => '',
             'mint_timeout' => 10,
@@ -348,12 +348,24 @@ class MidaRealtimeSessionTest extends TestCase
         $this->assertSame(['silence' => 0.015, 'low' => 0.04, 'mid' => 0.08, 'high' => 0.14], MidaRealtimeSession::lipsync());
     }
 
+    /** LF-1919 (André on DEV 20/11): with no transcription model the person's words never came back. */
+    public function test_the_person_is_transcribed_by_default_and_the_browser_is_told(): void
+    {
+        $this->assertSame('gpt-4o-mini-transcribe', self::realtimeConfig([])['transcription_model']);
+
+        config()->set('services.mida.realtime.transcription_model', 'gpt-4o-mini-transcribe');
+        $this->assertTrue(MidaRealtimeSession::clientConfig()['transcription']);
+        config()->set('services.mida.realtime.transcription_model', '  ');
+        $this->assertFalse(MidaRealtimeSession::clientConfig()['transcription'], 'blank = off, and the browser must know it');
+        $this->assertSame('', MidaRealtimeSession::transcriptionModel());
+    }
+
     public function test_the_client_config_holds_no_secret(): void
     {
         config()->set('services.mida.realtime.api_key', 'SEGREDO');
         config()->set('services.mida.realtime.endpoint', 'https://lf-res.openai.azure.com');
         $client = MidaRealtimeSession::clientConfig();
-        $this->assertSame(['turn_detection', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($client));
+        $this->assertSame(['turn_detection', 'transcription', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($client));
         $this->assertStringNotContainsString('SEGREDO', json_encode($client));
         $this->assertStringNotContainsString('lf-res', json_encode($client));
     }

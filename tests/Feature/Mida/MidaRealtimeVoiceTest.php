@@ -175,6 +175,7 @@ class MidaRealtimeVoiceTest extends TestCase
             'calls_url' => 'https://lf-teste.openai.azure.com/openai/v1/realtime/calls',
             'voice' => 'cedar',
             'turn_detection' => 'server_vad',
+            'transcription' => false,
             'connect_timeout_ms' => 15000,
             'tool_timeout_ms' => 60000,
             'fallback' => 'speech',

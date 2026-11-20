@@ -174,6 +174,33 @@ export function createToolTurn(send) {
     };
 }
 
+// ── The person's side of the chat ───────────────────────────────────────────
+// What the person says is transcribed by Azure AFTER her answer has often begun,
+// so a bubble created only on the transcript lands below her reply. The bubble
+// is opened when the audio is committed (before the response) and filled in
+// when the transcript arrives. With transcription off it says so instead of
+// waiting forever (LF-1919, André on DEV 20/11).
+
+export const USER_PENDING_TEXT = "…";
+export const USER_UNTRANSCRIBED_TEXT = "(mensagem de voz)";
+export const USER_FAILED_TEXT = "(não foi possível transcrever)";
+
+/**
+ * The chat message for one spoken turn of the person.
+ * @param {string} itemId the realtime conversation item
+ * @param {"committed"|"completed"|"failed"} stage
+ * @param {{ text?: string, transcription?: boolean }} [opts]
+ */
+export function userTurnMessage(itemId, stage, { text = "", transcription = true } = {}) {
+    const id = `rt-u-${itemId}`;
+    if (stage === "committed") {
+        return { id, role: "user", content: transcription ? USER_PENDING_TEXT : USER_UNTRANSCRIBED_TEXT, done: !transcription };
+    }
+    const clean = String(text ?? "").trim();
+    if (stage === "completed" && clean) return { id, role: "user", content: clean, done: true };
+    return { id, role: "user", content: USER_FAILED_TEXT, done: true };
+}
+
 // ── Incoming events ─────────────────────────────────────────────────────────
 
 /**
@@ -181,7 +208,8 @@ export function createToolTurn(send) {
  * events are ignored (the API sends many more than we use).
  *
  * @param {object} h handlers: onResponseCreated, onResponseDone(id, usage), onAssistantDelta(id, delta),
- *   onAssistantDone(id, text), onUserTranscript(id, text), onSpeechStarted, onSpeechStopped,
+ *   onAssistantDone(id, text), onUserCommitted(id), onUserTranscript(id, text), onUserTranscriptFailed(id),
+ *   onSpeechStarted, onSpeechStopped,
  *   onAudioStarted, onAudioStopped, onFunctionCall({ callId, name, arguments }), onError(message)
  */
 export function createRealtimeDispatcher(h) {
@@ -201,8 +229,14 @@ export function createRealtimeDispatcher(h) {
             case "response.output_audio_transcript.done":
                 call("onAssistantDone", evt.response_id ?? evt.item_id ?? "rt", String(evt.transcript ?? ""));
                 break;
+            case "input_audio_buffer.committed":
+                call("onUserCommitted", evt.item_id ?? "u");
+                break;
             case "conversation.item.input_audio_transcription.completed":
                 call("onUserTranscript", evt.item_id ?? "u", String(evt.transcript ?? "").trim());
+                break;
+            case "conversation.item.input_audio_transcription.failed":
+                call("onUserTranscriptFailed", evt.item_id ?? "u");
                 break;
             case "input_audio_buffer.speech_started":
                 call("onSpeechStarted");

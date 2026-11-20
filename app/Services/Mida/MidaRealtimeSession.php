@@ -329,6 +329,12 @@ final class MidaRealtimeSession
     }
 
     /** Endpoint and key both present: the engine can mint sessions in this environment. */
+    /** The model Azure uses to transcribe what the person says; '' = no transcription. */
+    public static function transcriptionModel(): string
+    {
+        return trim((string) self::cfg('transcription_model', ''));
+    }
+
     public static function configured(): bool
     {
         return self::endpoint() !== '' && (string) self::cfg('api_key', '') !== '';
@@ -357,12 +363,14 @@ final class MidaRealtimeSession
     /**
      * The non-secret values the browser needs, shipped only in the session response.
      *
-     * @return array{turn_detection: string, connect_timeout_ms: int, tool_timeout_ms: int, fallback: string, lipsync: array}
+     * @return array{turn_detection: string, transcription: bool, connect_timeout_ms: int, tool_timeout_ms: int, fallback: string, lipsync: array}
      */
     public static function clientConfig(): array
     {
         return [
             'turn_detection' => self::turnDetectionType(),
+            // LF-1919: whether Azure will send the person's words back (user bubbles in the chat).
+            'transcription' => self::transcriptionModel() !== '',
             'connect_timeout_ms' => self::connectTimeout() * 1000,
             'tool_timeout_ms' => self::toolTimeout() * 1000,
             'fallback' => self::fallback(),
@@ -425,7 +433,7 @@ final class MidaRealtimeSession
     public function sessionConfig(User $user): array
     {
         $input = ['turn_detection' => self::turnDetection()];
-        $transcription = trim((string) self::cfg('transcription_model', ''));
+        $transcription = self::transcriptionModel();
         if ($transcription !== '') {
             $language = trim((string) self::cfg('transcription_language', 'pt'));
             $input['transcription'] = array_filter(['model' => $transcription, 'language' => $language], fn ($v) => $v !== '');
