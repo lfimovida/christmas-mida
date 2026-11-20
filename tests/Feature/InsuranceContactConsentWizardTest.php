@@ -496,6 +496,44 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->assertDatabaseHas('client_contact_consents', ['consentable_id' => $holder->id, 'channel' => 'whatsapp', 'granted' => true, 'source' => 'client_page', 'consent_text' => 'Aceita ser contactado(a) por WhatsApp?']);
     }
 
+    /**
+     * LF-1923 — «Aceito» with the section untouched sends the starting answers:
+     * they are recorded as the client's own, and the proposal card stops saying
+     * «Sem resposta do cliente».
+     */
+    public function test_aceito_with_the_starting_contact_answers_records_the_clients_confirmation(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $holder = Policyholder::sole();
+        // The proposal page: shown to who may see insurance proposals, and it lists the sector's statuses by slug.
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        DB::table('business_sectors')->where('id', 1)->update(['slug' => 'insurances']);
+        $card = fn () => $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $consent->proposal_id]));
+
+        $card()->assertInertia(fn ($page) => $page
+            ->where('contactConsent.client_answered', false)
+            ->where('contactConsent.origin', fn ($origin) => str_starts_with((string) $origin, 'Declarado pelo consultor')));
+        $starting = ClientContactConsent::startingAnswersFor($holder);
+        $this->assertSame(['email' => true, 'whatsapp' => true], $starting);
+
+        auth()->logout();
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => $starting])
+            ->assertRedirect(route('public.insurance-rgpd.show', ['token' => $consent->token]));
+
+        $this->assertTrue($consent->fresh()->isSigned());
+        foreach (['email', 'whatsapp'] as $channel) {
+            $this->assertDatabaseHas('client_contact_consents', ['consentable_id' => $holder->id, 'channel' => $channel, 'granted' => true, 'source' => ClientContactConsent::SOURCE_CLIENT_PAGE]);
+        }
+        $card()->assertInertia(fn ($page) => $page
+            ->where('contactConsent.client_answered', true)
+            ->where('contactConsent.email', true)->where('contactConsent.whatsapp', true)
+            ->where('contactConsent.email_by_default', false)
+            ->where('contactConsent.origin', fn ($origin) => str_starts_with((string) $origin, 'Confirmado pelo cliente na página · ')));
+    }
+
     public function test_nao_aceito_also_saves_the_changed_contact_answers(): void
     {
         $this->rgpdOn();
