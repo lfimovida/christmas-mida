@@ -78,9 +78,13 @@ export default function PhoneInput({
 }) {
     // Build wrapper classes with default: w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all
     const wrapperClasses = [
+        // LF-100860: o padding vertical fica no campo e não na caixa, para que
+        // um toque em qualquer ponto da caixa foque o número (era 24 px de alvo
+        // dentro de uma caixa de 40+). O aspeto da caixa não muda.
+        'flex',
         'w-full',
         'px-4',
-        'py-2',
+        'py-0',
         'min-h-10',
         // Estilo único dos campos (LF-100369 F5): pílula, #F5F5F5, borda escura
         // + anel dourado no foco.
@@ -105,7 +109,7 @@ export default function PhoneInput({
         'bg-transparent',
         textColor || 'text-neutral-900',
         'px-0',
-        'py-0',
+        'py-2',
         'text-base',
         'min-w-0',
         'focus:outline-none',

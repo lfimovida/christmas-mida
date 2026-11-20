@@ -177,6 +177,18 @@ const INALCANCAVEIS_PERMITIDOS = {
     "Components/Homepage/ResponsibilityCards/EvaluationAnalysis.jsx": "só o CoordinatorResponsibilities (acima) o importa",
 };
 
+// Pastas inteiras que podem ter ficheiros que nenhuma página alcança ainda.
+// Só para um kit que chega antes dos ecrãs que o usam; cada peça é coberta
+// pelos seus próprios testes. A pasta sai daqui quando já nada nela estiver
+// por usar (o teste abaixo obriga).
+const PASTAS_INALCANCAVEIS_PERMITIDAS = {
+    "Components/ui/v2/": "kit da Plataforma 2.0 (LF-1680, fase A): os componentes entram antes dos ecrãs; cobertos pelos testes uiV2* e pelo designTokensGuard; os ecrãs ligam-nos a partir da fase B",
+};
+
+export function permitidoPorPasta(r, pastas = PASTAS_INALCANCAVEIS_PERMITIDAS) {
+    return Object.keys(pastas).some((p) => r.startsWith(p));
+}
+
 test("alcançabilidade: a âncora segue imports e dinâmicos, e não sobra código morto", () => {
     const vivos = alcancaveis();
     // Âncora positiva: o percurso passa por cadeias reais (import estático via
@@ -185,13 +197,27 @@ test("alcançabilidade: a âncora segue imports e dinâmicos, e não sobra códi
     assert.ok(vivos.has(join(JS_ROOT, "Components/Comissoes/pdfGenerator.jsx")), "pdfGenerator.jsx devia ser alcançável via viewMoreCommission");
     const mortos = todos
         .map((f) => relative(JS_ROOT, f).split(sep).join("/"))
-        .filter((r) => !vivos.has(join(JS_ROOT, r)) && !(r in INALCANCAVEIS_PERMITIDOS));
+        .filter((r) => !vivos.has(join(JS_ROOT, r)) && !(r in INALCANCAVEIS_PERMITIDOS) && !permitidoPorPasta(r));
     assert.deepEqual(mortos, [], "Ficheiros que nenhuma página alcança (LF-100357). Apagar, ou ligar a uma página, ou listar com razão em INALCANCAVEIS_PERMITIDOS.");
     // As exceções têm de continuar a ser verdadeiras.
     for (const r of Object.keys(INALCANCAVEIS_PERMITIDOS)) {
         assert.ok(rel.has(r), `${r} já não existe — tirar da lista de permitidos`);
         assert.ok(!vivos.has(join(JS_ROOT, r)), `${r} passou a ser alcançável — tirar da lista de permitidos`);
     }
+    for (const p of Object.keys(PASTAS_INALCANCAVEIS_PERMITIDAS)) {
+        const dentro = [...rel].filter((r) => r.startsWith(p));
+        assert.ok(dentro.length > 0, `a pasta ${p} já não existe — tirar das pastas permitidas`);
+        assert.ok(dentro.some((r) => !vivos.has(join(JS_ROOT, r))), `já tudo em ${p} é alcançável — tirar das pastas permitidas`);
+    }
+});
+
+test("alcançabilidade: a pasta permitida é só essa pasta", () => {
+    const pastas = { "Components/ui/v2/": "x" };
+    assert.ok(permitidoPorPasta("Components/ui/v2/card.jsx", pastas));
+    assert.ok(permitidoPorPasta("Components/ui/v2/sub/x.jsx", pastas));
+    assert.ok(!permitidoPorPasta("Components/ui/v2x/card.jsx", pastas));
+    assert.ok(!permitidoPorPasta("Components/ui/card.jsx", pastas));
+    assert.ok(!permitidoPorPasta("Pages/Components/ui/v2/card.jsx", pastas));
 });
 
 test("alcançabilidade: um import comentado não liga nada", () => {

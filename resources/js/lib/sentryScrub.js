@@ -9,6 +9,7 @@ const TOKEN_PREFIXES = [
     'simulacoes',
     'rgpd',
     'rgpd-imobiliario',
+    'rgpd-seguro',
     'contrato-angariacao',
     'documentos-imovel',
     'proposta-imovel',

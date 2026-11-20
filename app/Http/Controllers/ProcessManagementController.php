@@ -3613,6 +3613,15 @@ class ProcessManagementController extends Controller
             return response()->json(['revision' => 'mock', 'stage' => null]);
         }
 
+        // Em modo formação só existem processos de exercício: um id real é 404,
+        // como no detalhe (e não o 500 do fail-safe). LF-1583: acontece a um
+        // separador antigo que continua a sondar depois de o browser entrar como
+        // Formando ou de o cargo passar a Formando; a página aberta cala o erro
+        // e tenta à próxima.
+        if (MockModeService::isMockModeEnabled()) {
+            abort(404);
+        }
+
         MockModeService::ensureNotMockMode();
 
         $scopeQuery = $this->getFilteredProposalsQuery();
@@ -4053,7 +4062,13 @@ class ProcessManagementController extends Controller
 
                 return [
                     'required_document_id' => $req->id,
-                    'title'        => $req->title,
+                    // LF-1650: o pedido do CC (kind 'cc') é o do documento de
+                    // identificação do titular; na lista de validação da equipa a
+                    // categoria diz o tipo dele (um passaporte não está sob
+                    // «Cartão de Cidadão»). Titular CC (ou sem tipo) mantém o título.
+                    'title'        => ($req->isCcSlot() && $holderId && ! \App\Support\HolderIdentity::isCc($slotHolderTypes[$holderId] ?? null))
+                        ? \App\Support\HolderIdentity::label($slotHolderTypes[$holderId])
+                        : $req->title,
                     // O slot do CC reconhece-se pela chave, não pelo título
                     // (editável em admin): a UI desenha-o por lados.
                     'is_cc_slot'   => $req->isCcSlot(),
@@ -5272,8 +5287,9 @@ class ProcessManagementController extends Controller
                 // A phone is not a process identifier: the same client back for
                 // a second credit, or a couple sharing a handset, puts one
                 // number on two open processes. An inbound message is attached
-                // to one of them — by the message the client quoted when there
-                // is one, by the newest live process otherwise — and until now
+                // to one of them — by the message the client quoted, else by
+                // the live process that last wrote to that number; with neither
+                // it waits in «WhatsApp por associar» (LF-100656) — and until now
                 // nothing on the screen said a choice had been made. Answering
                 // about the wrong credit is a real way to lose a client's trust,
                 // and the person reading the thread is the one who can tell.
@@ -10079,8 +10095,36 @@ class ProcessManagementController extends Controller
             ? route('process.whatsapp.media', ['proposalId' => $proposal->id, 'messageId' => $m->id])
             : null;
 
+        // LF-1465 — a nota de voz pode ser transcrita a pedido. O endereço só
+        // vai quando há serviço configurado e ainda não há texto; o texto já
+        // guardado só sai após revalidar conversa, áudio e lifecycle RGPD.
+        $isVoiceNote = \App\Services\WhatsAppTranscriptionService::isVoiceNote($m);
+        $transcriptionState = ['status' => 'idle', 'attempt' => null, 'transcription' => null, 'transcribed_at' => null, 'no_speech' => false, 'message' => null];
+        if ($isVoiceNote && Auth::user()) {
+            try {
+                $transcriptionState = app(\App\Services\WhatsAppTranscriptionService::class)->authorizeAndStatus(Auth::user(), $proposal->id, $m->id);
+            } catch (\Throwable) {
+                // Cache retirado/sem acesso não pode entrar nas props nem no log.
+                $isVoiceNote = false;
+            }
+        }
+        $hasTranscription = $transcriptionState['status'] === 'completed' && $transcriptionState['transcription'] !== '';
+        $noSpeech = $transcriptionState['no_speech'];
+        $transcribeUrl = $isVoiceNote && ! $hasTranscription && app(\App\Services\Speech\SpeechTranscriber::class)->configured()
+            ? route('process.whatsapp.transcribe', ['proposalId' => $proposal->id, 'messageId' => $m->id])
+            : null;
+
         return $base + [
             'hidden'            => false,
+            'transcription'     => $hasTranscription ? $transcriptionState['transcription'] : null,
+            'transcribed_at_formatted' => $hasTranscription ? $transcriptionState['transcribed_at'] : null,
+            'transcription_status' => $transcriptionState['status'],
+            'transcription_attempt' => $transcriptionState['attempt'],
+            'transcription_error' => $transcriptionState['message'],
+            'transcription_status_url' => $isVoiceNote
+                ? route('process.whatsapp.transcription-status', ['proposalId' => $proposal->id, 'messageId' => $m->id]) : null,
+            'transcription_no_speech' => $isVoiceNote && $noSpeech,
+            'transcribe_url'    => $transcribeUrl,
             'name'              => $stored ? \App\Services\WhatsAppMediaService::displayName($m) : null,
             'mime'              => $stored ? $m->media_mime : null,
             'size_label'        => $stored ? \App\Services\WhatsAppMediaService::sizeLabel((int) $m->media_size) : null,
@@ -15068,24 +15112,50 @@ class ProcessManagementController extends Controller
             // Linhas em branco do formulário caem abaixo, não são erro.
             'titles.*' => ['nullable', 'string', 'max:' . \App\Services\FundingExtraDocumentRequestService::TITLE_MAX],
             'notify'   => ['sometimes', 'boolean'],
+            // LF-1792 — o formulário opcional de cada título, pela mesma posição.
+            'templates'   => ['sometimes', 'array'],
+            'templates.*' => ['nullable', 'file', 'max:' . \App\Services\FundingExtraDocumentRequestService::TEMPLATE_MAX_KB],
         ], [
             'titles.required'   => 'Escreve o título do documento a pedir.',
             'titles.*.max'      => 'O título tem no máximo ' . \App\Services\FundingExtraDocumentRequestService::TITLE_MAX . ' caracteres.',
+            'templates.*.max'   => 'O formulário tem no máximo ' . intdiv(\App\Services\FundingExtraDocumentRequestService::TEMPLATE_MAX_KB, 1024) . ' MB.',
+            'templates.*.file'  => \App\Services\FundingExtraDocumentRequestService::TEMPLATE_INVALID_MESSAGE,
         ]);
 
-        $titles = collect($validated['titles'])
-            ->map(fn ($t) => \App\Services\FundingExtraDocumentRequestService::cleanTitle($t))
-            ->filter()
-            ->unique(fn ($t) => mb_strtolower($t))
-            ->values()
-            ->all();
+        // Os títulos limpos, sem vazios nem repetidos; o formulário segue o
+        // título da mesma linha do formulário.
+        $titles = [];
+        $templates = [];
+        $seen = [];
+        foreach ($validated['titles'] as $i => $raw) {
+            $title = \App\Services\FundingExtraDocumentRequestService::cleanTitle($raw);
+            $file = $request->file("templates.{$i}");
+            if ($title === '') {
+                if ($file) {
+                    return back()->withErrors(['extra_requests' => 'Escreve o título do documento do formulário anexado.']);
+                }
+                continue;
+            }
+            if (isset($seen[mb_strtolower($title)])) {
+                continue;
+            }
+            $seen[mb_strtolower($title)] = true;
+            if ($file) {
+                $extension = \App\Services\FundingExtraDocumentRequestService::templateExtension($file);
+                if ($extension === null) {
+                    return back()->withErrors(["templates.{$i}" => \App\Services\FundingExtraDocumentRequestService::TEMPLATE_INVALID_MESSAGE]);
+                }
+                $templates[count($titles)] = ['file' => $file, 'extension' => $extension];
+            }
+            $titles[] = $title;
+        }
         if ($titles === []) {
             return back()->withErrors(['extra_requests' => 'Escreve o título do documento a pedir.']);
         }
 
         // Debaixo do bloqueio do processo (a retirada do RGPD e a aprovação
         // relidas aí); o email sai depois, fora da transação.
-        $result = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $titles) {
+        $result = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $titles, $templates) {
             $locked = Proposal::whereKey($proposal->id)->first();
             if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($locked)) {
                 return ['error' => $refusal];
@@ -15095,7 +15165,7 @@ class ProcessManagementController extends Controller
                 return ['error' => 'Um processo tem no máximo ' . \App\Services\FundingExtraDocumentRequestService::MAX_PER_PROCESS . ' pedidos de outros documentos.'];
             }
 
-            return ['proposal' => $locked] + \App\Services\FundingExtraDocumentRequestService::create($locked, $titles, Auth::user(), false);
+            return ['proposal' => $locked] + \App\Services\FundingExtraDocumentRequestService::create($locked, $titles, Auth::user(), false, $templates);
         });
         if (isset($result['error'])) {
             return back()->withErrors(['extra_requests' => $result['error']]);
@@ -15180,5 +15250,95 @@ class ProcessManagementController extends Controller
         return $error
             ? back()->withErrors(['extra_requests' => $error])
             : back()->with('success', 'Pedido removido.');
+    }
+
+    /**
+     * LF-1792 — anexar (ou substituir) o formulário de um pedido «Outros
+     * documentos». As mesmas guardas de mudar o título; não avisa o cliente.
+     */
+    public function storeExtraDocRequestTemplate(Request $request, $proposalId, $requestId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canManageDocsValidation($proposal) || ! $this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'Apenas a gestão de crédito pode pedir documentos ao cliente.');
+        }
+        FundingRequiredDocument::query()->extrasFor($proposal->id)->findOrFail($requestId);
+
+        $request->validate([
+            'template' => ['required', 'file', 'max:' . \App\Services\FundingExtraDocumentRequestService::TEMPLATE_MAX_KB],
+        ], [
+            'template.required' => 'Escolhe o ficheiro do formulário.',
+            'template.file'     => \App\Services\FundingExtraDocumentRequestService::TEMPLATE_INVALID_MESSAGE,
+            'template.max'      => 'O formulário tem no máximo ' . intdiv(\App\Services\FundingExtraDocumentRequestService::TEMPLATE_MAX_KB, 1024) . ' MB.',
+        ]);
+        $file = $request->file('template');
+        $extension = \App\Services\FundingExtraDocumentRequestService::templateExtension($file);
+        if ($extension === null) {
+            return back()->withErrors(['template' => \App\Services\FundingExtraDocumentRequestService::TEMPLATE_INVALID_MESSAGE]);
+        }
+
+        $error = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $requestId, $file, $extension) {
+            $locked = Proposal::whereKey($proposal->id)->first();
+            $extra = FundingRequiredDocument::query()->extrasFor($locked->id)->lockForUpdate()->find($requestId);
+            if (! $extra) {
+                return 'Pedido não encontrado.';
+            }
+            if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($locked)) {
+                return $refusal;
+            }
+            \App\Services\FundingExtraDocumentRequestService::attachTemplate($locked, $extra, $file, $extension, Auth::user());
+
+            return null;
+        });
+
+        return $error
+            ? back()->withErrors(['extra_requests' => $error])
+            : back()->with('success', 'Formulário anexado.');
+    }
+
+    /** LF-1792 — tirar o formulário de um pedido (o pedido fica). */
+    public function destroyExtraDocRequestTemplate($proposalId, $requestId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canManageDocsValidation($proposal) || ! $this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'Apenas a gestão de crédito pode pedir documentos ao cliente.');
+        }
+
+        $error = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $requestId) {
+            $locked = Proposal::whereKey($proposal->id)->first();
+            $extra = FundingRequiredDocument::query()->extrasFor($locked->id)->lockForUpdate()->find($requestId);
+            if (! $extra) {
+                return 'Pedido não encontrado.';
+            }
+            if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($locked)) {
+                return $refusal;
+            }
+            \App\Services\FundingExtraDocumentRequestService::detachTemplate($locked, $extra, Auth::user());
+
+            return null;
+        });
+
+        return $error
+            ? back()->withErrors(['extra_requests' => $error])
+            : back()->with('success', 'Formulário retirado.');
+    }
+
+    /**
+     * LF-1792 — a equipa descarrega o formulário de um pedido: a mesma regra
+     * dos documentos do processo (canViewProposalDocuments), e o pedido tem de
+     * ser DESTE processo (o de outro é um 404).
+     */
+    public function showExtraDocRequestTemplate($proposalId, $requestId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canViewProposalDocuments($proposal)) {
+            abort(403, 'Não tem permissão para ver os documentos deste processo.');
+        }
+        $extra = FundingRequiredDocument::query()->extrasFor($proposal->id)->findOrFail($requestId);
+
+        return \App\Services\FundingExtraDocumentRequestService::templateDownload($extra);
     }
 }

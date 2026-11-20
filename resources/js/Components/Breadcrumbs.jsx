@@ -52,7 +52,28 @@ function usePageTitle(url) {
     return title;
 }
 
-export default function Breadcrumbs() {
+// LF-1683 — `variant="band"`: as mesmas migalhas dentro da banda escura da
+// Plataforma 2.0 (texto claro, sem a folga lateral da página). Por omissão,
+// exatamente o desenho de hoje.
+const VARIANTS = {
+    page: {
+        nav: "px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20 2xl:px-32 pt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm",
+        back: "inline-flex items-center gap-1 font-semibold text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-lg",
+        list: "flex flex-wrap items-center gap-1 text-neutral-600",
+        link: "hover:underline hover:text-primary",
+        current: "font-medium text-neutral-900 truncate max-w-[60vw]",
+    },
+    band: {
+        nav: "flex flex-wrap items-center gap-x-4 gap-y-1 text-sm",
+        back: "inline-flex items-center gap-1 font-semibold text-fg-on-band hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-surface-accent rounded-lg",
+        list: "flex flex-wrap items-center gap-1 text-fg-on-band-secondary",
+        link: "hover:underline hover:text-fg-on-band",
+        current: "font-medium text-fg-on-band truncate max-w-[60vw]",
+    },
+};
+
+export default function Breadcrumbs({ variant = "page" }) {
+    const v = VARIANTS[variant] ?? VARIANTS.page;
     const page = usePage();
     const routeAccess = page?.props?.routeAccess ?? {};
     const title = usePageTitle(page?.url);
@@ -78,26 +99,26 @@ export default function Breadcrumbs() {
         <nav
             aria-label="Breadcrumbs"
             data-testid="breadcrumbs"
-            className="px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20 2xl:px-32 pt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm"
+            className={v.nav}
         >
             <a
                 href={fallback ?? "#"}
                 onClick={goBack}
-                className="inline-flex items-center gap-1 font-semibold text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-lg"
+                className={v.back}
             >
                 <ChevronLeft className="w-4 h-4" aria-hidden="true" />
                 Voltar
             </a>
-            <ol className="flex flex-wrap items-center gap-1 text-neutral-600">
+            <ol className={v.list}>
                 {crumbs.map((crumb, i) => (
                     <li key={`${i}-${crumb.label}`} className="inline-flex items-center gap-1 min-w-0">
                         {i > 0 && <ChevronRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
                         {crumb.href ? (
-                            <Link href={crumb.href} className="hover:underline hover:text-primary">
+                            <Link href={crumb.href} className={v.link}>
                                 {crumb.label}
                             </Link>
                         ) : (
-                            <span aria-current="page" className="font-medium text-neutral-900 truncate max-w-[60vw]">
+                            <span aria-current="page" className={v.current}>
                                 {crumb.label}
                             </span>
                         )}

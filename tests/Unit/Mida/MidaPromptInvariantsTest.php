@@ -51,6 +51,16 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('Mida', $prompt);
     }
 
+    public function test_an_off_topic_regulation_is_not_presented_as_the_answer(): void
+    {
+        // LF-101012 (8/12 demo phrase): a DORA norm and a pension-fund norm were
+        // presented as «as principais regras» of insurance distribution.
+        $prompt = $this->promptFor('CEO');
+
+        $this->assertStringContainsString('confirme que trata do tema perguntado', $prompt);
+        $this->assertStringContainsString('não apresente os outros como «as principais regras»', $prompt);
+    }
+
     public function test_prompt_falls_back_to_a_neutral_role_label(): void
     {
         // A user mid-onboarding can have no role at all; the prompt must still
@@ -100,6 +110,26 @@ class MidaPromptInvariantsTest extends TestCase
      * é a única defesa que existe. Uma defesa que é só prompt tem de ser, no
      * mínimo, verificável — é o que esta asserção faz.
      */
+    /**
+     * LF-101015 eval: «quanto ganhei em fevereiro de 2019?» — 11 de 16 turnos
+     * responderam sem ferramenta, com um limite inventado («só os meses mais
+     * recentes»). A lista de meses só cobre os últimos 24: o mês concreto pede
+     * o resumo desse mês.
+     */
+    public function test_a_missing_period_is_checked_with_the_tool_before_being_called_missing(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+        $this->assertStringContainsString('consulte a ferramenta que o devolveria', $prompt);
+        $this->assertStringContainsString('para um mês concreto, a consulta desse mês', $prompt);
+        $this->assertStringContainsString('Nunca afirme limites que nenhuma ferramenta indicou', $prompt);
+
+        $defs = collect(app(MidaToolRegistry::class)->definitionsForUser(MidaEvalGrader::fakeUser('Consultant', 'Ana Ferreira')))
+            ->keyBy('function.name');
+        $months = $defs['list_commission_months']['function']['description'];
+        $this->assertStringContainsString('no máximo 24', $months);
+        $this->assertStringContainsString('Para um mês concreto (ex.: fevereiro de 2019) use get_commission_summary com year e month', $months);
+    }
+
     public function test_prompt_forbids_saying_she_navigated_without_running_the_tool(): void
     {
         $prompt = $this->promptFor('Consultant');
