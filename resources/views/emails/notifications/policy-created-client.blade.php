@@ -121,6 +121,32 @@
         </td>
     </tr>
 
+    {{-- ============ PREFERÊNCIAS DE CONTACTO (LF-1773) ============ --}}
+    {{-- Only in the client's own copy and only while email is not «Não»
+         (LF-1773, 19/11: also to clients who never answered): the link lets
+         the client confirm or change it. --}}
+    @if(!empty($data['contact_preferences_url']))
+    <tr>
+        <td style="padding: 24px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FDF5DC; border: 2px solid #E2A90C; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 22px 28px;">
+                        <p style="margin: 0 0 8px; color: #000000; font-size: 15px; font-weight: bold;">Como preferes ser contactado?</p>
+                        <p style="margin: 0 0 16px; color: #000000; font-size: 14px; line-height: 1.6;">Podemos contactar-te por email. Podes confirmar ou mudar esta escolha, também para o WhatsApp, a qualquer momento.</p>
+                        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto; background-color: #E2A90C; border-radius: 30px;">
+                            <tr>
+                                <td align="center" style="padding: 12px 24px;">
+                                    <a href="{{ $data['contact_preferences_url'] }}" target="_blank" rel="noopener noreferrer" style="color: #000000; font-size: 14px; font-weight: bold; text-decoration: none;">Confirmar ou alterar as minhas preferências de contacto</a>
+                                </td>
+                            </tr>
+                        </table>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+    @endif
+
     @include('emails.partials.social-follow')
 
     {{-- ============ NOTA DE AJUDA ============ --}}

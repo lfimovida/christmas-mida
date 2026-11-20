@@ -468,11 +468,14 @@ class DocumentStorageService
         // document row pointing at a path that has nothing behind it.
         self::putEncrypted($newPath, $encryptedContents);
 
-        // Update document record
+        // Update document record. LF-1773: a row an RGPD purge or a contested
+        // CC reading left blanked is live again with the new file — a stale
+        // purged_at would hide it from every reader while it sits on disk.
         $existingDocument->update([
             'name' => $newFile->getClientOriginalName(),
             'path' => $newPath,
             'size' => $compressedSize ?? $newFile->getSize(),
+            'purged_at' => null,
         ]);
 
         return $existingDocument->fresh();
@@ -715,11 +718,14 @@ class DocumentStorageService
         // document row pointing at a path that has nothing behind it.
         self::putEncrypted($newPath, $encryptedContents);
 
-        // Update document record
+        // Update document record. LF-1773: a row an RGPD purge or a contested
+        // CC reading left blanked is live again with the new file — a stale
+        // purged_at would hide it from every reader while it sits on disk.
         $existingDocument->update([
             'name' => $newFile->getClientOriginalName(),
             'path' => $newPath,
             'size' => $compressedSize ?? $newFile->getSize(),
+            'purged_at' => null,
         ]);
 
         return $existingDocument->fresh();
