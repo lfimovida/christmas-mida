@@ -87,6 +87,7 @@ final class MidaWriteGate
 
     private const TITLES = [
         'add_process_note' => 'Adicionar nota ao processo',
+        'create_house' => 'Criar imóvel (rascunho)',
         'add_real_estate_note' => 'Adicionar nota ao processo de Imobiliário',
         'update_process_priority' => 'Alterar a prioridade do processo',
         'update_process_stage' => 'Alterar a etapa do processo',

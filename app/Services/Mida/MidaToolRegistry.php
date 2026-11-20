@@ -191,6 +191,7 @@ class MidaToolRegistry
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
+        'create_house' => 'A criar o imóvel (rascunho)…',
         'add_real_estate_note' => 'A registar a nota no processo de Imobiliário…',
         'update_process_priority' => 'A alterar a prioridade do processo…',
         'update_process_stage' => 'A mover a etapa do processo…',
@@ -476,6 +477,8 @@ class MidaToolRegistry
         'update_process_credit_manager', 'create_lead', 'update_lead_status',
         'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
         'start_insurance_proposal',
+        // LF-1829 (LF-1825 #23)
+        'create_house',
         // LF-1828 (LF-1825 #26)
         'add_real_estate_note',
     ];
@@ -536,6 +539,10 @@ class MidaToolRegistry
             $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
                 && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
+            // LF-1829 — a Gestão de Imóveis (o middleware HousingManagementAccess da
+            // rota, que a chamada direta ao controlador não passa: volta a ser
+            // verificado na execução).
+            $name === 'create_house' => \App\Support\HousingManagementAccess::allows($user),
             // LF-1828 — quem abre os Processos de Imobiliário (o checkAccess da rota);
             // o processo e a regra da nota são verificados na execução.
             $name === 'add_real_estate_note' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
@@ -1098,6 +1105,7 @@ class MidaToolRegistry
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
+                'create_house' => $this->createHouse($args, $user),
                 'add_real_estate_note' => $this->addRealEstateNote($args, $user),
                 'update_process_priority' => $this->updateProcessPriority($args, $user),
                 'update_process_stage' => $this->updateProcessStage($args, $user),
@@ -3132,6 +3140,117 @@ class MidaToolRegistry
             $user,
             fn ($response) => $this->createdLeadFromRedirect($response)
         );
+    }
+
+    /**
+     * LF-1829 (LF-1825 #23) — «Criar imóvel» da Gestão de Imóveis, como
+     * RASCUNHO: a Mida nunca publica (publicar pede fotografias e o Certificado
+     * Energético, LF-1502, e isso fica no ecrã). A escrita é a ação real
+     * (Admin\HouseController::store) com is_active=false; para o Agente de
+     * Imobiliário o próprio store põe-no como agente e a casa «pendente».
+     * HousingManagementAccess é o middleware da rota: a chamada direta não o
+     * atravessa, por isso é verificado aqui também.
+     */
+    private function createHouse(array $args, User $user): array
+    {
+        if (! \App\Support\HousingManagementAccess::allows($user)) {
+            return $this->fail('Sem acesso à Gestão de Imóveis.');
+        }
+        if ($form = $this->collectFields('create_house', [
+            'listing_type' => ['label' => 'Venda ou arrendamento', 'required' => true, 'type' => 'enum', 'allowed' => ['buy', 'rent'], 'hint' => 'buy = venda; rent = arrendamento.'],
+            'property_type' => ['label' => 'Tipo de imóvel', 'required' => true, 'example' => 'Moradia T3'],
+            'location' => ['label' => 'Morada', 'required' => true],
+            'city' => ['label' => 'Concelho / cidade', 'required' => true],
+            'price' => ['label' => 'Preço (€)', 'required' => true, 'type' => 'number'],
+            'bedrooms' => ['label' => 'Quartos', 'required' => true, 'type' => 'integer'],
+            'bathrooms' => ['label' => 'Casas de banho', 'required' => true, 'type' => 'integer'],
+            'area' => ['label' => 'Área (m²)', 'required' => true, 'type' => 'number'],
+            'district' => ['label' => 'Freguesia / zona'],
+            'title' => ['label' => 'Título do anúncio'],
+            'description' => ['label' => 'Descrição'],
+            'year_built' => ['label' => 'Ano de construção', 'type' => 'integer'],
+            'energy_rating' => ['label' => 'Classe energética', 'example' => 'B'],
+        ], $args)) {
+            return $form;
+        }
+
+        // Como na proposta de compra (t3z): «240.000» é 240 mil, não 240,00 €.
+        $price = MidaEuroAmount::parse($args['price']);
+        if ($price === null || $price <= 0) {
+            return $this->fail('Preço inválido: indique só o valor em euros, por exemplo 240000 ou 240.000.');
+        }
+        $area = MidaEuroAmount::parse($args['area']);
+        if ($area === null || $area <= 0) {
+            return $this->fail('Área inválida: indique só os m², por exemplo 108 ou 108,5.');
+        }
+
+        $payload = array_filter([
+            'listing_type' => $args['listing_type'],
+            'property_type' => trim((string) $args['property_type']),
+            'location' => trim((string) $args['location']),
+            'city' => trim((string) $args['city']),
+            'price' => $price,
+            'bedrooms' => $args['bedrooms'],
+            'bathrooms' => $args['bathrooms'],
+            'area' => $area,
+            'district' => isset($args['district']) ? trim((string) $args['district']) : null,
+            'title' => isset($args['title']) ? trim((string) $args['title']) : null,
+            'description' => $args['description'] ?? null,
+            'year_built' => $args['year_built'] ?? null,
+            'energy_rating' => $args['energy_rating'] ?? null,
+        ], fn ($v) => $v !== null && $v !== '') + ['is_active' => false];
+
+        if ($this->isDryRun($args)) {
+            return $this->preview('create_house', array_filter([
+                'ação' => 'CRIAR um imóvel em rascunho (não publicado)',
+                'tipo' => $payload['property_type'],
+                'negócio' => $payload['listing_type'] === 'rent' ? 'arrendamento' : 'venda',
+                'morada' => $payload['location'],
+                'concelho' => $payload['city'],
+                'freguesia' => $payload['district'] ?? null,
+                'preço' => MidaEuroAmount::format($price),
+                'quartos' => $payload['bedrooms'],
+                'casas de banho' => $payload['bathrooms'],
+                'área' => MidaEuroAmount::format($area, 'm²'),
+                'título' => $payload['title'] ?? null,
+                'ano' => $payload['year_built'] ?? null,
+                'classe energética' => $payload['energy_rating'] ?? null,
+                'descrição' => $payload['description'] ?? null,
+                'depois' => 'fotografias, documentos e publicação no ecrã Gestão de Imóveis',
+            ], fn ($v) => $v !== null));
+        }
+
+        // store() redirects to the list without the id: the row is the one this
+        // call created (its own created event), never «the newest house with
+        // this address», which a parallel save by someone else could be.
+        $createdId = null;
+        $capturing = true;
+        \Illuminate\Support\Facades\Event::listen('eloquent.created: '.\App\Models\House::class,
+            function ($house) use (&$createdId, &$capturing) {
+                if ($capturing && $createdId === null) {
+                    $createdId = (int) $house->id;
+                }
+            });
+
+        try {
+            return $this->invokeController(
+                fn () => app(\App\Http\Controllers\Admin\HouseController::class)->store($this->makeRequest($payload, $user)),
+                $user,
+                function () use (&$createdId, &$capturing) {
+                    $capturing = false;
+                    $house = $createdId === null ? null : \App\Models\House::find($createdId);
+                    if (! $house) {
+                        return $this->fail('O imóvel não parece ter sido criado.');
+                    }
+
+                    return $this->ok(['success' => true, 'house_id' => $house->id, 'published' => (bool) $house->is_active,
+                        'url' => '/admin/imoveis/'.$house->id.'/editar',
+                        'next' => 'Rascunho criado. Fotografias, documentos e publicação fazem-se no ecrã do imóvel.']);
+                }
+            );
+        } finally {
+            $capturing = false;
+        }
     }
 
     private function createdLeadFromRedirect($response): array
@@ -5738,6 +5857,35 @@ class MidaToolRegistry
                             'priority_flag' => ['type' => 'boolean'],
                             'rating' => ['type' => 'integer', 'description' => '0 a 3 estrelas.'],
                             'assigned_consultant_id' => ['type' => 'integer', 'description' => 'Consultor responsável, da estrutura do utilizador.'],
+                            'dry_run' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'create_house' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'create_house',
+                    'description' => 'Cria um imóvel na Gestão de Imóveis como RASCUNHO (não publicado). Use para «cria o imóvel T3 em Vila Real, 240 mil». '
+                        .'Nunca publica: fotografias, documentos, Certificado Energético e a publicação fazem-se no ecrã do imóvel (diga-o). '
+                        .'Se faltarem dados devolve status="missing_fields" — pergunte-os UM de cada vez e nunca os invente. ESCRITA: dry_run=true primeiro, dry_run=false após confirmação.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['dry_run'],
+                        'properties' => [
+                            'listing_type' => ['type' => 'string', 'enum' => ['buy', 'rent'], 'description' => 'buy = venda; rent = arrendamento.'],
+                            'property_type' => ['type' => 'string', 'description' => 'Ex.: Moradia T3, Apartamento T2.'],
+                            'location' => ['type' => 'string', 'description' => 'Morada.'],
+                            'city' => ['type' => 'string'],
+                            'district' => ['type' => 'string', 'description' => 'Freguesia / zona.'],
+                            'price' => ['type' => 'number', 'description' => 'Preço em euros.'],
+                            'bedrooms' => ['type' => 'integer'],
+                            'bathrooms' => ['type' => 'integer'],
+                            'area' => ['type' => 'number', 'description' => 'Área em m².'],
+                            'title' => ['type' => 'string'],
+                            'description' => ['type' => 'string'],
+                            'year_built' => ['type' => 'integer'],
+                            'energy_rating' => ['type' => 'string', 'description' => 'Classe energética (até 2 caracteres, ex. A+, B).'],
                             'dry_run' => ['type' => 'boolean'],
                         ],
                     ],
