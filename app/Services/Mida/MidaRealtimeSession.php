@@ -3,6 +3,7 @@
 namespace App\Services\Mida;
 
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -221,6 +222,91 @@ final class MidaRealtimeSession
     public static function ratePerMinute(): int
     {
         return self::number('rate_per_minute', 30, true, 1);
+    }
+
+    public static function usageRatePerMinute(): int
+    {
+        return self::number('usage_rate_per_minute', 60, true, 1);
+    }
+
+    public static function usageMaxTokens(): int
+    {
+        return self::number('usage_max_tokens', 100000, true, 1);
+    }
+
+    public static function reportWindow(): int
+    {
+        return self::number('report_window', 7200, true, 1);
+    }
+
+    private const SESSION_MARK = 'mida.realtime.session.';
+
+    /** This person minted a session: for reportWindow() they may report usage or a WebRTC failure. */
+    public static function markSession(User $user): void
+    {
+        Cache::put(self::SESSION_MARK.$user->id, 1, self::reportWindow());
+    }
+
+    public static function hasRecentSession(User $user): bool
+    {
+        return Cache::has(self::SESSION_MARK.$user->id);
+    }
+
+    /**
+     * A browser-reported `response.done` usage block → six non-negative integers,
+     * each at most usageMaxTokens(), cached never above its input. Whatever the
+     * browser sends (strings, negatives, floats, nesting, extra keys) cannot write
+     * anything else. Totals are recomputed from the parts, never taken from it.
+     *
+     * Shape read (OpenAI Realtime spec, which Azure follows): {input_token_details:
+     * {text_tokens, audio_tokens, cached_tokens_details: {text_tokens, audio_tokens}},
+     * output_token_details: {text_tokens, audio_tokens}}.
+     *
+     * @return array{input_text: int, input_audio: int, cached_text: int, cached_audio: int, output_text: int, output_audio: int}
+     */
+    public static function clampUsage(mixed $usage): array
+    {
+        $max = self::usageMaxTokens();
+        $get = function (array $path) use ($usage, $max): int {
+            $value = $usage;
+            foreach ($path as $key) {
+                $value = is_array($value) ? ($value[$key] ?? null) : null;
+            }
+            if (is_bool($value) || ! is_numeric($value)) {
+                return 0;
+            }
+
+            return (int) min($max, max(0, (int) floor((float) $value)));
+        };
+
+        $inputText = $get(['input_token_details', 'text_tokens']);
+        $inputAudio = $get(['input_token_details', 'audio_tokens']);
+
+        return [
+            'input_text' => $inputText,
+            'input_audio' => $inputAudio,
+            'cached_text' => min($inputText, $get(['input_token_details', 'cached_tokens_details', 'text_tokens'])),
+            'cached_audio' => min($inputAudio, $get(['input_token_details', 'cached_tokens_details', 'audio_tokens'])),
+            'output_text' => $get(['output_token_details', 'text_tokens']),
+            'output_audio' => $get(['output_token_details', 'audio_tokens']),
+        ];
+    }
+
+    /**
+     * Record one clamped usage block (model = the deployment). Called from here so
+     * the recorder attributes the row to this consumer (MidaProviderFactory::CONSUMERS).
+     *
+     * @return bool false when there was nothing to record (all zero)
+     */
+    public function recordUsage(mixed $usage): bool
+    {
+        $clamped = self::clampUsage($usage);
+        if (array_sum($clamped) === 0) {
+            return false;
+        }
+        MidaAiUsageRecorder::recordRealtime((string) self::cfg('deployment'), $clamped);
+
+        return true;
     }
 
     /** @return array{silence: float, low: float, mid: float, high: float} ascending; invalid → defaults */

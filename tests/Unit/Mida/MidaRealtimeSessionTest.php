@@ -41,6 +41,18 @@ class MidaRealtimeSessionTest extends TestCase
         'MIDA_REALTIME_LIPSYNC_LOW' => ['lipsync_low', '0.05'],
         'MIDA_REALTIME_LIPSYNC_MID' => ['lipsync_mid', '0.1'],
         'MIDA_REALTIME_LIPSYNC_HIGH' => ['lipsync_high', '0.2'],
+        'MIDA_REALTIME_BREAKER_FAILURES' => ['breaker_failures', '5'],
+        'MIDA_REALTIME_BREAKER_COOLDOWN' => ['breaker_cooldown', '120'],
+        'MIDA_REALTIME_USAGE_RATE_PER_MINUTE' => ['usage_rate_per_minute', '20'],
+        'MIDA_REALTIME_USAGE_MAX_TOKENS' => ['usage_max_tokens', '50000'],
+        'MIDA_REALTIME_REPORT_WINDOW' => ['report_window', '600'],
+        'MIDA_REALTIME_PRICE_CURRENCY' => ['prices.currency', 'EUR'],
+        'MIDA_REALTIME_PRICE_TEXT_INPUT' => ['prices.text_input', '5.00'],
+        'MIDA_REALTIME_PRICE_TEXT_CACHED_INPUT' => ['prices.text_cached_input', '0.50'],
+        'MIDA_REALTIME_PRICE_TEXT_OUTPUT' => ['prices.text_output', '20.00'],
+        'MIDA_REALTIME_PRICE_AUDIO_INPUT' => ['prices.audio_input', '40.00'],
+        'MIDA_REALTIME_PRICE_AUDIO_CACHED_INPUT' => ['prices.audio_cached_input', '0.50'],
+        'MIDA_REALTIME_PRICE_AUDIO_OUTPUT' => ['prices.audio_output', '80.00'],
     ];
 
     /** services.mida.realtime booted from a clean environment holding only $variables. */
@@ -104,6 +116,20 @@ class MidaRealtimeSessionTest extends TestCase
             'lipsync_low' => 0.04,
             'lipsync_mid' => 0.08,
             'lipsync_high' => 0.14,
+            'breaker_failures' => 3,
+            'breaker_cooldown' => 300,
+            'usage_rate_per_minute' => 60,
+            'usage_max_tokens' => 100000,
+            'report_window' => 7200,
+            'prices' => [
+                'currency' => 'USD',
+                'text_input' => '4.00',
+                'text_cached_input' => '0.40',
+                'text_output' => '16.00',
+                'audio_input' => '32.00',
+                'audio_cached_input' => '0.40',
+                'audio_output' => '64.00',
+            ],
         ], self::realtimeConfig([]));
     }
 
@@ -115,7 +141,7 @@ class MidaRealtimeSessionTest extends TestCase
 
     public function test_every_variable_overrides_its_key(): void
     {
-        $config = self::realtimeConfig(array_map(fn ($pair) => $pair[1], self::OVERRIDES));
+        $config = \Illuminate\Support\Arr::dot(self::realtimeConfig(array_map(fn ($pair) => $pair[1], self::OVERRIDES)));
 
         foreach (self::OVERRIDES as $variable => [$key, $value]) {
             $this->assertSame($value, (string) $config[$key], $variable);

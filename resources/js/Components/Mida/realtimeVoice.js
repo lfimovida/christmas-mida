@@ -11,6 +11,23 @@ export const DATA_CHANNEL = "oai-events";
 /** Our own endpoints: the ephemeral session and the server-side tool runner. */
 export const SESSION_URL = "/web-api/mida/realtime/session";
 export const TOOL_URL = "/web-api/mida/realtime/tool";
+/** Usage of each response.done (recorded server-side as client-reported). */
+export const USAGE_URL = "/web-api/mida/realtime/usage";
+/** «WebRTC never came up» — counts toward the server's circuit breaker. */
+export const REPORT_URL = "/web-api/mida/realtime/report";
+
+/**
+ * The body POSTed to USAGE_URL for one `response.done`, or null when it carries
+ * no usage. Only the token-detail objects travel (the server clamps them again).
+ */
+export function usagePayload(usage) {
+    if (!usage || typeof usage !== "object") return null;
+    const pick = (o) => (o && typeof o === "object" ? o : undefined);
+    const input = pick(usage.input_token_details);
+    const output = pick(usage.output_token_details);
+    if (!input && !output) return null;
+    return { usage: { input_token_details: input ?? {}, output_token_details: output ?? {} } };
+}
 
 /**
  * The one wait that cannot come from the server: the session request itself
@@ -163,7 +180,7 @@ export function createToolTurn(send) {
  * Map one realtime server event to the handler that cares about it. Unknown
  * events are ignored (the API sends many more than we use).
  *
- * @param {object} h handlers: onResponseCreated, onResponseDone, onAssistantDelta(id, delta),
+ * @param {object} h handlers: onResponseCreated, onResponseDone(id, usage), onAssistantDelta(id, delta),
  *   onAssistantDone(id, text), onUserTranscript(id, text), onSpeechStarted, onSpeechStopped,
  *   onAudioStarted, onAudioStopped, onFunctionCall({ callId, name, arguments }), onError(message)
  */
@@ -176,7 +193,7 @@ export function createRealtimeDispatcher(h) {
                 call("onResponseCreated", evt.response?.id ?? null);
                 break;
             case "response.done":
-                call("onResponseDone", evt.response?.id ?? null);
+                call("onResponseDone", evt.response?.id ?? null, evt.response?.usage ?? null);
                 break;
             case "response.output_audio_transcript.delta":
                 call("onAssistantDelta", evt.response_id ?? evt.item_id ?? "rt", String(evt.delta ?? ""));

@@ -275,6 +275,10 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('mida-realtime', fn (Request $request) => Limit::perMinute(\App\Services\Mida\MidaRealtimeSession::ratePerMinute())->by(
             $request->user() ? 'mida-realtime:'.$request->user()->id : 'mida-realtime-ip:'.$request->ip()
         ));
+        // LF-1919 — o uso que o browser comunica de cada resposta (response.done).
+        RateLimiter::for('mida-realtime-usage', fn (Request $request) => Limit::perMinute(\App\Services\Mida\MidaRealtimeSession::usageRatePerMinute())->by(
+            $request->user() ? 'mida-realtime-usage:'.$request->user()->id : 'mida-realtime-usage-ip:'.$request->ip()
+        ));
 
         // LF-100649 — consultas de profissões/perguntas do simulador de
         // Acidentes Pessoais (falam com a Real Vida, também usadas pelo staff).

@@ -13,6 +13,9 @@ import {
     SESSION_URL,
     timeoutMs,
     TOOL_URL,
+    REPORT_URL,
+    USAGE_URL,
+    usagePayload,
     wantsSpeechFallback,
 } from "./realtimeVoice";
 
@@ -182,6 +185,14 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             lipsync: lipsyncThresholds(null), toolTimeoutMs: 60000, manual: false, fallback: null, connected: false,
         };
         // MIDA_REALTIME_FALLBACK=speech: hand over to today's speech chain instead of failing.
+        // WebRTC never came up after a good mint: tell the server's breaker (it counts
+        // one report per person per cooldown), whatever the fallback setting.
+        let failureSent = false;
+        const reportWebrtcFailure = () => {
+            if (failureSent) return;
+            failureSent = true;
+            window.axios.post(apiUrl(REPORT_URL), { kind: "webrtc_failed" }, { timeout: SESSION_REQUEST_TIMEOUT_MS }).catch(() => {});
+        };
         const fallBack = (body, reason) => {
             if (stale() || !wantsSpeechFallback(body)) return false;
             if (sessionRef.current === session) closeSession();
@@ -249,7 +260,13 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             session.channel = channel;
             const dispatch = createRealtimeDispatcher({
                 onResponseCreated: () => session.turn.responseStarted(),
-                onResponseDone: () => session.turn.responseDone(),
+                onResponseDone: (_id, usage) => {
+                    session.turn.responseDone();
+                    // The audio goes browser → Azure, so only the browser sees the usage:
+                    // it is reported (fire and forget) and recorded as client-reported.
+                    const body = usagePayload(usage);
+                    if (body) window.axios.post(apiUrl(USAGE_URL), body, { timeout: session.toolTimeoutMs }).catch(() => {});
+                },
                 onAssistantDelta: (id, delta) => {
                     const text = (transcriptsRef.current.get(id) || "") + delta;
                     transcriptsRef.current.set(id, text);
@@ -320,6 +337,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                 if (pc.connectionState === "connected") session.connected = true;
                 if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
                     // Never came up: WebRTC is the failure, so the fallback applies.
+                    if (!session.connected) reportWebrtcFailure();
                     if (!session.connected && fallBack(data, "webrtc")) return;
                     setError("A ligação de voz caiu.");
                     closeSession();
@@ -328,6 +346,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             setListening(true);
         } catch (e) {
             // A refused or timed-out SDP exchange is WebRTC failing too.
+            if (negotiating && !stale()) reportWebrtcFailure();
             if (negotiating && fallBack(data, "webrtc")) return;
             const overtaken = stale();
             if (sessionRef.current === session) closeSession();

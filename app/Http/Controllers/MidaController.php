@@ -6,6 +6,7 @@ use App\Models\GeneralSetting;
 use App\Models\MidaConversation;
 use App\Services\Mida\MidaChatService;
 use App\Services\Mida\MidaErrorReporter;
+use App\Services\Mida\MidaRealtimeBreaker;
 use App\Services\Mida\MidaRealtimeSession;
 use App\Support\MidaAccess;
 use App\Support\MidaDailyLimit;
@@ -169,6 +170,19 @@ class MidaController extends Controller
         if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::configured()) {
             return response()->json(['message' => 'Voz em tempo real não configurada neste ambiente.'], 404);
         }
+        $unavailable = fn () => response()->json([
+            'message' => 'A voz em tempo real não está disponível de momento.',
+            // MIDA_REALTIME_FALLBACK: the browser falls back to today's speech chain, or not.
+            'fallback' => MidaRealtimeSession::fallback(),
+        ], 503);
+
+        // The breaker is open (Azure failing): answer at once, without calling it
+        // and without spending the person's daily limit.
+        $breaker = app(MidaRealtimeBreaker::class);
+        if (! $breaker->allowsAttempt()) {
+            return $unavailable();
+        }
+
         // LF-100651 — uma sessão de voz gasta do limite diário como uma mensagem.
         if (! MidaDailyLimit::consume($request->user())) {
             return response()->json(['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true], 429);
@@ -177,12 +191,12 @@ class MidaController extends Controller
         try {
             $session = $realtime->mint($request->user());
         } catch (RuntimeException|\Illuminate\Http\Client\ConnectionException) {
-            // MIDA_REALTIME_FALLBACK: the browser falls back to today's speech chain, or not.
-            return response()->json([
-                'message' => 'A voz em tempo real não está disponível de momento.',
-                'fallback' => MidaRealtimeSession::fallback(),
-            ], 503);
+            $breaker->recordFailure();
+
+            return $unavailable();
         }
+        $breaker->recordSuccess();
+        MidaRealtimeSession::markSession($request->user());
 
         $now = now()->getTimestamp();
 
@@ -197,6 +211,46 @@ class MidaController extends Controller
             // The non-secret knobs the browser needs (MIDA_REALTIME_*): turn detection,
             // timeouts, fallback and lip-sync thresholds. Nothing else reaches it.
         ] + MidaRealtimeSession::clientConfig());
+    }
+
+    /**
+     * LF-1919 — the usage of one realtime response, as the browser saw it in its
+     * `response.done` (the audio goes browser → Azure, so the server never sees
+     * the call). Clamped and recorded as client-reported (MidaRealtimeSession::
+     * recordUsage). Only after this person minted a session; throttled per user.
+     */
+    public function realtimeUsage(Request $request, MidaRealtimeSession $realtime): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
+            return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
+        }
+        $validated = $request->validate(['usage' => 'required|array']);
+
+        return response()->json(['recorded' => $realtime->recordUsage($validated['usage'])]);
+    }
+
+    /**
+     * LF-1919 — the browser says WebRTC never came up after a successful mint.
+     * Counts toward the breaker at most once per person per cooldown, only after
+     * this person minted a session, and can never reset or close it.
+     */
+    public function realtimeReport(Request $request): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
+            return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
+        }
+        $request->validate(['kind' => 'required|string|in:webrtc_failed']);
+
+        $counted = app(MidaRealtimeBreaker::class)->reportClientFailure((int) $request->user()->id);
+        Log::info('Mida realtime client failure', ['kind' => 'webrtc_failed', 'counted' => $counted]);
+
+        return response()->json(['counted' => $counted]);
     }
 
     /**

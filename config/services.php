@@ -449,6 +449,35 @@ return [
             'lipsync_low' => EnvDefault::get('MIDA_REALTIME_LIPSYNC_LOW', 0.04),
             'lipsync_mid' => EnvDefault::get('MIDA_REALTIME_LIPSYNC_MID', 0.08),
             'lipsync_high' => EnvDefault::get('MIDA_REALTIME_LIPSYNC_HIGH', 0.14),
+            // Circuit breaker (MidaRealtimeBreaker, app-wide, in the cache): after this many
+            // consecutive mint failures/timeouts (browser-reported WebRTC failures count
+            // too, at most one per user per cooldown) the session endpoint answers 503 +
+            // fallback without calling Azure for `cooldown` seconds, then lets ONE attempt
+            // through (half-open): success closes it, failure opens it again.
+            'breaker_failures' => EnvDefault::get('MIDA_REALTIME_BREAKER_FAILURES', 3),
+            'breaker_cooldown' => EnvDefault::get('MIDA_REALTIME_BREAKER_COOLDOWN', 300),
+            // Usage reported by the browser from each response.done (the audio goes browser
+            // → Azure, so the server never sees it): requests per minute per user, and the
+            // ceiling of any one token count in one response (a larger value is clamped).
+            'usage_rate_per_minute' => EnvDefault::get('MIDA_REALTIME_USAGE_RATE_PER_MINUTE', 60),
+            'usage_max_tokens' => EnvDefault::get('MIDA_REALTIME_USAGE_MAX_TOKENS', 100000),
+            // Seconds after minting a session during which that person may report usage
+            // or a WebRTC failure: no session, nothing to report.
+            'report_window' => EnvDefault::get('MIDA_REALTIME_REPORT_WINDOW', 7200),
+            // gpt-realtime list prices, USD per million tokens, for the tariff rows
+            // (MidaMeetTariffSeeder::realtimeTariffs, shared with the Meet worker's
+            // provider azure_openai / service realtime). Defaults: Azure OpenAI published
+            // list price for gpt-realtime (Global), https://azure.microsoft.com/en-us/pricing/details/cognitive-services/openai-service/
+            // — NOT re-verified for the gpt-realtime-2.1 deployment: confirm before seeding.
+            'prices' => [
+                'currency' => EnvDefault::get('MIDA_REALTIME_PRICE_CURRENCY', 'USD'),
+                'text_input' => EnvDefault::get('MIDA_REALTIME_PRICE_TEXT_INPUT', '4.00'),
+                'text_cached_input' => EnvDefault::get('MIDA_REALTIME_PRICE_TEXT_CACHED_INPUT', '0.40'),
+                'text_output' => EnvDefault::get('MIDA_REALTIME_PRICE_TEXT_OUTPUT', '16.00'),
+                'audio_input' => EnvDefault::get('MIDA_REALTIME_PRICE_AUDIO_INPUT', '32.00'),
+                'audio_cached_input' => EnvDefault::get('MIDA_REALTIME_PRICE_AUDIO_CACHED_INPUT', '0.40'),
+                'audio_output' => EnvDefault::get('MIDA_REALTIME_PRICE_AUDIO_OUTPUT', '64.00'),
+            ],
         ],
 
         'azure' => [

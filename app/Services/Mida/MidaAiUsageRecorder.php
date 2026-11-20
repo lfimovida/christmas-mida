@@ -104,6 +104,39 @@ final class MidaAiUsageRecorder
         ]);
     }
 
+    /**
+     * LF-1919 — one gpt-realtime response, as the BROWSER reported it from its
+     * `response.done` (the audio goes browser → Azure; the server never sees the
+     * call). `client_reported` marks the row so it is never read as measured.
+     * The counts arrive already clamped (MidaRealtimeSession::clampUsage).
+     *
+     * @param  array{input_text: int, input_audio: int, cached_text: int, cached_audio: int, output_text: int, output_audio: int}  $usage
+     */
+    public static function recordRealtime(?string $model, array $usage): void
+    {
+        $input = $usage['input_text'] + $usage['input_audio'];
+        $output = $usage['output_text'] + $usage['output_audio'];
+        self::write([
+            'provider' => 'azure',
+            'model' => $model,
+            'kind' => 'realtime',
+            'outcome' => 'ok',
+            'streaming' => true,
+            'attempts' => 1,
+            'prompt_tokens' => $input,
+            'completion_tokens' => $output,
+            'cached_tokens' => $usage['cached_text'] + $usage['cached_audio'],
+            'reasoning_tokens' => null,
+            'duration_ms' => null,
+            'input_text_tokens' => $usage['input_text'],
+            'input_audio_tokens' => $usage['input_audio'],
+            'cached_audio_tokens' => $usage['cached_audio'],
+            'output_text_tokens' => $usage['output_text'],
+            'output_audio_tokens' => $usage['output_audio'],
+            'client_reported' => true,
+        ]);
+    }
+
     /** Delete rows past the retention window; returns how many went. */
     public static function prune(): int
     {

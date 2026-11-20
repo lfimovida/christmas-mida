@@ -323,4 +323,179 @@ class MidaRealtimeVoiceTest extends TestCase
             'name' => 'get_current_user', 'arguments' => '{not json', 'call_id' => 'call_b',
         ])->assertOk()->assertJsonPath('ok', false);
     }
+
+    // ------------------------------------------------------ circuit breaker --
+
+    public function test_consecutive_mint_failures_open_the_breaker_without_spending_the_daily_limit(): void
+    {
+        config()->set('services.mida.realtime.breaker_failures', 3);
+        config()->set('services.mida.realtime.breaker_cooldown', 300);
+        $user = $this->staff('CEO', 'rt-breaker@synthetic.test');
+        Http::fake(['*' => Http::response(['error' => ['code' => 'ServiceUnavailable']], 503)]);
+
+        foreach (range(1, 3) as $_) {
+            $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertStatus(503)->assertJsonPath('fallback', 'speech');
+        }
+        Http::assertSentCount(3);
+        $this->assertSame(3, \App\Support\MidaDailyLimit::usedToday($user));
+        $this->assertSame('open', (new \App\Services\Mida\MidaRealtimeBreaker)->state());
+
+        // Open: answered at once, Azure not called, the limit not spent.
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertStatus(503)
+            ->assertJsonPath('fallback', 'speech')->assertJsonMissingPath('client_secret');
+        Http::assertSentCount(3);
+        $this->assertSame(3, \App\Support\MidaDailyLimit::usedToday($user));
+    }
+
+    public function test_after_the_cooldown_one_probe_and_a_good_mint_closes_it(): void
+    {
+        config()->set('services.mida.realtime.breaker_failures', 1);
+        config()->set('services.mida.realtime.breaker_cooldown', 60);
+        $user = $this->staff('CEO', 'rt-probe@synthetic.test');
+        $this->freezeTime();
+        Http::fakeSequence('https://lf-teste.openai.azure.com/*')
+            ->push(['error' => ['code' => 'Down']], 500)
+            ->push(['value' => self::EPHEMERAL, 'expires_at' => now()->getTimestamp() + 60]);
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertStatus(503);
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertStatus(503);
+        Http::assertSentCount(1);
+
+        $this->travel(60)->seconds();
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk()
+            ->assertJsonPath('client_secret', self::EPHEMERAL);
+        Http::assertSentCount(2);
+        $this->assertSame('closed', (new \App\Services\Mida\MidaRealtimeBreaker)->state());
+        $this->assertSame(0, (new \App\Services\Mida\MidaRealtimeBreaker)->failures());
+    }
+
+    public function test_the_breaker_fallback_follows_the_config(): void
+    {
+        config()->set('services.mida.realtime.breaker_failures', 1);
+        config()->set('services.mida.realtime.fallback', 'none');
+        $user = $this->staff('CEO', 'rt-breaker-none@synthetic.test');
+        Http::fake(['*' => Http::response([], 500)]);
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertStatus(503)->assertJsonPath('fallback', 'none');
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertStatus(503)->assertJsonPath('fallback', 'none');
+        Http::assertSentCount(1);
+    }
+
+    // ----------------------------------------------------- browser reports --
+
+    public function test_a_webrtc_failure_report_needs_a_minted_session_and_counts_once_per_person(): void
+    {
+        config()->set('services.mida.realtime.breaker_failures', 3);
+        $this->fakeAzure();
+        $user = $this->staff('CEO', 'rt-report@synthetic.test');
+        $breaker = new \App\Services\Mida\MidaRealtimeBreaker;
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/report', ['kind' => 'webrtc_failed'])->assertNotFound();
+        $this->assertSame(0, $breaker->failures(), 'no session minted: nothing counted');
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk();
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/report', ['kind' => 'nope'])->assertStatus(422);
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/report', ['kind' => 'webrtc_failed'])->assertOk()->assertJsonPath('counted', true);
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/report', ['kind' => 'webrtc_failed'])->assertOk()->assertJsonPath('counted', false);
+        $this->assertSame(1, $breaker->failures());
+        $this->assertSame('closed', $breaker->state(), 'one person cannot open it alone');
+    }
+
+    public function test_reports_from_three_people_open_the_breaker(): void
+    {
+        config()->set('services.mida.realtime.breaker_failures', 3);
+        $this->fakeAzure();
+        $users = collect(range(1, 3))->map(fn ($i) => $this->staff('CEO', "rt-report{$i}@synthetic.test"));
+
+        foreach ($users as $user) {
+            $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk();
+        }
+        foreach ($users as $user) {
+            $this->actingAs($user)->postJson('/web-api/mida/realtime/report', ['kind' => 'webrtc_failed'])->assertJsonPath('counted', true);
+        }
+        Http::assertSentCount(3);
+        $this->actingAs($users[0])->postJson('/web-api/mida/realtime/session')->assertStatus(503);
+        Http::assertSentCount(3);
+    }
+
+    public function test_report_and_usage_are_off_with_the_engine_on_speech_or_for_a_role_without_voice(): void
+    {
+        $this->fakeAzure();
+        $ceo = $this->staff('CEO', 'rt-off2@synthetic.test');
+        $this->actingAs($ceo)->postJson('/web-api/mida/realtime/session')->assertOk();
+
+        config()->set('services.mida.realtime.engine', 'speech');
+        $this->actingAs($ceo)->postJson('/web-api/mida/realtime/report', ['kind' => 'webrtc_failed'])->assertNotFound();
+        $this->actingAs($ceo)->postJson('/web-api/mida/realtime/usage', ['usage' => ['output_token_details' => ['audio_tokens' => 1]]])->assertNotFound();
+
+        config()->set('services.mida.realtime.engine', 'realtime');
+        $consultant = $this->staff('Consultant', 'rt-off3@synthetic.test');
+        $this->actingAs($consultant)->postJson('/web-api/mida/realtime/report', ['kind' => 'webrtc_failed'])->assertNotFound();
+        $this->actingAs($consultant)->postJson('/web-api/mida/realtime/usage', ['usage' => ['output_token_details' => ['audio_tokens' => 1]]])->assertNotFound();
+        $this->assertSame(0, DB::table('mida_ai_usage')->where('kind', 'realtime')->count());
+    }
+
+    // ---------------------------------------------------------------- usage --
+
+    public function test_usage_needs_a_minted_session(): void
+    {
+        $user = $this->staff('CEO', 'rt-usage-nosession@synthetic.test');
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', ['usage' => ['output_token_details' => ['audio_tokens' => 10]]])
+            ->assertNotFound();
+        $this->assertSame(0, DB::table('mida_ai_usage')->where('kind', 'realtime')->count());
+    }
+
+    public function test_usage_is_recorded_clamped_split_and_client_reported_under_the_deployment(): void
+    {
+        config()->set('services.mida.realtime.usage_max_tokens', 5000);
+        $this->fakeAzure();
+        $user = $this->staff('CEO', 'rt-usage@synthetic.test');
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk();
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', ['usage' => [
+            'total_tokens' => 999999999,
+            'input_token_details' => ['text_tokens' => 120, 'audio_tokens' => 300, 'cached_tokens_details' => ['text_tokens' => 900, 'audio_tokens' => 50]],
+            'output_token_details' => ['text_tokens' => -4, 'audio_tokens' => 999999],
+        ]])->assertOk()->assertJsonPath('recorded', true);
+
+        $row = DB::table('mida_ai_usage')->where('kind', 'realtime')->sole();
+        $this->assertSame('gpt-realtime-2.1', $row->model);
+        $this->assertSame('azure', $row->provider);
+        $this->assertSame($user->id, (int) $row->user_id);
+        $this->assertSame(MidaRealtimeSession::class, $row->consumer);
+        $this->assertSame(1, (int) $row->client_reported);
+        $this->assertSame([120, 300, 50, 0, 5000], [(int) $row->input_text_tokens, (int) $row->input_audio_tokens,
+            (int) $row->cached_audio_tokens, (int) $row->output_text_tokens, (int) $row->output_audio_tokens]);
+        $this->assertSame(420, (int) $row->prompt_tokens, 'recomputed from the parts, never the client total');
+        $this->assertSame(5000, (int) $row->completion_tokens);
+        $this->assertSame(170, (int) $row->cached_tokens, 'cached text capped at its input (120) + 50 audio');
+    }
+
+    public function test_empty_or_invalid_usage_records_nothing(): void
+    {
+        $this->fakeAzure();
+        $user = $this->staff('CEO', 'rt-usage-empty@synthetic.test');
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk();
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', [])->assertStatus(422);
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', ['usage' => 'x'])->assertStatus(422);
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', ['usage' => ['output_token_details' => ['audio_tokens' => 'NaN']]])
+            ->assertOk()->assertJsonPath('recorded', false);
+        $this->assertSame(0, DB::table('mida_ai_usage')->where('kind', 'realtime')->count());
+    }
+
+    public function test_usage_reports_are_throttled_per_person(): void
+    {
+        config()->set('services.mida.realtime.usage_rate_per_minute', 2);
+        $this->fakeAzure();
+        $user = $this->staff('CEO', 'rt-usage-throttle@synthetic.test');
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk();
+        $body = ['usage' => ['output_token_details' => ['audio_tokens' => 10]]];
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', $body)->assertOk();
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', $body)->assertOk();
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', $body)->assertStatus(429);
+        $this->assertSame(2, DB::table('mida_ai_usage')->where('kind', 'realtime')->count());
+    }
 }

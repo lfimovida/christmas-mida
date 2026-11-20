@@ -26,6 +26,9 @@ import {
     MANUAL_TURN_EVENTS,
     timeoutMs,
     wantsSpeechFallback,
+    REPORT_URL,
+    USAGE_URL,
+    usagePayload,
     TOOL_URL,
 } from "../../resources/js/Components/Mida/realtimeVoice.js";
 
@@ -123,7 +126,7 @@ test("o despacho dos eventos do realtime chama o handler certo", () => {
         ["onAudioStarted"],
         ["onAudioStopped"],
         ["onFunctionCall", { callId: "c1", name: "list_processes", arguments: '{"a":1}' }],
-        ["onResponseDone", "r1"],
+        ["onResponseDone", "r1", null],
         ["onError", "Falhou"],
     ]);
 });
@@ -244,4 +247,48 @@ test("o servidor manda o fallback no 503 e os valores não secretos na sessão",
     const controller = read("app/Http/Controllers/MidaController.php");
     assert.match(controller, /'fallback' => MidaRealtimeSession::fallback\(\),\s*\], 503\);/);
     assert.match(controller, /\] \+ MidaRealtimeSession::clientConfig\(\)\);/);
+});
+
+// ── Uso comunicado pelo browser e o disjuntor ───────────────────────────────
+
+test("o uso de cada response.done vai para o servidor, só os detalhes de tokens", () => {
+    assert.equal(USAGE_URL, "/web-api/mida/realtime/usage");
+    assert.equal(REPORT_URL, "/web-api/mida/realtime/report");
+    const usage = {
+        total_tokens: 900, input_tokens: 400, output_tokens: 500,
+        input_token_details: { text_tokens: 100, audio_tokens: 300, cached_tokens_details: { text_tokens: 50, audio_tokens: 0 } },
+        output_token_details: { text_tokens: 20, audio_tokens: 480 },
+    };
+    assert.deepEqual(usagePayload(usage), {
+        usage: { input_token_details: usage.input_token_details, output_token_details: usage.output_token_details },
+    }, "os totais não viajam: o servidor recalcula-os das partes");
+    assert.deepEqual(usagePayload({ output_token_details: { audio_tokens: 5 } }), {
+        usage: { input_token_details: {}, output_token_details: { audio_tokens: 5 } },
+    });
+    assert.equal(usagePayload(null), null);
+    assert.equal(usagePayload({ total_tokens: 3 }), null, "sem detalhes não há nada a gravar");
+    assert.equal(usagePayload("x"), null);
+
+    // O despacho entrega o usage do response.done ao handler.
+    const got = [];
+    createRealtimeDispatcher({ onResponseDone: (...a) => got.push(a) })({ type: "response.done", response: { id: "r9", usage } });
+    assert.deepEqual(got, [["r9", usage]]);
+
+    const src = read("resources/js/Components/Mida/useMidaRealtimeVoice.js");
+    assert.match(src, /onResponseDone: \(_id, usage\) => \{\s*session\.turn\.responseDone\(\);[\s\S]*?const body = usagePayload\(usage\);\s*if \(body\) window\.axios\.post\(apiUrl\(USAGE_URL\), body,[^)]*\)\.catch\(\(\) => \{\}\);/);
+});
+
+test("WebRTC que nunca liga é comunicado ao disjuntor uma vez, e depois cai para a voz de hoje", () => {
+    const src = read("resources/js/Components/Mida/useMidaRealtimeVoice.js");
+    assert.match(src, /window\.axios\.post\(apiUrl\(REPORT_URL\), \{ kind: "webrtc_failed" \}/);
+    assert.match(src, /if \(failureSent\) return;\s*failureSent = true;/, "uma só vez por tentativa");
+    // Comunicado ANTES do fallback, nos dois caminhos de falha do WebRTC.
+    assert.match(src, /if \(negotiating && !stale\(\)\) reportWebrtcFailure\(\);\s*if \(negotiating && fallBack\(data, "webrtc"\)\) return;/);
+    assert.match(src, /if \(!session\.connected\) reportWebrtcFailure\(\);\s*if \(!session\.connected && fallBack\(data, "webrtc"\)\) return;/);
+    // Disjuntor aberto: o servidor responde 503 + fallback, que o hook já trata como mint falhado.
+    assert.equal(wantsSpeechFallback({ message: "A voz em tempo real não está disponível de momento.", fallback: "speech" }), true);
+    assert.match(src, /if \(fallBack\(e\?\.response\?\.data \?\? null, "mint"\)\) return;/);
+
+    const controller = read("app/Http/Controllers/MidaController.php");
+    assert.match(controller, /if \(! \$breaker->allowsAttempt\(\)\) \{\s*return \$unavailable\(\);/);
 });

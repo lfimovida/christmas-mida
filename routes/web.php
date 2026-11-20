@@ -542,6 +542,8 @@ Route::middleware('auth')->group(function () {
             // a sessão efémera do Azure e as ferramentas que o modelo pede a meio da conversa.
             Route::post('/realtime/session', [\App\Http\Controllers\MidaController::class, 'realtimeSession'])->middleware(['authz:voiceForUser', 'throttle:mida-realtime'])->name('realtime.session');
             Route::post('/realtime/tool', [\App\Http\Controllers\MidaController::class, 'realtimeTool'])->middleware(['authz:voiceForUser', 'throttle:mida-realtime'])->name('realtime.tool');
+            Route::post('/realtime/usage', [\App\Http\Controllers\MidaController::class, 'realtimeUsage'])->middleware(['authz:voiceForUser', 'throttle:mida-realtime-usage'])->name('realtime.usage');
+            Route::post('/realtime/report', [\App\Http\Controllers\MidaController::class, 'realtimeReport'])->middleware(['authz:voiceForUser', 'throttle:mida-realtime'])->name('realtime.report');
             // O único sítio onde a Mida fala primeiro: o resumo do dia,
             // no máximo 3 linhas, sempre no âmbito do papel de quem pergunta.
             Route::get('/digest', [\App\Http\Controllers\MidaDigestController::class, 'index'])->name('digest');
