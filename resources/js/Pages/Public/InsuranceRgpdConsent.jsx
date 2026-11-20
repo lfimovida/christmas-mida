@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { router, useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
 import { Button } from "@/Components/ui/button";
-import { displayDateTime, insuranceProposalLabel } from "@/lib/insuranceRgpd";
+import { contactChoicesText, displayDateTime, insuranceProposalLabel } from "@/lib/insuranceRgpd";
 import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactSection";
 
 /**
@@ -19,9 +19,14 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     const [busy, setBusy] = useState(false);
     // LF-1773 — «Aceito» / «Não aceito» also send the contact section's changed answers.
     const contactRef = useRef(null);
-    const withContact = (send) => (contactRef.current ? contactRef.current.prepare(send) : send(null));
+    const withContact = (send, options) => (contactRef.current ? contactRef.current.prepare(send, options) : send(null));
+    // LF-1923 — set while «Aceito» / «Não aceito» is on its way.
+    const answering = useRef(false);
     const postRgpd = (routeName, body) => router.post(route(routeName, { token }), body, {
-        onStart: () => setBusy(true),
+        onStart: () => {
+            answering.current = true;
+            setBusy(true);
+        },
         onError: (serverErrors) => {
             setError(serverErrors);
             contactRef.current?.showServerErrors(serverErrors);
@@ -38,18 +43,36 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     // U6 — before the click, with a policy.
     const policyKept = "A sua apólice mantém-se em vigor. Deixaremos de fazer leituras automáticas dos seus documentos e a equipa será avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.";
 
+    const answerFormShown = state === "pending" && !proposalCancelled;
+    // LF-1923 — once answered the form is gone: its result takes the focus (never
+    // <body>) and reads the contact result shown with it as its description.
+    useEffect(() => {
+        if (busy || !answering.current) return;
+        answering.current = false;
+        if (!answerFormShown) document.getElementById("insurance-rgpd-result")?.focus();
+    }, [busy, answerFormShown]);
+    const contactResult = contact?.savedAt ? "rgpd-contact-saved" : undefined;
+
+    // LF-1923 — «Aceito» also records the contact choices shown: said right above it, live.
+    const [contactChoices, setContactChoices] = useState(contact?.answers ?? null);
+    const contactConfirm = contact && contactChoices && contactChoices.email != null && contactChoices.whatsapp != null && (contactChoices.email || contactChoices.whatsapp)
+        ? `Ao aceitar, confirma também como prefere ser contactado: ${contactChoicesText(contactChoices)} (pode mudar mais abaixo).`
+        : null;
+    const acceptBlocked = !form.terms_accepted || (ccRead && form.cc_read_answer === "");
+
     // «19/11/2026, 11:54», as on the proposal detail (no seconds).
     const formatDate = displayDateTime;
 
     const accept = (e) => {
         e.preventDefault();
+        // LF-1923: the unchanged contact choices shown count as the client's answer too.
         withContact((contactAnswers) => postRgpd("public.insurance-rgpd.accept", {
             terms_accepted: form.terms_accepted,
             // LF-1773 (D): after a wizard reading, the required confirm/contest answer replaces the optional box.
             ...(ccRead ? { cc_read_answer: form.cc_read_answer } : {}),
             cc_reading: ccRead && form.cc_read_answer !== "confirm" ? false : form.cc_reading,
             ...(contactAnswers ? { contact: contactAnswers } : {}),
-        }));
+        }), { recordUnchanged: true });
     };
 
     // LF-1773 — without a policy, refusing or withdrawing cancels the proposal and erases its data.
@@ -114,7 +137,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                 <div className="px-5 pb-7 pt-6">
                     {/* LF-1773 — the proposal is cancelled: nothing to answer (withdrawing stays possible). */}
                     {proposalCancelled && !(state === "accepted" && !erased) && (
-                        <div role="status" className="mb-5" data-testid="insurance-rgpd-proposal-cancelled">
+                        <div role="status" id={state === "pending" ? "insurance-rgpd-result" : undefined} tabIndex={-1} aria-describedby={contactResult} className="mb-5 outline-none" data-testid="insurance-rgpd-proposal-cancelled">
                             {/* The page's heading when nothing else is shown; below it, the other states keep theirs. */}
                             {state === "pending" || erased
                                 ? <h1 className="text-2xl font-black text-black">Proposta cancelada</h1>
@@ -134,7 +157,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         </div>
                     )}
 
-                    {state === "pending" && !proposalCancelled && (
+                    {answerFormShown && (
                         <form onSubmit={accept} noValidate>
                             <h1 className="text-2xl font-black text-black">A sua privacidade é importante para nós</h1>
                             <p className="mt-3 text-neutral-700">{clientName ? `Exmo(a). Senhor(a) ${clientName},` : "Exmo(a). Senhor(a),"}</p>
@@ -195,11 +218,12 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             </>)}
 
                             <div className="mt-5 flex flex-col gap-2">
-                                <Button variant="primary" size="lg" type="submit" disabled={processing || busy || !form.terms_accepted || (ccRead && form.cc_read_answer === "")} aria-describedby={!form.terms_accepted || (ccRead && form.cc_read_answer === "") ? "insurance_rgpd_accept_hint" : undefined}>{processing || busy ? "A registar…" : "Aceito"}</Button>
+                                {contactConfirm && <p id="insurance_rgpd_accept_contact" className="text-sm text-neutral-700" data-testid="insurance-rgpd-accept-contact">{contactConfirm}</p>}
+                                <Button variant="primary" size="lg" type="submit" disabled={processing || busy || acceptBlocked} aria-describedby={[contactConfirm && "insurance_rgpd_accept_contact", acceptBlocked && "insurance_rgpd_accept_hint"].filter(Boolean).join(" ") || undefined}>{processing || busy ? "A registar…" : "Aceito"}</Button>
                                 <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy} aria-describedby={errors.nif ? "reject_nif_error" : undefined}>Não aceito</Button>
                             </div>
                             {rejectNifError}
-                            {(!form.terms_accepted || (ccRead && form.cc_read_answer === "")) && (
+                            {acceptBlocked && (
                                 <p id="insurance_rgpd_accept_hint" className="mt-2 text-xs text-neutral-600" data-testid="insurance-rgpd-accept-hint">Marque a autorização obrigatória acima para continuar.</p>
                             )}
                             <p className="mt-4 text-xs text-neutral-600">Pode retirar o consentimento a qualquer momento neste mesmo link.</p>
@@ -209,7 +233,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                     {state === "accepted" && !erased && (
                         <div>
                             <h1 className="text-2xl font-black text-black">Obrigado{clientName ? `, ${clientName.split(" ")[0]}` : ""}</h1>
-                            <p role="status" className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
+                            <p role="status" id="insurance-rgpd-result" tabIndex={-1} aria-describedby={contactResult} className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900 outline-none">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
                             {/* U8 — cancelled after signing: the H1 first, then the notice; «retirar» said once. */}
                             {proposalCancelled ? (
                                 <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black" data-testid="insurance-rgpd-proposal-cancelled">
@@ -243,7 +267,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                     )}
 
                     {(state === "rejected" || state === "withdrawn") && (
-                        <div role="status">
+                        <div role="status" id="insurance-rgpd-result" tabIndex={-1} aria-describedby={contactResult} className="outline-none">
                             <h1 className="text-2xl font-black text-black">Resposta registada</h1>
                             <p className="mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900">
                                 {state === "withdrawn" ? "Retirou o consentimento" : "Não aceitou o tratamento dos seus dados"}{rejectedAt ? ` (${formatDate(rejectedAt)})` : ""}.
@@ -252,7 +276,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         </div>
                     )}
 
-                    {contact && <RgpdPageContactSection ref={contactRef} token={token} contact={contact} />}
+                    {contact && <RgpdPageContactSection ref={contactRef} token={token} contact={contact} consentPending={answerFormShown} onChoicesChange={setContactChoices} />}
                 </div>
             </main>
         </div>
