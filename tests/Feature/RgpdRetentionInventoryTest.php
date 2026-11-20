@@ -570,6 +570,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_email_summaries.status' => 'linha apagada (purgeProcessEmails); estado fixo do resumo por lotes (LF-1550)',
         'process_email_summaries.generation' => 'linha apagada (purgeProcessEmails); uuid técnico da geração (LF-1550)',
         'process_email_summaries.coverage' => 'linha apagada (purgeProcessEmails); contagens e ids dos emails não lidos, sem texto (LF-1550)',
+        'process_email_summaries.content_hash' => 'linha apagada (purgeProcessEmails); sha256 da impressão do dia, sem texto (LF-100590)',
         'email_ai_summaries.criteria' => 'linha apagada (EmailAiSummary::purgeProposal)',
         'email_ai_summaries.coverage' => 'linha apagada (EmailAiSummary::purgeProposal)',
         'email_ai_summaries.summary' => 'linha apagada (EmailAiSummary::purgeProposal)',
