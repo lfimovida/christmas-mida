@@ -99,7 +99,7 @@ class MidaRealtimeSessionTest extends TestCase
             'max_output_tokens' => '',
             'fallback' => 'speech',
             'rate_per_minute' => 30,
-            'excluded_tools' => implode(',', MidaRealtimeSession::DEFAULT_EXCLUDED_TOOLS),
+            'excluded_tools' => '',
             'lipsync_silence' => 0.015,
             'lipsync_low' => 0.04,
             'lipsync_mid' => 0.08,
@@ -200,7 +200,7 @@ class MidaRealtimeSessionTest extends TestCase
 
     public function test_chat_tool_definitions_become_realtime_function_tools(): void
     {
-        config()->set('services.mida.realtime.excluded_tools', '');   // empty = the default list
+        config()->set('services.mida.realtime.excluded_tools', '');   // empty = only the fixed safety list
         $defs = [
             ['type' => 'function', 'function' => [
                 'name' => 'list_processes',
@@ -232,19 +232,35 @@ class MidaRealtimeSessionTest extends TestCase
     public function test_excluded_tools_follow_the_variable(): void
     {
         config()->set('services.mida.realtime.excluded_tools', 'remember, list_processes');
-        $this->assertSame(['remember', 'list_processes'], MidaRealtimeSession::excludedTools());
+        $this->assertSame([...MidaRealtimeSession::ALWAYS_EXCLUDED_TOOLS, 'list_processes'], MidaRealtimeSession::excludedTools());
         $tools = MidaRealtimeSession::toRealtimeTools([
             ['type' => 'function', 'function' => ['name' => 'list_processes', 'description' => '']],
-            ['type' => 'function', 'function' => ['name' => 'navigate_platform', 'description' => '']],
+            ['type' => 'function', 'function' => ['name' => 'get_current_user', 'description' => '']],
         ]);
-        $this->assertSame(['navigate_platform'], array_column($tools, 'name'));
+        $this->assertSame(['get_current_user'], array_column($tools, 'name'));
         config()->set('services.mida.realtime.excluded_tools', ' , ');
-        $this->assertSame(MidaRealtimeSession::DEFAULT_EXCLUDED_TOOLS, MidaRealtimeSession::excludedTools());
+        $this->assertSame(MidaRealtimeSession::ALWAYS_EXCLUDED_TOOLS, MidaRealtimeSession::excludedTools());
+    }
+
+    /** a1 MED-1 (#1575): setting the variable must never re-enable a safety-listed tool. */
+    public function test_the_variable_only_adds_to_the_safety_list(): void
+    {
+        config()->set('services.mida.realtime.excluded_tools', 'list_processes');
+        $excluded = MidaRealtimeSession::excludedTools();
+        foreach (['remember', 'forget', 'navigate_platform', 'open_page', 'get_process_email_context'] as $tool) {
+            $this->assertContains($tool, $excluded, "{$tool} must stay out of voice");
+        }
+        $tools = MidaRealtimeSession::toRealtimeTools([
+            ['type' => 'function', 'function' => ['name' => 'remember', 'description' => '']],
+            ['type' => 'function', 'function' => ['name' => 'forget', 'description' => '']],
+            ['type' => 'function', 'function' => ['name' => 'get_current_user', 'description' => '']],
+        ]);
+        $this->assertSame(['get_current_user'], array_column($tools, 'name'));
     }
 
     public function test_every_default_excluded_tool_exists_in_the_registry_labels(): void
     {
-        foreach (MidaRealtimeSession::DEFAULT_EXCLUDED_TOOLS as $tool) {
+        foreach (MidaRealtimeSession::ALWAYS_EXCLUDED_TOOLS as $tool) {
             $this->assertTrue(\App\Services\Mida\MidaToolRegistry::isKnownTool($tool), $tool);
         }
     }

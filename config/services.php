@@ -439,12 +439,10 @@ return [
             'fallback' => EnvDefault::get('MIDA_REALTIME_FALLBACK', 'speech'),
             // Requests per minute per user on the session and tool endpoints.
             'rate_per_minute' => EnvDefault::get('MIDA_REALTIME_RATE_PER_MINUTE', 30),
-            // Tools never offered by voice (comma-separated). Default: memory (remember is
-            // refused whenever the prompt holds process data, which a live session cannot
-            // track), navigation/page/browser (they act on the chat's page) and the process
-            // emails (never sent to a tool-enabled round-trip). Empty = this default.
-            'excluded_tools' => EnvDefault::get('MIDA_REALTIME_EXCLUDED_TOOLS',
-                'remember,forget,navigate_platform,open_page,get_process_email_context,browser_fetch_policy_documents,browser_fetch_site_documents'),
+            // EXTRA tools not offered by voice (comma-separated). It only adds to the fixed
+            // safety list MidaRealtimeSession::ALWAYS_EXCLUDED_TOOLS (memory, navigation,
+            // browser, process emails), which no variable can remove. Empty = only that list.
+            'excluded_tools' => EnvDefault::get('MIDA_REALTIME_EXCLUDED_TOOLS', ''),
             // Lip-sync from the loudness (RMS 0..1) of her voice: below `silence` the mouth
             // is closed; then nearly closed, half open, open, and wide open above `high`.
             'lipsync_silence' => EnvDefault::get('MIDA_REALTIME_LIPSYNC_SILENCE', 0.015),

@@ -60,8 +60,13 @@ final class MidaRealtimeSession
 
     public const DEFAULT_VOICES = ['marin', 'cedar', 'coral', 'shimmer'];
 
-    /** The default of MIDA_REALTIME_EXCLUDED_TOOLS (why: config/services.php). */
-    public const DEFAULT_EXCLUDED_TOOLS = ['remember', 'forget', 'navigate_platform', 'open_page',
+    /**
+     * Never offered by voice, whatever MIDA_REALTIME_EXCLUDED_TOOLS says (that variable can
+     * only ADD tools): memory writes (remember is refused whenever the prompt holds process
+     * data, which a live session cannot track), navigation/page/browser (they act on the
+     * chat's page) and the process emails (never sent to a tool-enabled round-trip).
+     */
+    public const ALWAYS_EXCLUDED_TOOLS = ['remember', 'forget', 'navigate_platform', 'open_page',
         'get_process_email_context',
         \App\Services\Mida\Browser\MidaBrowser::TOOL, \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL];
 
@@ -144,9 +149,8 @@ final class MidaRealtimeSession
     /** @return list<string> */
     public static function excludedTools(): array
     {
-        $tools = self::list('excluded_tools');
-
-        return $tools !== [] ? $tools : self::DEFAULT_EXCLUDED_TOOLS;
+        // a1 MED-1 (#1575): the safety list is a floor, the variable only adds to it.
+        return array_values(array_unique([...self::ALWAYS_EXCLUDED_TOOLS, ...self::list('excluded_tools')]));
     }
 
     public static function fallback(): string
