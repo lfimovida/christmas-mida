@@ -280,6 +280,43 @@ class InsuranceReviewCcNextToPassportTest extends TestCase
         $this->assertSame('passport', DB::table('insured_people')->where('id', $second->insured_person_id)->value('identity_document_type'), 'the 2nd insured person is untouched');
     }
 
+    public function test_a_cc_back_alone_leaves_the_person_a_passport_holder_until_the_front_is_stored(): void
+    {
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $passport = $this->passport($proposal, $diana);
+        $this->sign($diana);
+
+        $this->upload($this->consultant, $proposal, 'insured_person', $diana->insured_person_id, 'back')->assertSessionHasNoErrors();
+
+        $this->assertSame(['back'], $this->ccRows($proposal, 'insured_person_id', $diana->insured_person_id)->pluck('document_side')->all(), 'premise: the back is stored');
+        $this->assertSame('passport', DB::table('insured_people')->where('id', $diana->insured_person_id)->value('identity_document_type'), 'a back alone does not make her a CC holder');
+        $this->publicPage($diana, 'Passaporte', false);
+        $this->assertPassportKept($passport);
+
+        $this->upload($this->consultant, $proposal, 'insured_person', $diana->insured_person_id, 'front')->assertSessionHasNoErrors();
+
+        $this->assertSame('cc', DB::table('insured_people')->where('id', $diana->insured_person_id)->value('identity_document_type'));
+        $this->publicPage($diana, 'Cartão de Cidadão', true);
+    }
+
+    public function test_a_cc_front_that_fails_to_store_leaves_the_type_unchanged(): void
+    {
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $passport = $this->passport($proposal, $diana);
+        // The private disk refuses the write: storeIdentityDocument throws.
+        $disk = \Mockery::mock(\Illuminate\Filesystem\FilesystemAdapter::class)->shouldIgnoreMissing();
+        $disk->shouldReceive('put')->andReturn(false);
+        Storage::set(\App\Services\DocumentStorageService::DISK, $disk);
+
+        $this->upload($this->consultant, $proposal, 'insured_person', $diana->insured_person_id, 'front')->assertStatus(500)->assertJsonPath('success', false);
+
+        $this->assertCount(0, $this->ccRows($proposal, 'insured_person_id', $diana->insured_person_id));
+        $this->assertSame('passport', DB::table('insured_people')->where('id', $diana->insured_person_id)->value('identity_document_type'), 'a failed store does not flip the type');
+        $this->assertNotNull($passport->fresh());
+    }
+
     public function test_replacing_the_passport_keeps_the_cc_and_the_cc_type(): void
     {
         $proposal = $this->proposal();
