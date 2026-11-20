@@ -100,7 +100,6 @@ class InsuranceRgpdConsentController extends Controller
             // weight, height and health questions (PersonRequest), never the
             // holder who is not insured.
             'healthData' => $consent->insured_person_id !== null || $this->holderIsInsured($consent, $proposal),
-            'ccReadingDeclined' => $consent->declinedCcReading(),
             // LF-1773 (D): deleted | pending | none — what happened to the CC copy.
             'ccReadContested' => $consent->emission_cc_read_contested_at !== null ? $consent->contestCopyState() : null,
             // U6: with a policy a refusal keeps it in force.
@@ -267,8 +266,6 @@ class InsuranceRgpdConsentController extends Controller
         $hadRead = $consent->emission_cc_read_at !== null;
         $request->validate([
             'terms_accepted' => ['accepted'],
-            // LF-1773 (B): the optional automatic CC reading (unticked = no).
-            'cc_reading' => ['nullable', 'boolean'],
             'cc_read_answer' => $hadRead ? ['required', 'in:confirm,contest'] : ['prohibited'],
         ], [
             'terms_accepted.accepted' => 'Tem de aceitar o tratamento dos seus dados para avançar.',
@@ -289,8 +286,7 @@ class InsuranceRgpdConsentController extends Controller
             }
             $fresh->update([
                 'signed_at' => now(),
-                // F10: «Confirmo» still asks the optional box; contesting never reads again.
-                'cc_reading_accepted' => ! $contest && $request->boolean('cc_reading'),
+                // LF-1925: «Aceito» covers the automatic CC reading; contesting the wizard reading blocks it.
                 'emission_cc_read_contested_at' => $contest ? now() : null,
                 'signed_ip' => $request->ip(),
                 'signed_user_agent' => substr((string) $request->userAgent(), 0, 255),
