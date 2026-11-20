@@ -44,8 +44,9 @@ class CreditPrecheckCalculatorTest extends TestCase
     {
         $r = Calc::compute([[
             'id' => 1, 'label' => '1.º titular', 'readings' => [
-                self::payslip('2026-10', 1500, 2000), self::payslip('2026-09', 1450, 1950), self::payslip('2026-08', 1550, 2050),
-                self::payslip('2026-02', 9999, 9999), // older than the last three: not used
+                // Uploaded out of order: the oldest one must not be used.
+                self::payslip('2026-02', 9999, 9999), self::payslip('2026-09', 1450, 1950),
+                self::payslip('2026-10', 1500, 2000), self::payslip('2026-08', 1550, 2050),
                 self::irs(2025, 28000),
                 self::map([
                     ['entity' => 'BANCO A', 'product' => 'Crédito à habitação', 'owed' => 98450.12, 'instalment' => 412.90, 'overdue' => 0, 'guarantor' => false, 'page' => 1],
