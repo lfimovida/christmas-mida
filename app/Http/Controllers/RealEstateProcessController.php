@@ -96,6 +96,16 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1828 — quem pode pôr uma nota no processo (a regra do botão e de
+     * addNote), para a Mida recusar antes de pré-visualizar. O chamador já
+     * verificou canOpen() e visibleTo().
+     */
+    public function canAddNote(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'add_note');
+    }
+
+    /**
      * LF-100389 — who may write in the process's team WhatsApp conversation:
      * whoever may add a note to it (the same rule, so the two never diverge).
      * The caller has already checked canOpen() and visibleTo().
