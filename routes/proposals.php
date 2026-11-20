@@ -40,7 +40,7 @@ Route::middleware(['auth'])->group(function () {
             // flag desligada responde 404.
             Route::post('/revisao/proposta/seguros/{id}/pessoas/{type}/{personId}/rgpd/reenviar', [\App\Http\Controllers\InsuranceRgpdController::class, 'resend'])
                 ->whereNumber(['id', 'personId'])
-                ->middleware(['authz:insuranceRgpdResendAccess', 'throttle:30,1'])
+                ->middleware(['authz:insuranceRgpdResendAccess', 'throttle:insurance-rgpd-resend'])
                 ->name('proposal.insurance-rgpd.resend');
             // LF-1773 (A): the team confirms whether it was with Real Vida and the data is erased.
             Route::post('/revisao/proposta/seguros/{id}/rgpd/apagar-dados', [\App\Http\Controllers\InsuranceRgpdController::class, 'confirmErasure'])
@@ -49,7 +49,7 @@ Route::middleware(['auth'])->group(function () {
                 ->name('proposal.insurance-rgpd.erase');
             Route::post('/revisao/proposta/seguros/{id}/pessoas/{type}/{personId}/corrigir', [\App\Http\Controllers\InsuranceRgpdController::class, 'editPerson'])
                 ->whereNumber(['id', 'personId'])
-                ->middleware(['authz:insuranceRgpdManageAccess', 'throttle:30,1'])
+                ->middleware(['authz:insuranceRgpdManageAccess', 'throttle:insurance-person-edit'])
                 ->name('proposal.insurance-person.edit');
             Route::post('/revisao/proposta/seguros/{id}/pessoas/{type}/{personId}/cc/{documentId}/extrair', [\App\Http\Controllers\InsuranceRgpdController::class, 'extractCitizenCard'])
                 ->whereNumber(['id', 'personId', 'documentId'])
