@@ -13,6 +13,9 @@
         $uploadUrl = $data['upload_url'] ?? '#';
         $documents = (!empty($data['documents']) && is_array($data['documents'])) ? $data['documents'] : [];
         $titles = implode(', ', array_filter(array_map(fn ($d) => trim((string) ($d['title'] ?? '')), $documents)));
+        // LF-1792 — pedidos com um formulário para descarregar e assinar (o
+        // ficheiro fica na página do cliente, nunca vai anexado).
+        $withTemplate = array_values(array_filter($documents, fn ($d) => !empty($d['has_template'])));
     @endphp
 
     {{-- ============ TÍTULO + PILL ============ --}}
@@ -61,6 +64,9 @@
                                     <tr>
                                         <td style="padding: 12px 18px;">
                                             <p style="margin: 0; color: #000000; font-size: 14px; font-weight: bold;">{{ $doc['title'] ?? '' }} <span style="font-weight: normal; font-size: 12px;">(opcional)</span></p>
+                                            @if(!empty($doc['has_template']))
+                                                <p style="margin: 4px 0 0; color: #000000; font-size: 12px;">Tem um formulário para descarregar, assinar e carregar.</p>
+                                            @endif
                                         </td>
                                     </tr>
                                 </table>
@@ -68,6 +74,23 @@
                         </tr>
                     </table>
                 @endforeach
+            </td>
+        </tr>
+    @endif
+
+    {{-- ============ FORMULÁRIO PARA ASSINAR (LF-1792) ============ --}}
+    @if(count($withTemplate))
+        <tr>
+            <td style="padding: 16px 32px 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 12px;">
+                    <tr>
+                        <td style="padding: 14px 18px;">
+                            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                                {{ count($withTemplate) === 1 ? 'Há um formulário' : 'Há formulários' }} para descarregar e assinar: abra a página dos seus documentos, carregue em <strong>«Descarregar formulário»</strong>, assine e carregue o documento assinado no mesmo pedido.
+                            </p>
+                        </td>
+                    </tr>
+                </table>
             </td>
         </tr>
     @endif

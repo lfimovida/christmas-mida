@@ -15,6 +15,13 @@ use Inertia\Inertia;
 class DocumentUploadController extends Controller
 {
     /**
+     * O tamanho máximo de um ficheiro carregado pela página do cliente (KB).
+     * LF-1792: o formulário que a gestora anexa a um pedido «Outros
+     * documentos» tem o mesmo limite.
+     */
+    public const UPLOAD_MAX_KB = 16384;
+
+    /**
      * LF-1835 — toda a resposta desta página volta à própria página do pedido,
      * nunca a um `back()`. O site manda `Referrer-Policy: no-referrer`, por isso
      * o `back()` cai no `_previous.url` da sessão; e abrir um ficheiro noutro
@@ -41,6 +48,7 @@ class DocumentUploadController extends Controller
             throw $e->redirectTo(route('public.docs.show', ['token' => $request->route('token')]));
         }
     }
+
     /**
      * O link público morre com a retirada de consentimento (LF-100200).
      *
@@ -284,7 +292,7 @@ class DocumentUploadController extends Controller
                 : null,
         ])->values()->all();
 
-        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $holderLabels, $holderTypes, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
+        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $holderLabels, $holderTypes, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl, $token) {
             $isIdentityReq = $req->isCcSlot();
             $slots = [];
             if ($req->is_per_holder) {
@@ -355,6 +363,12 @@ class DocumentUploadController extends Controller
                 'is_per_holder' => $req->is_per_holder,
                 'is_cc'         => $isIdentityReq,
                 'slots'         => $slots,
+                // LF-1792 — o formulário que a gestora anexou ao pedido
+                // «Outros documentos», para descarregar, assinar e devolver.
+                'template_url'  => $req->isExtraSlot() && $req->template_path
+                    ? route('public.docs.extra-template', ['token' => $token, 'requestId' => $req->id])
+                    : null,
+                'template_name' => $req->isExtraSlot() && $req->template_path ? $req->template_name : null,
             ];
         });
 
@@ -545,6 +559,28 @@ class DocumentUploadController extends Controller
     }
 
     /**
+     * LF-1792 — «Descarregar formulário»: o ficheiro que a gestora anexou a
+     * um pedido «Outros documentos». O acesso é o token, com as mesmas portas
+     * fechadas que o viewDocument() (retirada RGPD, processo fechado), e o
+     * pedido tem de ser DESTE processo: o id de um pedido de outro processo é
+     * um 404, como um id que não existe.
+     */
+    public function downloadExtraTemplate(string $token, int $requestId)
+    {
+        $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        self::abortIfRgpdWithdrawn($proposal);
+        if (self::isClosed($proposal)) {
+            abort(404);
+        }
+
+        $extra = FundingRequiredDocument::query()->extrasFor($proposal->id)
+            ->whereNotNull('template_path')
+            ->findOrFail($requestId);
+
+        return \App\Services\FundingExtraDocumentRequestService::templateDownload($extra);
+    }
+
+    /**
      * Handle a single file upload for one required-doc slot.
      */
     public function upload(Request $request, string $token)
@@ -603,7 +639,7 @@ class DocumentUploadController extends Controller
                 \Illuminate\Validation\Rule::in($holderIds),
             ],
             'cc_side'              => 'nullable|in:front,back',
-            'file'                 => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB
+            'file'                 => 'required|file|mimes:pdf,jpg,jpeg,png|max:' . self::UPLOAD_MAX_KB, // 16MB
         ], [
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'account_holder_id.in' => 'Titular inválido para este processo.',
@@ -700,7 +736,7 @@ class DocumentUploadController extends Controller
         }
 
         self::validateForRequest($request, [
-            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:' . self::UPLOAD_MAX_KB, // 16MB
         ], [
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
         ]);
