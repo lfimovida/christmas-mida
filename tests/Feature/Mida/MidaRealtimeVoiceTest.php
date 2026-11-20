@@ -50,7 +50,7 @@ class MidaRealtimeVoiceTest extends TestCase
 
         config()->set('services.mida.enabled', true);
         config()->set('services.mida.voice_roles', 'CEO,FinancialDirector,'.VisualDesignerAccess::ROLE);
-        config()->set('services.mida.voice_engine', 'realtime');
+        config()->set('services.mida.realtime.engine', 'realtime');
         config()->set('services.mida.realtime.endpoint', 'https://lf-teste.openai.azure.com/');
         config()->set('services.mida.realtime.api_key', self::RESOURCE_KEY);
         config()->set('services.mida.realtime.deployment', 'gpt-realtime-2.1');
@@ -89,7 +89,7 @@ class MidaRealtimeVoiceTest extends TestCase
         $user = $this->staff('CEO', 'rt-off@synthetic.test');
 
         foreach (['speech', '', 'real-time'] as $engine) {
-            config()->set('services.mida.voice_engine', $engine);
+            config()->set('services.mida.realtime.engine', $engine);
             $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertNotFound();
             $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', ['name' => 'get_current_user', 'arguments' => '{}', 'call_id' => 'c1'])
                 ->assertNotFound();
@@ -126,7 +126,7 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->actingAs($user)->get(route('profile.edit'))
             ->assertInertia(fn ($page) => $page->where('midaRealtime', true));
 
-        config()->set('services.mida.voice_engine', 'speech');
+        config()->set('services.mida.realtime.engine', 'speech');
         $this->actingAs($user)->get(route('profile.edit'))
             ->assertInertia(fn ($page) => $page->where('midaRealtime', false));
     }
@@ -171,6 +171,11 @@ class MidaRealtimeVoiceTest extends TestCase
             'expires_in' => 60,
             'calls_url' => 'https://lf-teste.openai.azure.com/openai/v1/realtime/calls',
             'voice' => 'cedar',
+            'turn_detection' => 'server_vad',
+            'connect_timeout_ms' => 15000,
+            'tool_timeout_ms' => 60000,
+            'fallback' => 'speech',
+            'lipsync' => ['silence' => 0.015, 'low' => 0.04, 'mid' => 0.08, 'high' => 0.14],
         ]);
         $this->assertStringNotContainsString(self::RESOURCE_KEY, $response->getContent());
     }
@@ -181,7 +186,8 @@ class MidaRealtimeVoiceTest extends TestCase
         Http::fake(['*' => Http::response(['error' => ['code' => 'DeploymentNotFound', 'message' => 'key '.self::RESOURCE_KEY]], 404)]);
         \Illuminate\Support\Facades\Log::spy();
 
-        $response = $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertStatus(503);
+        $response = $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertStatus(503)
+            ->assertJsonPath('fallback', 'speech');
         $this->assertStringNotContainsString(self::RESOURCE_KEY, $response->getContent());
         \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->withArgs(function ($message, $context = []) {
             return $message === 'Mida realtime session request failed'
@@ -193,6 +199,38 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->fakeAzure();
         $page = $this->actingAs($user)->get(route('profile.edit'));
         $this->assertStringNotContainsString(self::RESOURCE_KEY, $page->getContent());
+    }
+
+    public function test_configured_knobs_reach_azure_and_the_browser(): void
+    {
+        $this->fakeAzure();
+        $user = $this->staff('CEO', 'rt-knobs@synthetic.test');
+        config()->set('services.mida.realtime.turn_detection', 'server_vad');
+        config()->set('services.mida.realtime.vad_threshold', '0.6');
+        config()->set('services.mida.realtime.vad_prefix_padding_ms', '250');
+        config()->set('services.mida.realtime.vad_silence_ms', '700');
+        config()->set('services.mida.realtime.max_output_tokens', '800');
+        config()->set('services.mida.realtime.secret_ttl', '120');
+        config()->set('services.mida.realtime.instructions_extra', 'EXTRA_DE_TESTE');
+        config()->set('services.mida.realtime.transcription_model', 'gpt-4o-transcribe-lf');
+        config()->set('services.mida.realtime.fallback', 'none');
+        config()->set('services.mida.realtime.tool_timeout', '30');
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk()
+            ->assertJsonPath('fallback', 'none')
+            ->assertJsonPath('tool_timeout_ms', 30000)
+            ->assertJsonPath('expires_in', 120);
+
+        Http::assertSent(function (HttpRequest $request) {
+            $body = $request->data();
+            $session = $body['session'];
+
+            return $body['expires_after'] === ['anchor' => 'created_at', 'seconds' => 120]
+                && $session['audio']['input']['turn_detection'] === ['type' => 'server_vad', 'threshold' => 0.6, 'prefix_padding_ms' => 250, 'silence_duration_ms' => 700]
+                && $session['audio']['input']['transcription'] === ['model' => 'gpt-4o-transcribe-lf', 'language' => 'pt']
+                && $session['max_output_tokens'] === 800
+                && str_ends_with($session['instructions'], ' EXTRA_DE_TESTE');
+        });
     }
 
     public function test_a_missing_expiry_assumes_the_shortest_life(): void
@@ -215,7 +253,7 @@ class MidaRealtimeVoiceTest extends TestCase
         Http::assertSent(function (HttpRequest $request) {
             $tools = array_column($request->data()['session']['tools'] ?? [], 'name');
             sort($tools);
-            $expected = array_values(array_diff(VisualDesignerAccess::MIDA_TOOLS, MidaRealtimeSession::EXCLUDED_TOOLS));
+            $expected = array_values(array_diff(VisualDesignerAccess::MIDA_TOOLS, MidaRealtimeSession::excludedTools()));
             sort($expected);
 
             return $tools === $expected;

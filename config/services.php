@@ -392,27 +392,65 @@ return [
             ],
         ],
 
-        // LF-1919 — which engine speaks for Mida: `speech` (today's chain: Azure Speech
-        // STT → the chat → Azure TTS with visemes) or `realtime` (Azure OpenAI
-        // gpt-realtime over WebRTC, speech-to-speech, tools run on the server). Anything
-        // else, "" included, is `speech` (MidaRealtimeSession::engine), so the default
-        // behaviour is exactly the chain that existed before this option.
-        'voice_engine' => EnvDefault::get('MIDA_VOICE_ENGINE', 'speech'),
-
-        // LF-1919 — gpt-realtime. Endpoint and key reuse the chat's Azure OpenAI
-        // resource unless the realtime deployment lives on another one. The key only
-        // ever leaves the server as the Azure request header; the browser gets an
-        // ephemeral client secret (MidaController::realtimeSession).
+        // LF-1919 — Mida's voice through Azure OpenAI gpt-realtime (speech-to-speech over
+        // WebRTC, tools run on the server), as a configuration option. Everything about it
+        // is here; MidaRealtimeSession only normalises (an invalid value falls back to the
+        // default written below, never to something else). The key only leaves the server
+        // as the Azure request header: the browser gets an ephemeral client secret plus the
+        // non-secret values it needs, in the session response (MidaController::realtimeSession).
         'realtime' => [
+            // `speech` (today's chain: Azure Speech STT → the chat → Azure TTS with visemes)
+            // or `realtime`. Anything else, "" included, is `speech`.
+            'engine' => EnvDefault::get('MIDA_VOICE_ENGINE', 'speech'),
+            // Endpoint and key reuse the chat's Azure OpenAI resource unless overridden.
             'endpoint' => EnvDefault::get('MIDA_REALTIME_ENDPOINT', fn () => EnvDefault::get('MIDA_AZURE_ENDPOINT')),
             'api_key' => EnvDefault::get('MIDA_REALTIME_API_KEY', fn () => EnvDefault::get('MIDA_AZURE_API_KEY')),
             'deployment' => EnvDefault::get('MIDA_REALTIME_DEPLOYMENT', 'gpt-realtime-2.1'),
-            // marin, cedar, coral or shimmer (the ones André listened to); anything
-            // else falls back to marin (MidaRealtimeSession::voice).
+            // The voices offered (comma-separated) and the one used; a voice outside the
+            // list falls back to the first of the list.
+            'voices' => EnvDefault::get('MIDA_REALTIME_VOICES', 'marin,cedar,coral,shimmer'),
             'voice' => EnvDefault::get('MIDA_REALTIME_VOICE', 'marin'),
-            // Optional: a transcription deployment for what the person says (shown in
-            // the chat). Empty = no input transcript; Mida's own words are always shown.
+            // Appended after the European-Portuguese rule, for tuning by ear without a deploy.
+            'instructions_extra' => EnvDefault::get('MIDA_REALTIME_INSTRUCTIONS_EXTRA', ''),
+            // server_vad | semantic_vad | none (none: the person ends each turn with the
+            // mic button). The VAD numbers apply to server_vad, eagerness to semantic_vad;
+            // empty = Azure's own default.
+            'turn_detection' => EnvDefault::get('MIDA_REALTIME_TURN_DETECTION', 'server_vad'),
+            'vad_threshold' => EnvDefault::get('MIDA_REALTIME_VAD_THRESHOLD', ''),
+            'vad_prefix_padding_ms' => EnvDefault::get('MIDA_REALTIME_VAD_PREFIX_PADDING_MS', ''),
+            'vad_silence_ms' => EnvDefault::get('MIDA_REALTIME_VAD_SILENCE_MS', ''),
+            'vad_eagerness' => EnvDefault::get('MIDA_REALTIME_VAD_EAGERNESS', ''),
+            // Optional transcription deployment for what the person says (shown in the chat).
+            // Empty = off; Mida's own words are always shown.
             'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', ''),
+            'transcription_language' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_LANGUAGE', 'pt'),
+            // Seconds the ephemeral secret lives (sent as expires_after; 10..7200). Empty =
+            // Azure's default, and the browser then assumes the shortest plausible life.
+            'secret_ttl' => EnvDefault::get('MIDA_REALTIME_SECRET_TTL', ''),
+            // Timeouts, in seconds: the server's mint call to Azure, the browser's wait on
+            // the tool endpoint and on the WebRTC SDP exchange.
+            'mint_timeout' => EnvDefault::get('MIDA_REALTIME_MINT_TIMEOUT', 10),
+            'tool_timeout' => EnvDefault::get('MIDA_REALTIME_TOOL_TIMEOUT', 60),
+            'connect_timeout' => EnvDefault::get('MIDA_REALTIME_CONNECT_TIMEOUT', 15),
+            // Cap on each spoken answer (max_output_tokens). Empty = Azure's default ("inf").
+            'max_output_tokens' => EnvDefault::get('MIDA_REALTIME_MAX_OUTPUT_TOKENS', ''),
+            // speech | none: when the session cannot be minted, the browser falls back to
+            // today's speech chain (or the browser voice where there is no Speech key).
+            'fallback' => EnvDefault::get('MIDA_REALTIME_FALLBACK', 'speech'),
+            // Requests per minute per user on the session and tool endpoints.
+            'rate_per_minute' => EnvDefault::get('MIDA_REALTIME_RATE_PER_MINUTE', 30),
+            // Tools never offered by voice (comma-separated). Default: memory (remember is
+            // refused whenever the prompt holds process data, which a live session cannot
+            // track), navigation/page/browser (they act on the chat's page) and the process
+            // emails (never sent to a tool-enabled round-trip). Empty = this default.
+            'excluded_tools' => EnvDefault::get('MIDA_REALTIME_EXCLUDED_TOOLS',
+                'remember,forget,navigate_platform,open_page,get_process_email_context,browser_fetch_policy_documents,browser_fetch_site_documents'),
+            // Lip-sync from the loudness (RMS 0..1) of her voice: below `silence` the mouth
+            // is closed; then nearly closed, half open, open, and wide open above `high`.
+            'lipsync_silence' => EnvDefault::get('MIDA_REALTIME_LIPSYNC_SILENCE', 0.015),
+            'lipsync_low' => EnvDefault::get('MIDA_REALTIME_LIPSYNC_LOW', 0.04),
+            'lipsync_mid' => EnvDefault::get('MIDA_REALTIME_LIPSYNC_MID', 0.08),
+            'lipsync_high' => EnvDefault::get('MIDA_REALTIME_LIPSYNC_HIGH', 0.14),
         ],
 
         'azure' => [

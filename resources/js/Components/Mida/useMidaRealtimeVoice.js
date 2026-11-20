@@ -6,9 +6,14 @@ import {
     createRealtimeDispatcher,
     createToolTurn,
     DATA_CHANNEL,
+    lipsyncThresholds,
+    MANUAL_TURN_EVENTS,
     rmsFromTimeDomain,
+    SESSION_REQUEST_TIMEOUT_MS,
     SESSION_URL,
+    timeoutMs,
     TOOL_URL,
+    wantsSpeechFallback,
 } from "./realtimeVoice";
 
 // LF-1919 — Mida's voice through Azure OpenAI gpt-realtime, chosen by
@@ -33,16 +38,23 @@ import {
 // returns an ephemeral secret, used once for the SDP exchange. Tools run on the
 // server (/web-api/mida/realtime/tool) with the chat's role scoping; a write is
 // only ever previewed there.
+//
+// Everything tunable (MIDA_REALTIME_*) arrives in the session response: turn
+// detection (`none` = the mic button ends each turn: toggleListening commits it),
+// the SDP and tool timeouts, the lip-sync thresholds and the fallback. With
+// fallback `speech`, a session that cannot be minted or a WebRTC link that never
+// comes up calls onFallback(), and the widget switches to today's speech chain.
 
 /**
  * @param {{
  *   onViseme?: (visemeId: number, ms: number) => void,
  *   onSpeechEnd?: () => void,
  *   onRealtimeMessage?: (m: { id: string, role: "user"|"assistant", content: string, done: boolean }) => void,
+ *   onFallback?: (reason: string) => void,
  *   continuous?: boolean,
  * }} opts
  */
-export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage, continuous = false } = {}) {
+export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage, onFallback, continuous = false } = {}) {
     const [listening, setListening] = useState(false);
     const [speaking, setSpeaking] = useState(false);
     const [error, setError] = useState(null);
@@ -53,6 +65,8 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
     onSpeechEndRef.current = onSpeechEnd;
     const onMessageRef = useRef(onRealtimeMessage);
     onMessageRef.current = onRealtimeMessage;
+    const onFallbackRef = useRef(onFallback);
+    onFallbackRef.current = onFallback;
     const continuousRef = useRef(continuous);
     continuousRef.current = continuous;
 
@@ -125,6 +139,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         if (speakingRef.current) setSpeakingBoth(false);
     }, []);
 
+
     /** Loudness of her voice → the avatar's mouth, every frame, only while she speaks. */
     const startMouth = (session) => {
         if (!session.analyser || session.raf != null) return;
@@ -133,7 +148,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         const tick = () => {
             if (sessionRef.current !== session) return;
             session.analyser.getByteTimeDomainData(frame);
-            const id = speakingRef.current ? amplitudeToViseme(rmsFromTimeDomain(frame)) : 0;
+            const id = speakingRef.current ? amplitudeToViseme(rmsFromTimeDomain(frame), session.lipsync) : 0;
             if (id !== last) {
                 last = id;
                 onVisemeRef.current?.(id, 0);
@@ -147,7 +162,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         session.turn.callStarted();
         let output;
         try {
-            const res = await window.axios.post(apiUrl(TOOL_URL), { name, arguments: args, call_id: callId }, { timeout: 60000 });
+            const res = await window.axios.post(apiUrl(TOOL_URL), { name, arguments: args, call_id: callId }, { timeout: session.toolTimeoutMs });
             output = res.data?.output ?? JSON.stringify({ error: "Sem resposta." });
         } catch (e) {
             output = JSON.stringify({ error: e?.response?.data?.message || "Não foi possível consultar esta informação." });
@@ -161,14 +176,38 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         const generation = ++generationRef.current;
         const stale = () => generation !== generationRef.current;
         setError(null);
-        const session = { pc: null, channel: null, mic: null, audio: null, ctx: null, analyser: null, raf: null, turn: null };
+        const session = {
+            pc: null, channel: null, mic: null, audio: null, ctx: null, analyser: null, raf: null, turn: null,
+            // From the session response (MIDA_REALTIME_*); defaults until it arrives.
+            lipsync: lipsyncThresholds(null), toolTimeoutMs: 60000, manual: false, fallback: null, connected: false,
+        };
+        // MIDA_REALTIME_FALLBACK=speech: hand over to today's speech chain instead of failing.
+        const fallBack = (body, reason) => {
+            if (stale() || !wantsSpeechFallback(body)) return false;
+            if (sessionRef.current === session) closeSession();
+            else session.mic?.getTracks().forEach((track) => track.stop());
+            onFallbackRef.current?.(reason);
+            return true;
+        };
 
+        let data;
+        let negotiating = false;   // from the SDP offer on: a failure here is WebRTC failing
         try {
             if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") {
                 throw new Error("Este browser não suporta voz em tempo real.");
             }
-            const { data } = await window.axios.post(apiUrl(SESSION_URL), null, { timeout: 10000 });
+            try {
+                ({ data } = await window.axios.post(apiUrl(SESSION_URL), null, { timeout: SESSION_REQUEST_TIMEOUT_MS }));
+            } catch (e) {
+                // The 503 says which fallback applies; nothing at all (network) is no session either.
+                if (fallBack(e?.response?.data ?? null, "mint")) return;
+                throw e;
+            }
             if (stale()) return;
+            session.lipsync = lipsyncThresholds(data.lipsync);
+            session.toolTimeoutMs = timeoutMs(data.tool_timeout_ms, 60000);
+            session.manual = data.turn_detection === "none";
+            session.fallback = data.fallback ?? null;
             const mic = await navigator.mediaDevices.getUserMedia({
                 audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
                 video: false,
@@ -237,8 +276,9 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                     setSpeakingBoth(false);
                     stopMouth(session);
                     onSpeechEndRef.current?.();
-                    // Push-to-talk: one question, one answer, then the mic is released.
-                    if (!continuousRef.current && session.turn.pending === 0 && !session.turn.responseActive) closeSession();
+                    // Push-to-talk with voice detection: one question, one answer, then the
+                    // mic is released. Manual turns keep the session (the button drives it).
+                    if (!continuousRef.current && !session.manual && session.turn.pending === 0 && !session.turn.responseActive) closeSession();
                 },
                 onFunctionCall: (call) => {
                     void runTool(session, call);
@@ -255,25 +295,40 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                 dispatch(evt);
             });
 
+            negotiating = true;
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
-            const sdp = await fetch(data.calls_url, {
-                method: "POST",
-                body: offer.sdp,
-                headers: { Authorization: `Bearer ${data.client_secret}`, "Content-Type": "application/sdp" },
-            });
+            const abort = new AbortController();
+            const timer = setTimeout(() => abort.abort(), timeoutMs(data.connect_timeout_ms, 15000));
+            let sdp;
+            try {
+                sdp = await fetch(data.calls_url, {
+                    method: "POST",
+                    body: offer.sdp,
+                    headers: { Authorization: `Bearer ${data.client_secret}`, "Content-Type": "application/sdp" },
+                    signal: abort.signal,
+                });
+            } finally {
+                clearTimeout(timer);
+            }
             if (stale()) return;
             if (!sdp.ok) throw new Error(`A voz em tempo real recusou a ligação (${sdp.status}).`);
             await pc.setRemoteDescription({ type: "answer", sdp: await sdp.text() });
             if (stale()) return;
             pc.onconnectionstatechange = () => {
-                if (sessionRef.current === session && ["failed", "closed", "disconnected"].includes(pc.connectionState)) {
+                if (sessionRef.current !== session) return;
+                if (pc.connectionState === "connected") session.connected = true;
+                if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
+                    // Never came up: WebRTC is the failure, so the fallback applies.
+                    if (!session.connected && fallBack(data, "webrtc")) return;
                     setError("A ligação de voz caiu.");
                     closeSession();
                 }
             };
             setListening(true);
         } catch (e) {
+            // A refused or timed-out SDP exchange is WebRTC failing too.
+            if (negotiating && fallBack(data, "webrtc")) return;
             const overtaken = stale();
             if (sessionRef.current === session) closeSession();
             else session.mic?.getTracks().forEach((track) => track.stop());
@@ -285,9 +340,29 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
     }, [closeSession, cancelSpeech]);
 
     const toggleListening = useCallback(() => {
-        if (sessionRef.current) stopListening();
-        else startListening();
-    }, [startListening, stopListening]);
+        const session = sessionRef.current;
+        if (!session) {
+            startListening();
+            return;
+        }
+        if (!session.manual) {
+            stopListening();
+            return;
+        }
+        // MIDA_REALTIME_TURN_DETECTION=none: the button ends the turn (commit + answer,
+        // mic muted while she answers) and the next press opens the mic again.
+        const tracks = session.mic?.getAudioTracks?.() ?? [];
+        const live = tracks.some((track) => track.enabled);
+        if (live) {
+            MANUAL_TURN_EVENTS.forEach((event) => send(session, event));
+            tracks.forEach((track) => { track.enabled = false; });
+            setListening(false);
+        } else {
+            if (speakingRef.current || session.turn.responseActive) cancelSpeech();
+            tracks.forEach((track) => { track.enabled = true; });
+            setListening(true);
+        }
+    }, [startListening, stopListening, cancelSpeech]);
 
     // Typed answers are not re-voiced by the realtime model (see the header).
     const speak = useCallback(() => {}, []);

@@ -551,12 +551,27 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 ? m.map((x) => (x.id === id ? { ...x, content } : x))
                 : [...m, { id, role, content }]));
         },
+        // MIDA_REALTIME_FALLBACK=speech: no session could be minted, or WebRTC never
+        // came up. Only where today's speech chain exists (`speech`) does the widget
+        // switch to it — and it carries on with what the person asked: listening.
+        onFallback: () => {
+            if (!speech) return;
+            fallbackStartRef.current = true;
+            setRealtimeFallen(true);
+        },
     });
+    const [realtimeFallen, setRealtimeFallen] = useState(false);
+    const fallbackStartRef = useRef(false);
     // Both hooks stay inert until one of their actions is called, so a role
     // without voice pays nothing for them beyond the state they hold.
-    const voiceTier = !voice ? NO_VOICE : realtime ? realtimeVoice : speech ? azureVoice : browserVoice;
+    const voiceTier = !voice ? NO_VOICE : realtime && !realtimeFallen ? realtimeVoice : speech ? azureVoice : browserVoice;
     const voiceRef = useRef(null);
     voiceRef.current = voiceTier;
+    useEffect(() => {
+        if (!realtimeFallen || !fallbackStartRef.current) return;
+        fallbackStartRef.current = false;
+        voiceRef.current?.startListening?.();
+    }, [realtimeFallen]);
     const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, cancelSpeech } = voiceTier;
     const startListeningRef = useRef(null);
     startListeningRef.current = voiceTier.startListening;
@@ -614,6 +629,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         capabilitiesRef.current = signature;
 
         releaseVoice();
+        // LF-1919 — new capabilities: realtime gets a fresh chance after a fallback.
+        setRealtimeFallen(false);
         setConversation(false);
         setStage(false);
         setOpen(false);

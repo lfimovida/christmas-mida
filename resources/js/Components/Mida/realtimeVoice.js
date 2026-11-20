@@ -12,18 +12,28 @@ export const DATA_CHANNEL = "oai-events";
 export const SESSION_URL = "/web-api/mida/realtime/session";
 export const TOOL_URL = "/web-api/mida/realtime/tool";
 
+/**
+ * The one wait that cannot come from the server: the session request itself
+ * (every other timeout arrives IN its response, from MIDA_REALTIME_*).
+ */
+export const SESSION_REQUEST_TIMEOUT_MS = 15000;
+
 // ── Lip-sync from amplitude ─────────────────────────────────────────────────
 // gpt-realtime sends no visemes. The avatar's mouth is driven by Azure viseme
 // ids (MidaModel.applyViseme: 0 = silence, anything else opens a morph), so the
 // level of the remote audio is mapped onto a few of those ids, from closed to
 // wide open: 0 silence, 21 lips nearly closed (p/b/m), 4 (ɛ) half open,
-// 1 (ə/ʌ) open, 2 (ɑ) wide open.
-export const SILENCE_LEVEL = 0.015;
-const LEVELS = [
-    [0.04, 21],
-    [0.08, 4],
-    [0.14, 1],
-];
+// 1 (ə/ʌ) open, 2 (ɑ) wide open. The thresholds come from the session response
+// (MIDA_REALTIME_LIPSYNC_*); these are only the defaults the server also uses.
+export const DEFAULT_LIPSYNC = Object.freeze({ silence: 0.015, low: 0.04, mid: 0.08, high: 0.14 });
+
+/** The server's thresholds when they are four ascending numbers, else the defaults. */
+export function lipsyncThresholds(value) {
+    const keys = ["silence", "low", "mid", "high"];
+    const nums = keys.map((k) => Number(value?.[k]));
+    const ok = nums.every((n) => Number.isFinite(n) && n >= 0) && nums.every((n, i) => i === 0 || n > nums[i - 1]);
+    return ok ? Object.freeze(Object.fromEntries(keys.map((k, i) => [k, nums[i]]))) : DEFAULT_LIPSYNC;
+}
 
 /** RMS of an AnalyserNode time-domain frame (bytes centred on 128), 0..1. */
 export function rmsFromTimeDomain(frame) {
@@ -37,12 +47,13 @@ export function rmsFromTimeDomain(frame) {
 }
 
 /** Loudness (RMS, 0..1) → an Azure viseme id the avatar already understands. */
-export function amplitudeToViseme(level) {
+export function amplitudeToViseme(level, thresholds = DEFAULT_LIPSYNC) {
+    const t = thresholds || DEFAULT_LIPSYNC;
     const n = Number(level);
-    if (!Number.isFinite(n) || n < SILENCE_LEVEL) return 0;
-    for (const [limit, id] of LEVELS) {
-        if (n < limit) return id;
-    }
+    if (!Number.isFinite(n) || n < t.silence) return 0;
+    if (n < t.low) return 21;
+    if (n < t.mid) return 4;
+    if (n < t.high) return 1;
     return 2;
 }
 
@@ -57,6 +68,32 @@ export function functionCallOutputEvent(callId, output) {
 }
 
 export const RESPONSE_CREATE = Object.freeze({ type: "response.create" });
+
+/**
+ * MIDA_REALTIME_TURN_DETECTION=none: no voice-activity detection, so the person
+ * ends the turn with the mic button — the audio so far is committed and an
+ * answer requested.
+ */
+export const MANUAL_TURN_EVENTS = Object.freeze([
+    Object.freeze({ type: "input_audio_buffer.commit" }),
+    RESPONSE_CREATE,
+]);
+
+// ── Fallback (MIDA_REALTIME_FALLBACK) ───────────────────────────────────────
+// When the session cannot be minted (the server says which fallback applies in
+// its 503) or WebRTC never connects (the fallback came with the session), the
+// widget falls back to today's speech chain — never when it is `none`.
+
+/** @param {{ fallback?: string }|null|undefined} body the session response, or the 503 body */
+export function wantsSpeechFallback(body) {
+    return String(body?.fallback ?? "").toLowerCase() === "speech";
+}
+
+/** A positive number of milliseconds from the session response, else the default. */
+export function timeoutMs(value, fallbackMs) {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : fallbackMs;
+}
 
 /**
  * Barge-in: the person started talking over her. Stop what she is saying —

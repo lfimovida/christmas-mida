@@ -21,7 +21,11 @@ import {
     functionCallOutputEvent,
     rmsFromTimeDomain,
     SESSION_URL,
-    SILENCE_LEVEL,
+    DEFAULT_LIPSYNC,
+    lipsyncThresholds,
+    MANUAL_TURN_EVENTS,
+    timeoutMs,
+    wantsSpeechFallback,
     TOOL_URL,
 } from "../../resources/js/Components/Mida/realtimeVoice.js";
 
@@ -30,10 +34,10 @@ const read = (p) => readFileSync(join(root, p), "utf8");
 
 test("o volume vira um viseme que a avatar já conhece, e o silêncio fecha a boca", () => {
     assert.equal(amplitudeToViseme(0), 0);
-    assert.equal(amplitudeToViseme(SILENCE_LEVEL / 2), 0);
+    assert.equal(amplitudeToViseme(DEFAULT_LIPSYNC.silence / 2), 0);
     assert.equal(amplitudeToViseme(NaN), 0);
     assert.equal(amplitudeToViseme(undefined), 0);
-    const ladder = [0.02, 0.05, 0.1, 0.3].map(amplitudeToViseme);
+    const ladder = [0.02, 0.05, 0.1, 0.3].map((l) => amplitudeToViseme(l));
     assert.deepEqual(ladder, [21, 4, 1, 2], "de quase fechada a bem aberta");
     // Todos são ids de viseme do Azure (0..21), o que o MidaModel.applyViseme espera.
     for (const id of ladder) assert.ok(Number.isInteger(id) && id >= 0 && id <= 21);
@@ -143,7 +147,7 @@ test("o hook liga-se ao Azure como a documentação GA manda, e nunca vê a chav
     assert.match(src, /bargeInEvents\(/);
     // A boca segue o volume da voz dela.
     assert.match(src, /createAnalyser\(\)/);
-    assert.match(src, /amplitudeToViseme\(rmsFromTimeDomain\(frame\)\)/);
+    assert.match(src, /amplitudeToViseme\(rmsFromTimeDomain\(frame\), session\.lipsync\)/);
     // A limpeza fecha micro, peer, canal e o grafo de áudio, e corre ao desmontar.
     assert.match(src, /session\.mic\?\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
     assert.match(src, /session\.pc\?\.close\(\)/);
@@ -172,10 +176,72 @@ test("o widget escolhe o realtime só com a prop midaRealtime, e larga-o como os
 
     const widget = read("resources/js/Components/Mida/MidaWidget.jsx");
     assert.match(widget, /realtime = false,/, "desligado por omissão");
-    assert.match(widget, /const voiceTier = !voice \? NO_VOICE : realtime \? realtimeVoice : speech \? azureVoice : browserVoice;/);
+    assert.match(widget, /const voiceTier = !voice \? NO_VOICE : realtime && !realtimeFallen \? realtimeVoice : speech \? azureVoice : browserVoice;/);
     assert.match(widget, /realtimeVoiceRef\.current\?\.stopListening\?\.\(\);/);
     assert.match(widget, /`\$\{enabled\}\|\$\{voice\}\|\$\{speech\}\|\$\{realtime\}`/);
 
     const props = read("app/Http/Middleware/HandleInertiaRequests.php");
     assert.match(props, /'midaRealtime' => \$midaVoice && \\App\\Services\\Mida\\MidaRealtimeSession::enabled\(\)/);
+});
+
+// ── MIDA_REALTIME_* chega ao browser só pela resposta da sessão ─────────────
+
+test("limiares de lip-sync vindos do servidor: só quatro números crescentes", () => {
+    const t = lipsyncThresholds({ silence: 0.01, low: 0.02, mid: 0.05, high: 0.3 });
+    assert.deepEqual({ ...t }, { silence: 0.01, low: 0.02, mid: 0.05, high: 0.3 });
+    assert.deepEqual([0.005, 0.015, 0.03, 0.2, 0.5].map((l) => amplitudeToViseme(l, t)), [0, 21, 4, 1, 2]);
+    assert.equal(lipsyncThresholds({ silence: 0.1, low: 0.05, mid: 0.2, high: 0.3 }), DEFAULT_LIPSYNC, "fora de ordem → omissão");
+    assert.equal(lipsyncThresholds({ silence: "x" }), DEFAULT_LIPSYNC);
+    assert.equal(lipsyncThresholds(null), DEFAULT_LIPSYNC);
+});
+
+test("timeouts vindos do servidor, com a omissão quando não servem", () => {
+    assert.equal(timeoutMs(30000, 60000), 30000);
+    assert.equal(timeoutMs("8000", 15000), 8000);
+    assert.equal(timeoutMs(0, 15000), 15000);
+    assert.equal(timeoutMs(undefined, 15000), 15000);
+    assert.equal(timeoutMs("abc", 15000), 15000);
+});
+
+test("turnos manuais (turn_detection none): o botão envia commit + response.create", () => {
+    assert.deepEqual(MANUAL_TURN_EVENTS.map((e) => e.type), ["input_audio_buffer.commit", "response.create"]);
+});
+
+test("fallback: só quando o servidor diz speech", () => {
+    assert.equal(wantsSpeechFallback({ fallback: "speech" }), true);
+    assert.equal(wantsSpeechFallback({ fallback: "SPEECH" }), true);
+    assert.equal(wantsSpeechFallback({ fallback: "none" }), false);
+    assert.equal(wantsSpeechFallback({}), false);
+    assert.equal(wantsSpeechFallback(null), false, "sem resposta nenhuma não há fallback configurado");
+});
+
+test("o hook usa o que a sessão manda e cai para a voz de hoje quando a sessão ou o WebRTC falham", () => {
+    const src = read("resources/js/Components/Mida/useMidaRealtimeVoice.js");
+    assert.match(src, /session\.lipsync = lipsyncThresholds\(data\.lipsync\)/);
+    assert.match(src, /session\.toolTimeoutMs = timeoutMs\(data\.tool_timeout_ms, 60000\)/);
+    assert.match(src, /\{ timeout: session\.toolTimeoutMs \}/);
+    assert.match(src, /session\.manual = data\.turn_detection === "none"/);
+    assert.match(src, /setTimeout\(\(\) => abort\.abort\(\), timeoutMs\(data\.connect_timeout_ms, 15000\)\)/);
+    assert.match(src, /amplitudeToViseme\(rmsFromTimeDomain\(frame\), session\.lipsync\)/);
+    // Mint falhado: o 503 diz qual o fallback.
+    assert.match(src, /if \(fallBack\(e\?\.response\?\.data \?\? null, "mint"\)\) return;/);
+    // WebRTC falhado: SDP recusado/expirado, ou ligação que nunca chegou a «connected».
+    assert.match(src, /if \(negotiating && fallBack\(data, "webrtc"\)\) return;/);
+    assert.match(src, /if \(!session\.connected && fallBack\(data, "webrtc"\)\) return;/);
+    assert.match(src, /const fallBack = \(body, reason\) => \{\s*if \(stale\(\) \|\| !wantsSpeechFallback\(body\)\) return false;/);
+    assert.match(src, /onFallbackRef\.current\?\.\(reason\)/);
+    // Turnos manuais.
+    assert.match(src, /MANUAL_TURN_EVENTS\.forEach\(\(event\) => send\(session, event\)\)/);
+
+    const widget = read("resources/js/Components/Mida/MidaWidget.jsx");
+    assert.match(widget, /onFallback: \(\) => \{\s*if \(!speech\) return;\s*fallbackStartRef\.current = true;\s*setRealtimeFallen\(true\);/,
+        "só cai para a voz de hoje onde ela existe");
+    assert.match(widget, /voiceRef\.current\?\.startListening\?\.\(\);\s*\}, \[realtimeFallen\]\);/, "e continua a ouvir");
+    assert.match(widget, /setRealtimeFallen\(false\);/, "novas capacidades dão nova oportunidade ao realtime");
+});
+
+test("o servidor manda o fallback no 503 e os valores não secretos na sessão", () => {
+    const controller = read("app/Http/Controllers/MidaController.php");
+    assert.match(controller, /'fallback' => MidaRealtimeSession::fallback\(\),\s*\], 503\);/);
+    assert.match(controller, /\] \+ MidaRealtimeSession::clientConfig\(\)\);/);
 });

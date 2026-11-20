@@ -176,8 +176,12 @@ class MidaController extends Controller
 
         try {
             $session = $realtime->mint($request->user());
-        } catch (RuntimeException) {
-            return response()->json(['message' => 'A voz em tempo real não está disponível de momento.'], 503);
+        } catch (RuntimeException|\Illuminate\Http\Client\ConnectionException) {
+            // MIDA_REALTIME_FALLBACK: the browser falls back to today's speech chain, or not.
+            return response()->json([
+                'message' => 'A voz em tempo real não está disponível de momento.',
+                'fallback' => MidaRealtimeSession::fallback(),
+            ], 503);
         }
 
         $now = now()->getTimestamp();
@@ -190,7 +194,9 @@ class MidaController extends Controller
             'expires_in' => max(0, $session['expires_at'] - $now),
             'calls_url' => $session['calls_url'],
             'voice' => $session['voice'],
-        ]);
+            // The non-secret knobs the browser needs (MIDA_REALTIME_*): turn detection,
+            // timeouts, fallback and lip-sync thresholds. Nothing else reaches it.
+        ] + MidaRealtimeSession::clientConfig());
     }
 
     /**

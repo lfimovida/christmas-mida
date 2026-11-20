@@ -269,9 +269,10 @@ class AppServiceProvider extends ServiceProvider
         ));
 
         // LF-1919 — a voz em tempo real: sessões efémeras e as ferramentas que o
-        // modelo chama a meio da conversa. Balde próprio por utilizador; o limite
-        // diário da Mida (MidaDailyLimit) aplica-se por cima, como no chat.
-        RateLimiter::for('mida-realtime', fn (Request $request) => Limit::perMinute(30)->by(
+        // modelo chama a meio da conversa. Balde próprio por utilizador, por minuto
+        // MIDA_REALTIME_RATE_PER_MINUTE; o limite diário da Mida (MidaDailyLimit)
+        // aplica-se por cima, como no chat.
+        RateLimiter::for('mida-realtime', fn (Request $request) => Limit::perMinute(\App\Services\Mida\MidaRealtimeSession::ratePerMinute())->by(
             $request->user() ? 'mida-realtime:'.$request->user()->id : 'mida-realtime-ip:'.$request->ip()
         ));
 

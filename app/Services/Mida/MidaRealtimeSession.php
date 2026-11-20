@@ -13,6 +13,9 @@ use SensitiveParameter;
  * option (MIDA_VOICE_ENGINE=realtime). Off by default: `speech` keeps today's
  * chain (Azure Speech STT → the chat → Azure TTS + visemes) untouched.
  *
+ * Every value lives in config('services.mida.realtime'); this class only
+ * normalises it (an invalid value falls back to the documented default).
+ *
  * The browser talks to Azure directly over WebRTC with an EPHEMERAL client
  * secret minted here; the resource key never leaves the server. The session is
  * configured here, not by the browser: Mida's system prompt for this user, the
@@ -41,7 +44,13 @@ use SensitiveParameter;
  *    function-call events included. Tools need those events in the browser, so the
  *    filter is NOT used: the browser can read its own session's instructions (the
  *    same prompt the chat builds for this user; no secret, no memory block), and a
- *    tool it might add to the session still has to pass realtimeTool()'s role check.
+ *    tool it might add to the session still has to pass runTool()'s role check.
+ *  - `expires_after`, `turn_detection` (server_vad threshold / prefix_padding_ms /
+ *    silence_duration_ms, semantic_vad eagerness, null = manual turns) and
+ *    `max_output_tokens` are not on the Azure page: its reference
+ *    (https://learn.microsoft.com/en-us/azure/ai-foundry/openai/realtime-audio-reference)
+ *    says Azure «follows the OpenAI Realtime API specification», and they are taken
+ *    from that spec. Each is sent only when configured; unset, Azure's default applies.
  */
 final class MidaRealtimeSession
 {
@@ -49,20 +58,20 @@ final class MidaRealtimeSession
 
     public const ENGINE_REALTIME = 'realtime';
 
-    /** The voices André listened to (20/11); the first is the fallback. */
-    public const VOICES = ['marin', 'cedar', 'coral', 'shimmer'];
+    public const DEFAULT_VOICES = ['marin', 'cedar', 'coral', 'shimmer'];
 
-    /**
-     * Not offered by voice: memory (remember is refused whenever the prompt holds
-     * process data, which a live voice session cannot track), navigation/page/browser
-     * (they act on the chat's page, not on a voice call) and the process emails (the
-     * chat never sends email bytes to a tool-enabled round-trip).
-     */
-    public const EXCLUDED_TOOLS = ['remember', 'forget', 'navigate_platform', 'open_page',
+    /** The default of MIDA_REALTIME_EXCLUDED_TOOLS (why: config/services.php). */
+    public const DEFAULT_EXCLUDED_TOOLS = ['remember', 'forget', 'navigate_platform', 'open_page',
         'get_process_email_context',
         \App\Services\Mida\Browser\MidaBrowser::TOOL, \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL];
 
-    /** Assumed life of a client secret whose response carries no expiry: the shortest plausible. */
+    public const TURN_DETECTIONS = ['server_vad', 'semantic_vad', 'none'];
+
+    public const EAGERNESS = ['low', 'medium', 'high', 'auto'];
+
+    public const FALLBACKS = ['speech', 'none'];
+
+    /** Assumed life of a client secret when neither Azure nor MIDA_REALTIME_SECRET_TTL says: the shortest plausible. */
     public const ASSUMED_TTL = 60;
 
     /** Spoken to the model on every write: nothing ran, and how the person can do it. */
@@ -77,10 +86,35 @@ final class MidaRealtimeSession
 
     public function __construct(private readonly MidaToolRegistry $tools) {}
 
+    private static function cfg(string $key, mixed $default = null): mixed
+    {
+        return config('services.mida.realtime.'.$key, $default);
+    }
+
+    /** A number from config within [$min, $max], else $default (null = "not configured"). */
+    private static function number(string $key, int|float|null $default, bool $integer, float $min = 0, ?float $max = null): int|float|null
+    {
+        $raw = self::cfg($key);
+        if (! is_numeric($raw) || (float) $raw < $min || ($max !== null && (float) $raw > $max)) {
+            return $default;
+        }
+
+        return $integer ? (int) $raw : (float) $raw;
+    }
+
+    /** @return list<string> a comma-separated config list, trimmed and lower-cased */
+    private static function list(string $key): array
+    {
+        $raw = self::cfg($key);
+        $items = is_array($raw) ? $raw : explode(',', (string) $raw);
+
+        return array_values(array_unique(array_filter(array_map(fn ($v) => trim((string) $v), $items), fn ($v) => $v !== '')));
+    }
+
     /** `realtime` only when configured so; anything else (unset, "", a typo) is today's chain. */
     public static function engine(): string
     {
-        $value = strtolower(trim((string) config('services.mida.voice_engine', self::ENGINE_SPEECH)));
+        $value = strtolower(trim((string) self::cfg('engine', self::ENGINE_SPEECH)));
 
         return $value === self::ENGINE_REALTIME ? self::ENGINE_REALTIME : self::ENGINE_SPEECH;
     }
@@ -90,24 +124,130 @@ final class MidaRealtimeSession
         return self::engine() === self::ENGINE_REALTIME;
     }
 
-    /** The configured voice, or marin when it is not one of the listened ones. */
+    /** @return list<string> */
+    public static function voices(): array
+    {
+        $voices = array_map('strtolower', self::list('voices'));
+
+        return $voices !== [] ? $voices : self::DEFAULT_VOICES;
+    }
+
+    /** The configured voice, or the first offered one when it is not offered. */
     public static function voice(): string
     {
-        $value = strtolower(trim((string) config('services.mida.realtime.voice', '')));
+        $value = strtolower(trim((string) self::cfg('voice', '')));
+        $voices = self::voices();
 
-        return in_array($value, self::VOICES, true) ? $value : self::VOICES[0];
+        return in_array($value, $voices, true) ? $value : $voices[0];
+    }
+
+    /** @return list<string> */
+    public static function excludedTools(): array
+    {
+        $tools = self::list('excluded_tools');
+
+        return $tools !== [] ? $tools : self::DEFAULT_EXCLUDED_TOOLS;
+    }
+
+    public static function fallback(): string
+    {
+        $value = strtolower(trim((string) self::cfg('fallback', 'speech')));
+
+        return in_array($value, self::FALLBACKS, true) ? $value : 'speech';
+    }
+
+    public static function turnDetectionType(): string
+    {
+        $value = strtolower(trim((string) self::cfg('turn_detection', 'server_vad')));
+
+        return in_array($value, self::TURN_DETECTIONS, true) ? $value : 'server_vad';
+    }
+
+    /** The session's turn_detection object; null = manual turns (the mic button ends each one). */
+    public static function turnDetection(): ?array
+    {
+        $type = self::turnDetectionType();
+        if ($type === 'none') {
+            return null;
+        }
+        $detection = ['type' => $type];
+        if ($type === 'server_vad') {
+            $detection += array_filter([
+                'threshold' => self::number('vad_threshold', null, false, 0, 1),
+                'prefix_padding_ms' => self::number('vad_prefix_padding_ms', null, true),
+                'silence_duration_ms' => self::number('vad_silence_ms', null, true, 1),
+            ], fn ($v) => $v !== null);
+        } else {
+            $eagerness = strtolower(trim((string) self::cfg('vad_eagerness', '')));
+            if (in_array($eagerness, self::EAGERNESS, true)) {
+                $detection['eagerness'] = $eagerness;
+            }
+        }
+
+        return $detection;
+    }
+
+    /** Seconds for expires_after (10..7200, the spec's range), or null = Azure's default. */
+    public static function secretTtl(): ?int
+    {
+        return self::number('secret_ttl', null, true, 10, 7200);
+    }
+
+    public static function mintTimeout(): int
+    {
+        return self::number('mint_timeout', 10, true, 1);
+    }
+
+    public static function toolTimeout(): int
+    {
+        return self::number('tool_timeout', 60, true, 1);
+    }
+
+    public static function connectTimeout(): int
+    {
+        return self::number('connect_timeout', 15, true, 1);
+    }
+
+    /** max_output_tokens per spoken answer (1..4096), or null = Azure's default. */
+    public static function maxOutputTokens(): ?int
+    {
+        return self::number('max_output_tokens', null, true, 1, 4096);
+    }
+
+    public static function ratePerMinute(): int
+    {
+        return self::number('rate_per_minute', 30, true, 1);
+    }
+
+    /** @return array{silence: float, low: float, mid: float, high: float} ascending; invalid → defaults */
+    public static function lipsync(): array
+    {
+        $levels = [
+            'silence' => self::number('lipsync_silence', 0.015, false, 0, 1),
+            'low' => self::number('lipsync_low', 0.04, false, 0, 1),
+            'mid' => self::number('lipsync_mid', 0.08, false, 0, 1),
+            'high' => self::number('lipsync_high', 0.14, false, 0, 1),
+        ];
+        $values = array_values($levels);
+        for ($i = 1; $i < count($values); $i++) {
+            if ($values[$i] <= $values[$i - 1]) {
+                return ['silence' => 0.015, 'low' => 0.04, 'mid' => 0.08, 'high' => 0.14];
+            }
+        }
+
+        return $levels;
     }
 
     /** Endpoint and key both present: the engine can mint sessions in this environment. */
     public static function configured(): bool
     {
-        return self::endpoint() !== '' && (string) config('services.mida.realtime.api_key', '') !== '';
+        return self::endpoint() !== '' && (string) self::cfg('api_key', '') !== '';
     }
 
     /** The resource base, without a trailing slash nor any path the env may carry. */
     public static function endpoint(): string
     {
-        $raw = trim((string) config('services.mida.realtime.endpoint', ''));
+        $raw = trim((string) self::cfg('endpoint', ''));
         if ($raw === '') {
             return '';
         }
@@ -125,14 +265,32 @@ final class MidaRealtimeSession
     }
 
     /**
+     * The non-secret values the browser needs, shipped only in the session response.
+     *
+     * @return array{turn_detection: string, connect_timeout_ms: int, tool_timeout_ms: int, fallback: string, lipsync: array}
+     */
+    public static function clientConfig(): array
+    {
+        return [
+            'turn_detection' => self::turnDetectionType(),
+            'connect_timeout_ms' => self::connectTimeout() * 1000,
+            'tool_timeout_ms' => self::toolTimeout() * 1000,
+            'fallback' => self::fallback(),
+            'lipsync' => self::lipsync(),
+        ];
+    }
+
+    /**
      * Chat-completions function definitions → realtime session tools.
      * {type: function, function: {name, description, parameters}} → {type: function, name, description, parameters}.
      *
      * @param  list<array>  $definitions
+     * @param  list<string>|null  $excluded  null = the configured excluded tools
      * @return list<array{type: string, name: string, description: string, parameters: array|object}>
      */
-    public static function toRealtimeTools(array $definitions, array $excluded = self::EXCLUDED_TOOLS): array
+    public static function toRealtimeTools(array $definitions, ?array $excluded = null): array
     {
+        $excluded ??= self::excludedTools();
         $tools = [];
         foreach ($definitions as $def) {
             $fn = is_array($def['function'] ?? null) ? $def['function'] : $def;
@@ -153,36 +311,39 @@ final class MidaRealtimeSession
         return $tools;
     }
 
-    /** The tools this user is offered by voice: the chat's role-scoped catalogue minus EXCLUDED_TOOLS. */
+    /** The tools this user is offered by voice: the chat's role-scoped catalogue minus the excluded ones. */
     public function toolsFor(User $user): array
     {
         return self::toRealtimeTools($this->tools->definitionsForUser($user));
     }
 
-    /** Mida's system prompt for this user, spoken, in European Portuguese. */
+    /** Mida's system prompt for this user, spoken, in European Portuguese, then the configured add-on. */
     public function instructions(User $user): string
     {
-        $writes = array_values(array_diff($this->tools->availableWriteTools($user), self::EXCLUDED_TOOLS));
+        $writes = array_values(array_diff($this->tools->availableWriteTools($user), self::excludedTools()));
+        $extra = trim((string) self::cfg('instructions_extra', ''));
 
         return self::EUROPEAN_PORTUGUESE_RULE
             .MidaSystemPrompt::build($user, $writes, '', false)
             .' VOZ: esta conversa é falada, em tempo real. '.($writes === [] ? '' : 'As ferramentas de escrita, por voz, só fazem a pré-visualização (dry_run=true) e NUNCA executam: '
                 .'depois da pré-visualização diga numa frase o que ficaria feito e que, para o executar, a pessoa deve pedi-lo por escrito na conversa da Mida. Não peça «confirmo M-XXXX» por voz. ')
-            .self::EUROPEAN_PORTUGUESE_RULE;
+            .self::EUROPEAN_PORTUGUESE_RULE
+            .($extra === '' ? '' : ' '.$extra);
     }
 
-    /** The session config sent to Azure with the client-secret request. */
+    /** The body sent to Azure with the client-secret request. */
     public function sessionConfig(User $user): array
     {
-        $input = ['turn_detection' => ['type' => 'server_vad']];
-        $transcription = trim((string) config('services.mida.realtime.transcription_model', ''));
+        $input = ['turn_detection' => self::turnDetection()];
+        $transcription = trim((string) self::cfg('transcription_model', ''));
         if ($transcription !== '') {
-            $input['transcription'] = ['model' => $transcription, 'language' => 'pt'];
+            $language = trim((string) self::cfg('transcription_language', 'pt'));
+            $input['transcription'] = array_filter(['model' => $transcription, 'language' => $language], fn ($v) => $v !== '');
         }
 
         $session = [
             'type' => 'realtime',
-            'model' => (string) config('services.mida.realtime.deployment'),
+            'model' => (string) self::cfg('deployment'),
             'instructions' => $this->instructions($user),
             'output_modalities' => ['audio'],
             'audio' => [
@@ -190,13 +351,21 @@ final class MidaRealtimeSession
                 'output' => ['voice' => self::voice(), 'format' => ['type' => 'audio/pcm', 'rate' => 24000]],
             ],
         ];
+        if (($max = self::maxOutputTokens()) !== null) {
+            $session['max_output_tokens'] = $max;
+        }
         $tools = $this->toolsFor($user);
         if ($tools !== []) {
             $session['tools'] = $tools;
             $session['tool_choice'] = 'auto';
         }
 
-        return ['session' => $session];
+        $body = ['session' => $session];
+        if (($ttl = self::secretTtl()) !== null) {
+            $body['expires_after'] = ['anchor' => 'created_at', 'seconds' => $ttl];
+        }
+
+        return $body;
     }
 
     /**
@@ -206,8 +375,8 @@ final class MidaRealtimeSession
      */
     public function mint(User $user): array
     {
-        $response = Http::withHeaders(['api-key' => (string) config('services.mida.realtime.api_key')])
-            ->acceptJson()->asJson()->timeout(10)
+        $response = Http::withHeaders(['api-key' => (string) self::cfg('api_key')])
+            ->acceptJson()->asJson()->timeout(self::mintTimeout())
             ->post(self::endpoint().'/openai/v1/realtime/client_secrets', $this->sessionConfig($user));
 
         if (! $response->successful()) {
@@ -229,7 +398,7 @@ final class MidaRealtimeSession
 
         return [
             'client_secret' => $value,
-            'expires_at' => is_numeric($expiresAt) && (int) $expiresAt > $now ? (int) $expiresAt : $now + self::ASSUMED_TTL,
+            'expires_at' => is_numeric($expiresAt) && (int) $expiresAt > $now ? (int) $expiresAt : $now + (self::secretTtl() ?? self::ASSUMED_TTL),
             'calls_url' => self::callsUrl(),
             'voice' => self::voice(),
         ];
@@ -243,7 +412,7 @@ final class MidaRealtimeSession
      */
     public function runTool(string $name, #[SensitiveParameter] array $args, User $user): array
     {
-        if (in_array($name, self::EXCLUDED_TOOLS, true) || ! $this->tools->mayUseTool($name, $user)) {
+        if (in_array($name, self::excludedTools(), true) || ! $this->tools->mayUseTool($name, $user)) {
             // Same sentence as the registry's own refusal: the role is not offered this tool.
             return ['ok' => false, 'output' => json_encode(['error' => "Não tem permissão para usar a ferramenta '{$name}'."], JSON_UNESCAPED_UNICODE), 'write_preview' => false];
         }
