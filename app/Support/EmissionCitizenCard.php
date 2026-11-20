@@ -38,17 +38,39 @@ final class EmissionCitizenCard
         'proposal.second-holder' => 2,
     ];
 
-    /** Os campos do formulário que cada assistente pode receber da leitura. */
-    private const FORM_FIELDS = [
-        1 => ['name', 'taxpayer_number', 'citizen_card', 'citizen_card_expiration', 'birth_date', 'citizenship', 'gender', 'place_of_birth'],
-        2 => ['name', 'birth_date'],
+    /**
+     * UMA só lista dos campos que o leitor do assistente lê no seguro
+     * (LF-1113 P5): campo do formulário => campo do leitor partilhado. Hoje são
+     * 8, como a LF-1556 aprovou, com a declaração do consultor. Cortar para
+     * nome + data de nascimento (pergunta P5, em aberto com o André e a
+     * Liliana) é editar só esta constante: o que se pede ao modelo e o que o
+     * formulário aceita saem daqui.
+     */
+    public const INSURANCE_FIELDS = [
+        'name' => 'name',
+        'taxpayer_number' => 'nif',
+        'citizen_card' => 'citizen_card',
+        'citizen_card_expiration' => 'citizen_card_expiration',
+        'birth_date' => 'birth_date',
+        'citizenship' => 'nationality',
+        'gender' => 'gender',
+        'place_of_birth' => 'birth_place',
     ];
 
+    /** No financiamento só nome e data de nascimento (o titular não pede mais). */
+    public const FUNDING_FIELDS = ['name', 'birth_date'];
+
+    /** Os campos do formulário que cada assistente pode receber da leitura. */
+    private static function formFields(int $sector): array
+    {
+        return $sector === 1 ? array_keys(self::INSURANCE_FIELDS) : ($sector === 2 ? self::FUNDING_FIELDS : []);
+    }
+
     /** Os campos do leitor partilhado que cada assistente pede ao modelo (nada além do que o formulário usa). */
-    public const READ_FIELDS = [
-        1 => ['name', 'nif', 'citizen_card', 'citizen_card_expiration', 'birth_date', 'nationality', 'gender', 'birth_place'],
-        2 => ['name', 'birth_date'],
-    ];
+    public static function readFields(int $sector): array
+    {
+        return $sector === 1 ? array_values(self::INSURANCE_FIELDS) : ($sector === 2 ? self::FUNDING_FIELDS : []);
+    }
 
     /**
      * Leitura ativa na emissão: as três aprovações da #691 (e o Azure
@@ -121,7 +143,7 @@ final class EmissionCitizenCard
         ];
 
         return array_filter(
-            array_intersect_key($mapped, array_flip(self::FORM_FIELDS[$sector] ?? [])),
+            array_intersect_key($mapped, array_flip(self::formFields($sector))),
             fn ($value) => $value !== null && $value !== '',
         );
     }

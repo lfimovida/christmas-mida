@@ -154,6 +154,24 @@ Os raios e sombras do 2.0 **não** entram no A1: mudar `lg` de 8 para 12 px, ou 
 
 Um componente, 6 variantes (`primary`, `secondary`, `dark`, `danger`, `ghost`, `link`) e 4 tamanhos (`sm` 32 px, `md` 40 px, `lg` 48 px, `icon`), todos `rounded-full`. Texto escuro sobre o dourado; foco só por teclado (`focus-visible`, anel 2 px com offset); desactivado a 50 % sem hover; só a cor transita (150 ms), nada com `prefers-reduced-motion`. `PrimaryButton`, `SecondaryButton`, `DangerButton` e `NeutralButton` são invólucros dele; ecrãs migram um a um, quando o seu redesenho 2.0 chega. A guarda recusa uma variante ou tamanho que não exista.
 
+## 5a. Componentes base 2.0 (`Components/ui/v2`, LF-1682)
+
+Só com tokens 2.0 (a guarda recusa cores antigas ou da paleta do Tailwind nesta pasta). Ainda não usados em ecrãs: entram com a casca (B) e as páginas iniciais (C), atrás de uma flag. O `ui/card.jsx` (shadcn) continua para os ecrãs de hoje.
+
+| Componente | Para quê | Notas |
+|---|---|---|
+| `Card` | cartão 2.0: `surface-raised`, `rounded-2xl`, 16/20 px de folga; título, subtítulo e lado direito opcionais | `<section aria-labelledby>`; `headingLevel` 2–6 (o `h1` é da página) |
+| `KpiTile` | indicador: rótulo, valor, nota, variação (`up`/`down`/`flat`) e linha de tendência | a linha é decorativa; a variação diz-se por palavras ao leitor de ecrã; `delta.tone` (`positive`/`negative`/`neutral`) quando subir não é bom; sem variação, a linha é neutra |
+| `ActionRow` | linha do «Precisa de ti»: título, contexto e UM botão (`href` → Link, `onAction` → button) | nome acessível = «Ação: título» (só com texto; com JSX, `actionAriaLabel`, que tem de começar pelo texto visível do botão: WCAG 2.5.3) |
+| `StatusPill` | pastilha de estado: `positive`, `caution`, `negative`, `info`, `accent`, `neutral`; ponto opcional | texto ≥ 4,5:1 sobre o fundo de cada tom (testado) |
+| `WithAside` | coluna principal + lateral de 360 px a partir de `lg`; abaixo disso a lateral passa para baixo | ordem do HTML = ordem de leitura |
+| `DataTable` (LF-100728) | a tabela comum (Figma «Common table G-03»): colunas `{ key, header, cell?, align?, sortable?, primary? }`, ordenação (`sort` + `onSort`), seleção (`selection.selected` + `onChange`), link por linha (`rowHref`), ações por linha (`rowActions`), texto de vazio | só desenha: não ordena, não filtra, não pagina. A coluna `primary` é `<th scope="row">` e leva o único link da linha; `aria-sort` só na coluna ativa; o «selecionar todas» mexe só nas linhas visíveis. Quando a célula primary é JSX (nome + avatar), passe `selection.rowLabel(row)` (e, se quiser, `allLabel`): sem texto, a caixa chama-se «Selecionar <chave>». Com `mobileRow(row)`, abaixo de `md` vira lista de `ListRow`; sem ele, desliza na horizontal |
+| `ListRow` (LF-100728) | a linha de lista do telemóvel: `leading`, título, subtítulo, `aside` (estado) e `meta` | com `href` a linha inteira abre o registo (um só link, esticado); a caixa de seleção fica por cima e seleciona sem navegar. As ações por linha no telemóvel esperam pela Action Sheet |
+| `SelectBox` (LF-100728) | caixa de seleção nativa, com estado misto (`indeterminate`) | 20 px, área de toque de 44 px; cantos retos até haver o raio `sm` 6 px (F2) — o `rounded-lg` numa caixa de 20 px fica redondo e parece rádio |
+| `TablePager` (LF-100728) | paginação compacta «1–25 de 1.382 ‹ ›» para o cabeçalho do cartão | mesmas contas do `Pagination` (lib/clientPagination); números com `formatCountPt` (agrupa os 4 dígitos, como o PHP); com uma só página não desenha nada |
+
+Foco por teclado: `FOCUS_RING` (anel escuro de 2 px, `fg-primary`, com folga), como no Design System. Testes: `node tests/js/uiV2Components.test.mjs` e `node tests/js/uiV2DataTable.test.mjs`.
+
 ## 6. Campos
 
 Estilo único em `resources/js/lib/fieldStyles.js`: pílula, fundo `neutral-50`, texto 16 px (menos faz o iOS ampliar), placeholder `neutral-600`, foco com borda escura + anel dourado, erro com borda `danger`, desactivado em `neutral-100`.

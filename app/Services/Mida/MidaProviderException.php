@@ -15,10 +15,13 @@ use RuntimeException;
  */
 class MidaProviderException extends RuntimeException
 {
-    public function __construct(#[\SensitiveParameter] string $message, public readonly ?int $status = null)
+    /** @param ?string $errorCode the provider's machine code (LF-100895), never its message */
+    public function __construct(#[\SensitiveParameter] string $message, public readonly ?int $status = null, public readonly ?string $errorCode = null)
     {
         parent::__construct($message);
     }
+
+    public const CONTENT_FILTERED_PUBLIC = 'Não posso responder a esse pedido tal como está escrito. Reformule a pergunta e tente de novo.';
 
     public static function publicMessage(?int $status): string
     {
@@ -39,6 +42,10 @@ class MidaProviderException extends RuntimeException
             'A conversa já não está disponível.' => 'A conversa já não está disponível.',
             'O contexto da Mida deixou de estar disponível.' => 'O contexto da Mida deixou de estar disponível.',
             MidaWriteGate::STALE_PUBLIC => MidaWriteGate::STALE_PUBLIC,
+            // LF-100883 — both mean «repeating the same thing fails again»; the
+            // generic «Tente novamente» sent people into a loop.
+            AzureOpenAIProvider::CONTEXT_EXCEEDED_MESSAGE => AzureOpenAIProvider::CONTEXT_EXCEEDED_MESSAGE,
+            AzureOpenAIProvider::CONTENT_FILTERED_MESSAGE => self::CONTENT_FILTERED_PUBLIC,
             default => self::publicMessage($exception instanceof self ? $exception->status : null),
         };
     }

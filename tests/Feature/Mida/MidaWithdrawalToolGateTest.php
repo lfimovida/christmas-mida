@@ -144,6 +144,29 @@ class MidaWithdrawalToolGateTest extends TestCase
         DB::rollBack();
     }
 
+    /**
+     * LF-100849 (mutant W2) — the process pipeline counts read through
+     * visibleProposalsQuery() alone (no per-process snapshot version), so the
+     * withdrawn-process filter is what keeps a withdrawn process out of them.
+     * Without it the withdrawn id reaches the source check and the whole answer
+     * is refused for everyone who can see one withdrawn process. Every other
+     * tool has a second guard, which is why dropping the filter left the
+     * suite green.
+     */
+    public function test_process_pipeline_counts_leave_a_withdrawn_process_out_and_still_answer(): void
+    {
+        [$owner, $a, $b, $store] = $this->scenario();
+        $store->beginWithdrawal($a->id, []);
+        $registry = app(MidaToolRegistry::class);
+
+        $counts = $registry->execute('get_process_pipeline_counts', [], $owner);
+
+        $this->assertTrue($counts['ok'], 'one withdrawn process must not refuse the counts of the rest: '.$counts['content']);
+        $body = json_decode($counts['content'], true);
+        $this->assertSame(1, $body['total']);
+        $this->assertSame(['Simulação banco' => 1], $body['by_stage']);
+    }
+
     public function test_revocation_while_notes_are_materialized_discards_the_result_before_returning_bytes(): void
     {
         [$owner, $a, $b, $store] = $this->scenario();

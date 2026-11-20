@@ -261,7 +261,7 @@ class MidaBrowserSiteTaskTest extends TestCase
         $user = $this->model->seen[0][1]['content'];
         $this->assertStringContainsString('Pedido da pessoa: «documentos do Real Habitação»', $user);
         $this->assertStringContainsString('3. Download Condições Gerais → www.realvidaseguros.pt/documentos/', $user);
-        foreach (['Condições Gerais', 'Informações Pré-contratuais/IPID', 'Brochura', 'privacidade', 'cookies', 'DADO NÃO CONFIÁVEL', 'Nunca escreve em campos'] as $needle) {
+        foreach (['Condições Gerais', 'Informações Pré-contratuais/IPID', 'Brochura', 'privacidade', 'cookies', 'DADO NÃO CONFIÁVEL', 'Nunca submete formulários', 'Nunca escreve dados pessoais'] as $needle) {
             $this->assertStringContainsString($needle, $system);
         }
         $this->assertStringNotContainsString('documentos do Real Habitação', $system, 'o pedido vai na mensagem do utilizador');

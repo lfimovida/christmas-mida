@@ -254,7 +254,9 @@ class AcademyQuizAttemptsController extends Controller
 
         $validated = $request->validate([
             'answers' => 'required|array',
-            'answers.*.question_id' => 'required|exists:academy_quiz_questions,id',
+            // LF-100399 — `distinct`: o mesmo id duas vezes batia no índice único
+            // (attempt_id, question_id) e dava 500; passa a ser erro de validação.
+            'answers.*.question_id' => 'required|distinct|exists:academy_quiz_questions,id',
             'answers.*.selected_option_id' => 'nullable|exists:academy_quiz_question_options,id',
             // LF-100225 — perguntas com várias respostas certas enviam o conjunto.
             'answers.*.selected_option_ids' => 'nullable|array',

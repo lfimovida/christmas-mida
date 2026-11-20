@@ -605,6 +605,10 @@ class MidaDocumentReviewTest extends TestCase
                 ['tipo_cenario' => $field('variavel'), 'montante_credito' => $field('200.000,00 €'),
                     'prazo_meses' => $field('360'), 'tipo_taxa' => $field('variável'), 'indexante' => $field('Euribor 12M'),
                     'spread' => $field('0,85%'), 'tan' => $field('3,05%'), 'prestacao' => $field('848,02 €')],
+                ['tipo_cenario' => $field('mista'), 'montante_credito' => $field('200.000,00 €'),
+                    'prazo_meses' => $field('360'), 'tipo_taxa' => $field('mista'), 'taxa_fixa_meses' => $field('24'),
+                    'taxa_fixa_taxa' => $field('2,6%'), 'indexante' => $field('Euribor 6M'),
+                    'spread' => $field('0,9%'), 'tan' => $field('2,6%'), 'prestacao' => $field('801,47 €')],
             ],
         ]);
         \App\Models\FineExtraction::create(['proposal_id' => $p->id, 'bank_name' => 'Santander',
@@ -620,7 +624,7 @@ class MidaDocumentReviewTest extends TestCase
         $this->assertNotNull($extraction['valor_imovel']);
         $this->assertEquals($normalized['extracted']['valor_imovel']['value'], $extraction['valor_imovel']);
 
-        $this->assertCount(2, $extraction['scenarios']);
+        $this->assertCount(3, $extraction['scenarios']);
         foreach ($normalized['scenarios'] as $i => $stored) {
             $got = $extraction['scenarios'][$i];
             $this->assertSame($stored['type'], $got['type']);
@@ -632,5 +636,16 @@ class MidaDocumentReviewTest extends TestCase
         }
         $this->assertNotNull($extraction['scenarios'][1]['spread']);
         $this->assertNotEquals($extraction['scenarios'][0]['tan'], $extraction['scenarios'][1]['tan']);
+
+        // LF-100541 (sequência do #700): a FINE «mista» só se explica com o
+        // período fixo, a taxa desse período e o indexante que vem depois.
+        $mixed = $extraction['scenarios'][2];
+        foreach (['taxa_fixa_meses', 'taxa_fixa_taxa', 'indexante', 'spread'] as $key) {
+            $this->assertNotNull($mixed[$key] ?? null, "cenário misto: {$key}");
+            $this->assertEquals($normalized['scenarios'][2]['extracted'][$key]['value'], $mixed[$key], "cenário misto: {$key}");
+        }
+        $this->assertEquals(24, $mixed['taxa_fixa_meses']);
+        $this->assertNotNull($extraction['scenarios'][1]['indexante'] ?? null);
+        $this->assertNull($extraction['scenarios'][0]['taxa_fixa_meses']);
     }
 }
