@@ -191,6 +191,7 @@ class MidaToolRegistry
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
+        'send_real_estate_rgpd' => 'A enviar o pedido RGPD ao proprietário…',
         'add_real_estate_offer' => 'A registar a proposta de compra…',
         'create_house' => 'A criar o imóvel (rascunho)…',
         'add_real_estate_note' => 'A registar a nota no processo de Imobiliário…',
@@ -478,6 +479,8 @@ class MidaToolRegistry
         'update_process_credit_manager', 'create_lead', 'update_lead_status',
         'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
         'start_insurance_proposal',
+        // LF-1831 (LF-1825, imobiliário)
+        'send_real_estate_rgpd',
         // LF-1830 (LF-1825, imobiliário)
         'add_real_estate_offer',
         // LF-1829 (LF-1825 #23)
@@ -542,6 +545,9 @@ class MidaToolRegistry
             $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
                 && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
+            // LF-1831 — quem abre os Processos de Imobiliário (o checkAccess da rota);
+            // o processo, a regra canEdit 'rgpd' e o estado do RGPD são verificados na execução.
+            $name === 'send_real_estate_rgpd' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             // LF-1830 — quem abre os Processos de Imobiliário (o checkAccess da rota);
             // o processo, a regra das propostas e o bloqueio da etapa são verificados na execução.
             $name === 'add_real_estate_offer' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
@@ -1111,6 +1117,7 @@ class MidaToolRegistry
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
+                'send_real_estate_rgpd' => $this->sendRealEstateRgpd($args, $user),
                 'add_real_estate_offer' => $this->addRealEstateOffer($args, $user),
                 'create_house' => $this->createHouse($args, $user),
                 'add_real_estate_note' => $this->addRealEstateNote($args, $user),
@@ -3705,6 +3712,68 @@ class MidaToolRegistry
         );
     }
 
+    /**
+     * LF-1831 (LF-1825, imobiliário) — «Enviar RGPD»: o email com o link de
+     * consentimento ao proprietário do processo de Imobiliário. O processo
+     * procura-se no âmbito da página (visibleTo); um que a pessoa não vê nunca
+     * é nomeado. As regras do ecrã vêm antes da pré-visualização: canEdit
+     * 'rgpd' e o email válido do proprietário. E onde o ecrã diria «enviado»
+     * sem enviar nada (RGPD já assinado; recusado num processo fechado) a
+     * Mida recusa e diz porquê. A escrita é a ação real
+     * (RealEstateProcessController::sendRgpd): o mesmo email (Definições de
+     * Email) e o mesmo avanço automático da etapa.
+     */
+    private function sendRealEstateRgpd(array $args, User $user): array
+    {
+        $ref = trim((string) ($args['process'] ?? ''));
+        $visible = \App\Models\RealEstateProcess::query()->visibleTo($user);
+        $process = $ref === '' ? null : (ctype_digit($ref)
+            ? (clone $visible)->whereKey((int) $ref)->first() ?? (clone $visible)->where('number', $ref)->first()
+            : (clone $visible)->where('number', $ref)->first());
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        if (! app(\App\Http\Controllers\RealEstateProcessController::class)->canSendRgpd($process)) {
+            return $this->fail('Não tem permissão para enviar o pedido RGPD neste processo de Imobiliário.');
+        }
+
+        $active = $process->activeRgpdConsent();
+        if ($active?->isSigned()) {
+            return $this->fail('O proprietário já assinou o RGPD deste processo; não há nada a enviar.');
+        }
+        if ($active?->isRejected() && $process->isCompleted()) {
+            return $this->fail('O proprietário recusou o RGPD e o processo está fechado; só quem o pode reabrir volta a pedir.');
+        }
+        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+            return $this->fail('Indica um email válido do proprietário antes de enviar o pedido RGPD.');
+        }
+
+        if ($this->isDryRun($args)) {
+            $resend = $active !== null && $active->isPending() && $active->sent_at !== null;
+
+            return $this->preview('send_real_estate_rgpd', array_filter([
+                'ação' => $resend
+                    ? 'REENVIAR por email o pedido RGPD ao proprietário (o mesmo link, ainda por assinar)'
+                    : 'ENVIAR por email o pedido RGPD ao proprietário',
+                'processo' => $process->number ?? $process->id,
+                'proprietário' => $process->owner_name,
+                'email' => $process->owner_email,
+                'último envio' => $resend ? $active->sent_at?->format('d/m/Y H:i') : null,
+                'depois' => 'o proprietário assina pelo link; com o RGPD assinado e o contrato registado, o processo avança sozinho',
+            ], fn ($v) => $v !== null && $v !== ''));
+        }
+
+        return $this->invokeController(
+            fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
+                ->sendRgpd($this->makeRequest([], $user), $process->id),
+            $user,
+            fn () => $this->ok(array_filter([
+                'success' => true,
+                'message' => session()->get('success'),
+            ]))
+        );
+    }
+
     private function updateProcessPriority(array $args, User $user): array
     {
         $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
@@ -5639,6 +5708,21 @@ class MidaToolRegistry
                             'process_id' => ['type' => 'integer', 'description' => 'ID do processo.'],
                             'note' => ['type' => 'string', 'description' => 'Texto da nota.'],
                             'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'send_real_estate_rgpd' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'send_real_estate_rgpd',
+                    'description' => 'Envia (ou reenvia) por email ao PROPRIETÁRIO de um processo de IMOBILIÁRIO o pedido de consentimento RGPD com o link para assinar, como «Enviar RGPD» no ecrã. Usa o email do proprietário que está no processo; não o altera. Recusa se o RGPD já estiver assinado. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = enviar.'],
                         ],
                     ],
                 ],

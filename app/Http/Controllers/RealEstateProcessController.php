@@ -96,6 +96,16 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1831 — quem pode enviar o pedido RGPD neste processo (a regra de
+     * sendRgpd: canEdit 'rgpd'), para a Mida recusar antes de pré-visualizar.
+     * O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canSendRgpd(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'rgpd');
+    }
+
+    /**
      * LF-1830 — quem pode registar uma proposta de compra neste processo (a
      * regra de storeOffer: canEdit 'offers'), para a Mida recusar antes de
      * pré-visualizar. O chamador já verificou canOpen() e visibleTo().
