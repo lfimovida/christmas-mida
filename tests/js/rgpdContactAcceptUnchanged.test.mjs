@@ -13,8 +13,18 @@
 // Unchanged answers carry `unchanged: true` so the server can skip them when the
 // page is stale; changed answers keep their plain payload.
 //
-// The section renders in the react-reconciler harness, with Inertia's
-// `useForm`, the toggles and the warning replaced by plain elements.
+// The client must see what «Aceito» records (Ricardo, 20/11/2026):
+//   - right above «Aceito», «Ao aceitar, confirma também como prefere ser
+//     contactado: Email Sim · WhatsApp Não (pode mudar mais abaixo).», live, only
+//     while pending with both answers set and not both «Não»;
+//   - the section's sentence says «Aceito» records the choices (pending only);
+//   - the green box says what was recorded;
+//   - after «Aceito» the focus goes to the consent result, which reads the contact
+//     result as its description (one announcement, not two live regions).
+//
+// The section and the page render in the react-reconciler harness, with
+// Inertia's `useForm`, the toggles, the warning and the dialog replaced by plain
+// elements.
 //
 //   node --test tests/js/rgpdContactAcceptUnchanged.test.mjs
 import test from 'node:test';
@@ -47,7 +57,8 @@ export function useForm(initial) {
         clearErrors: (field) => setErrors((x) => { const n = { ...x }; delete n[field]; return n; }),
     };
 }
-export const router = { post: () => {} };
+// The page's «Aceito» / «Não aceito» posts, for the test to finish by hand.
+export const router = { post: (url, body, options) => (globalThis.__rgpdPosts ??= []).push({ url, body, options }) };
 `;
 const BUTTON_STUB = `
 import React from 'react';
@@ -62,7 +73,10 @@ import React from 'react';
 export default function RefuseAllWarning(props) { return React.createElement('warning', props); }
 `;
 
-async function loadSection() {
+const SEO_STUB = `export default function SeoHead() { return null; }`;
+const ASK_STUB = `export function useAskDialog() { return [async () => null, null]; }`;
+
+async function loadBundle(entry) {
     const dir = realpathSync(bundleDir('rgpd-contact-'));
     const stub = (name, body) => {
         const file = join(dir, name);
@@ -71,7 +85,7 @@ async function loadSection() {
     };
     const out = join(dir, 'bundle.mjs');
     await build({
-        entryPoints: [join(jsRoot, SECTION)],
+        entryPoints: [join(jsRoot, entry)],
         outfile: out,
         bundle: true,
         format: 'esm',
@@ -86,14 +100,20 @@ async function loadSection() {
             '@/Components/ui/button': stub('button-stub.js', BUTTON_STUB),
             '@/Components/ContactConsent/YesNoToggle': stub('toggle-stub.js', TOGGLE_STUB),
             '@/Components/ContactConsent/RefuseAllWarning': stub('warning-stub.js', WARNING_STUB),
+            '@/Components/SeoHead': stub('seo-stub.js', SEO_STUB),
+            '@/Components/AskDialog': stub('ask-stub.js', ASK_STUB),
         },
         loader: { '.jsx': 'jsx', '.js': 'jsx' },
     });
     return import(pathToFileURL(out).href);
 }
 
-const { default: RgpdPageContactSection } = await loadSection();
-globalThis.document = { querySelector: () => null };
+const { default: RgpdPageContactSection } = await loadBundle(SECTION);
+const { default: InsuranceRgpdConsent } = await loadBundle(PAGE);
+// What took the focus, by id (the page focuses its result with getElementById).
+let focused = [];
+globalThis.document = { querySelector: () => null, getElementById: (id) => ({ focus: () => focused.push(id) }) };
+globalThis.route = (name) => name;
 
 function findAll(node, pred, acc = []) {
     for (const child of node.children ?? []) {
@@ -106,19 +126,20 @@ const toggle = (tree, field) => findAll(tree, (n) => n.type === 'toggle' && n.pr
 const hasWarning = (tree) => findAll(tree, (n) => n.type === 'warning').length > 0;
 const hasError = (tree) => findAll(tree, (n) => n.props?.role === 'alert').length > 0;
 
-function mount({ email = true, whatsapp = null, clientAnsweredAt = null } = {}) {
+const contactProps = ({ email = true, whatsapp = null, clientAnsweredAt = null, savedAt = null } = {}) => ({
+    answers: { email, whatsapp },
+    questions: { email: 'Email?', whatsapp: 'WhatsApp?' },
+    email: 'a***@x.pt',
+    phone: '9******12',
+    savedAt,
+    proposalCancelled: false,
+    proposalState: { cancellable: true, cancelled: false, policy_active: false },
+    clientAnsweredAt,
+});
+
+function mount({ consentPending = false, ...answers } = {}) {
     const ref = React.createRef();
-    const contact = {
-        answers: { email, whatsapp },
-        questions: { email: 'Email?', whatsapp: 'WhatsApp?' },
-        email: 'a***@x.pt',
-        phone: '9******12',
-        savedAt: null,
-        proposalCancelled: false,
-        proposalState: { cancellable: true, cancelled: false, policy_active: false },
-        clientAnsweredAt,
-    };
-    const tree = render(React.createElement(RgpdPageContactSection, { ref, token: 'tok', contact }));
+    const tree = render(React.createElement(RgpdPageContactSection, { ref, token: 'tok', contact: contactProps(answers), consentPending }));
     return { tree, ref };
 }
 
@@ -211,4 +232,123 @@ test('the page: only «Aceito» asks the section to record unchanged answers', (
     assert.ok(accept && reject, 'accept and reject handlers found');
     assert.match(accept, /recordUnchanged: true/);
     assert.doesNotMatch(reject, /recordUnchanged/);
+});
+
+// ---- What the client sees before and after «Aceito» (LF-1923, 20/11/2026) ----
+
+const textOf = (node) => (node.text ?? '') + (node.children ?? []).map(textOf).join('');
+const byTestId = (tree, id) => findAll(tree, (n) => n.props?.['data-testid'] === id)[0] ?? null;
+const statusRegions = (tree) => findAll(tree, (n) => n.props?.role === 'status');
+const PHRASE = (choices) => `Ao aceitar, confirma também como prefere ser contactado: ${choices} (pode mudar mais abaixo).`;
+const PENDING_SENTENCE = 'Indique por onde lhe podemos falar sobre o seu seguro. Ao carregar em «Aceito», estas escolhas ficam registadas com o consentimento, e pode mudá-las a qualquer momento neste mesmo link.';
+const OTHER_SENTENCE = 'Indique por onde lhe podemos falar sobre o seu seguro. Esta escolha é independente da resposta ao consentimento e pode mudá-la a qualquer momento neste mesmo link.';
+
+// The page, with props the test can replace as Inertia does after a post (preserveState: same instance).
+function mountPage(props) {
+    let setProps;
+    function Host() {
+        const [current, set] = React.useState(props);
+        setProps = set;
+        return React.createElement(InsuranceRgpdConsent, current);
+    }
+    const tree = render(React.createElement(Host));
+    return { tree, setProps: (next) => setProps(next) };
+}
+const pageProps = (contact, extra = {}) => ({ state: 'pending', token: 'tok', clientName: 'Ana Silva', data: { name: 'Ana Silva' }, contact, ...extra });
+const acceptButton = (tree) => findAll(tree, (n) => n.type === 'button' && textOf(n) === 'Aceito')[0];
+
+test('above «Aceito»: the phrase says the contact choices it records, and follows the toggles live', () => {
+    const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: false })));
+    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-accept-contact')), PHRASE('Email Sim · WhatsApp Não'));
+    assert.match(acceptButton(tree).props['aria-describedby'], /insurance_rgpd_accept_contact/, '«Aceito» is described by the phrase');
+    choose(tree, 'whatsapp', true);
+    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-accept-contact')), PHRASE('Email Sim · WhatsApp Sim'));
+    choose(tree, 'email', false);
+    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-accept-contact')), PHRASE('Email Não · WhatsApp Sim'));
+    tree.unmount();
+});
+
+test('above «Aceito»: no phrase while WhatsApp is unanswered, nor with both «Não»', () => {
+    const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: null })));
+    assert.equal(byTestId(tree, 'insurance-rgpd-accept-contact'), null, 'WhatsApp unanswered');
+    choose(tree, 'whatsapp', false);
+    assert.ok(byTestId(tree, 'insurance-rgpd-accept-contact'), 'shown once both are answered');
+    choose(tree, 'email', false);
+    assert.equal(byTestId(tree, 'insurance-rgpd-accept-contact'), null, 'both «Não»');
+    tree.unmount();
+});
+
+test('above «Aceito»: no phrase without the contact section, nor once the consent is no longer pending', () => {
+    const noContact = mountPage(pageProps(null));
+    assert.equal(byTestId(noContact.tree, 'insurance-rgpd-accept-contact'), null);
+    noContact.tree.unmount();
+    for (const extra of [{ state: 'accepted' }, { state: 'rejected' }, { proposalCancelled: true }]) {
+        const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: true }), extra));
+        assert.equal(byTestId(tree, 'insurance-rgpd-accept-contact'), null, JSON.stringify(extra));
+        tree.unmount();
+    }
+});
+
+test('the section\'s sentence says «Aceito» records the choices only while the consent is pending', () => {
+    const page = mountPage(pageProps(contactProps({ email: true, whatsapp: true })));
+    assert.ok(textOf(page.tree).includes(PENDING_SENTENCE));
+    assert.ok(!textOf(page.tree).includes(OTHER_SENTENCE));
+    page.tree.unmount();
+    for (const extra of [{ state: 'accepted' }, { state: 'rejected' }, { state: 'withdrawn' }, { proposalCancelled: true }]) {
+        const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: true }), extra));
+        assert.ok(textOf(tree).includes(OTHER_SENTENCE), JSON.stringify(extra));
+        assert.ok(!textOf(tree).includes(PENDING_SENTENCE), JSON.stringify(extra));
+        tree.unmount();
+    }
+});
+
+test('the green box says what was recorded, and after «Guardar preferências» stays its own live region', () => {
+    const { tree } = mount({ email: true, whatsapp: false, savedAt: '20/11/2026 10:00' });
+    const box = byTestId(tree, 'rgpd-contact-saved');
+    assert.ok(textOf(box).startsWith('Preferências registadas: Email Sim · WhatsApp Não'));
+    assert.equal(box.props.role, 'status');
+    tree.unmount();
+});
+
+test('after «Aceito»: the consent result takes the focus and reads the contact result; one live region', () => {
+    focused = [];
+    globalThis.__rgpdPosts = [];
+    const contact = contactProps({ email: true, whatsapp: false });
+    const { tree, setProps } = mountPage(pageProps(contact));
+    const form = findAll(tree, (n) => n.type === 'form' && n.props.onSubmit && byTestId(n, 'insurance-rgpd-accept-hint'))[0];
+    act(() => form.props.onSubmit({ preventDefault: () => {} }));
+    const [post] = globalThis.__rgpdPosts;
+    assert.equal(post.url, 'public.insurance-rgpd.accept');
+    assert.deepEqual(post.body.contact, { email: true, whatsapp: false, unchanged: true });
+    act(() => post.options.onStart());
+    // The server's answer: signed, contact recorded with it.
+    act(() => {
+        setProps(pageProps({ ...contact, savedAt: '20/11/2026 10:00' }, { state: 'accepted', signedAt: '2026-11-20T10:00:00Z' }));
+        post.options.onFinish();
+    });
+    assert.deepEqual(focused, ['insurance-rgpd-result'], 'focus on the consent result, never <body>');
+    const result = findAll(tree, (n) => n.props?.id === 'insurance-rgpd-result')[0];
+    assert.ok(textOf(result).startsWith('Consentimento registado'));
+    assert.equal(result.props.tabIndex, -1);
+    assert.equal(result.props['aria-describedby'], 'rgpd-contact-saved', 'the contact result is read with it');
+    const box = byTestId(tree, 'rgpd-contact-saved');
+    assert.ok(textOf(box).startsWith('Preferências registadas: Email Sim · WhatsApp Não'));
+    assert.deepEqual(statusRegions(tree).map((n) => n.props.id), ['insurance-rgpd-result'], 'no second live region in that render');
+    tree.unmount();
+});
+
+test('«Aceito» refused by the server (form still shown): nothing takes the focus', () => {
+    focused = [];
+    globalThis.__rgpdPosts = [];
+    const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: true })));
+    const form = findAll(tree, (n) => n.type === 'form' && byTestId(n, 'insurance-rgpd-accept-hint'))[0];
+    act(() => form.props.onSubmit({ preventDefault: () => {} }));
+    const [post] = globalThis.__rgpdPosts;
+    act(() => post.options.onStart());
+    act(() => {
+        post.options.onError({ terms_accepted: 'Tem de aceitar o tratamento dos seus dados para avançar.' });
+        post.options.onFinish();
+    });
+    assert.deepEqual(focused, []);
+    tree.unmount();
 });
