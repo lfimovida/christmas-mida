@@ -115,6 +115,48 @@ class ProposalsController extends Controller
     }
 
     /**
+     * LF-100916 — a User in these pages' props carries only what the screens
+     * show. User::$hidden keeps IBAN, NIF, birth date, phone and address on
+     * purpose (the staff card needs them), so a whole User model in a payload
+     * hands them to every viewer of the page (LF-100216, LF-100320).
+     *
+     * @param  list<string>  $extra  further columns the screen reads
+     */
+    private static function userForProps(?\App\Models\User $user, array $extra = []): ?array
+    {
+        if ($user === null) {
+            return null;
+        }
+        $out = ['id' => $user->id, 'name' => $user->name];
+        foreach ($extra as $column) {
+            $out[$column] = $user->{$column};
+        }
+
+        return $out;
+    }
+
+    private static function supervisorForProps(?\App\Models\User $supervisor): ?array
+    {
+        if ($supervisor === null) {
+            return null;
+        }
+
+        return self::userForProps($supervisor) + [
+            'role' => Role::where('name', $supervisor->getRoleNames()->first())->first()?->display_name,
+        ];
+    }
+
+    /** The status history with each author reduced to name + role labels. */
+    private static function historyForProps(iterable $histories): array
+    {
+        return collect($histories)->map(fn ($history) => array_merge($history->toArray(), [
+            'user' => $history->user === null ? null : self::userForProps($history->user) + [
+                'roles' => $history->user->roles->map(fn ($role) => ['name' => $role->name, 'display_name' => $role->display_name])->values()->all(),
+            ],
+        ]))->values()->all();
+    }
+
+    /**
      * The strip itself lives in App\Support\ClientIdentityScrubber (LF-100324:
      * the at-risk list needs the same one). Kept under this name so every call
      * site and comment in this controller still reads the same.
@@ -253,7 +295,8 @@ class ProposalsController extends Controller
             $proposalsQuery = Proposal::query()
                 ->with([
                     'status',
-                    'creator',
+                    // LF-100916 — the list shows the creator's name only.
+                    'creator:id,name',
                     'businessSector',
                     'insuranceProposal:id,proposal_id',
                     // LF-1374 — deliberately narrow: `name` is the only client
@@ -435,7 +478,8 @@ class ProposalsController extends Controller
             $policiesQuery = Policy::query()
                 ->with([
                     'policyStatus',
-                    'user',
+                    // LF-100916 — the list shows the owner's name only.
+                    'user:id,name',
                     'proposal',
                     'insuranceType',
                     'proposal.insuranceProposal:id,proposal_id',
@@ -998,10 +1042,8 @@ class ProposalsController extends Controller
             $proposal->proposalDetails->load(['insuredPeople.gender', 'insuredPeople.familyRelationship']);
         }
 
-        $proposal['supervisor'] = $proposal->creator->supervisor;
-        if ($proposal['supervisor']) {
-            $proposal['supervisor']['role'] = Role::where("name", $proposal->creator->supervisor->getRoleNames()->first())->first()->display_name;
-        }
+        // LF-100916 — only what the review card shows (name + role), never the whole User.
+        $proposal['supervisor'] = self::supervisorForProps($proposal->creator?->supervisor);
 
         // Anonymize data for Coordinator - only policyholder (tomador)
         //
@@ -1324,6 +1366,8 @@ class ProposalsController extends Controller
         // be scrubbed before it leaves (same treatment as reviewPolicy). The
         // label the page prints where the name was is put back afterwards.
         $proposalPayload = $proposal->toArray();
+        $proposalPayload['creator'] = self::userForProps($proposal->creator);
+        $proposalPayload['assignee'] = self::userForProps($proposal->assignee); // t3z review of #1259
         $policyPayload = $policy?->toArray();
 
         if ($isCoordinator) {
@@ -1353,7 +1397,7 @@ class ProposalsController extends Controller
         return Inertia::render("Proposal/ReviewInsuranceProposal", [
             'proposal' => $proposalPayload,
             'statuses' => $statuses,
-            'statusHistory' => $proposalStatusHistories,
+            'statusHistory' => self::historyForProps($proposalStatusHistories),
             'policy' => $policyPayload,
             'numberHistory' => $numberHistory,
             'userRole' => $user_role,
@@ -1891,10 +1935,8 @@ class ProposalsController extends Controller
 
         $statuses =  ProposalStatus::fundingStatuses();
 
-        $proposal['supervisor'] = $proposal->creator->supervisor;
-        if ($proposal['supervisor']) {
-            $proposal['supervisor']['role'] = Role::where("name", $proposal->creator->supervisor->getRoleNames()->first())->first()->display_name;
-        }
+        // LF-100916 — only what the review card shows (name + role), never the whole User.
+        $proposal['supervisor'] = self::supervisorForProps($proposal->creator?->supervisor);
 
         $proposalStatusHistories = $proposal->proposalStatusHistory()
             ->with([
@@ -1959,9 +2001,9 @@ class ProposalsController extends Controller
         }
 
         return Inertia::render("Proposal/ReviewFundingProposal", [
-            'proposal' => $proposal,
+            'proposal' => array_merge($proposal->toArray(), ['creator' => self::userForProps($proposal->creator)]),
             'statuses' => $statuses,
-            'statusHistory' => $proposalStatusHistories,
+            'statusHistory' => self::historyForProps($proposalStatusHistories),
             'banks' => Bank::all(),
             'userRole' => $user_role,
             'canEdit' => $canEdit,
@@ -2781,6 +2823,8 @@ class ProposalsController extends Controller
         // in the network. Strip them from the array that is sent.
         $isCoordinator = self::anonymisesClientData($user_role);
         $policyPayload = $policy->toArray();
+        // LF-100916 — the page shows the agent's name, work email and agent code.
+        $policyPayload['user'] = self::userForProps($policy->user, ['email', 'agent_code']);
         // LF-100353 — the coordinator who OWNS the policy keeps their client
         // (the same owner rule as the at-risk list and its bell); the contact
         // below still follows ClientContactVisibility::allows(), unchanged.

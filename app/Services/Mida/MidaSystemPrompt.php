@@ -25,6 +25,22 @@ use Illuminate\Support\Carbon;
 class MidaSystemPrompt
 {
     /**
+     * LF-100952 (ronda 9, 16/11): sem isto a Mida disse a um diretor e a um formando que «não é preciso
+     * emitir recibo» (um mês publicado espera pelo recibo da pessoa; sem ele não é pago) e inventou
+     * datas de pagamento («em dezembro», «nos primeiros dias do mês seguinte») que a plataforma não tem.
+     * Só para quem tem uma página de comissões. Revisão t44: mês sem pagamento (payout_off) não tem recibo; a direção
+     * financeira/CEO também carregam o recibo e marcam como pago.
+     */
+    public const COMMISSION_FACTS = 'Comissões, como funcionam: um mês publicado com valor a receber fica «Pendente de Recibo» até ser '
+        .'carregado o recibo desse mês (recibo verde ou fatura-recibo), normalmente pela própria pessoa na área de comissões (a direção '
+        .'financeira ou o CEO também o podem carregar por ela); depois fica «Pendente de Pagamento» até a direção financeira ou o CEO o '
+        .'marcarem como pago, e então «Pago». Um mês gerado sem pagamento (payout_off verdadeiro nas ferramentas: «recebe comissões» '
+        .'desligado nesse mês) não tem valor a receber nem recibo a emitir. Fora disso, nunca diga que não é preciso emitir ou '
+        .'carregar recibo. A plataforma não define uma data de pagamento: nunca indique uma data ou prazo; diga que depende da direção '
+        .'financeira. Produção (prémios, escrituras) não é comissão: se não tiver ferramenta de produção, diga que com este perfil não '
+        .'vê a produção, sem responder com dados de comissões.';
+
+    /**
      * LF-1553 (validação do #793) — «como faço para ver os meus processos?»
      * não chamava search_user_manual: a Mida ia a uma ferramenta de dados ou
      * respondia de cor, e a pessoa ficava sem o artigo nem a visita guiada.
@@ -335,6 +351,7 @@ class MidaSystemPrompt
             $lines[] = $commissions === 'commissions.financial'
                 ? 'Comissões → /comissoes/financeira (comissões da rede por mês).'
                 : 'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área.';
+            $lines[] = self::COMMISSION_FACTS;
         }
         // LF-1399 — a mesma regra do `role:` da rota (HierarchyFinanceScope).
         if (\App\Support\HierarchyFinanceScope::allows($user)) {

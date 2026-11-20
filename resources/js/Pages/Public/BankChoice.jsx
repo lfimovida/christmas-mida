@@ -136,8 +136,8 @@ export function CompactTabs({ banks, active, selectedBankName, highlighted, onSe
                             : bi === active
                                 ? "bg-black text-white"
                                 : highlighted === b
-                                    ? "bg-[#E2A90C] text-black"
-                                    : "bg-gray-100 text-gray-700"
+                                    ? "bg-accent text-black"
+                                    : "bg-neutral-100 text-neutral-700"
                     } ${bi === active ? "ring-2 ring-black ring-offset-2" : ""}`}
                 >
                     {displayBank(b)}
@@ -154,16 +154,16 @@ export function CompactBankCard({ bank, index, rows, fineHref, isPseudo, locked,
             id={panelId}
             role="tabpanel"
             aria-labelledby={tabId}
-            className={`rounded-2xl p-4 ${highlighted === bank ? (selectedBankName ? "bg-green-100" : "bg-[#E2A90C]/25") : "bg-gray-50"}`}
+            className={`rounded-2xl p-4 ${highlighted === bank ? (selectedBankName ? "bg-green-100" : "bg-accent/25") : "bg-neutral-50"}`}
         >
             <p className="text-base font-black text-black mb-2">{displayBank(bank)}</p>
             <dl>
                 {rows.map((row, i) => {
                     const val = row.values[index];
                     return (
-                        <div key={`${row.kind}${i}`} className="flex items-baseline justify-between gap-3 py-1.5 border-b border-gray-200 last:border-0">
-                            <dt className={`text-sm ${row.highlight ? "font-black text-black" : "text-gray-700"}`}>{row.label}</dt>
-                            <dd className={`text-sm text-right ${row.highlight ? "font-black text-black" : "text-gray-800"}`}>
+                        <div key={`${row.kind}${i}`} className="flex items-baseline justify-between gap-3 py-1.5 border-b border-neutral-200 last:border-0">
+                            <dt className={`text-sm ${row.highlight ? "font-black text-black" : "text-neutral-700"}`}>{row.label}</dt>
+                            <dd className={`text-sm text-right ${row.highlight ? "font-black text-black" : "text-neutral-800"}`}>
                                 {val || (row.kind === "t" ? "— (total incompleto)" : "—")}
                             </dd>
                         </div>
@@ -176,12 +176,12 @@ export function CompactBankCard({ bank, index, rows, fineHref, isPseudo, locked,
                         href={fineHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="min-h-[44px] inline-flex items-center justify-center rounded-full border-2 border-[#7A5B00] text-[#7A5B00] text-sm font-black"
+                        className="min-h-[44px] inline-flex items-center justify-center rounded-full border-2 border-accent-ink text-accent-ink text-sm font-black"
                     >
                         Ver FINE
                     </a>
                 ) : !isPseudo ? (
-                    <span className="text-xs text-gray-500 text-center">Sem FINE</span>
+                    <span className="text-xs text-neutral-500 text-center">Sem FINE</span>
                 ) : null}
                 {!locked && canPick && (
                     <button
@@ -189,7 +189,7 @@ export function CompactBankCard({ bank, index, rows, fineHref, isPseudo, locked,
                         onClick={() => onPick(bank)}
                         aria-label={`Selecionar ${displayBank(bank)}`}
                         aria-pressed={picked === bank}
-                        className={`min-h-[44px] rounded-full text-sm font-black ${picked === bank ? "bg-[#E2A90C] text-black" : "bg-black text-white"}`}
+                        className={`min-h-[44px] rounded-full text-sm font-black ${picked === bank ? "bg-accent text-black" : "bg-black text-white"}`}
                     >
                         {picked === bank ? "Escolhido" : "Escolher"}
                     </button>

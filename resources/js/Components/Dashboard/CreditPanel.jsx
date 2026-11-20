@@ -115,7 +115,7 @@ export default function CreditPanel({ resultados }) {
                 </div>
             </div>
             {/* LF-1485 — os dois números contam coisas diferentes (registos de financiamento vs processos na fase «Escriturado»). */}
-            <p className="text-xs text-gray-500 -mt-4 mb-6 sm:mb-8">
+            <p className="text-xs text-neutral-500 -mt-4 mb-6 sm:mb-8">
                 «Total Financiamentos» conta os registos de financiamento; «Propostas Escrituradas» conta os processos na fase «Escriturado». Não são o mesmo conjunto, por isso os números podem não coincidir.
             </p>
 
