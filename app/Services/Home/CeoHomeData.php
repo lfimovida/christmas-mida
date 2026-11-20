@@ -16,6 +16,7 @@ use App\Support\Features;
 use App\Support\HomepageNavigationAccess;
 use App\Support\MidaAccess;
 use App\Support\NationalCoordinatorBlockedRoutes;
+use App\Support\ProductionScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +24,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * LF-1687 — os dados da página inicial 2.0 do CEO (Home2/Ceo), toda a empresa,
  * exatamente como os painéis do CEO hoje (ProductionScope é inerte para ele,
- * structureScopeIds devolve null): nada mais largo, nada mais estreito.
+ * structureScopeIds devolve null): nada mais largo, nada mais estreito. Prémios
+ * e carteira passam por ProductionScope::forViewer (um SuperAdmin + Coordenador).
  *
  * Definições reutilizadas (DashboardController):
  *  - apólice ativa = policy_status_id «active» E cancel_date IS NULL (production);
@@ -86,9 +88,14 @@ final class CeoHomeData
         $can = $this->capabilities($user);
 
         $activeStatusId = (int) (PolicyStatus::where('slug', 'active')->value('id') ?? 0);
-        $active = fn (): Builder => Policy::query()
+        // ProductionScope::forViewer, como a Produção e as Carteiras para onde os
+        // blocos levam: um SuperAdmin que também é Coordenador (homepageRole CEO
+        // pelo primeiro papel) via aqui a empresa toda e no painel a empresa sem
+        // a produção pessoal do CEO (Vitor, revisão do #1442, 20/11). Para o CEO
+        // é inerte. O crédito não passa por aqui: o separador Crédito não o aplica.
+        $active = fn (): Builder => ProductionScope::forViewer($user, Policy::query()
             ->where('policy_status_id', $activeStatusId)
-            ->whereNull('cancel_date');
+            ->whereNull('cancel_date'));
 
         $needsYou = Features::needsYou()
             ? self::inSpecOrder($this->needsYou->for($user, self::NEEDS_YOU_KEYS)->toArray())

@@ -455,6 +455,40 @@ class CeoHomeTest extends TestCase
         }
     }
 
+    public function test_superadmin_who_is_also_coordinator_sees_premiums_like_his_production_tab(): void
+    {
+        // Vitor (revisão do #1442, 20/11): um SuperAdmin com um papel de coordenação
+        // abre a home do CEO (primeiro papel → homepageRole CEO), mas a Produção dele
+        // passa por ProductionScope e tira a produção pessoal do CEO. A home somava-a.
+        $ceo = $this->user('CEO');
+        $seller = $this->user('Consultant');
+        $this->policy(['user_id' => $seller->id, 'base_api' => 100]);
+        $this->policy(['user_id' => $ceo->id, 'base_api' => 1000]);
+
+        $sa = $this->user('SuperAdmin');
+        $sa->assignRole('Coordinator');
+        $sa = $sa->fresh();
+        $this->assertTrue(\App\Support\ProductionScope::appliesTo($sa), 'âncora: a regra dos coordenadores aplica-se-lhe');
+
+        $home = $this->ceoHome($sa);
+        $this->assertTrue($home['can']['production'], 'âncora: o bloco de prémios abre-se-lhe');
+        $this->assertSame(100.0, (float) $home['premiums']['ytd'], 'sem a produção pessoal do CEO');
+        if ($home['wallet'] !== null) { // só se a matriz lhe abrir o bloco das carteiras
+            $this->assertSame(1, (int) $home['wallet']['policies'], 'a carteira idem');
+        }
+
+        $yearly = null;
+        $this->actingAs($sa)->get(route('dashboard.production'))
+            ->assertOk()
+            ->assertInertia(function (Assert $page) use (&$yearly) {
+                $yearly = $page->toArray()['props']['resultados']['production']['insurance']['yearly'];
+            });
+        $this->assertSame((float) $home['premiums']['ytd'], (float) array_sum($yearly), 'o mesmo número que o separador Produção dele');
+
+        // O CEO continua a ver a empresa toda (a regra é inerte para ele).
+        $this->assertSame(1100.0, (float) $this->ceoHome($ceo)['premiums']['ytd']);
+    }
+
     public function test_superadmin_overdue_line_is_scoped_like_the_at_risk_page(): void
     {
         $seller = $this->user('Consultant');
