@@ -319,6 +319,10 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])
         ->middleware('throttle:rgpd-withdrawal')
         ->name('public.rgpd.reject');
+    // LF-100642: o código de uso único que confirma a retirada.
+    Route::post('/rgpd/{token}/codigo-retirada', [\App\Http\Controllers\RgpdConsentController::class, 'sendWithdrawalCode'])
+        ->middleware('throttle:rgpd-withdrawal')
+        ->name('public.rgpd.withdrawal-code');
     // Change just the WhatsApp permission, after signing (LF-152). Art. 7(3):
     // withdrawing has to be as easy as giving, and the only withdrawal this page
     // offered cancelled the financing process along with it.
@@ -344,6 +348,9 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::post('/rgpd-imobiliario/{token}/retirar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'withdraw'])
         ->middleware('throttle:rgpd-withdrawal')
         ->name('public.real-estate-rgpd.withdraw');
+    Route::post('/rgpd-imobiliario/{token}/codigo-retirada', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'sendWithdrawalCode'])
+        ->middleware('throttle:rgpd-withdrawal')
+        ->name('public.real-estate-rgpd.withdrawal-code');
 
     // LF-1773: the insurance client confirms or changes whether we may
     // contact them by email and by WhatsApp. 64-character token on the

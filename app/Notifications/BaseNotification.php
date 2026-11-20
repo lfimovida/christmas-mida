@@ -84,6 +84,8 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         // LF-252: o aviso aos bancos que receberam o dossier sai precisamente
         // porque o processo foi retirado.
         'rgpd_withdrawal_bank_notice',
+        // LF-100642: a retirada é um direito também num processo já recusado.
+        'rgpd_withdrawal_code',
     ];
 
     /**
