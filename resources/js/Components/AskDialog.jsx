@@ -17,6 +17,8 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
  * Without `input` it resolves true/false; with `input` it resolves the text
  * typed (trimmed, possibly "") or null when cancelled — the same contract as
  * window.confirm / window.prompt, so callers keep their early returns.
+ * `input.single: true` draws a one-line numeric-keyboard field (e.g. a NIF)
+ * instead of the textarea; Enter submits it.
  */
 export function useAskDialog() {
     const [request, setRequest] = useState(null);
@@ -114,17 +116,34 @@ function AskDialog({ title, message, warning, confirmLabel = "Confirmar", cancel
                         {input.label}
                         {!input.required && <span className="font-normal text-neutral-600"> (opcional)</span>}
                     </label>
-                    <textarea
-                        id="ask-dialog-field"
-                        ref={fieldRef}
-                        rows={input.rows ?? 3}
-                        maxLength={input.maxLength ?? 2000}
-                        value={value}
-                        onChange={(e) => setValue(e.target.value)}
-                        placeholder={input.placeholder || ""}
-                        className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm focus:border-accent focus:ring-2 focus:ring-accent"
-                    />
-                    {input.hint && <p className="text-xs text-neutral-600 mt-1">{input.hint}</p>}
+                    {input.single ? (
+                        <input
+                            id="ask-dialog-field"
+                            ref={fieldRef}
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            aria-required={input.required ? "true" : undefined}
+                            maxLength={input.maxLength ?? 2000}
+                            value={value}
+                            onChange={(e) => setValue(e.target.value)}
+                            placeholder={input.placeholder || ""}
+                            aria-describedby={input.hint ? "ask-dialog-field-hint" : undefined}
+                            className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-base focus:border-accent focus:ring-2 focus:ring-accent"
+                        />
+                    ) : (
+                        <textarea
+                            id="ask-dialog-field"
+                            ref={fieldRef}
+                            rows={input.rows ?? 3}
+                            maxLength={input.maxLength ?? 2000}
+                            value={value}
+                            onChange={(e) => setValue(e.target.value)}
+                            placeholder={input.placeholder || ""}
+                            className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm focus:border-accent focus:ring-2 focus:ring-accent"
+                        />
+                    )}
+                    {input.hint && <p id="ask-dialog-field-hint" className="text-xs text-neutral-600 mt-1">{input.hint}</p>}
                 </form>
             )}
         </DialogShell>

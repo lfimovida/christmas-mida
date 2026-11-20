@@ -213,7 +213,10 @@ class MeetingState
         try {
             // Na zona da aplicação: o Eloquent grava a hora tal como vem, sem
             // converter, e um «Z» guardado como Lisboa ficava uma hora ao lado.
-            return Carbon::parse($value)->setTimezone(config('app.timezone'));
+            $date = Carbon::parse($value)->setTimezone(config('app.timezone'));
+            // LF-100703 — 1000-01-01Z em Lisboa (LMT -00:36:45) é 0999-12-31, fora do DATETIME:
+            // só anos 1001-9998 depois de converter (o worker aplica o mesmo intervalo).
+            return $date->year >= 1001 && $date->year <= 9998 ? $date : null;
         } catch (\Throwable) {
             return null;
         }

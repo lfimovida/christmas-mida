@@ -165,7 +165,7 @@ class MarketingConsentController extends Controller
             fwrite($handle, "\xEF\xBB\xBF");
             fputcsv($handle, CsvValue::row([
                 'Nome', 'Email', 'Telefone', 'Origem', 'Data', 'Estado', 'Retirado em',
-                'Confirmado em (double opt-in)', 'IP da confirmação',
+                'Confirmado em (double opt-in)', 'IP da confirmação', 'Nota',
             ]), ';');
 
             $query->chunk(500, function ($consents) use ($handle, $user) {
@@ -173,6 +173,7 @@ class MarketingConsentController extends Controller
                 $leadPhones = $this->leadPhonesByEmail($user, $consents->pluck('email'));
                 $deciding = MarketingConsent::decidingForEmails($consents->pluck('email'));
                 foreach ($consents as $c) {
+                    $heir = $this->inheritedFrom($c, $deciding);
                     fputcsv($handle, CsvValue::row([
                         $c->name,
                         $c->email,
@@ -181,8 +182,10 @@ class MarketingConsentController extends Controller
                         ($c->consented_at ?? $c->created_at)?->format('Y-m-d H:i:s'),
                         self::STATUS_LABELS[$this->statusFor($c, $deciding)],
                         $c->withdrawn_at?->format('Y-m-d H:i:s'),
-                        ($c->confirmed_at ?? $this->inheritedFrom($c, $deciding)?->confirmed_at)?->format('Y-m-d H:i:s'),
+                        ($c->confirmed_at ?? $heir?->confirmed_at)?->format('Y-m-d H:i:s'),
                         $c->confirmed_at ? $c->confirmed_ip : null,
+                        // LF-1819 — a mesma nota do ecrã (pedido novo de um endereço já confirmado).
+                        $heir ? 'Confirmado anteriormente' : null,
                     ]), ';');
                 }
             });

@@ -13,7 +13,7 @@ import * as recall from './recall.js';
 import { chat, tts, createRecognizer } from './azure.js';
 import { searchKb } from './kb.js';
 import { detect, isCommandText, isYesNo, stripWake } from './wake.js';
-import { generateReport, reportMarkdown, bestTranscript, transcriptText, recallFinalLines } from './report.js';
+import { generateReport, reportMarkdown, bestTranscript, transcriptText, recallFinalLines, relTime, maxRelSeconds } from './report.js';
 import { Outbox } from './outbox.js';
 import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
 import { UsageLedger } from './usage.js';
@@ -22,10 +22,7 @@ import { CaptureControl } from './capture-control.js';
 
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
-// ponytail: fixed one-day ceiling for Recall relative times (seconds since recording start); raise if meetings run longer.
-const MAX_REL_SECONDS = 24 * 60 * 60;
-/** A Recall relative timestamp, or null when it is not a finite time within the accepted range (1e400 parses as Infinity). */
-const relTime = (v) => (typeof v === 'number' && v >= 0 && v <= MAX_REL_SECONDS ? v : null);
+// Recall relative times (live and realtime): report.js relTime, one-day ceiling while the meeting runs (LF-100703).
 
 export const defaultDeps = () => ({ recall, chat, tts, createRecognizer, searchKb, generateReport, fetchMedia: fetch, fetchCallback: fetch });
 
@@ -223,6 +220,14 @@ export class Meeting {
         if (kind !== 'none') this.emit({ kind: 'decision', decision: kind, speaker: detail.speaker, text: `${kind}${detail.reason ? ': ' + detail.reason : ''}` });
     }
 
+    /**
+     * LF-101018 — per-stage latency of an answer (speech end → Mida's voice), for measuring only.
+     * decisions.jsonl only: no platform event, no log line, no change to what Mida does.
+     */
+    timing(stage, fields) {
+        store.append(this.sid, 'decisions.jsonl', { at: new Date().toISOString(), kind: 'timing', stage, ...fields });
+    }
+
     /** Queue one event for the platform (no-op for meetings that were not created by the platform). */
     emit(ev) {
         this.lastEventAt = new Date().toISOString();
@@ -236,13 +241,24 @@ export class Meeting {
      * ponytail: `at` = liveAt + relative seconds, off by the join-to-record gap; fine for ordering.
      */
     ingestFinalTranscript() {
-        const lines = recallFinalLines(this.sid);
+        // Unknown times last (stable), as in the minutes and the platform PDF (LF-100703).
+        const lines = recallFinalLines(this.sid, maxRelSeconds(this.meta))
+            .map((l, i) => ({ l, i, k: Number.isFinite(l.rel) ? l.rel : Infinity }))
+            .sort((a, b) => (a.k === b.k ? 0 : a.k - b.k) || a.i - b.i).map(({ l }) => l);
         if (store.readJsonl(this.sid, 'live.jsonl').some((l) => !l.mida)) return;
         const t0 = Date.parse(this.meta.liveAt || this.meta.joinAt || this.meta.createdAt) || Date.now();
-        // Recall's times are provider data: an `at` outside JS Date (RangeError) or the platform's DATETIME years
-        // 1000-9999 is left out (the outbox stamps arrival time); the line itself is kept.
-        const at = (ms) => { const d = new Date(ms); return Number.isNaN(d.getTime()) || !/^[1-9]\d{3}-/.test(d.toISOString()) ? undefined : d.toISOString(); };
-        for (const l of lines) this.emit({ kind: 'transcript', speaker: l.speaker, text: l.text, rel: l.rel ?? undefined, at: at(t0 + (l.rel || 0) * 1000) });
+        // Recall's times are provider data: an `at` outside JS Date (RangeError) or years 1001-9998 is no time.
+        // 1001, not 1000: the platform converts to Lisbon (LMT -00:36:45), so 1000-01-01Z became 0999 (LF-100703).
+        const at = (ms) => { const d = new Date(ms); const y = d.getUTCFullYear(); return Number.isNaN(d.getTime()) || y < 1001 || y > 9998 ? undefined : d.toISOString(); };
+        // A line with no time takes the previous line's (the page orders by `at`, as groupLines and the PDF
+        // keep it in place); with none before it, the meeting end, never the arrival time of the callback.
+        const end = at(Date.parse(this.meta.endedAt)) ?? at(t0);
+        let prev;
+        for (const l of lines) {
+            const own = Number.isFinite(l.rel) ? at(t0 + l.rel * 1000) : undefined;
+            if (own) prev = own;
+            this.emit({ kind: 'transcript', speaker: l.speaker, text: l.text, rel: l.rel ?? undefined, at: own ?? prev ?? end });
+        }
         const known = new Set(this.participants.values());
         for (const name of new Set(lines.map((l) => l.speaker))) if (!known.has(name)) this.participants.set(`recall:${name}`, name);
         this.sendState();
@@ -590,6 +606,7 @@ export class Meeting {
             det = { kind: 'addressed', rest: answer, reason: 'answer to a spoken confirmation', command: null, weak: false };
         }
         this.decision(det.kind, { speaker, reason: det.reason, command: det.command, text });
+        if (det.kind !== 'none') this.timing('heard', { speaker, speech_start_rel: +s.toFixed(2), speech_end_rel: +e.toFixed(2), heard_at_ms: heardAt, live_at: this.meta.liveAt || null });
 
         if (det.kind === 'bare') {
             if (!this.speechAllowed(gen)) return;
@@ -601,7 +618,9 @@ export class Meeting {
             // Muted meetings still transcribe and accept an explicit resume, but do no answer work.
             if (this.meta.muted && det.command !== 'resume') return;
             if (det.weak) {
+                const wakeT0 = Date.now();
                 const ok = await this.confirmAddressed(speaker, text, gen);
+                this.timing('wake_check', { speaker, wake_ms: Date.now() - wakeT0, addressed: ok });
                 if (gen !== this.generation || this.closed || !this.avatarAllowed()) return;
                 this.decision(ok ? 'weak-confirmed' : 'weak-rejected', { speaker, reason: 'LLM check of look-alike/third-person wake word' });
                 if (!ok) return this.afterFinal();
@@ -676,6 +695,7 @@ export class Meeting {
             if (!this.speechAllowed(gen)) return;
             const t0 = Date.now();
             const snippets = await this.countedSearch(question, 4, 0.3);
+            const kbMs = Date.now() - t0;
             if (!this.speechAllowed(gen)) return;
             const kbText = snippets.length
                 ? snippets.map((s, i) => `[${i + 1}] ${s.src}${s.h ? ' — ' + s.h : ''}\n${s.c.slice(0, 1200)}`).join('\n\n')
@@ -686,7 +706,8 @@ export class Meeting {
             ], { maxTokens: 220, temperature: 0.4 });
             if (!this.speechAllowed(gen)) return;
             this.decision('answer', { speaker, reason: `LLM ${Date.now() - t0} ms, ${snippets.length} kb snippets`, sources: snippets.map((s) => s.src) });
-            await this.speakNow(answer, gen);
+            this.timing('answer_text', { speaker, path: 'kb', kb_ms: kbMs, llm_ms: Date.now() - t0 - kbMs, heard_to_text_ms: Date.now() - heardAt });
+            await this.speakNow(answer, gen, heardAt);
             if (this.speechAllowed(gen)) this.lastAnswerAt = Date.now();
         }).catch((e) => { if (this.speechAllowed(gen)) { this.error('answer failed: ' + e.message); this.setState('idle'); } });
     }
@@ -704,6 +725,7 @@ export class Meeting {
         try { r = await this.deps.askPlatformAssistant(this.meta, { text: question, speaker, followUp, heardAt }); }
         catch (e) { log(this.sid, `assistant unavailable (${String(e.message).slice(0, 80)})`); }
         finally { this.assistantInFlight--; }
+        this.timing('platform', { speaker, platform_ms: Date.now() - t0, handled: !!r?.handled, heard_to_text_ms: Date.now() - heardAt });
         if (!this.speechAllowed(gen)) return true;
         if (!r?.handled) {
             if (!followUp) {
@@ -712,7 +734,7 @@ export class Meeting {
             }
             // Never answer a «sim» from the knowledge base: say what we know about the action.
             this.decision('assistant', { speaker, reason: 'confirmation not delivered to the platform' });
-            await this.speakNow('Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.', gen);
+            await this.speakNow('Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.', gen, heardAt);
             return true;
         }
         // A new request (not a yes/no) cancels the pending action on the platform: close the window.
@@ -723,7 +745,7 @@ export class Meeting {
         this.decision(r.executed.length ? 'assistant-action' : 'assistant', { speaker, reason: `platform ${what}, ${Date.now() - t0} ms`,
             links: r.links.map((l) => l.url) });
         if (!r.reply) { this.setState('idle'); return true; }
-        await this.speakNow(r.reply, gen);
+        await this.speakNow(r.reply, gen, heardAt);
         if (!this.speechAllowed(gen)) return true;
         this.lastAnswerAt = Date.now();
         // The answer window opens once the question has been SAID: a «sim» heard during it is not the answer.
@@ -741,7 +763,7 @@ export class Meeting {
         return this.chain;
     }
 
-    async speakNow(text, gen) {
+    async speakNow(text, gen, heardAt = null) {
         if (!this.speechAllowed(gen)) return;
         const rel = +this.lastRel.toFixed(2);
         const targets = new Set([...this.avatars].filter((ws) => ws.readyState === 1));
@@ -764,7 +786,8 @@ export class Meeting {
         for (const ws of targets) if (ws.readyState !== 1 || !this.avatars.has(ws)) targets.delete(ws);
         if (!targets.size) { this.error('audio playback interrupted before delivery'); return; }
         const id = ++this.speakSeq;
-        log(this.sid, `TTS ${Date.now() - t0} ms, ${audio.length} bytes, ${visemes.length} visemes`);
+        const ttsMs = Date.now() - t0;
+        log(this.sid, `TTS ${ttsMs} ms, ${audio.length} bytes, ${visemes.length} visemes`);
         let timer;
         const done = new Promise((resolve) => { this.speakDone = { id, resolve, targets }; });
         const lastMs = visemes.length ? visemes[visemes.length - 1][0] : text.length * 70;
@@ -773,7 +796,10 @@ export class Meeting {
         try {
             const payload = JSON.stringify({ type: 'speak', id, text, audio: audio.toString('base64'), visemes });
             for (const ws of targets) ws.send(payload);
+            const sentAt = Date.now();
             outcome = await done;
+            this.timing('speech', { tts_ms: ttsMs, chars: text.length, audio_bytes: audio.length, audio_sent_ms: sentAt,
+                heard_to_audio_sent_ms: heardAt ? sentAt - heardAt : null, playback_ms: Date.now() - sentAt, outcome });
         } finally {
             clearTimeout(timer);
             if (this.speakDone?.id === id) this.speakDone = null;

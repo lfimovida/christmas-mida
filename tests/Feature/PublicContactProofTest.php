@@ -231,19 +231,128 @@ class PublicContactProofTest extends TestCase
         }
     }
 
-    public function test_an_address_gets_at_most_five_links_a_day(): void
+    /**
+     * LF-100799 — one lookup, as its own request. The test app is reused between requests and
+     * Application::terminate() re-runs EVERY callback registered so far, so an earlier lookup's
+     * deferred send would run again on each later request (in prod each request terminates its
+     * own). Same reset as RvsOutageCreditSimulatorAlertTest.
+     */
+    private function lookup(string $email): \Illuminate\Testing\TestResponse
+    {
+        $response = $this->postJson('/publico/simulacoes', ['email' => $email]);
+        $this->forgetTerminatingCallbacks();
+
+        return $response;
+    }
+
+    private function forgetTerminatingCallbacks(): void
+    {
+        (new \ReflectionProperty($this->app, 'terminatingCallbacks'))->setValue($this->app, []);
+    }
+
+    /** LF-100799: 3 links per address per 2 h (was 5 per 24 h): a stranger costs the owner at most 2 h. */
+    public function test_an_address_gets_at_most_three_links_per_two_hours(): void
     {
         Notification::fake();
         $this->simulation();
         $this->withoutMiddleware(ThrottleRequests::class);
 
-        for ($i = 0; $i < 7; $i++) {
-            $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])
+        for ($i = 0; $i < 4; $i++) {
+            $this->lookup('cliente@example.test')
                 ->assertOk()->assertJson(['success' => true]);
             $this->travel(4)->minutes();
         }
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 3);
 
-        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 5);
+        $this->travel(121)->minutes();
+        $this->lookup('cliente@example.test')->assertOk();
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 4);
+    }
+
+    /** LF-100799 review (#1121): on top of 3 per 2 h, at most 6 per 24 h per address; a used link clears it. */
+    public function test_an_address_gets_at_most_six_links_a_day_until_one_is_used(): void
+    {
+        Notification::fake();
+        $this->simulation();
+        $this->simulation(['email' => 'outro@example.test']);
+        $this->withoutMiddleware(ThrottleRequests::class);
+
+        // Three 2-hour windows of 3 lookups each, all within 24 h: only 6 links go out.
+        for ($window = 0; $window < 3; $window++) {
+            for ($i = 0; $i < 3; $i++) {
+                $this->lookup('cliente@example.test')->assertOk();
+                $this->travel(4)->minutes();
+            }
+            $this->travel(121)->minutes();
+        }
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 6);
+
+        // A second address: 6 links in two windows, the owner uses the newest (links last
+        // 30 min) and the next window sends again, which the day cap alone would refuse.
+        for ($window = 0; $window < 2; $window++) {
+            if ($window > 0) {
+                $this->travel(121)->minutes();
+            }
+            for ($i = 0; $i < 3; $i++) {
+                $this->lookup('outro@example.test')->assertOk();
+                $this->travel(4)->minutes();
+            }
+        }
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 12);
+        $this->get($this->mailedAccessUrl('outro@example.test'))->assertRedirect();
+        $this->postJson(route('simulations.public.access.use'))->assertOk()->assertJson(['success' => true]);
+        $this->forgetTerminatingCallbacks();
+        $this->travel(121)->minutes();
+        $this->lookup('outro@example.test')->assertOk();
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 13);
+    }
+
+    /** LF-100799: the owner using a link frees the address cap someone else may have spent. */
+    public function test_using_a_link_frees_the_address_cap(): void
+    {
+        Notification::fake();
+        $this->simulation();
+        $this->withoutMiddleware(ThrottleRequests::class);
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->lookup('cliente@example.test')->assertOk();
+            $this->travel(4)->minutes();
+        }
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 3);
+        // Cap reached: a 4th lookup sends nothing.
+        $this->lookup('cliente@example.test')->assertOk();
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 3);
+
+        // The owner opens and uses the newest link.
+        $this->get($this->mailedAccessUrl('cliente@example.test'))->assertRedirect();
+        $this->postJson(route('simulations.public.access.use'))->assertOk()->assertJson(['success' => true]);
+        $this->forgetTerminatingCallbacks();
+
+        $this->travel(4)->minutes();
+        $this->lookup('cliente@example.test')->assertOk();
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 4);
+    }
+
+    /** LF-100799: the overall cap stops every link, so it is an error (GlitchTip), once an hour. */
+    public function test_the_global_cap_logs_one_error_an_hour(): void
+    {
+        Notification::fake();
+        $this->simulation();
+        $this->withoutMiddleware(ThrottleRequests::class);
+        $answer = $this->lookup('ninguem@example.test')->assertOk()->json();
+
+        Log::spy();
+        for ($i = 0; $i < 200; $i++) {
+            RateLimiter::hit('public-simulation-access-global', 3600);
+        }
+        $this->assertSame($answer, $this->lookup('cliente@example.test')->assertOk()->json());
+        $this->travel(4)->minutes();
+        $this->assertSame($answer, $this->lookup('cliente@example.test')->assertOk()->json());
+
+        Notification::assertNothingSent();
+        Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message) => str_contains($message, 'overall hourly cap reached') && ! str_contains($message, '@'))
+            ->once();
     }
 
     public function test_the_hourly_caps_stop_the_send_and_not_the_answer(): void
@@ -644,21 +753,6 @@ class PublicContactProofTest extends TestCase
 
         $this->get($old);
         $this->postJson(route('simulations.public.access.use'))->assertOk();
-    }
-
-    public function test_the_overall_cap_leaves_a_warning(): void
-    {
-        Notification::fake();
-        $this->simulation();
-        $this->withoutMiddleware(ThrottleRequests::class);
-        for ($i = 0; $i < 200; $i++) {
-            RateLimiter::hit('public-simulation-access-global', 3600);
-        }
-        Log::spy();
-
-        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
-
-        Log::shouldHaveReceived('warning')->withArgs(fn ($message) => str_contains($message, 'overall hourly cap'));
     }
 
     public function test_a_browser_without_cookies_is_told_why_the_link_does_not_open(): void
