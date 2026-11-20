@@ -250,7 +250,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->assertNotNull($accepts->signed_at);
         $this->assertNotNull($accepts->signed_ip);
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $refuses->token]))->assertRedirect();
+        $this->postRefusal($refuses->token)->assertRedirect();
         $refuses->refresh();
         $this->assertNotNull($refuses->rejected_at);
         $this->assertNotNull($refuses->rejected_ip);
@@ -276,7 +276,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->assertArrayNotHasKey('signed_ip', $accepts->toArray());
 
         // Repetir não duplica o aviso (idempotente).
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $refuses->token]));
+        $this->postRefusal($refuses->token);
         Notification::assertSentTimes(InsuranceRgpdConsentRejectedNotification::class, 2);
     }
 
@@ -289,7 +289,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $signed = $this->consentOf($proposal, 'Diana Primeira');
         $refused = $this->consentOf($proposal, 'Eduardo Segundo');
         $this->sign($signed);
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $refused->token]));
+        $this->postRefusal($refused->token);
         Notification::fake();
 
         $this->actingAs($this->consultant);
@@ -332,7 +332,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->assertNull(InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
 
         // Outra pessoa recusa: a leitura fecha para todas (P3).
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $eduardo->token]));
+        $this->postRefusal($eduardo->token);
         $this->assertStringContainsString('recusado ou retirado', InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
 
         // Pessoa que não pertence à proposta: falha fechada.
@@ -482,7 +482,7 @@ class InsuranceRgpdConsentTest extends TestCase
         // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
         $this->makePolicyFor($proposal);
         $this->sign($this->consentOf($proposal, 'Diana Primeira'));
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Eduardo Segundo')->token)->assertRedirect();
         $this->actingAs($this->consultant)->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => 'policyholder', 'personId' => Policyholder::firstOrFail()->id]))->assertOk();
 
         $lines = DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->pluck('description')->implode("\n");
@@ -533,7 +533,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $assigned->assignRole('Consultant');
         $proposal->forceFill(['assigned_id' => $assigned->id])->save();
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Eduardo Segundo')->token)->assertRedirect();
 
         Notification::assertSentTo($this->consultant, InsuranceRgpdConsentRejectedNotification::class);
         Notification::assertSentTo($assigned, InsuranceRgpdConsentRejectedNotification::class);
@@ -628,7 +628,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->makePolicyFor($proposal);
         $proposal->forceFill(['number' => null])->save();
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Eduardo Segundo')->token)->assertRedirect();
 
         Notification::assertSentTo($this->consultant, InsuranceRgpdConsentRejectedNotification::class, function ($notification) use ($proposal) {
             $this->assertSame('Seguros: Eduardo Segundo recusou o consentimento RGPD — Proposta Nº '.$proposal->id, $notification->logSubject());
@@ -711,7 +711,7 @@ class InsuranceRgpdConsentTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead', null));
 
         // Refused: the page keeps the date (for «a leitura feita a …»), never the consultant.
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+        $this->postRefusal($holder->token)->assertRedirect();
         $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'rejected')->where('ccRead.date', '19/11/2026')->where('ccRead.consultant', null));
     }
@@ -725,8 +725,8 @@ class InsuranceRgpdConsentTest extends TestCase
         $holder = $this->consentOf($proposal, 'Tiago Tomador');
         $this->markCcRead($holder);
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Diana Primeira')->token]))->assertRedirect();
+        $this->postRefusal($holder->token)->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Diana Primeira')->token)->assertRedirect();
 
         $sent = Notification::sent($this->consultant, InsuranceRgpdConsentRejectedNotification::class)->map(fn ($n) => $n->logData());
         $render = fn (array $data) => view('emails.notifications.insurance-rgpd-consent-rejected', ['data' => $data, 'relatedModel' => null, 'notifiable' => null])->render();
@@ -767,5 +767,19 @@ class InsuranceRgpdConsentTest extends TestCase
             'taxpayer_number' => '200000001', 'insurance_type_id' => 4, 'policy_status_id' => 1,
         ]);
         \App\Models\Policy::reguard();
+    }
+
+    /**
+     * MED-1 (20/11): the refusal asks for the NIF of the consent's person, as
+     * the withdrawal does. Posts the refusal with that person's NIF.
+     */
+    private function postRefusal(string $token, array $body = [])
+    {
+        $consent = \App\Models\InsuranceRgpdConsent::where('token', $token)->first();
+        $person = $consent?->policyholder_id
+            ? \App\Models\Policyholder::find($consent->policyholder_id)
+            : ($consent?->insured_person_id ? \App\Models\InsuredPerson::find($consent->insured_person_id) : null);
+
+        return $this->post(route('public.insurance-rgpd.reject', ['token' => $token]), $body + ['nif' => (string) $person?->taxpayer_number]);
     }
 }

@@ -10,6 +10,7 @@ use App\Models\Proposal;
 use App\Services\EmailNotificationService;
 use App\Services\Insurance\ContactPreferences;
 use App\Services\Insurance\InsuranceRgpdErasure;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -330,6 +331,13 @@ class InsuranceRgpdConsentController extends Controller
         if (InsuranceRgpdErasure::erasedConsent($consent) || InsuranceRgpdErasure::anonymisedConsent($consent)) {
             return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
         }
+        // MED-1 (20/11): the refusal cancels the proposal and requests the
+        // erasure, so the link alone is not enough — the person's NIF, as in
+        // the withdrawal. A missing or wrong NIF records nothing (no contact
+        // answers either).
+        if ($mismatch = $this->nifMismatch($request, $consent, 'Indique o seu NIF para confirmar que não aceita.')) {
+            return $mismatch;
+        }
         // Both «Não» in the contact answers may cancel the proposal right here:
         // the refusal is still recorded (and the erasure requested) below.
         $this->saveContactAlongside($request, $consent);
@@ -351,9 +359,27 @@ class InsuranceRgpdConsentController extends Controller
 
         // Como no crédito e no imobiliário (LF-252): só o token não chega para
         // retirar; pede-se o NIF da pessoa deste consentimento.
+        if ($mismatch = $this->nifMismatch($request, $consent, 'Indique o seu NIF para confirmar a retirada.')) {
+            return $mismatch;
+        }
+
+        $this->answer($consent, $request, withdrawal: true);
+
+        return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+    }
+
+    /**
+     * The NIF of this consent's person, required before a refusal or a
+     * withdrawal (digits only, compared in constant time). Null when it
+     * matches; otherwise the redirect back with the error on `nif`. A person
+     * without a NIF on file never matches. A missing NIF throws the usual
+     * validation redirect with $missingMessage.
+     */
+    private function nifMismatch(Request $request, InsuranceRgpdConsent $consent, string $missingMessage): ?RedirectResponse
+    {
         $validated = $request->validate(
             ['nif' => ['required', 'string', 'max:20']],
-            ['nif.required' => 'Indique o seu NIF para confirmar a retirada.']
+            ['nif.required' => $missingMessage]
         );
         $expected = preg_replace('/\D/', '', (string) $this->person($consent)?->taxpayer_number);
         $supplied = preg_replace('/\D/', '', (string) $validated['nif']);
@@ -361,9 +387,7 @@ class InsuranceRgpdConsentController extends Controller
             return back()->withErrors(['nif' => 'O NIF não confere com o da pessoa deste consentimento.']);
         }
 
-        $this->answer($consent, $request, withdrawal: true);
-
-        return redirect()->route('public.insurance-rgpd.show', ['token' => $consent->token]);
+        return null;
     }
 
     /**

@@ -429,7 +429,7 @@ class InsuranceContactConsentWizardTest extends TestCase
 
         // Refused RGPD without a policy (LF-1773 addendum 2): the proposal is
         // cancelled and its data waits for the team's erasure — no section left.
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $holderToken]))->assertRedirect();
+        $this->postRefusal($holderToken)->assertRedirect();
         $this->get(route('public.insurance-rgpd.show', ['token' => $holderToken]))->assertInertia(fn ($page) => $page
             ->where('state', 'rejected')->where('erasurePending', true)->where('contact', null));
 
@@ -509,7 +509,7 @@ class InsuranceContactConsentWizardTest extends TestCase
             'start_date' => now()->toDateString(), 'base_api' => 0, 'complementary_api' => 0, 'taxpayer_number' => '100000001', 'insurance_type_id' => 4, 'policy_status_id' => 1]);
         \App\Models\Policy::reguard();
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $consent->token]), ['contact' => ['email' => false, 'whatsapp' => true]])->assertRedirect();
+        $this->postRefusal($consent->token, ['contact' => ['email' => false, 'whatsapp' => true]])->assertRedirect();
 
         $this->assertTrue($consent->fresh()->isRejected());
         $this->assertSame(['email' => false, 'whatsapp' => true], ClientContactConsent::currentFor(Policyholder::sole()));
@@ -524,11 +524,35 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->post(route('proposal.insurance-submit'))->assertRedirect();
         $consent = InsuranceRgpdConsent::sole();
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $consent->token]), ['contact' => ['email' => false, 'whatsapp' => false, 'confirm_none' => true]])->assertRedirect();
+        $this->postRefusal($consent->token, ['contact' => ['email' => false, 'whatsapp' => false, 'confirm_none' => true]])->assertRedirect();
 
         $this->assertSame($cancelled->id, \App\Models\Proposal::find($consent->proposal_id)->proposal_status_id);
         $this->assertTrue($consent->fresh()->isRejected(), 'the refusal is recorded in the same request');
         $this->assertNotNull(DB::table('insurance_proposals')->where('proposal_id', $consent->proposal_id)->value('rgpd_erasure_requested_at'));
+    }
+
+    /** MED-1 (20/11): a wrong NIF with both «Não» writes no contact answer and cancels nothing. */
+    public function test_a_refusal_with_a_wrong_nif_saves_no_contact_answers_and_cancels_nothing(): void
+    {
+        $this->rgpdOn();
+        $cancelled = \App\Models\ProposalStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'insurance-cancelled', 'business_sector_id' => 1]);
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $holder = Policyholder::sole();
+        $rows = ClientContactConsent::count();
+        $answers = ClientContactConsent::currentFor($holder);
+        Notification::fake();
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $consent->token]), ['nif' => '999999990', 'contact' => ['email' => false, 'whatsapp' => false, 'confirm_none' => true]])
+            ->assertRedirect()->assertSessionHasErrors(['nif' => 'O NIF não confere com o da pessoa deste consentimento.']);
+
+        $this->assertSame($rows, ClientContactConsent::count(), 'no contact answer written');
+        $this->assertSame($answers, ClientContactConsent::currentFor($holder));
+        $this->assertNotSame($cancelled->id, (int) \App\Models\Proposal::find($consent->proposal_id)->proposal_status_id, 'not cancelled');
+        $this->assertFalse($consent->fresh()->isRejected());
+        $this->assertNull(DB::table('insurance_proposals')->where('proposal_id', $consent->proposal_id)->value('rgpd_erasure_requested_at'));
+        Notification::assertNothingSent();
     }
 
     /** A cancelled proposal: no one needs to answer — holder and insured pages; «Aceito» does nothing. */
@@ -590,7 +614,7 @@ class InsuranceContactConsentWizardTest extends TestCase
             // U8: no contact preferences to set on a cancelled proposal.
             ->assertInertia(fn ($page) => $page->where('state', 'pending')->where('proposalCancelled', true)->where('erased', false)->where('contact', null));
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+        $this->postRefusal($holder->token)->assertRedirect();
 
         $this->assertTrue($holder->fresh()->isRejected());
         $this->assertErasureRequestedOnce($holder->proposal_id, 'Tomador recusou o consentimento RGPD');
@@ -601,7 +625,7 @@ class InsuranceContactConsentWizardTest extends TestCase
         [$holder, $insured] = $this->contactCancelledProposal();
         $this->cancelByContact($holder);
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $insured->token]))->assertRedirect();
+        $this->postRefusal($insured->token)->assertRedirect();
 
         $this->assertTrue($insured->fresh()->isRejected());
         $this->assertErasureRequestedOnce($holder->proposal_id, '1.ª pessoa segura recusou o consentimento RGPD');
@@ -629,7 +653,7 @@ class InsuranceContactConsentWizardTest extends TestCase
         $ceo->assignRole('CEO');
         $this->actingAs($ceo)->postJson(route('proposal.insurance-rgpd.erase', ['id' => $holder->proposal_id]), ['choice' => 'not_sent'])->assertOk();
         auth()->logout();
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+        $this->postRefusal($holder->token)->assertRedirect();
         $this->assertTrue($holder->fresh()->isPending());
         $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
             ->assertInertia(fn ($page) => $page->where('erased', true)->where('proposalCancelled', true));
@@ -743,5 +767,19 @@ class InsuranceContactConsentWizardTest extends TestCase
         if ($cut !== false) {
             $this->get(route($upTo))->assertOk();
         }
+    }
+
+    /**
+     * MED-1 (20/11): the refusal asks for the NIF of the consent's person, as
+     * the withdrawal does. Posts the refusal with that person's NIF.
+     */
+    private function postRefusal(string $token, array $body = [])
+    {
+        $consent = \App\Models\InsuranceRgpdConsent::where('token', $token)->first();
+        $person = $consent?->policyholder_id
+            ? \App\Models\Policyholder::find($consent->policyholder_id)
+            : ($consent?->insured_person_id ? \App\Models\InsuredPerson::find($consent->insured_person_id) : null);
+
+        return $this->post(route('public.insurance-rgpd.reject', ['token' => $token]), $body + ['nif' => (string) $person?->taxpayer_number]);
     }
 }

@@ -165,7 +165,7 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('refusalErases', true)->where('erased', false));
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+        $this->postRefusal($holder->token)->assertRedirect();
 
         // A (19/11): cancelled at once, the data kept until the team confirms on the card.
         $this->assertNotNull(DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_requested_at'));
@@ -272,7 +272,7 @@ class InsuranceRgpdErasureTest extends TestCase
         $holder = $this->consentOf($proposal, 'Tiago Tomador');
         $eduardo = $this->consentOf($proposal, 'Eduardo Segundo');
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $eduardo->token]))->assertRedirect();
+        $this->postRefusal($eduardo->token)->assertRedirect();
         // While the erasure waits, the other links already show the cancelled proposal.
         $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'pending')->where('proposalCancelled', true)->where('erased', false));
@@ -329,10 +329,10 @@ class InsuranceRgpdErasureTest extends TestCase
     {
         $proposal = $this->threePeople();
         $holder = $this->consentOf($proposal, 'Tiago Tomador');
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+        $this->postRefusal($holder->token)->assertRedirect();
         $count = Notification::sent($this->consultant, InsuranceRgpdConsentRejectedNotification::class)->count();
         // A second refusal click: nothing new, nothing erased.
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+        $this->postRefusal($holder->token)->assertRedirect();
         $this->assertSame($count, Notification::sent($this->consultant, InsuranceRgpdConsentRejectedNotification::class)->count());
         $this->assertSame('Tiago Tomador', Policyholder::firstOrFail()->name);
 
@@ -352,7 +352,7 @@ class InsuranceRgpdErasureTest extends TestCase
     public function test_only_who_manages_the_proposal_can_confirm_the_erasure(): void
     {
         $proposal = $this->threePeople();
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
 
         $other = User::factory()->create(['can_access_insurance' => true]);
         $other->assignRole('Consultant');
@@ -383,7 +383,7 @@ class InsuranceRgpdErasureTest extends TestCase
         $assigned->assignRole('Consultant');
         $proposal = $this->threePeople();
         $proposal->forceFill(['assigned_id' => $assigned->id])->save();
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
         $reminder = \App\Notifications\InsuranceRgpdErasureReminderNotification::class;
 
         $this->travel(6)->days();
@@ -410,7 +410,7 @@ class InsuranceRgpdErasureTest extends TestCase
         // A second proposal erased before day 7: no reminder at all.
         Notification::fake();
         $other = $this->threePeople();
-        $this->post(route('public.insurance-rgpd.reject', ['token' => InsuranceRgpdConsent::where('proposal_id', $other->id)->whereNotNull('policyholder_id')->firstOrFail()->token]))->assertRedirect();
+        $this->postRefusal(InsuranceRgpdConsent::where('proposal_id', $other->id)->whereNotNull('policyholder_id')->firstOrFail()->token)->assertRedirect();
         $this->erase($other)->assertOk();
         $this->travel(8)->days();
         $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
@@ -427,7 +427,7 @@ class InsuranceRgpdErasureTest extends TestCase
 
         $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('refusalErases', false)->where('hasPolicy', true));
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertRedirect();
+        $this->postRefusal($holder->token)->assertRedirect();
 
         $this->assertNotNull($holder->fresh()->rejected_at);
         $this->assertSame($status, $proposal->fresh()->proposal_status_id);
@@ -452,7 +452,7 @@ class InsuranceRgpdErasureTest extends TestCase
         $holder = $this->consentOf($proposal, 'Tiago Tomador');
         config(['services.insurance_rgpd.consent_enabled' => false]);
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))->assertNotFound();
+        $this->postRefusal($holder->token)->assertNotFound();
         $this->erase($proposal)->assertNotFound();
         $this->artisan('insurance:remind-rgpd-erasures')->assertSuccessful();
         Notification::assertSentTimes(\App\Notifications\InsuranceRgpdErasureReminderNotification::class, 0);
@@ -466,7 +466,7 @@ class InsuranceRgpdErasureTest extends TestCase
     public function test_the_team_can_no_longer_resend_or_correct_on_an_erased_proposal(): void
     {
         $proposal = $this->threePeople();
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Eduardo Segundo')->token)->assertRedirect();
         Notification::fake();
         $holder = Policyholder::firstOrFail();
         // Waiting for the erasure: no resend either.
@@ -497,7 +497,7 @@ class InsuranceRgpdErasureTest extends TestCase
         $message = $chat->messages()->create(['role' => 'assistant', 'content' => 'Proposta iniciada para Tiago Tomador.', 'tool_calls' => ['tool_evidence' => [$receipt]]]);
         $other = $chat->messages()->create(['role' => 'assistant', 'content' => 'Outra pessoa.', 'tool_calls' => ['tool_evidence' => [Crypt::encryptString(json_encode(['tool' => 'start_insurance_proposal', 'args' => ['name' => 'Joana Outra'], 'process_ids' => [], 'lead_ids' => []]))]]]);
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
         $this->assertSame('Proposta iniciada para Tiago Tomador.', DB::table('mida_messages')->where('id', $message->id)->value('content'), 'nothing before the click');
         $this->erase($proposal)->assertOk();
 
@@ -527,7 +527,7 @@ class InsuranceRgpdErasureTest extends TestCase
         Storage::disk('private')->makeDirectory('documents/cc/stuck.jpg');
         Storage::disk('private')->put('documents/cc/stuck.jpg/inside', 'x');
         $docId = (int) DB::table('documents')->insertGetId(['name' => 'cc.jpg', 'path' => 'documents/cc/stuck.jpg', 'size' => 1, 'proposal_id' => $proposal->id, 'document_type' => 'cc', 'created_at' => now(), 'updated_at' => now()]);
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
 
         $this->erase($proposal)->assertStatus(500)
             ->assertJsonPath('message', 'Não foi possível apagar todos os dados. Tente de novo; se o erro continuar, contacte o suporte.');
@@ -563,7 +563,7 @@ class InsuranceRgpdErasureTest extends TestCase
         $assigned->assignRole('Consultant');
         $proposal = $this->threePeople();
         $proposal->forceFill(['assigned_id' => $assigned->id])->save();
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
 
         $this->erase($proposal, 'not_sent', $assigned)->assertOk();
         $this->assertTrue(InsuranceRgpdErasure::erased($proposal));
@@ -572,7 +572,7 @@ class InsuranceRgpdErasureTest extends TestCase
     public function test_a_proposal_cancelled_by_an_rgpd_refusal_cannot_be_reactivated(): void
     {
         $proposal = $this->threePeople();
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Eduardo Segundo')->token)->assertRedirect();
         $ceo = User::factory()->create(['can_access_insurance' => true]);
         $ceo->assignRole('CEO');
 
@@ -603,7 +603,7 @@ class InsuranceRgpdErasureTest extends TestCase
         DB::table('home_life_insurance_types')->insertOrIgnore(['id' => 1, 'name' => 'Habitação']);
         $homeLife = DB::table('home_life_proposals')->insertGetId(['insurance_proposal_id' => $insuranceId, 'type_id' => 1, 'loan_deadline' => 30, 'credit_amount' => 100000, 'creditor_bank' => 'Banco X', 'credits_number' => 'CH-123', 'policies_number' => 'AP-9', 'created_at' => now(), 'updated_at' => now()]);
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
         $this->erase($proposal)->assertOk();
 
         $this->assertNull(DB::table('marketing_consents')->find($byEmail));
@@ -626,7 +626,7 @@ class InsuranceRgpdErasureTest extends TestCase
         DB::table('documents')->where('id', $front)->update(['cc_side' => 'front', 'identity_document_type' => 'cc']);
         Storage::disk('private')->put('documents/important.pdf', 'x');
         DB::table('documents')->insert(['name' => 'importante.pdf', 'path' => 'documents/important.pdf', 'size' => 5, 'proposal_id' => $proposal->id, 'document_type' => 'important', 'created_at' => now(), 'updated_at' => now()]);
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
 
         // W3: while the erasure waits, no resend and no correction.
         $page = fn () => $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]));
@@ -667,7 +667,7 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertSame(1, $count());
         auth()->logout();
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
         $this->assertTrue(InsuranceRgpdErasure::pending($proposal));
         $upload('pendente.jpg')->assertForbidden();
         $this->assertSame(0, DB::table('documents')->where('proposal_id', $proposal->id)->where('name', 'pendente.jpg')->count());
@@ -693,7 +693,7 @@ class InsuranceRgpdErasureTest extends TestCase
             'email' => '1', 'whatsapp' => '0', 'note' => 'Pedido por telefone da Maria Telefone, 912000000',
         ]);
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
         $this->assertTrue(InsuranceRgpdErasure::pending($proposal));
         $change()->assertForbidden();
         $this->assertSame(0, $rows(), 'nothing written while the erasure waits for the team');
@@ -710,5 +710,78 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->actingAs($ceo)->post(route('proposal.policy-contact-consent', ['id' => $policyId]), ['email' => '1', 'whatsapp' => '0', 'note' => 'Maria Telefone'])
             ->assertForbidden();
         $this->assertSame(0, DB::table('client_contact_consents')->where('consentable_id', $holderId)->count());
+    }
+
+    /** MED-1 (20/11): the refusal cancels and erases, so the link alone is not enough — no NIF, nothing recorded. */
+    public function test_a_refusal_without_the_nif_records_nothing(): void
+    {
+        $proposal = $this->threePeople();
+        $holder = $this->consentOf($proposal, 'Tiago Tomador');
+        $status = (int) $proposal->proposal_status_id;
+        Notification::fake(); // the requests the submission sent are not under test
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]))
+            ->assertRedirect()->assertSessionHasErrors(['nif' => 'Indique o seu NIF para confirmar que não aceita.']);
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]), ['nif' => '   '])
+            ->assertSessionHasErrors(['nif' => 'Indique o seu NIF para confirmar que não aceita.']);
+
+        $this->assertRefusalRecordedNothing($proposal, $holder, $status);
+    }
+
+    /** MED-1: another person's NIF (here the 1st insured's) does not refuse for the holder. */
+    public function test_a_refusal_with_a_wrong_nif_records_nothing(): void
+    {
+        $proposal = $this->threePeople();
+        $holder = $this->consentOf($proposal, 'Tiago Tomador');
+        $status = (int) $proposal->proposal_status_id;
+        Notification::fake(); // the requests the submission sent are not under test
+
+        foreach (['200000002', '000000000', 'abc'] as $nif) {
+            $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]), ['nif' => $nif])
+                ->assertRedirect()->assertSessionHasErrors(['nif' => 'O NIF não confere com o da pessoa deste consentimento.']);
+        }
+
+        $this->assertRefusalRecordedNothing($proposal, $holder, $status);
+    }
+
+    /** MED-1: the right NIF, typed with spaces and dots, refuses as before (cancelled, erasure requested, team told). */
+    public function test_a_refusal_with_the_right_nif_typed_loosely_is_recorded(): void
+    {
+        $proposal = $this->threePeople();
+        $holder = $this->consentOf($proposal, 'Tiago Tomador');
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $holder->token]), ['nif' => ' 200.000 001 '])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertTrue($holder->fresh()->isRejected());
+        $this->assertNotNull(DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_requested_at'));
+        Notification::assertSentTimes(InsuranceRgpdConsentRejectedNotification::class, 1);
+    }
+
+    private function assertRefusalRecordedNothing(Proposal $proposal, InsuranceRgpdConsent $consent, int $status): void
+    {
+        $fresh = $consent->fresh();
+        $this->assertNull($fresh->rejected_at, 'not refused');
+        $this->assertFalse($fresh->isRejected());
+        $this->assertSame($status, (int) $proposal->fresh()->proposal_status_id, 'not cancelled');
+        $this->assertNull(DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('rgpd_erasure_requested_at'), 'no erasure requested');
+        $this->assertSame('Tiago Tomador', Policyholder::firstOrFail()->name, 'nothing erased');
+        Notification::assertNothingSent();
+        $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'pending')->where('erasurePending', false));
+    }
+
+    /**
+     * MED-1 (20/11): the refusal asks for the NIF of the consent's person, as
+     * the withdrawal does. Posts the refusal with that person's NIF.
+     */
+    private function postRefusal(string $token, array $body = [])
+    {
+        $consent = \App\Models\InsuranceRgpdConsent::where('token', $token)->first();
+        $person = $consent?->policyholder_id
+            ? \App\Models\Policyholder::find($consent->policyholder_id)
+            : ($consent?->insured_person_id ? \App\Models\InsuredPerson::find($consent->insured_person_id) : null);
+
+        return $this->post(route('public.insurance-rgpd.reject', ['token' => $token]), $body + ['nif' => (string) $person?->taxpayer_number]);
     }
 }

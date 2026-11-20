@@ -15,7 +15,7 @@ import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactS
  */
 export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadingDeclined = false, ccReadContested = null, erasurePending = false, hasPolicy = false }) {
     const [ask, askDialog] = useAskDialog();
-    const { data: form, setData, post, processing, errors, setError } = useForm({ terms_accepted: false, cc_reading: false, cc_read_answer: "", nif: "" });
+    const { data: form, setData, post, processing, errors, setError, clearErrors } = useForm({ terms_accepted: false, cc_reading: false, cc_read_answer: "", nif: "" });
     const [busy, setBusy] = useState(false);
     // LF-1773 — «Aceito» / «Não aceito» also send the contact section's changed answers.
     const contactRef = useRef(null);
@@ -59,16 +59,23 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     // W5 — a cancelled proposal (no policy, not erased): the person can still refuse, which erases.
     const canRefuseCancelled = proposalCancelled && !erased && state === "pending";
 
+    // MED-1 (20/11) — the refusal cancels and erases: like the withdrawal, the person's NIF confirms it.
     const reject = async () => {
-        if (!(await ask({
+        const nif = await ask({
             title: canRefuseCancelled ? "Recusar e apagar os seus dados?" : "Tem a certeza de que não aceita?",
             message: `${refusalErases || canRefuseCancelled ? erasesOn("não aceitar") : hasPolicy ? policyKept : noMoreReads} Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.`,
             confirmLabel: canRefuseCancelled ? "Recusar e apagar os meus dados" : "Não aceito",
             cancelLabel: "Voltar",
             tone: "danger",
-        }))) return;
-        withContact((contactAnswers) => postRgpd("public.insurance-rgpd.reject", contactAnswers ? { contact: contactAnswers } : {}));
+            input: { label: "O seu NIF, para confirmar", required: true, single: true, maxLength: 20 },
+        });
+        if (nif === null) return;
+        clearErrors("nif");
+        withContact((contactAnswers) => postRgpd("public.insurance-rgpd.reject", { nif, ...(contactAnswers ? { contact: contactAnswers } : {}) }));
     };
+    // A missing or wrong NIF on the refusal: said below its button (the withdrawal
+    // form, which shows its own `nif` error, is never on the same page).
+    const rejectNifError = errors.nif ? <p id="reject_nif_error" role="alert" className="mt-2 text-xs font-bold text-red-600">{errors.nif}</p> : null;
 
     const withdraw = async (e) => {
         e?.preventDefault();
@@ -115,7 +122,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             {canRefuseCancelled ? (
                                 <>
                                     <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black">A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode recusar o consentimento.</p>
-                                    <Button className="mt-3 w-full" variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy}>Recusar e apagar os meus dados</Button>
+                                    <Button className="mt-3 w-full" variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy} aria-describedby={errors.nif ? "reject_nif_error" : undefined}>Recusar e apagar os meus dados</Button>
+                                    {rejectNifError}
                                 </>
                             ) : erased ? (
                                 // U9 — erased after someone else's refusal: say it, as the refuser's page does.
@@ -188,8 +196,9 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
                             <div className="mt-5 flex flex-col gap-2">
                                 <Button variant="primary" size="lg" type="submit" disabled={processing || busy || !form.terms_accepted || (ccRead && form.cc_read_answer === "")} aria-describedby={!form.terms_accepted || (ccRead && form.cc_read_answer === "") ? "insurance_rgpd_accept_hint" : undefined}>{processing || busy ? "A registar…" : "Aceito"}</Button>
-                                <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy}>Não aceito</Button>
+                                <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy} aria-describedby={errors.nif ? "reject_nif_error" : undefined}>Não aceito</Button>
                             </div>
+                            {rejectNifError}
                             {(!form.terms_accepted || (ccRead && form.cc_read_answer === "")) && (
                                 <p id="insurance_rgpd_accept_hint" className="mt-2 text-xs text-neutral-600" data-testid="insurance-rgpd-accept-hint">Marque a autorização obrigatória acima para continuar.</p>
                             )}
