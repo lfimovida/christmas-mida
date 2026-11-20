@@ -110,6 +110,23 @@ class CreditPrecheckCalculatorTest extends TestCase
         $this->assertSame(['few_payslips', 'no_irs', 'no_bdp_map'], self::codes($r));
     }
 
+    public function test_the_irs_gap_is_flagged_only_above_15_percent(): void
+    {
+        $holder = fn (float $gross) => [['id' => 1, 'label' => 'A', 'readings' => [
+            self::payslip('2026-10', 900, $gross), self::payslip('2026-09', 900, $gross), self::payslip('2026-08', 900, $gross),
+            self::irs(2025, 14000), // 1 000 / month
+            self::map([]),
+        ]]];
+
+        $over = Calc::compute($holder(1200), self::today());
+        $this->assertSame(0.2, $over['holders'][0]['irs']['gap']);
+        $this->assertContains('irs_gap', self::codes($over), '20 % apart: flagged.');
+
+        $under = Calc::compute($holder(1100), self::today());
+        $this->assertSame(0.1, $under['holders'][0]['irs']['gap']);
+        $this->assertNotContains('irs_gap', self::codes($under), '10 % apart: within the limit.');
+    }
+
     public function test_a_joint_irs_is_not_cross_checked_against_one_holder(): void
     {
         $r = Calc::compute([['id' => 1, 'label' => 'A', 'readings' => [
