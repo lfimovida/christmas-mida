@@ -22,5 +22,7 @@ export const useFeatures = () => {
     needsYou: features?.needsYou === true,
     // LF-1687 — página inicial 2.0 do CEO (HOME_V2_CEO_ENABLED).
     homeV2Ceo: features?.homeV2Ceo === true,
+    // LF-1681 — letra Geist da Plataforma 2.0 (PLATFORM_V2_TYPE_ENABLED).
+    platformV2Type: features?.platformV2Type === true,
   };
 };
