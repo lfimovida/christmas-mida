@@ -1,11 +1,11 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdRemoveCircleOutline } from 'react-icons/md';
 import { handleToast, dismissToast } from '@/Components/toast';
 import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { unfinishedVisitReason, uploadToastId } from '@/lib/networkError';
-import { runUploadDrop } from '@/lib/ccUploadDrop';
+import { runUploadDrop, SIZE_ERROR_MESSAGE } from '@/lib/ccUploadDrop';
 import { queueVisit, isSkippedVisit, asInterruptedUpload, notifyDroppedAction, whenPageStays } from '@/lib/emissionVisitQueue';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
@@ -67,6 +67,9 @@ export default function CCUploader({
     defaultDocumentType = null, // Starting type when the dropdown stays (the type of files already uploaded)
     embedded = false, // LF-101110: a second document inside another uploader's box (no border, no name line)
     children = null, // LF-101110: rendered at the end of the box (the insurance review's CC next to a passport)
+    heading = null, // LF-101110: a sub-heading naming the document, in place of «Tipo de Documento»
+    headingNote = null, // LF-101110: one line under the sub-heading
+    keepPageState = false, // LF-101110: an upload to an existing proposal keeps the page's state (no remount)
 }) {
     const [documentType, setDocumentType] = useState(initialDocumentType || defaultDocumentType || 'cc'); // Use provided type or default to CC
     // LF-1773: an erased file reads as removed in its own slot (no size, no links).
@@ -85,6 +88,15 @@ export default function CCUploader({
     const [isRemovingFront, setIsRemovingFront] = useState(false);
     const [isRemovingBack, setIsRemovingBack] = useState(false);
     const [isRemovingSingle, setIsRemovingSingle] = useState(false);
+    // LF-101110: a refused file is said next to its slot, and focus never drops to the page:
+    // after an upload it moves to the next empty slot (or stays in this one), after a refusal
+    // it goes back to the slot's upload zone.
+    const [slotErrors, setSlotErrors] = useState({});
+    const [focusAfter, setFocusAfter] = useState(null);
+    const serverErrors = useRef({});
+    const frontSlotRef = useRef(null);
+    const backSlotRef = useRef(null);
+    const singleSlotRef = useRef(null);
 
     // Document type options
     const documentTypes = [
@@ -159,7 +171,7 @@ export default function CCUploader({
                 router.post(route('proposals.cc-documents.upload', { proposalId }), formData, {
                     forceFormData: true,
                     preserveScroll: true,
-                    preserveState: false,
+                    preserveState: keepPageState,
                     onSuccess: (page) => {
                         settle();
                         handleToast({
@@ -196,9 +208,10 @@ export default function CCUploader({
                             },
                         });
                     },
-                    onError: () => {
+                    onError: (errors) => {
                         settle();
-                        handleToast({ message: errorMessage, type: 'error' });
+                        serverErrors.current[side] = errors?.file || null;
+                        handleToast({ message: errors?.file || errorMessage, type: 'error' });
                         reject(new Error('upload failed'));
                     },
                     onFinish: settleUnfinished,
@@ -246,7 +259,7 @@ export default function CCUploader({
             if (isSkippedVisit(error) && !(await whenPageStays())) throw error;
             throw asInterruptedUpload(error);
         });
-    }, [titularType, titularIndex, titularToken, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
+    }, [titularType, titularIndex, titularToken, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType, keepPageState]);
 
     // Um aviso com «Tentar novamente» é persistente, e o sonner não vive dentro
     // da árvore React: sem isto, o aviso levantado na proposta A sobrevivia à
@@ -267,20 +280,53 @@ export default function CCUploader({
     // de falha com «Tentar novamente» vive lá dentro (runUploadDrop), por isso
     // nenhuma das três se pode voltar a esquecer dele: era o que acontecia à
     // frente e ao verso, que falhavam sem dizer nada ao cliente.
-    const dropHandlerFor = (side, setUploading, setFile) => (acceptedFiles) => runUploadDrop({
-        acceptedFiles,
-        side,
-        compress: maybeCompressImage,
-        toast: handleToast,
-        dismiss: dismissToast,
-        upload: (file) => uploadFile(file, side),
-        setUploading,
-        onUploaded: (file) => {
-            // Num upload de sessão o servidor não devolve documento; num upload para
-            // uma proposta existente o estado confirmado já foi posto no uploadFile.
-            if (!proposalId) setFile(previewStateFor(file));
-        },
-    });
+    const dropHandlerFor = (side, setUploading, setFile) => async (acceptedFiles) => {
+        setSlotErrors((prev) => ({ ...prev, [side]: null }));
+        serverErrors.current[side] = null;
+        const result = await runUploadDrop({
+            acceptedFiles,
+            side,
+            compress: maybeCompressImage,
+            toast: handleToast,
+            dismiss: dismissToast,
+            upload: (file) => uploadFile(file, side),
+            setUploading,
+            onUploaded: (file) => {
+                // Num upload de sessão o servidor não devolve documento; num upload para
+                // uma proposta existente o estado confirmado já foi posto no uploadFile.
+                if (!proposalId) setFile(previewStateFor(file));
+            },
+        });
+        if (result === 'skipped') return;
+        if (result !== 'uploaded') {
+            setSlotErrors((prev) => ({
+                ...prev,
+                [side]: serverErrors.current[side]
+                    || (result === 'compression-failed' ? 'A imagem excede os limites de processamento do browser. Redimensione-a e tente novamente.' : SIZE_ERROR_MESSAGE),
+            }));
+        }
+        setFocusAfter({ side, ok: result === 'uploaded' });
+    };
+
+    useEffect(() => {
+        if (!focusAfter) return;
+        const slots = { front: frontSlotRef, back: backSlotRef, single: singleSlotRef };
+        const zoneOf = (side) => slots[side]?.current?.querySelector('[tabindex="0"]');
+        const { side, ok } = focusAfter;
+        const target = ok
+            ? (side === 'front' && zoneOf('back')) || zoneOf('front') || slots[side]?.current?.querySelector('a, button')
+            : zoneOf(side);
+        target?.focus();
+        setFocusAfter(null);
+    }, [focusAfter]);
+
+    const slotError = (side) => slotErrors[side] ? (
+        <p role="alert" className="flex items-start gap-1 text-xs text-red-700" data-testid="cc-slot-error">
+            <MdError className="mt-0.5 flex-shrink-0" size={14} aria-hidden="true" />
+            <span>{slotErrors[side]}</span>
+        </p>
+    ) : null;
+    const docTypeName = documentTypes.find((dt) => dt.value === documentType)?.label || 'Documento';
 
     const onDropFront = dropHandlerFor('front', setIsUploadingFront, setFrontFile);
     const onDropBack = dropHandlerFor('back', setIsUploadingBack, setBackFile);
@@ -449,11 +495,12 @@ export default function CCUploader({
             return (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Front Upload */}
-                    <div className="flex flex-col gap-2">
+                    <div ref={frontSlotRef} className="flex flex-col gap-2">
                         <label className="text-xs font-semibold text-neutral-800 uppercase">
                             Frente do CC
                         </label>
                         {!frontFile && purgedFront && purgedLine(purgedFront)}
+                        {slotError('front')}
                         {frontFile ? (
                             <div className="relative border border-green-300 bg-green-50 rounded-lg p-3">
                                 <div className="flex items-center justify-between mb-2">
@@ -494,8 +541,9 @@ export default function CCUploader({
                                                 }
                                             }}
                                             className="text-red-500 hover:text-red-700 flex-shrink-0 ml-2 p-1 hover:bg-red-50 rounded-full transition-colors"
+                                            aria-label={`Apagar frente do ${docTypeName}`}
                                         >
-                                            <MdDelete size={18} />
+                                            <MdDelete size={18} aria-hidden="true" />
                                         </button>
                                     )}
                                 </div>
@@ -582,11 +630,12 @@ export default function CCUploader({
                     </div>
 
                     {/* Back Upload */}
-                    <div className="flex flex-col gap-2">
+                    <div ref={backSlotRef} className="flex flex-col gap-2">
                         <label className="text-xs font-semibold text-neutral-800 uppercase">
                             Verso do CC
                         </label>
                         {!backFile && purgedBack && purgedLine(purgedBack)}
+                        {slotError('back')}
                         {backFile ? (
                             <div className="relative border border-green-300 bg-green-50 rounded-lg p-3">
                                 <div className="flex items-center justify-between mb-2">
@@ -627,8 +676,9 @@ export default function CCUploader({
                                                 }
                                             }}
                                             className="text-red-500 hover:text-red-700 flex-shrink-0 ml-2 p-1 hover:bg-red-50 rounded-full transition-colors"
+                                            aria-label={`Apagar verso do ${docTypeName}`}
                                         >
-                                            <MdDelete size={18} />
+                                            <MdDelete size={18} aria-hidden="true" />
                                         </button>
                                     )}
                                 </div>
@@ -717,11 +767,12 @@ export default function CCUploader({
             );
         } else {
             return (
-                <div className="flex flex-col gap-2">
+                <div ref={singleSlotRef} className="flex flex-col gap-2">
                     <label className="text-xs font-semibold text-neutral-800 uppercase">
                         Documento
                     </label>
                     {!singleFile && purgedFront && purgedLine(purgedFront)}
+                    {slotError('single')}
                     {singleFile ? (
                         <div className="relative border border-green-300 bg-green-50 rounded-lg p-3">
                             <div className="flex items-center justify-between mb-2">
@@ -874,8 +925,16 @@ export default function CCUploader({
                 </div>
             )}
             
+            {/* LF-101110: a sub-heading naming the document (one box holding two documents) */}
+            {heading && (
+                <div className="flex flex-col gap-1">
+                    <h3 className="text-sm font-bold text-neutral-900">{heading}</h3>
+                    {headingNote && <p className="text-xs text-neutral-700">{headingNote}</p>}
+                </div>
+            )}
+
             {/* Show document type label when provided via prop */}
-            {initialDocumentType && (
+            {initialDocumentType && !heading && (
                 <div className="flex flex-col gap-1">
                     <span className="text-xs font-semibold text-neutral-800 uppercase">
                         Tipo de Documento

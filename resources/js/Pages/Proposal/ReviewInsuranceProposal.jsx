@@ -812,9 +812,20 @@ export default function ReviewInsuranceProposal({
                                                     passport: "O passaporte",
                                                     titulo_residencia: "O título de residência",
                                                 }[titular?.identity_document_type] || "O documento atual";
+                                                // Its real name, as the sub-heading of the existing document's part of the box.
+                                                const currentHeading = {
+                                                    passport: "Passaporte",
+                                                    titulo_residencia: "Título de Residência",
+                                                }[titular?.identity_document_type] || "Outro documento de identificação";
+                                                const ccRegionId = `insurance-add-cc-${titularKey}`;
+                                                // «Ler dados do CC» is offered on the «Consentimento RGPD» card: the same rule
+                                                // as the card (signed, not contested, a CC front), read from its payload.
+                                                const rgpdRow = (insuranceRgpd?.people || []).find((p) => p.type === titular?.type && Number(p.id) === Number(titular?.id));
+                                                const pointsToReading = !!(live(ccNext?.front) && rgpdRow?.can_read_cc);
                                                 const addCcSection = offersCc ? (
                                                     <div
                                                         ref={(el) => { addCcRefs.current[titularKey] = el; }}
+                                                        id={ccRegionId}
                                                         className="flex flex-col gap-3 border-t border-neutral-100 pt-4"
                                                         data-testid="insurance-add-cc"
                                                     >
@@ -823,6 +834,9 @@ export default function ReviewInsuranceProposal({
                                                                 <CCUploader
                                                                     key={`${titularKey}_cc`}
                                                                     embedded
+                                                                    keepPageState
+                                                                    heading="Cartão de Cidadão (adicionado)"
+                                                                    headingNote={`${ccNext?.front && ccNext?.back ? "" : "Carregue a frente e o verso. "}${currentDocument} mantém-se guardado.`}
                                                                     titularName={titular?.name || 'N/A'}
                                                                     titularType={titular?.type}
                                                                     titularIndex={index}
@@ -837,12 +851,16 @@ export default function ReviewInsuranceProposal({
                                                                     onUploadSuccess={reloadDocuments}
                                                                     onRemove={reloadDocuments}
                                                                 />
+                                                                {pointsToReading && (
+                                                                    <p className="text-xs text-neutral-700" data-testid="insurance-cc-read-pointer">
+                                                                        Pode ler o nome e a data de nascimento em «Ler dados do CC», na carta Consentimento RGPD.
+                                                                    </p>
+                                                                )}
                                                                 {!ccHasFile && (
                                                                     <Button
                                                                         type="button"
                                                                         variant="ghost"
-                                                                        size="sm"
-                                                                        className="self-start"
+                                                                        className="min-h-11 self-start"
                                                                         onClick={() => {
                                                                             setAddingCc((prev) => ({ ...prev, [titularKey]: false }));
                                                                             setCcFocus({ key: titularKey, to: "button" });
@@ -853,16 +871,17 @@ export default function ReviewInsuranceProposal({
                                                                 )}
                                                             </>
                                                         ) : (
-                                                            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                                            <div className="flex flex-col items-start gap-3">
                                                                 <p className="text-xs text-neutral-700">
                                                                     Se a pessoa entregou o Cartão de Cidadão, carregue a frente e o verso. {currentDocument} mantém-se guardado.
                                                                 </p>
                                                                 <Button
                                                                     type="button"
                                                                     variant="secondary"
-                                                                    size="sm"
-                                                                    className="self-start sm:self-auto sm:flex-shrink-0"
+                                                                    className="min-h-11"
                                                                     data-add-cc-button
+                                                                    aria-expanded={false}
+                                                                    aria-controls={ccRegionId}
                                                                     onClick={() => {
                                                                         setAddingCc((prev) => ({ ...prev, [titularKey]: true }));
                                                                         setCcFocus({ key: titularKey, to: "upload" });
@@ -897,6 +916,8 @@ export default function ReviewInsuranceProposal({
                                                 {!(ccPurgedLocked && purged.length > 0) && (
                                                 <CCUploader
                                                     key={titularKey}
+                                                    keepPageState
+                                                    heading={offersCc ? currentHeading : null}
                                                     titularName={titular?.name || 'N/A'}
                                                     titularType={titular?.type}
                                                     titularIndex={index}
@@ -939,25 +960,21 @@ export default function ReviewInsuranceProposal({
                                                 </div>
                                             )}
                                             {ccDocGroup.documents.some((doc) => !doc.purged) && (() => {
-                                                // LF-101110: a passport (or another non-CC document) and a CC uploaded next
-                                                // to it are shown each as what it is, the existing document first.
+                                                // LF-101110: a passport (or another non-CC document) and a CC added next to it
+                                                // share the person's one box, each under its own sub-heading, passport first.
                                                 const liveDocs = ccDocGroup.documents.filter((doc) => !doc.purged);
                                                 const nonCc = liveDocs.filter((doc) => doc.identity_document_type !== "cc");
                                                 const cc = liveDocs.filter((doc) => doc.identity_document_type === "cc");
-                                                const groups = nonCc.length > 0 && cc.length > 0 ? [nonCc, cc] : [liveDocs];
+                                                const both = nonCc.length > 0 && cc.length > 0;
                                                 return (
-                                                    <div className="space-y-2">
-                                                        {groups.map((docs, groupIndex) => (
-                                                            <CCDocumentDisplay
-                                                                key={groupIndex}
-                                                                documents={docs}
-                                                                titularName={ccDocGroup.titular_name}
-                                                                titularType={ccDocGroup.titular_type}
-                                                                canDelete={false}
-                                                                proposalId={proposal.id}
-                                                            />
-                                                        ))}
-                                                    </div>
+                                                    <CCDocumentDisplay
+                                                        documents={both ? nonCc : liveDocs}
+                                                        addedCcDocuments={both ? cc : []}
+                                                        titularName={ccDocGroup.titular_name}
+                                                        titularType={ccDocGroup.titular_type}
+                                                        canDelete={false}
+                                                        proposalId={proposal.id}
+                                                    />
                                                 );
                                             })()}
                                             </React.Fragment>
