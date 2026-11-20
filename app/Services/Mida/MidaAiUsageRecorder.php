@@ -109,6 +109,8 @@ final class MidaAiUsageRecorder
      * `response.done` (the audio goes browser → Azure; the server never sees the
      * call). `client_reported` marks the row so it is never read as measured.
      * The counts arrive already clamped (MidaRealtimeSession::clampUsage).
+     * Only the tokens are recorded (split audio/text); pricing them for the chat
+     * is out of scope here (the Meet realtime tariffs are LF-1920's, Meet only).
      *
      * @param  array{input_text: int, input_audio: int, cached_text: int, cached_audio: int, output_text: int, output_audio: int}  $usage
      */

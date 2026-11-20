@@ -4,15 +4,12 @@ namespace Tests\Unit\Mida;
 
 use App\Services\Mida\MidaRealtimeBreaker;
 use App\Services\Mida\MidaRealtimeSession;
-use App\Services\MidaMeet\Finance\QuoteEngine;
-use Database\Seeders\MidaMeetTariffSeeder;
 use Illuminate\Support\Facades\Cache;
 use Tests\TestCase;
 
 /**
  * LF-1919 — the realtime mint breaker (closed → open → half-open), the clamping
- * of browser-reported usage and the gpt-realtime tariff rows. Cache only (array
- * store), no database.
+ * of browser-reported usage. Cache only (array store), no database.
  */
 class MidaRealtimeBreakerTest extends TestCase
 {
@@ -171,39 +168,5 @@ class MidaRealtimeBreakerTest extends TestCase
         $this->assertSame(50, MidaRealtimeSession::clampUsage(['output_token_details' => ['audio_tokens' => 80]])['output_audio']);
         config()->set('services.mida.realtime.usage_max_tokens', '-1');
         $this->assertSame(80, MidaRealtimeSession::clampUsage(['output_token_details' => ['audio_tokens' => 80]])['output_audio'], 'invalid → default 100000');
-    }
-
-    // ------------------------------------------------------------- tariffs --
-
-    public function test_realtime_tariffs_price_text_and_audio_apart(): void
-    {
-        $tariffs = MidaMeetTariffSeeder::realtimeTariffs('gpt-realtime-2.1', (array) config('services.mida.realtime.prices'));
-        $this->assertCount(6, $tariffs);
-        foreach ($tariffs as $t) {
-            $this->assertSame(['azure_openai', 'realtime', 'gpt-realtime-2.1'], [$t->provider, $t->service, $t->model]);
-        }
-
-        $m = fn (string $unit, string $quantity) => ['provider' => 'azure_openai', 'service' => 'realtime', 'model' => 'gpt-realtime-2.1',
-            'unit' => $unit, 'quantity' => $quantity, 'currency' => 'USD', 'from' => '2026-11-20T10:00:00Z', 'until' => '2026-11-20T10:05:00Z'];
-        $quote = (new QuoteEngine)->quote([
-            $m('audio_input_token', '1000000'),    // 32.00
-            $m('audio_output_token', '500000'),    // 32.00
-            $m('text_input_token', '250000'),      // 1.00
-            $m('text_output_token', '62500'),      // 1.00
-            $m('audio_cached_input_token', '1000000'), // 0.40
-            $m('text_cached_input_token', '1000000'),  // 0.40
-        ], $tariffs);
-
-        $this->assertSame([], $quote['unknown']);
-        $this->assertSame('66.800000', $quote['totals']['USD']);
-    }
-
-    public function test_tariff_prices_follow_config(): void
-    {
-        $prices = ['currency' => 'EUR', 'text_input' => '1', 'text_cached_input' => '1', 'text_output' => '1',
-            'audio_input' => '9.5', 'audio_cached_input' => '1', 'audio_output' => '1'];
-        $byUnit = collect(MidaMeetTariffSeeder::realtimeTariffs('rt', $prices))->keyBy('unit');
-        $this->assertSame('9.5', $byUnit['million_audio_input_token']->price);
-        $this->assertSame('EUR', $byUnit['million_audio_input_token']->currency);
     }
 }

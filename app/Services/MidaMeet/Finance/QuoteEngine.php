@@ -141,25 +141,12 @@ final class QuoteEngine
         return $result;
     }
 
-    /**
-     * Measured unit : billed unit => divisor. LF-1919 — gpt-realtime bills text and
-     * audio tokens (input, cached input, output) at different prices, so each has
-     * its own unit (MidaMeetTariffSeeder::realtimeTariffs).
-     */
-    private const DIVISORS = [
-        'second:hour' => '3600', 'character:million_character' => '1000000', 'token:million_token' => '1000000',
-        'input_token:million_input_token' => '1000000', 'output_token:million_output_token' => '1000000',
-        'text_input_token:million_text_input_token' => '1000000', 'text_cached_input_token:million_text_cached_input_token' => '1000000',
-        'text_output_token:million_text_output_token' => '1000000', 'audio_input_token:million_audio_input_token' => '1000000',
-        'audio_cached_input_token:million_audio_cached_input_token' => '1000000', 'audio_output_token:million_audio_output_token' => '1000000',
-    ];
-
     private static function billableQuantity(string $quantity, string $input, string $billing): string
     {
         if ($input === $billing) {
             return $quantity;
         }
-        $divisors = self::DIVISORS;
+        $divisors = ['second:hour' => '3600', 'character:million_character' => '1000000', 'token:million_token' => '1000000', 'input_token:million_input_token' => '1000000', 'output_token:million_output_token' => '1000000'];
         $key = $input.':'.$billing;
         if (! isset($divisors[$key])) {
             return $quantity;
@@ -170,12 +157,12 @@ final class QuoteEngine
 
     private static function divisor(string $input, string $billing): string
     {
-        return self::DIVISORS[$input.':'.$billing] ?? '1';
+        return ['second:hour' => '3600', 'character:million_character' => '1000000', 'token:million_token' => '1000000', 'input_token:million_input_token' => '1000000', 'output_token:million_output_token' => '1000000'][$input.':'.$billing] ?? '1';
     }
 
     public static function compatible(string $input, string $billing): bool
     {
-        return $input === $billing || isset(self::DIVISORS[$input.':'.$billing]);
+        return $input === $billing || isset(['second:hour' => 1, 'character:million_character' => 1, 'token:million_token' => 1, 'input_token:million_input_token' => 1, 'output_token:million_output_token' => 1][$input.':'.$billing]);
     }
 
     public function reconcile(array $quote, string $invoiceAmount, string $currency): array

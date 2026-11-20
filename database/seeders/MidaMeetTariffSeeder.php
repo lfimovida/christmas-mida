@@ -36,34 +36,9 @@ class MidaMeetTariffSeeder extends Seeder
         ];
     }
 
-    /**
-     * LF-1919 — gpt-realtime (provider azure_openai, service realtime, model = the
-     * deployment), the same dimensions the Meet worker records (LF-1920). Text and
-     * audio tokens are priced apart. Prices come from config('services.mida.realtime.prices')
-     * (MIDA_REALTIME_PRICE_*, USD per million; defaults = Azure's published list price,
-     * source in config/services.php), passed in so this stays callable without the app.
-     *
-     * @param  array<string, string>  $prices
-     * @return list<Tariff>
-     */
-    public static function realtimeTariffs(string $deployment, array $prices): array
-    {
-        $currency = (string) ($prices['currency'] ?? 'USD');
-        $rows = [];
-        foreach (['text_input', 'text_cached_input', 'text_output', 'audio_input', 'audio_cached_input', 'audio_output'] as $kind) {
-            $rows[] = new Tariff('azure_openai', 'realtime', $deployment, 'million_'.$kind.'_token', $currency, (string) $prices[$kind],
-                null, null, 'Preço de lista Azure OpenAI gpt-realtime (MIDA_REALTIME_PRICE_*), por aprovar pelo André', self::VERSION, 6);
-        }
-
-        return $rows;
-    }
-
     public function run(): void
     {
         foreach (self::tariffs() as $tariff) {
-            MeetingFinance::provision($tariff);
-        }
-        foreach (self::realtimeTariffs((string) config('services.mida.realtime.deployment'), (array) config('services.mida.realtime.prices')) as $tariff) {
             MeetingFinance::provision($tariff);
         }
     }

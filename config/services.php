@@ -464,20 +464,6 @@ return [
             // Seconds after minting a session during which that person may report usage
             // or a WebRTC failure: no session, nothing to report.
             'report_window' => EnvDefault::get('MIDA_REALTIME_REPORT_WINDOW', 7200),
-            // gpt-realtime list prices, USD per million tokens, for the tariff rows
-            // (MidaMeetTariffSeeder::realtimeTariffs, shared with the Meet worker's
-            // provider azure_openai / service realtime). Defaults: Azure OpenAI published
-            // list price for gpt-realtime (Global), https://azure.microsoft.com/en-us/pricing/details/cognitive-services/openai-service/
-            // — NOT re-verified for the gpt-realtime-2.1 deployment: confirm before seeding.
-            'prices' => [
-                'currency' => EnvDefault::get('MIDA_REALTIME_PRICE_CURRENCY', 'USD'),
-                'text_input' => EnvDefault::get('MIDA_REALTIME_PRICE_TEXT_INPUT', '4.00'),
-                'text_cached_input' => EnvDefault::get('MIDA_REALTIME_PRICE_TEXT_CACHED_INPUT', '0.40'),
-                'text_output' => EnvDefault::get('MIDA_REALTIME_PRICE_TEXT_OUTPUT', '16.00'),
-                'audio_input' => EnvDefault::get('MIDA_REALTIME_PRICE_AUDIO_INPUT', '32.00'),
-                'audio_cached_input' => EnvDefault::get('MIDA_REALTIME_PRICE_AUDIO_CACHED_INPUT', '0.40'),
-                'audio_output' => EnvDefault::get('MIDA_REALTIME_PRICE_AUDIO_OUTPUT', '64.00'),
-            ],
         ],
 
         'azure' => [
