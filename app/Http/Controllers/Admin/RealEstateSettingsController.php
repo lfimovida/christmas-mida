@@ -65,6 +65,13 @@ class RealEstateSettingsController extends Controller
     }
 
     /**
+     * LF-1819 — nomes dos campos nas mensagens de validação: sem isto, uma
+     * estatística sem texto dizia «O campo "text" é obrigatório.» e o ecrã só
+     * mostrava o erro genérico.
+     */
+    private const STATISTIC_ATTRIBUTES = ['text' => 'texto', 'image' => 'imagem', 'order' => 'ordem'];
+
+    /**
      * Store a new statistic
      */
     public function storeStatistic(Request $request)
@@ -74,7 +81,7 @@ class RealEstateSettingsController extends Controller
             'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:16384',
             'order' => 'required|integer|min:1',
             'is_active' => 'boolean',
-        ]);
+        ], [], self::STATISTIC_ATTRIBUTES);
 
         $statisticData = [
             'text' => $validated['text'],
@@ -104,7 +111,7 @@ class RealEstateSettingsController extends Controller
             'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:16384',
             'order' => 'required|integer|min:1',
             'is_active' => 'boolean',
-        ]);
+        ], [], self::STATISTIC_ATTRIBUTES);
 
         $statisticData = [
             'text' => $validated['text'],

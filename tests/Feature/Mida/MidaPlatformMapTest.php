@@ -355,4 +355,24 @@ class MidaPlatformMapTest extends TestCase
             $this->assertContains($path, $this->getRoutes(), $path);
         }
     }
+
+    /**
+     * LF-100969 — ronda 14: «como ponho a Mida a gravar uma reunião do Teams»
+     * dava «não encontrei no manual» à CEO. Os passos vão na linha das
+     * reuniões, e só para quem as abre (MidaMeetingAccess).
+     */
+    public function test_the_meeting_steps_are_only_in_the_map_of_who_opens_meetings(): void
+    {
+        $this->assertTrue(\App\Support\MidaMeetingAccess::allows(MidaEvalGrader::fakeUser('CEO')));
+        $ceo = $this->mapFor('CEO');
+        $this->assertStringContainsString('Para a Mida gravar uma reunião', $ceo);
+        $this->assertStringContainsString('colar o link https da reunião', $ceo);
+        $this->assertStringContainsString('declaração do organizador', $ceo);
+        foreach (['Consultant', 'CreditManager', 'FinancialDirector', 'Trainee'] as $role) {
+            $this->assertFalse(\App\Support\MidaMeetingAccess::allows(MidaEvalGrader::fakeUser($role)), $role);
+            $map = $this->mapFor($role);
+            $this->assertStringNotContainsString('Para a Mida gravar uma reunião', $map, $role);
+            $this->assertNotContains('/mida/reunioes', $this->mapPaths($map), $role);
+        }
+    }
 }

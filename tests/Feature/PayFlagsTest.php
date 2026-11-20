@@ -306,6 +306,23 @@ class PayFlagsTest extends TestCase
         $this->assertDatabaseCount('user_pay_flag_changes', 1);
     }
 
+    /**
+     * LF-100964 (auditoria ronda 9): a guarda vê TODOS os meses desde «a
+     * partir de» até hoje, não só o primeiro. Outubro está aberto mas
+     * novembro (o mês corrente) já está pago: ligar a partir de outubro
+     * mudava também novembro, que já foi pago.
+     */
+    public function test_a_paid_month_after_from_also_refuses(): void
+    {
+        $paid = $this->staleCommission($this->person('Consultant'), 2026, 11);
+        $paid->update(['commission_status_id' => CommissionStatus::firstWhere('slug', 'paid')->id]);
+
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-10'])
+            ->assertSessionHasErrors(['from' => 'As comissões de 11/2026 já foram pagas: escolha um mês seguinte.']);
+
+        $this->assertDatabaseCount('user_pay_flag_changes', 0);
+    }
+
     // ---- ficha -------------------------------------------------------------
 
     public function test_the_staff_page_shows_flags_and_who_may_edit(): void
