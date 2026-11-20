@@ -89,6 +89,67 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'creator_id',
                 ],
             ],
+            // LF-1773 — autorização de contacto do cliente de seguros.
+            // A mesma lista vive na migração 2026_11_19_120000 (bases que só migram).
+            [
+                'key' => 'insurance_proposal_received_client',
+                'name' => 'Seguros — Proposta Recebida: Falta um Passo (Cliente)',
+                'description' => 'Email (e WhatsApp, com o modelo aprovado na Meta) ao tomador quando a proposta de seguro é submetida: um só link para confirmar os dados e autorizar o seu tratamento, e escolher como prefere ser contactado (email, WhatsApp ou os dois).',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'insurance_contact_refused_all',
+                'name' => 'Seguros — Cliente Recusou Todas as Formas de Contacto (Notificação ao Consultor)',
+                'description' => 'Avisa o criador e o responsável da proposta de seguro quando o cliente recusa o email e o WhatsApp: sem apólice a proposta é cancelada automaticamente; com apólice, nada é cancelado.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            // LF-1773 (D) — the person contests the emission wizard's CC reading.
+            // The same type lives in the migration 2026_11_19_210000.
+            [
+                'key' => 'insurance_cc_read_contested',
+                'name' => 'Seguros — Pessoa Diz que Não Autorizou a Leitura do CC (Notificação ao Consultor)',
+                'description' => 'Avisa o consultor que declarou a leitura automática do Cartão de Cidadão no assistente de emissão e o responsável da proposta de seguro quando a pessoa diz, na página RGPD, que não a autorizou. A cópia do CC dessa pessoa é apagada.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'emission_cc_read_declarer_id',
+                ],
+            ],
+            // LF-1773 (A) — 7 days without the team's erasure. Also in migration 2026_11_19_220000.
+            [
+                'key' => 'insurance_rgpd_erasure_reminder',
+                'name' => 'Seguros — Dados por Apagar Há 7 Dias (Notificação ao Consultor)',
+                'description' => 'Lembra o criador e o responsável da proposta de seguro, uma vez, 7 dias depois de uma recusa ou retirada do consentimento RGPD sem a equipa ter confirmado no cartão da proposta se já foi enviada à Real Vida e apagado os dados.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
             [
                 'key' => 'new_funding_proposal',
                 'name' => 'Nova Proposta de Financiamento',
@@ -1774,6 +1835,12 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_rgpd_signed',
             // LF-1113: recusa/retirada do consentimento do seguro → criador e responsável
             'insurance_rgpd_consent_rejected',
+            // LF-1773: o cliente recusou todas as formas de contacto → criador e responsável
+            'insurance_contact_refused_all',
+            // LF-1773 (D): the declaring consultant and the assigned user
+            'insurance_cc_read_contested',
+            // LF-1773 (A): the creator and the assigned user
+            'insurance_rgpd_erasure_reminder',
         ];
 
         // LF-100473: keys whose default also notifies the Gestora de Crédito

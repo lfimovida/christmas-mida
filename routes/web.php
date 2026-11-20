@@ -336,6 +336,8 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::post('/rgpd-seguro/{token}/aceitar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'accept'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.accept');
     Route::post('/rgpd-seguro/{token}/recusar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'reject'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.reject');
     Route::post('/rgpd-seguro/{token}/retirar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'withdraw'])->middleware('throttle:rgpd-withdrawal')->name('public.insurance-rgpd.withdraw');
+    // LF-1773 — the holder's «Como prefere ser contactado?» on the same page.
+    Route::post('/rgpd-seguro/{token}/contacto', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'updateContact'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.contact');
 
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
     // mecanismo do crédito, noutra tabela e com o âmbito da mediação.
@@ -349,6 +351,14 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::post('/rgpd-imobiliario/{token}/codigo-retirada', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'sendWithdrawalCode'])
         ->middleware('throttle:rgpd-withdrawal')
         ->name('public.real-estate-rgpd.withdrawal-code');
+
+    // LF-1773: the insurance client confirms or changes whether we may
+    // contact them by email and by WhatsApp. 64-character token on the
+    // policyholder, no login; the same link can be used again.
+    Route::get('/contacto/{token}', [\App\Http\Controllers\ContactPreferencesController::class, 'show'])->name('public.contact-preferences.show');
+    Route::post('/contacto/{token}', [\App\Http\Controllers\ContactPreferencesController::class, 'update'])
+        ->middleware('throttle:public-token-action')
+        ->name('public.contact-preferences.update');
 
     // LF-1772 (fatia 2): o cliente autoriza (ou recusa / retira) que a Mida
     // grave as reuniões do seu registo e faça a ata. Token de 64 caracteres,

@@ -1265,8 +1265,14 @@ class MidaToolRegistry
             $query->where('priority', $args['priority']);
         }
         if (! empty($args['search'])) {
+            // LF-1862: the /processos search — holder name, number or id
+            // (ProcessManagementController::index), inside the same scope.
             $term = '%'.$args['search'].'%';
-            $query->where(fn ($q) => $q->where('number', 'like', $term));
+            $holderProcesses = \App\Models\FundingProposal::whereHas('accountHolders', fn ($h) => $h->where('name', 'like', $term))
+                ->select('proposal_id');
+            $query->where(fn ($q) => $q->where($q->getModel()->qualifyColumn('number'), 'like', $term)
+                ->orWhere($q->getModel()->qualifyColumn('id'), 'like', $term)
+                ->orWhereIn($q->getModel()->qualifyColumn('id'), $holderProcesses));
         }
 
         $total = (clone $query)->count();
@@ -1277,8 +1283,9 @@ class MidaToolRegistry
             ->orderByDesc('updated_at')->limit($limit)->get();
 
         $userNames = $this->userNameMap($rows);
+        $screen = $this->processScreenFields($rows, $user);
 
-        $data = $rows->map(fn ($p) => [
+        $data = $rows->map(fn ($p) => $screen[$p->id] + [
             'id' => $p->id,
             'number' => $p->number,
             'stage' => $p->stage,
@@ -1300,6 +1307,50 @@ class MidaToolRegistry
 
         return $this->ok(['returned' => $data->count(), 'total_matching' => $total, 'processes' => $data])
             + ['process_versions' => $processVersions];
+    }
+
+    /**
+     * LF-1862 — the fields a /processos row shows (transformProposal): the
+     * client (the company on a company process, LF-1494; else the first
+     * holder), requested capital, deed date, and the credit manager only for
+     * the roles that see the «GC» badge. Rows already passed the scope and
+     * the withdrawal fence; list_processes/get_process link the turn to every
+     * process they return (proposalsTouched), so these names are purged with
+     * a withdrawal like the rest of the turn.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function processScreenFields($rows, User $user): array
+    {
+        $details = \App\Models\FundingProposal::whereIn('proposal_id', $rows->pluck('id')->all())
+            ->with('accountHolders')->get()->keyBy('proposal_id');
+        $seesGc = in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
+        // Like the screen's gcTeamMap(): a GC is named only while that user still
+        // holds CreditTeamManager or CreditManager (#1491 a1 LOW 1, Francisco).
+        $gcNames = collect();
+        if ($seesGc) {
+            try {
+                $gcNames = User::role(['CreditTeamManager', 'CreditManager'])
+                    ->whereIn('users.id', $rows->pluck('credit_manager_id')->filter()->unique()->all())->pluck('name', 'id');
+            } catch (\Spatie\Permission\Exceptions\RoleDoesNotExist) {
+                $gcNames = collect();
+            }
+        }
+
+        $fields = [];
+        foreach ($rows as $p) {
+            $d = $details[$p->id] ?? null;
+            $company = $d && \App\Support\FinancingType::isCompany($d->financing_type) ? $d->company_name : null;
+            $holder = $d?->accountHolders->firstWhere('first_holder', true);
+            $fields[$p->id] = array_filter([
+                'client_name' => $company ?: $holder?->name,
+                'requested_capital' => $d?->requested_capital !== null ? (float) $d->requested_capital : null,
+                'deed_date' => optional($p->escriturado_at)->toDateString(),
+                'credit_manager' => $seesGc && $p->credit_manager_id ? ($gcNames[$p->credit_manager_id] ?? null) : null,
+            ], fn ($v) => $v !== null && $v !== '');
+        }
+
+        return $fields;
     }
 
     private function getProcessEmailContext(array $args, User $user): array
@@ -1355,7 +1406,7 @@ class MidaToolRegistry
 
         $names = $this->userNameMap(collect([$proposal]));
 
-        return $this->ok([
+        return $this->ok($this->processScreenFields(collect([$proposal]), $user)[$proposal->id] + [
             'id' => $proposal->id,
             // O processo RESOLVIDO: é por ele que a conversa fica ligada (RGPD).
             'process_id' => $proposal->id,
@@ -1892,6 +1943,8 @@ class MidaToolRegistry
             'fundings' => $commission->commissionFundings->count(),
             'has_receipt' => $commission->hasReceipt(),
             'is_paid' => $commission->isPaid(),
+            // LF-100952 (t44): mês gerado sem pagamento («recebe comissões» desligado): sem valor nem recibo a emitir.
+            'payout_off' => (bool) $commission->payout_off,
         ]);
     }
 
@@ -1922,6 +1975,7 @@ class MidaToolRegistry
             'month' => (int) $c->month,
             'status' => optional($c->commissionStatus)->name,
             'net_amount' => round((float) $c->net_amount + (float) $c->adjustments->sum('amount'), 2),
+            'payout_off' => (bool) $c->payout_off,
         ])->values();
 
         return $this->ok([
@@ -2651,6 +2705,10 @@ class MidaToolRegistry
         $from = $month > 0 ? Carbon::create($year, $month, 1)->startOfMonth() : Carbon::create($year, 1, 1)->startOfYear();
         $to = $month > 0 ? (clone $from)->endOfMonth() : (clone $from)->endOfYear();
 
+        if (($args['scope'] ?? 'me') === 'company') {
+            return $this->companyProductionSummary($user, $year, $month, $from, $to);
+        }
+
         $wantsTeam = ($args['scope'] ?? 'me') === 'team';
         if ($wantsTeam && ! $this->mayUseTool('list_team_members', $user)) {
             return $this->fail('A sua função não tem equipa associada — só consigo mostrar a sua produção pessoal.');
@@ -2682,6 +2740,61 @@ class MidaToolRegistry
         }
         if (in_array('funding', $sectors, true)) {
             $fundings = Funding::whereIn('user_id', $ids)->whereBetween('deed_date', [$from, $to]);
+            $result['funding'] = [
+                'deeds' => (clone $fundings)->count(),
+                'amount' => round((float) (clone $fundings)->sum('deed_amount'), 2),
+            ];
+        }
+
+        return $this->ok($result);
+    }
+
+    /** LF-1861 — the roles /painel/producao is offered to (DashboardAccess route roles). */
+    private static function seesCompanyProduction(User $user): bool
+    {
+        return $user->getRoleNames()->map(fn ($r) => str_replace(' ', '', (string) $r))
+            ->intersect(DashboardAccess::ROUTE_ROLES['dashboard.production'])->isNotEmpty();
+    }
+
+    /**
+     * LF-1861 — the company totals /painel/producao shows THIS viewer: the
+     * same queries (active policies by start_date, deeds by deed_date), the
+     * coordinators' ProductionScope (no CEO personal production) and the
+     * Operations Director's own-structure limit (companyScopeIdsFor). Totals
+     * only: no names, like the screen's anonymised coordinator view.
+     */
+    private function companyProductionSummary(User $user, int $year, int $month, Carbon $from, Carbon $to): array
+    {
+        if (! self::seesCompanyProduction($user)) {
+            return $this->fail('A produção da empresa não está disponível para a sua função — posso mostrar a sua produção pessoal'
+                .($this->mayUseTool('list_team_members', $user) ? ' ou a da sua equipa.' : '.'));
+        }
+        $scopeIds = \App\Http\Controllers\DashboardController::companyScopeIdsFor($user);
+        $inScope = fn ($q) => $q->when($scopeIds !== null, fn ($w) => $w->whereIn('user_id', $scopeIds));
+
+        $result = [
+            'scope' => $scopeIds !== null ? 'estrutura própria (como no Painel de Produção)'
+                : (\App\Support\ProductionScope::appliesTo($user) ? 'empresa, sem a produção pessoal do CEO (como no Painel de Produção)' : 'empresa (como no Painel de Produção)'),
+            'year' => $year,
+            'month' => $month > 0 ? $month : null,
+        ];
+        // Both sectors, like /painel/producao (DashboardController::production
+        // builds insurance and funding for every role on its list, whatever
+        // can_access_insurance or the user's first role): Francisco/t40 LOW on #1489.
+        // productionSectors() stays the rule for the personal/team scopes (#1134).
+        $sectors = ['insurance', 'funding'];
+        if (in_array('insurance', $sectors, true)) {
+            $activeStatusId = PolicyStatus::where('slug', 'active')->value('id');
+            $policies = \App\Support\ProductionScope::forViewer($user, Policy::where('policy_status_id', $activeStatusId ?? 0)
+                ->whereNull('cancel_date')->whereBetween('start_date', [$from, $to])->tap($inScope));
+            $result['insurance'] = [
+                'policies' => (clone $policies)->count(),
+                'api' => round((float) (clone $policies)->sum(DB::raw('base_api + complementary_api')), 2),
+            ];
+        }
+        if (in_array('funding', $sectors, true)) {
+            $fundings = \App\Support\ProductionScope::forViewer($user, DB::table('fundings')
+                ->whereBetween('deed_date', [$from, $to])->tap($inScope));
             $result['funding'] = [
                 'deeds' => (clone $fundings)->count(),
                 'amount' => round((float) (clone $fundings)->sum('deed_amount'), 2),
@@ -2917,7 +3030,11 @@ class MidaToolRegistry
             'images' => $house->images()->count(),
             'documents' => $house->documents()->count(),
             'updated_at' => optional($house->updated_at)->toDateTimeString(),
-        ]);
+        ]) + [
+            // LF-1913: server metadata, never sent to the model. A withdrawal on
+            // any real-estate process of this house finds this answer.
+            'real_estate_process_ids' => \App\Models\RealEstateProcess::where('house_id', $house->id)->pluck('id')->map(fn ($id) => (int) $id)->all(),
+        ];
     }
 
     private function addLeadNote(array $args, User $user): array
@@ -3519,6 +3636,31 @@ class MidaToolRegistry
      * It deliberately does NOT claim to emit a policy. Saying so in the tool description matters:
      * without it the model offers to "create the insurance proposal" and then cannot finish.
      */
+    /**
+     * LF-100939 — the ONE insurance type a name means, or null. Case, accents and a leading
+     * «Seguro (de)» do not count; then an exact name wins, else a name that contains the asked
+     * words as a whole, but only when exactly one does: «vida» (Vida Habitação and Vida Pleno)
+     * stays unresolved, so the form asks instead of guessing.
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\InsuranceType>  $types
+     */
+    private static function insuranceTypeMatch(\Illuminate\Support\Collection $types, string $asked): ?\App\Models\InsuranceType
+    {
+        $norm = fn (string $s): string => trim((string) preg_replace(['/^seguros?\s+(?:de\s+)?/', '/\s+/'], ['', ' '],
+            mb_strtolower(\Illuminate\Support\Str::ascii(trim($s)))));
+        $want = $norm($asked);
+        if ($want === '') {
+            return null;
+        }
+        $exact = $types->filter(fn ($t) => $norm((string) $t->name) === $want);
+        if ($exact->count() === 1) {
+            return $exact->first();
+        }
+        $words = $types->filter(fn ($t) => preg_match('/(?:^|\s)'.preg_quote($want, '/').'(?:\s|$)/', $norm((string) $t->name)) === 1);
+
+        return $words->count() === 1 ? $words->first() : null;
+    }
+
     private function startInsuranceProposal(array $args, User $user): array
     {
         $types = \App\Models\InsuranceType::orderBy('id')->get();
@@ -3528,8 +3670,9 @@ class MidaToolRegistry
 
         // Canonicalise the name before the allowed-list check, which is strict: the model tends to
         // send "vida" for "Vida" and would otherwise be told its own valid answer is invalid.
+        // LF-100939: and «Vida Habitação» for «Seguro de Vida Habitação» (DEV round 8, 4 of 5 roles).
         if (! empty($args['insurance_type'])) {
-            $match = $types->first(fn ($t) => mb_strtolower($t->name) === mb_strtolower(trim((string) $args['insurance_type'])));
+            $match = self::insuranceTypeMatch($types, (string) $args['insurance_type']);
             if ($match) {
                 $args['insurance_type'] = $match->name;
             }
@@ -3556,7 +3699,7 @@ class MidaToolRegistry
             return $form;
         }
 
-        $type = $types->first(fn ($t) => mb_strtolower($t->name) === mb_strtolower(trim((string) $args['insurance_type'])));
+        $type = self::insuranceTypeMatch($types, (string) $args['insurance_type']);
         if (! $type) {
             return $this->fail('Tipo de seguro não reconhecido. Os disponíveis são: '.$types->pluck('name')->implode(', ').'.');
         }
@@ -4801,7 +4944,7 @@ class MidaToolRegistry
                         'properties' => [
                             'stage' => ['type' => 'string', 'description' => 'Filtrar por etapa exata (ex.: "Documentos em validação").'],
                             'priority' => ['type' => 'string', 'enum' => ['alta', 'media', 'baixa'], 'description' => 'Filtrar por prioridade.'],
-                            'search' => ['type' => 'string', 'description' => 'Procurar pelo número do processo.'],
+                            'search' => ['type' => 'string', 'description' => 'Procurar pelo nome de um titular ou pelo número do processo (como a pesquisa de /processos).'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de resultados (1-50, por omissão 20).'],
                         ],
                     ],
@@ -5130,13 +5273,13 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_production_summary',
-                    'description' => 'Produção num período: API de apólices iniciadas e montante de escrituras de financiamento. scope="me" (por omissão) para a produção pessoal, scope="team" para o próprio mais a estrutura (só para funções com equipa). Omita month para o ano inteiro.',
+                    'description' => 'Produção num período: API de apólices iniciadas e montante de escrituras de financiamento. scope="me" (por omissão) para a produção pessoal, scope="team" para o próprio mais a estrutura (só para funções com equipa), scope="company" para os totais da empresa tal como o Painel de Produção os mostra (só para as funções com esse painel). Omita month para o ano inteiro.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'year' => ['type' => 'integer', 'description' => 'Ano; por omissão o ano corrente.'],
                             'month' => ['type' => 'integer', 'description' => 'Mês 1-12; omita para o ano inteiro.'],
-                            'scope' => ['type' => 'string', 'enum' => ['me', 'team']],
+                            'scope' => ['type' => 'string', 'enum' => ['me', 'team', 'company']],
                         ],
                     ],
                 ],

@@ -19,6 +19,8 @@ const cases = [
     [`/publico/cpcv-imobiliario/${T}`, "/publico/cpcv-imobiliario/:token"],
     [`/publico/propostas-imovel/${T}/registo`, "/publico/propostas-imovel/:token/registo"],
     [`/publico/resposta/${T}`, "/publico/resposta/:token"],
+    [`/publico/contacto/${T}`, "/publico/contacto/:token"],
+    [`/publico/rgpd-seguro/${T}/contacto`, "/publico/rgpd-seguro/:token/contacto"],
     [`/marketing/anular-subscricao/${T}`, "/marketing/anular-subscricao/:token"],
     [`/public/rgpd/${T}`, "/public/rgpd/:token"],
     [`https://lf.example/publico/docs/${T}?x=1#a`, "https://lf.example/publico/docs/:token?x=1#a"],

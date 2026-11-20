@@ -77,6 +77,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_simulation_maps' => "DB::table('funding_simulation_maps')->where('proposal_id', \$proposal->id)->delete();",
         // LF-1560 — auditoria do robô dos portais (ids, estados, hashes dos PDFs).
         'portal_robot_runs' => "DB::table('portal_robot_runs')->where('proposal_id', \$proposal->id)->delete();",
+        // LF-101089 — as chamadas da Mida ao telefone (conversa cifrada, titular verificado).
+        'mida_phone_calls' => "DB::table('mida_phone_calls')->where('proposal_id', \$proposal->id)->delete();",
         // LF-1560 fatia 2 — sessões de login transmitido (ids, portal, estados, códigos).
         'portal_robot_sessions' => "DB::table('portal_robot_sessions')->where('proposal_id', \$proposal->id)->delete();",
         'lead_activities' => "DB::table('lead_activities')",
@@ -161,6 +163,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anonymiseStatusHistories',
         'deleteSimulationMaps',
         'deletePortalRobotRuns',
+        'deleteMidaPhoneCalls',
         'anonymiseSupportTickets',
         'deleteStaffNotifications',
         'anonymiseWhatsAppMessages',
@@ -183,7 +186,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_email_fragment_sources' => 'email provenance links only, deleted explicitly with dependent fragments',
         'mida_process_lifecycles' => 'durable revocation/version metadata and SHA-256 hashes of randomized encrypted receipts (revoked_receipts), without customer text/query/name/value; retained to reject stale writers and late provider turns (policy: ProjectsTasks LF-100444)',
         'mida_memory_lifecycles' => 'durable memory source revocation/version metadata without private key/value; retained to reject stale writers (policy: ProjectsTasks LF-100444)',
-        'mida_write_action_targets' => 'index of the process/lead ids each mida_write_actions row touches (ids only); deleted with its action (MidaWriteGate::deleteActions: conversation delete, process/lead withdrawal) and by mida:prune-write-actions when orphaned',
+        'mida_write_action_targets' => 'index of the process/lead/real-estate process ids each mida_write_actions row touches (ids only); deleted with its action (MidaWriteGate::deleteActions: conversation delete, process/lead withdrawal, real-estate purge LF-1913) and by mida:prune-write-actions when orphaned',
         'mida_write_actions' =>'write-confirmation gate: APP_KEY-keyed HMACs of tool+arguments, of the preview, of the rendered action block and of the post-write state, a short reference, process/lead ids and timestamps, never arguments or customer text; deleted with the conversation (model event), by MidaFragmentStore::purge for the process and by purgeLeadEvidence for the lead; mida:prune-write-actions (daily) deletes unconsumed rows one day after their 10-minute expiry and rows whose conversation or user is gone; consumed rows live as long as their conversation',
         // LF-100443: conhecimento interno partilhado, sem documentos de clientes/processos.
         'mida_internal_documents' => 'PDFs de conhecimento interno partilhado; path privado sem associacao a um processo, nao destinado a documentos de clientes',
@@ -220,7 +223,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'insurance_rgpd_consents' => 'seguro: a retirada do crédito não o alcança; retenção do seguro é decisão à parte (LF-1113 P3 / LF-100135)',
         'insurance_person_edits' => 'seguro: a retirada do crédito não o alcança; guarda o valor antigo e o novo do nome / data de nascimento corrigidos, retenção do seguro é decisão à parte (LF-1113 P3 / LF-100135)',
         // --- outro registo, fora do processo ---
-        'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; o currículo (linha em `documents`) é apagado pelo `academy:purge-candidate-cvs` — LF-319',
+        'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; os documentos do candidato não inscrito (currículo, cópia do CC, certidões: linhas em `documents` com `candidate_id`) são apagados pelo `academy:purge-candidate-cvs` ao fim da janela — LF-319 / LF-100803; os de um candidato com formando ficam (pergunta 1 do LF-100803)',
 
         'academy_consultant_contracts' => 'contrato de consultor de um formando da Academia, não titular de um processo de crédito; a cópia do BI/CC apaga-se na decisão ou pelo `academy:purge-contract-id-documents` — LF-100185 (o resto do contrato: LF-1159)',
         'business_partners' => 'parceiro de negócio (entidade), não titular',
@@ -391,6 +394,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'documents.cc_side' => 'mantida: frente/verso do CC pedido',
         'documents.document_side' => 'mantida: frente/verso',
         'documents.origin' => 'mantida: código técnico da origem do ficheiro (portal = obtido pelo robô dos portais, LF-1560), sem dado do titular',
+        'mida_phone_calls.call_ref' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.caller_hash' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.match' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.verify_method' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.messages' => 'linha apagada (deleteMidaPhoneCalls); sem processo, pelo mida-phone:prune ao fim de 90 dias',
         'portal_robot_runs.source' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_runs.status' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_runs.refusal' => 'linha apagada (deletePortalRobotRuns)',
@@ -570,6 +578,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_email_summaries.status' => 'linha apagada (purgeProcessEmails); estado fixo do resumo por lotes (LF-1550)',
         'process_email_summaries.generation' => 'linha apagada (purgeProcessEmails); uuid técnico da geração (LF-1550)',
         'process_email_summaries.coverage' => 'linha apagada (purgeProcessEmails); contagens e ids dos emails não lidos, sem texto (LF-1550)',
+        'process_email_summaries.content_hash' => 'linha apagada (purgeProcessEmails); sha256 da impressão do dia, sem texto (LF-100590)',
         'email_ai_summaries.criteria' => 'linha apagada (EmailAiSummary::purgeProposal)',
         'email_ai_summaries.coverage' => 'linha apagada (EmailAiSummary::purgeProposal)',
         'email_ai_summaries.summary' => 'linha apagada (EmailAiSummary::purgeProposal)',
@@ -826,6 +835,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_listing_contract_requests' => self::IMOBILIARIO,
         'real_estate_process_notes' => self::IMOBILIARIO,
         'team_meetings' => 'reuniões marcadas nas Comunicações de uma apólice ou de um processo de imobiliário (LF-1772 fatia 2): plataforma, ligação (encriptada), hora, email do convite; apagadas com o registo (TeamMeetings::forgetSubject, chamado por TeamWhatsApp::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
+        // LF-1773 — autorização de contacto (email/WhatsApp) do cliente de seguros.
+        'client_contact_consents' => 'autorização de contacto por email e WhatsApp do tomador de seguros (LF-1773; o imobiliário entra no LF-1774): resposta, texto exato da pergunta, quem registou, nota, IP e user-agent (a prova, art. 7.º, 1); histórico só de acréscimo, apagado com o tomador (Policyholder::booted) — retenção dos seguros = LF-100135, prazo a confirmar pelo DPO',
+        'insurance_client_email_logs' => 'emails automáticos ao tomador de seguros (LF-1773): tipo, endereço, enviado/retido/falhado e motivo; apagado com a apólice e com o tomador (Policy::booted, Policyholder::booted) — retenção dos seguros = LF-100135',
         'team_recording_consents' => 'consentimento do cliente para a Mida gravar as reuniões de um registo (LF-1772 fatia 2): token, datas, IP e user-agent da aceitação (a prova, art. 7.º, 1); apagado com o registo (TeamMeetings::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
         'team_whatsapp_messages' => 'WhatsApp das equipas de Seguros e Imobiliário (LF-100389): conversa de uma apólice ou de um processo de imobiliário, apagada com eles (TeamWhatsApp::forgetSubject); fase 1 só simulação, nada enviado; a retirada de consentimento é do processo de crédito — retenção dos seguros e do imobiliário = LF-100135',
         'real_estate_process_stage_histories' => self::IMOBILIARIO,

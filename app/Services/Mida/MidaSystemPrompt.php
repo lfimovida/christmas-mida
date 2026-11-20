@@ -25,6 +25,22 @@ use Illuminate\Support\Carbon;
 class MidaSystemPrompt
 {
     /**
+     * LF-100952 (ronda 9, 16/11): sem isto a Mida disse a um diretor e a um formando que «não é preciso
+     * emitir recibo» (um mês publicado espera pelo recibo da pessoa; sem ele não é pago) e inventou
+     * datas de pagamento («em dezembro», «nos primeiros dias do mês seguinte») que a plataforma não tem.
+     * Só para quem tem uma página de comissões. Revisão t44: mês sem pagamento (payout_off) não tem recibo; a direção
+     * financeira/CEO também carregam o recibo e marcam como pago.
+     */
+    public const COMMISSION_FACTS = 'Comissões, como funcionam: um mês publicado com valor a receber fica «Pendente de Recibo» até ser '
+        .'carregado o recibo desse mês (recibo verde ou fatura-recibo), normalmente pela própria pessoa na área de comissões (a direção '
+        .'financeira ou o CEO também o podem carregar por ela); depois fica «Pendente de Pagamento» até a direção financeira ou o CEO o '
+        .'marcarem como pago, e então «Pago». Um mês gerado sem pagamento (payout_off verdadeiro nas ferramentas: «recebe comissões» '
+        .'desligado nesse mês) não tem valor a receber nem recibo a emitir. Fora disso, nunca diga que não é preciso emitir ou '
+        .'carregar recibo. A plataforma não define uma data de pagamento: nunca indique uma data ou prazo; diga que depende da direção '
+        .'financeira. Produção (prémios, escrituras) não é comissão: se não tiver ferramenta de produção, diga que com este perfil não '
+        .'vê a produção, sem responder com dados de comissões.';
+
+    /**
      * LF-1553 (validação do #793) — «como faço para ver os meus processos?»
      * não chamava search_user_manual: a Mida ia a uma ferramenta de dados ou
      * respondia de cor, e a pessoa ficava sem o artigo nem a visita guiada.
@@ -335,6 +351,7 @@ class MidaSystemPrompt
             $lines[] = $commissions === 'commissions.financial'
                 ? 'Comissões → /comissoes/financeira (comissões da rede por mês).'
                 : 'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área.';
+            $lines[] = self::COMMISSION_FACTS;
         }
         // LF-1399 — a mesma regra do `role:` da rota (HierarchyFinanceScope).
         if (\App\Support\HierarchyFinanceScope::allows($user)) {
@@ -379,6 +396,23 @@ class MidaSystemPrompt
         } elseif (HomepageNavigationAccess::genericDocumentsCalendar($user)) {
             $lines[] = 'Documentos → /documentos. Calendário → /calendario.';
         }
+        // LF-100973 — ronda 15: sem estas linhas a Mida mandava a angariação para
+        // os processos de crédito e dizia que o RGPD do proprietário não se reenvia.
+        // A mesma regra da rota e do cartão (RealEstateProcessController::canOpen).
+        if (\App\Http\Controllers\RealEstateProcessController::canOpen($user)) {
+            $lines[] = 'Processos de Imobiliário (mediação, NÃO são os processos de crédito de /processos) → /imobiliario/processos (funil por etapa: '
+                .implode(', ', \App\Models\RealEstateProcess::STAGES).'), '
+                .'/imobiliario/processos/criar (novo processo de angariação: proprietário e imóvel). '
+                .'No detalhe de cada processo: o RGPD do proprietário no cartão «Detalhes do Proprietário» (botão «Enviar RGPD»; «Reenviar pedido» se ainda não assinou; «Pedir novo consentimento» se recusou), '
+                .'o contrato de angariação (depois do RGPD assinado: «Pedir ao proprietário» / «Reenviar pedido ao proprietário», ou registar o contrato em papel), os documentos do imóvel, o cartão Propostas (registar as propostas de compra, link público para compradores, escolha do proprietário) '
+                .'e o cartão CPCV (minuta gerada dos dados do processo, cláusulas com ajuda da Mida, pedido de assinatura, validação e impressão). '
+                .'Não tem ferramenta para listar estes processos: encaminhe para /imobiliario/processos.';
+        }
+        if (\App\Support\HousingManagementAccess::allows($user)) {
+            $lines[] = 'Casas (anúncios dos imóveis) → /admin/imoveis.';
+        }
+        // Página pública: aberta a todos, com ou sem sessão.
+        $lines[] = 'Imóveis à venda (site público da L&F, pesquisa por zona e preço) → /imobiliario.';
         $lines[] = 'Notificações → /notificacoes.';
         // LF-1488 — «O Meu Contrato» (LF-1161): a mesma regra do cartão e da página
         // (ConsultantContractAccess), por pessoa e não por cargo. A página inicial

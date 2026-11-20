@@ -13,7 +13,7 @@ import * as recall from './recall.js';
 import { chat, tts, createRecognizer } from './azure.js';
 import { searchKb } from './kb.js';
 import { detect, isCommandText, isYesNo, stripWake } from './wake.js';
-import { generateReport, reportMarkdown, bestTranscript, transcriptText, recallFinalLines } from './report.js';
+import { generateReport, reportMarkdown, bestTranscript, transcriptText, recallFinalLines, relTime, maxRelSeconds } from './report.js';
 import { Outbox } from './outbox.js';
 import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
 import { UsageLedger } from './usage.js';
@@ -22,10 +22,7 @@ import { CaptureControl } from './capture-control.js';
 
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
-// ponytail: fixed one-day ceiling for Recall relative times (seconds since recording start); raise if meetings run longer.
-const MAX_REL_SECONDS = 24 * 60 * 60;
-/** A Recall relative timestamp, or null when it is not a finite time within the accepted range (1e400 parses as Infinity). */
-const relTime = (v) => (typeof v === 'number' && v >= 0 && v <= MAX_REL_SECONDS ? v : null);
+// Recall relative times (live and realtime): report.js relTime, one-day ceiling while the meeting runs (LF-100703).
 
 export const defaultDeps = () => ({ recall, chat, tts, createRecognizer, searchKb, generateReport, fetchMedia: fetch, fetchCallback: fetch });
 
@@ -244,13 +241,24 @@ export class Meeting {
      * ponytail: `at` = liveAt + relative seconds, off by the join-to-record gap; fine for ordering.
      */
     ingestFinalTranscript() {
-        const lines = recallFinalLines(this.sid);
+        // Unknown times last (stable), as in the minutes and the platform PDF (LF-100703).
+        const lines = recallFinalLines(this.sid, maxRelSeconds(this.meta))
+            .map((l, i) => ({ l, i, k: Number.isFinite(l.rel) ? l.rel : Infinity }))
+            .sort((a, b) => (a.k === b.k ? 0 : a.k - b.k) || a.i - b.i).map(({ l }) => l);
         if (store.readJsonl(this.sid, 'live.jsonl').some((l) => !l.mida)) return;
         const t0 = Date.parse(this.meta.liveAt || this.meta.joinAt || this.meta.createdAt) || Date.now();
-        // Recall's times are provider data: an `at` outside JS Date (RangeError) or the platform's DATETIME years
-        // 1000-9999 is left out (the outbox stamps arrival time); the line itself is kept.
-        const at = (ms) => { const d = new Date(ms); return Number.isNaN(d.getTime()) || !/^[1-9]\d{3}-/.test(d.toISOString()) ? undefined : d.toISOString(); };
-        for (const l of lines) this.emit({ kind: 'transcript', speaker: l.speaker, text: l.text, rel: l.rel ?? undefined, at: at(t0 + (l.rel || 0) * 1000) });
+        // Recall's times are provider data: an `at` outside JS Date (RangeError) or years 1001-9998 is no time.
+        // 1001, not 1000: the platform converts to Lisbon (LMT -00:36:45), so 1000-01-01Z became 0999 (LF-100703).
+        const at = (ms) => { const d = new Date(ms); const y = d.getUTCFullYear(); return Number.isNaN(d.getTime()) || y < 1001 || y > 9998 ? undefined : d.toISOString(); };
+        // A line with no time takes the previous line's (the page orders by `at`, as groupLines and the PDF
+        // keep it in place); with none before it, the meeting end, never the arrival time of the callback.
+        const end = at(Date.parse(this.meta.endedAt)) ?? at(t0);
+        let prev;
+        for (const l of lines) {
+            const own = Number.isFinite(l.rel) ? at(t0 + l.rel * 1000) : undefined;
+            if (own) prev = own;
+            this.emit({ kind: 'transcript', speaker: l.speaker, text: l.text, rel: l.rel ?? undefined, at: own ?? prev ?? end });
+        }
         const known = new Set(this.participants.values());
         for (const name of new Set(lines.map((l) => l.speaker))) if (!known.has(name)) this.participants.set(`recall:${name}`, name);
         this.sendState();

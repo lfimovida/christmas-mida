@@ -21,10 +21,12 @@ import Modal from "@/Components/Modal";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { FaSpinner } from "react-icons/fa";
+import { MdRemoveCircleOutline } from "react-icons/md";
 import { handleToast } from "@/Components/toast";
 import AssignmentCard from "@/Components/AssignmentCard";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
+import ContactConsentSection from "@/Components/ContactConsent/ContactConsentSection";
 import InsurancePeopleRgpd from "@/Components/Proposals/Review/InsurancePeopleRgpd";
 
 export default function ReviewInsuranceProposal({
@@ -40,12 +42,14 @@ export default function ReviewInsuranceProposal({
     ccDocuments = [],
     titularsForCC = [],
     importantDocuments = [],
+    ccPurgedLocked = false,
     insuranceRgpd = null,
     isCoordinator = false,
     isMock = false,
     flash,
     canReassign = false,
     assignableUsers = [],
+    contactConsent = null,
 }) {
     // Safety check - ensure proposal exists
     if (!proposal) {
@@ -225,10 +229,11 @@ export default function ReviewInsuranceProposal({
                     reset('notes');
                 }
             },
-            onError: () => {
+            onError: (errors) => {
+                // LF-1773 (a2 F1): a refusal-cancelled proposal says why, not «campos em falta».
                 handleToast({
                     message: 'Não foi possível atualizar a proposta',
-                    description: 'Preencha os campos obrigatórios em falta.',
+                    description: errors?.error || 'Preencha os campos obrigatórios em falta.',
                     type: 'error',
                 });
             },
@@ -702,7 +707,7 @@ export default function ReviewInsuranceProposal({
                     </h2>
                     {!isMock && (
                         <div className="flex items-center gap-2">
-                            {canEdit && !policy && (
+                            {canEdit && !policy && !(insuranceRgpd?.erasure || insuranceRgpd?.erased_on) && (
                                 !isCancelled ? (
                                     <Button variant="dark" className="flex"
                                         type="button"
@@ -769,7 +774,31 @@ export default function ReviewInsuranceProposal({
                                 {canEditCC ? (
                                     titularsForCC.length > 0 ? (
                                         <div className="space-y-4">
-                                            {titularsForCC.map((titular, index) => (
+                                            {titularsForCC.map((titular, index) => {
+                                                // LF-1773 (W2): a purged side shows as removed; on a cancelled or erased
+                                                // proposal nothing else, on an active one (a contested CC) the upload stays.
+                                                const purged = ["front", "back"].map((side) => titular?.[side]).filter((doc) => doc?.purged);
+                                                const live = (doc) => (doc?.purged ? null : doc || null);
+                                                return (
+                                                <div key={`${titular?.type}_${titular?.id}`} className="space-y-2">
+                                                {/* Cancelled or erased: the person's block with each removed side, nothing to do. */}
+                                                {ccPurgedLocked && purged.length > 0 && (
+                                                    <div className="rounded-2xl border border-neutral-200 bg-white p-4" data-testid="insurance-cc-purged">
+                                                        <div className="mb-2 text-sm font-bold text-neutral-900">{titular?.name || 'N/A'}</div>
+                                                        <div className="grid gap-2 sm:grid-cols-2">
+                                                            {[["front", titular?.identity_document_type === "cc" ? "Frente do CC" : "Documento"], ["back", "Verso do CC"]].filter(([side]) => titular?.[side]?.purged).map(([side, label]) => (
+                                                                <div key={side} className="flex flex-col gap-2">
+                                                                    <span className="text-xs font-semibold uppercase text-neutral-800">{label}</span>
+                                                                    <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">
+                                                                        <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={16} aria-hidden="true" />
+                                                                        <span>Apagado (RGPD) a {titular[side].purged}</span>
+                                                                    </div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                )}
+                                                {!(ccPurgedLocked && purged.length > 0) && (
                                                 <CCUploader
                                                     key={`${titular?.type}_${titular?.id}`}
                                                     titularName={titular?.name || 'N/A'}
@@ -778,8 +807,10 @@ export default function ReviewInsuranceProposal({
                                                     proposalId={proposal.id}
                                                     titularId={titular.id}
                                                     documentType={titular.identity_document_type}
-                                                    existingFront={titular.front || null}
-                                                    existingBack={titular.back || null}
+                                                    existingFront={live(titular.front)}
+                                                    existingBack={live(titular.back)}
+                                                    purgedFront={titular.front?.purged || null}
+                                                    purgedBack={titular.back?.purged || null}
                                                     canDelete={canEditCC && !policy}
                                                     onUploadSuccess={() => {
                                                         router.reload({ only: ['ccDocuments', 'titularsForCC'] });
@@ -788,7 +819,10 @@ export default function ReviewInsuranceProposal({
                                                         router.reload({ only: ['ccDocuments', 'titularsForCC'] });
                                                     }}
                                                 />
-                                            ))}
+                                                )}
+                                                </div>
+                                                );
+                                            })}
                                         </div>
                                     ) : (
                                         <p className="text-neutral-600">A carregar dados...</p>
@@ -797,14 +831,29 @@ export default function ReviewInsuranceProposal({
                                     // Show display only if user can't edit
                                     <div className="space-y-4">
                                         {ccDocuments.map((ccDocGroup, index) => (
+                                            <React.Fragment key={index}>
+                                            {/* LF-1773 (W2): purged files are listed as removed, never as files. */}
+                                            {ccDocGroup.documents.some((doc) => doc.purged) && (
+                                                <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2" data-testid="insurance-cc-purged">
+                                                    <div className="text-sm font-bold text-neutral-900">{ccDocGroup.titular_name}</div>
+                                                    {ccDocGroup.documents.filter((doc) => doc.purged).map((doc) => (
+                                                        <div key={doc.id} className="flex items-center gap-2 text-sm text-neutral-700">
+                                                            <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={18} aria-hidden="true" />
+                                                            <span>Apagado (RGPD) a {doc.purged}</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            {ccDocGroup.documents.some((doc) => !doc.purged) && (
                                             <CCDocumentDisplay
-                                                key={index}
-                                                documents={ccDocGroup.documents}
+                                                documents={ccDocGroup.documents.filter((doc) => !doc.purged)}
                                                 titularName={ccDocGroup.titular_name}
                                                 titularType={ccDocGroup.titular_type}
                                                 canDelete={false}
                                                 proposalId={proposal.id}
                                             />
+                                            )}
+                                            </React.Fragment>
                                         ))}
                                     </div>
                                 ) : (
@@ -827,6 +876,12 @@ export default function ReviewInsuranceProposal({
                                             key={doc.id}
                                             className="flex items-center gap-3 rounded-2xl border border-neutral-50 px-4 py-3"
                                         >
+                                            {doc.purged ? (
+                                                <span className="flex flex-1 items-center gap-2 text-sm text-neutral-700">
+                                                    <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={18} aria-hidden="true" />
+                                                    Apagado (RGPD) a {doc.purged}
+                                                </span>
+                                            ) : (<>
                                             <span className="flex-1 min-w-0 truncate text-sm text-neutral-800" title={doc.name}>
                                                 {doc.name}
                                             </span>
@@ -844,6 +899,7 @@ export default function ReviewInsuranceProposal({
                                             >
                                                 Descarregar
                                             </a>
+                                            </>)}
                                         </div>
                                     ))}
                                 </div>
@@ -867,7 +923,11 @@ export default function ReviewInsuranceProposal({
                         )}
                     </div>
 
-                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
+                    {/* LF-1773: the right column holds separate cards — the policy,
+                        notes and status, then the client's contact authorisation. */}
+                    <div className="w-full lg:w-1/2 flex flex-col gap-4">
+                    {policy && (
+                    <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         {/* Policy Information Section - Show on right side when policy exists */}
                         {policy && (
                             <div className="mb-6">
@@ -986,7 +1046,7 @@ export default function ReviewInsuranceProposal({
 
                         {/* Cancel/Reactivate Policy Buttons - AdministrativeCoordinator and CEO only */}
                         {policy && canManagePolicy && (
-                            <div className="mt-6 p-4 bg-neutral-50 rounded-lg">
+                            <div className="mt-6 p-4 bg-white rounded-lg">
                                 <div className="flex flex-col sm:flex-row gap-3 justify-end">
                                     {!policy.cancel_date ? (
                                         <Button variant="danger"
@@ -1009,6 +1069,10 @@ export default function ReviewInsuranceProposal({
                             </div>
                         )}
 
+                    </div>
+                    )}
+
+                    <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         <form onSubmit={submit}>
                             <div className="flex flex-col">
                                 <button
@@ -1227,6 +1291,10 @@ export default function ReviewInsuranceProposal({
                                     )}
                             </div>
                         </form>
+                    </div>
+
+                    {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp), debaixo das notas. */}
+                    <ContactConsentSection consent={contactConsent} look="proposal" />
                     </div>
                 </div>
             </div>
