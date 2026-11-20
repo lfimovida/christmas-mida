@@ -60,7 +60,7 @@ export default function CeoHome({ auth, ceoHome }) {
     const hasAside = Boolean(mida || top);
 
     return (
-        <AuthenticatedLayout user={auth?.user}>
+        <AuthenticatedLayout user={auth?.user} news={false}>
             <Head title="Página inicial" />
             <div className="mx-auto w-full max-w-screen-2xl px-4 py-4 sm:px-8 sm:py-6 lg:px-10">
                 <h1 className="sr-only">Página inicial</h1>
