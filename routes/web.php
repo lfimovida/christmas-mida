@@ -748,7 +748,7 @@ Route::middleware('auth')->group(function () {
     // CapabilityParityTest compara papel a papel). Revisão do Vitor 20/11.
     Route::get('/agenda/entradas', [\App\Http\Controllers\AgendaEntryController::class, 'index'])
         ->name('agenda.entries.index')
-        ->middleware(['verified', 'national-coordinator.blocked', 'throttle:60,1']);
+        ->middleware(['verified', 'national-coordinator.blocked', 'throttle:agenda-entries']);
 
     // LF-1404 — histórico das simulações internas (seguros e crédito) do
     // próprio e da sua estrutura. Fora do insurance.access: um perfil só de

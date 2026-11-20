@@ -650,6 +650,8 @@ class AppServiceProvider extends ServiceProvider
             'insurance-person-edit' => 30,
             // LF-1773 — the team confirms the RGPD erasure of an insurance proposal.
             'insurance-rgpd-erase' => 30,
+            // LF-1712 — ler a própria agenda (os 60/minuto que tinha como `throttle:60,1`).
+            'agenda-entries' => 60,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));
