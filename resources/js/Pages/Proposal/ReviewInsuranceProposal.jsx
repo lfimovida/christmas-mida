@@ -853,7 +853,7 @@ export default function ReviewInsuranceProposal({
                                                                 />
                                                                 {pointsToReading && (
                                                                     <p className="text-xs text-neutral-700" data-testid="insurance-cc-read-pointer">
-                                                                        Pode ler o nome e a data de nascimento em «Ler dados do CC», na carta Consentimento RGPD.
+                                                                        Pode ler o nome e a data de nascimento em «Ler dados do CC», na secção «Consentimento RGPD».
                                                                     </p>
                                                                 )}
                                                                 {!ccHasFile && (
