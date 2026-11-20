@@ -194,6 +194,7 @@ class MidaToolRegistry
         'decide_real_estate_offer' => 'A registar a decisão sobre a proposta de compra…',
         'create_real_estate_process' => 'A criar o processo de Imobiliário…',
         'request_real_estate_property_documents' => 'A pedir os documentos do imóvel ao proprietário…',
+        'remind_real_estate_owner' => 'A enviar o lembrete ao proprietário…',
         'send_real_estate_rgpd' => 'A enviar o pedido RGPD ao proprietário…',
         'add_real_estate_offer' => 'A registar a proposta de compra…',
         'create_house' => 'A criar o imóvel (rascunho)…',
@@ -490,6 +491,8 @@ class MidaToolRegistry
         'request_real_estate_property_documents',
         // LF-1831 (LF-1825, imobiliário)
         'send_real_estate_rgpd',
+        // LF-1836 (LF-1825, imobiliário)
+        'remind_real_estate_owner',
         // LF-1830 (LF-1825, imobiliário)
         'add_real_estate_offer',
         // LF-1829 (LF-1825 #23)
@@ -565,6 +568,9 @@ class MidaToolRegistry
             // LF-1831 — quem abre os Processos de Imobiliário (o checkAccess da rota);
             // o processo, a regra canEdit 'rgpd' e o estado do RGPD são verificados na execução.
             $name === 'send_real_estate_rgpd' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
+            // LF-1836 — quem abre os Processos de Imobiliário (o checkAccess da rota);
+            // o processo, a regra canEdit 'reminders' e o que está do lado do proprietário são verificados na execução.
+            $name === 'remind_real_estate_owner' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             // LF-1830 — quem abre os Processos de Imobiliário (o checkAccess da rota);
             // o processo, a regra das propostas e o bloqueio da etapa são verificados na execução.
             $name === 'add_real_estate_offer' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
@@ -1138,6 +1144,7 @@ class MidaToolRegistry
                 'create_real_estate_process' => $this->createRealEstateProcess($args, $user),
                 'request_real_estate_property_documents' => $this->requestRealEstatePropertyDocuments($args, $user),
                 'send_real_estate_rgpd' => $this->sendRealEstateRgpd($args, $user),
+                'remind_real_estate_owner' => $this->remindRealEstateOwner($args, $user),
                 'add_real_estate_offer' => $this->addRealEstateOffer($args, $user),
                 'create_house' => $this->createHouse($args, $user),
                 'add_real_estate_note' => $this->addRealEstateNote($args, $user),
@@ -3733,6 +3740,75 @@ class MidaToolRegistry
     }
 
     /**
+     * LF-1836 (LF-1825, imobiliário) — «Dispara o email agora»: o lembrete ao
+     * proprietário com o que está nas mãos dele (RGPD, contrato, documentos do
+     * imóvel, propostas). O processo procura-se no âmbito da página
+     * (visibleTo); um que a pessoa não vê nunca é nomeado. As regras do ecrã
+     * vêm antes da pré-visualização: canEdit 'reminders', o email válido do
+     * proprietário e haver alguma coisa do lado dele, com as frases do ecrã. A
+     * pré-visualização mostra o que o email vai listar e o último lembrete
+     * enviado, para ninguém mandar dois seguidos sem querer. A escrita é a
+     * ação real (RealEstateProcessController::sendReminderNow): o mesmo email
+     * (Definições de Email, real_estate_owner_reminder) e o mesmo registo
+     * manual; com o tipo desligado nada sai e a Mida diz porquê.
+     */
+    private function remindRealEstateOwner(array $args, User $user): array
+    {
+        $ref = trim((string) ($args['process'] ?? ''));
+        $visible = \App\Models\RealEstateProcess::query()->visibleTo($user);
+        $process = $ref === '' ? null : (ctype_digit($ref)
+            ? (clone $visible)->whereKey((int) $ref)->first() ?? (clone $visible)->where('number', $ref)->first()
+            : (clone $visible)->where('number', $ref)->first());
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        if (! app(\App\Http\Controllers\RealEstateProcessController::class)->canSendOwnerReminder($process)) {
+            return $this->fail('Não tem permissão para enviar lembretes ao proprietário neste processo de Imobiliário.');
+        }
+        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+            return $this->fail('Indica um email válido do proprietário antes de disparar o lembrete.');
+        }
+        $pending = $process->ownerPendingItems();
+        if ($pending === []) {
+            return $this->fail('Não há nada do lado do proprietário para lembrar — o próximo passo é do consultor.');
+        }
+        // Com o tipo desligado em Admin → Definições de Email o ecrã diz que não
+        // saiu; a Mida diz o mesmo antes de pré-visualizar um envio que não sairia.
+        if (! \App\Services\EmailNotificationService::isEnabled(\App\Services\RealEstateOwnerReminderService::TYPE_KEY)) {
+            return $this->fail('O lembrete não foi enviado. Confirma que o tipo «Imobiliário — Lembrete Diário ao Proprietário» está ativo nas Definições de Email.');
+        }
+
+        if ($this->isDryRun($args)) {
+            $last = \App\Models\RealEstateReminderLog::query()
+                ->where('real_estate_process_id', $process->id)
+                ->orderByDesc('sent_at')->orderByDesc('id')
+                ->first();
+
+            return $this->preview('remind_real_estate_owner', array_filter([
+                'ação' => 'ENVIAR AGORA por email o lembrete ao proprietário',
+                'processo' => $process->number ?? $process->id,
+                'proprietário' => $process->owner_name,
+                'email' => $process->owner_email,
+                'o email lembra' => implode(' ', $pending),
+                'último lembrete' => $last
+                    ? $last->sent_at?->copy()->setTimezone(\App\Models\RealEstateProcess::OFFICE_TIMEZONE)->format('d/m/Y H:i')
+                        . ($last->kind === \App\Models\RealEstateReminderLog::KIND_AUTO ? ' (automático)' : ' (enviado à mão)')
+                    : 'nenhum',
+            ], fn ($v) => $v !== null && $v !== ''));
+        }
+
+        return $this->invokeController(
+            fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
+                ->sendReminderNow($this->makeRequest([], $user), $process->id),
+            $user,
+            fn () => $this->ok(array_filter([
+                'success' => true,
+                'message' => session()->get('success'),
+            ]))
+        );
+    }
+
+    /**
      * LF-1831 (LF-1825, imobiliário) — «Enviar RGPD»: o email com o link de
      * consentimento ao proprietário do processo de Imobiliário. O processo
      * procura-se no âmbito da página (visibleTo); um que a pessoa não vê nunca
@@ -6141,6 +6217,21 @@ class MidaToolRegistry
                 'def' => [
                     'name' => 'request_real_estate_property_documents',
                     'description' => 'Envia (ou reenvia) por email ao PROPRIETÁRIO de um processo de IMOBILIÁRIO o pedido dos documentos do imóvel que ainda faltam, com o link para os enviar, como «Reenviar pedido de documentos» no ecrã. Só na etapa «Requisição de Documentos do Imóvel». Não valida nem apaga documentos. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = enviar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'remind_real_estate_owner' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'remind_real_estate_owner',
+                    'description' => 'Envia AGORA por email ao PROPRIETÁRIO de um processo de IMOBILIÁRIO o lembrete do que está do lado dele (assinar o RGPD, devolver o contrato de angariação, enviar documentos do imóvel, responder às propostas), como «Dispara o email agora» no ecrã. É o mesmo email do lembrete diário automático. Recusa se não houver nada do lado do proprietário. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
                     'parameters' => [
                         'type' => 'object',
                         'required' => ['process', 'dry_run'],
