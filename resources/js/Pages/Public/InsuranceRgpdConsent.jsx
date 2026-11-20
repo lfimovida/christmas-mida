@@ -59,6 +59,13 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         ? `Ao aceitar, confirma também como prefere ser contactado: ${contactChoicesText(contactChoices)} (pode mudar mais abaixo).`
         : null;
     const acceptBlocked = !form.terms_accepted || (ccRead && form.cc_read_answer === "");
+    // LF-1925 — the hint names what is missing: the required box first, then the CC question.
+    const acceptHint = form.terms_accepted && ccRead && form.cc_read_answer === ""
+        ? "Responda à pergunta sobre a leitura do seu Cartão de Cidadão para continuar."
+        : "Marque a autorização obrigatória acima para continuar.";
+    // LF-1925 — «Aceito» covers the automatic CC reading; after a wizard reading it would be a new one.
+    const ccReadingNotice = `Para preencher a proposta, podemos ${ccRead ? "voltar a " : ""}ler automaticamente o nome e a data de nascimento do seu Cartão de Cidadão, sempre revistos por uma pessoa.`;
+    const ccReadingContested = "Como não autorizou a leitura, não faremos leituras automáticas do seu Cartão de Cidadão.";
 
     // «19/11/2026, 11:54», as on the proposal detail (no seconds).
     const formatDate = displayDateTime;
@@ -186,14 +193,19 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
                         <h2 className="mt-8 text-base font-bold text-black">Para que usamos os seus dados</h2>
                         {/* LF-1925 — the required purpose covers the automatic CC reading: said here (also after a
-                            wizard reading), except while the person answers «Não autorizei», which blocks it. */}
+                            wizard reading). While the person answers «Não autorizei» the same place says the reading
+                            is blocked; both texts share one grid cell, so the swap never moves the radios below. */}
                         <p className="mt-2 text-sm text-neutral-700">
                             Analisar e emitir a proposta de seguro junto da seguradora{healthData ? ", incluindo os seus dados de saúde (peso, altura e respostas às questões de saúde)" : ""}.
                         </p>
-                        {form.cc_read_answer !== "contest" && (
-                            <p className="mt-2 text-sm text-neutral-700" data-testid="insurance-rgpd-cc-reading-notice">
-                                Para preencher a proposta, podemos ler automaticamente o nome e a data de nascimento do seu Cartão de Cidadão, sempre revistos por uma pessoa.
-                            </p>
+                        {ccRead ? (
+                            <div className="mt-2 grid text-sm text-neutral-700" aria-live="polite">
+                                {[[ccReadingNotice, form.cc_read_answer !== "contest"], [ccReadingContested, form.cc_read_answer === "contest"]].map(([text, shown]) => (
+                                    <p key={text} className={`col-start-1 row-start-1 ${shown ? "" : "invisible"}`} aria-hidden={shown ? undefined : "true"} data-testid={shown ? "insurance-rgpd-cc-reading-notice" : undefined}>{text}</p>
+                                ))}
+                            </div>
+                        ) : (
+                            <p className="mt-2 text-sm text-neutral-700" data-testid="insurance-rgpd-cc-reading-notice">{ccReadingNotice}</p>
                         )}
                         <label htmlFor="terms_accepted" className="mt-3 flex cursor-pointer items-start gap-3 text-sm text-neutral-700">
                             <input id="terms_accepted" type="checkbox" checked={form.terms_accepted} onChange={(e) => setData("terms_accepted", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-2 focus:ring-neutral-800 focus:ring-offset-2" />
@@ -206,7 +218,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
                         {ccRead ? (
                             <fieldset className="mt-5" data-testid="insurance-rgpd-cc-read-answer" aria-describedby={errors.cc_read_answer ? "cc_read_answer_error" : undefined}>
-                                <legend className="text-sm font-bold text-black">A leitura do seu Cartão de Cidadão a {ccRead.date}</legend>
+                                <legend className="text-sm font-bold text-black">Autorizou a leitura do seu Cartão de Cidadão feita a {ccRead.date}?</legend>
                                 {[["confirm", "Confirmo que autorizei essa leitura"], ["contest", "Não autorizei a leitura do meu Cartão de Cidadão"]].map(([value, label]) => (
                                     <label key={value} htmlFor={`cc_read_answer_${value}`} className="mt-2 flex cursor-pointer items-start gap-3 text-sm text-neutral-700">
                                         <input id={`cc_read_answer_${value}`} type="radio" name="cc_read_answer" value={value} checked={form.cc_read_answer === value} onChange={() => setData("cc_read_answer", value)} className="mt-0.5 h-4 w-4 flex-shrink-0 border-neutral-400 text-accent-ink focus:ring-2 focus:ring-neutral-800 focus:ring-offset-2" />
@@ -225,7 +237,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         </div>
                         {rejectNifError}
                         {acceptBlocked && (
-                            <p id="insurance_rgpd_accept_hint" className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-accept-hint">Marque a autorização obrigatória acima para continuar.</p>
+                            <p id="insurance_rgpd_accept_hint" className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-accept-hint">{acceptHint}</p>
                         )}
                         <p className="mt-4 text-xs text-neutral-600">Pode retirar o consentimento a qualquer momento neste mesmo link.</p>
                     </form>
