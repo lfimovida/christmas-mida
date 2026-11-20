@@ -19,7 +19,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     const [busy, setBusy] = useState(false);
     // LF-1773 — «Aceito» / «Não aceito» also send the contact section's changed answers.
     const contactRef = useRef(null);
-    const withContact = (send) => (contactRef.current ? contactRef.current.prepare(send) : send(null));
+    const withContact = (send, options) => (contactRef.current ? contactRef.current.prepare(send, options) : send(null));
     const postRgpd = (routeName, body) => router.post(route(routeName, { token }), body, {
         onStart: () => setBusy(true),
         onError: (serverErrors) => {
@@ -43,13 +43,14 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
     const accept = (e) => {
         e.preventDefault();
+        // LF-1923: the unchanged contact choices shown count as the client's answer too.
         withContact((contactAnswers) => postRgpd("public.insurance-rgpd.accept", {
             terms_accepted: form.terms_accepted,
             // LF-1773 (D): after a wizard reading, the required confirm/contest answer replaces the optional box.
             ...(ccRead ? { cc_read_answer: form.cc_read_answer } : {}),
             cc_reading: ccRead && form.cc_read_answer !== "confirm" ? false : form.cc_reading,
             ...(contactAnswers ? { contact: contactAnswers } : {}),
-        }));
+        }), { recordUnchanged: true });
     };
 
     // LF-1773 — without a policy, refusing or withdrawing cancels the proposal and erases its data.

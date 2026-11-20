@@ -20,7 +20,8 @@ const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "�
  *
  * The page's «Aceito» / «Não aceito» call `prepare(onReady)` through the ref,
  * so a changed answer is not lost: onReady gets the answers to send along
- * (null when unchanged). Both «Não» go through the warning first; a missing
+ * (null when unchanged; with `recordUnchanged`, «Aceito» also sends the
+ * unchanged choices shown). Both «Não» go through the warning first; a missing
  * answer stops here. `showServerErrors` shows what the server refused.
  */
 const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ token, contact }, ref) {
@@ -84,9 +85,12 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     const focusFirstQuestion = () => document.querySelector('[aria-labelledby="rgpd-contact-q-email"] [role="radio"]')?.focus();
 
     useImperativeHandle(ref, () => ({
-        prepare(onReady) {
+        prepare(onReady, { recordUnchanged = false } = {}) {
             if (matchesSaved) {
-                onReady(null);
+                // LF-1923: «Aceito» records the choices shown as the client's answer, unless
+                // the client already answered here, one is missing, or both are «Não».
+                const record = recordUnchanged && !contact.clientAnsweredAt && !missing && !bothNo;
+                onReady(record ? { email: data.email, whatsapp: data.whatsapp } : null);
                 return;
             }
             if (missing) {
