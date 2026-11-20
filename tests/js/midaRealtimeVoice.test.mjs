@@ -1,0 +1,181 @@
+// LF-1919 — a voz da Mida pelo gpt-realtime (MIDA_VOICE_ENGINE=realtime).
+//
+// Não há harness de DOM/WebRTC neste repositório: a metade pura (que evento quer
+// dizer o quê, quando um turno com ferramentas pode continuar, o que o barge-in
+// envia, como o volume vira boca) vive em realtimeVoice.js e é exercitada a sério;
+// a ligação do hook e do widget é lida no código-fonte.
+//
+//   node --test tests/js/midaRealtimeVoice.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+    amplitudeToViseme,
+    bargeInEvents,
+    createRealtimeDispatcher,
+    createToolTurn,
+    DATA_CHANNEL,
+    functionCallOutputEvent,
+    rmsFromTimeDomain,
+    SESSION_URL,
+    SILENCE_LEVEL,
+    TOOL_URL,
+} from "../../resources/js/Components/Mida/realtimeVoice.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const read = (p) => readFileSync(join(root, p), "utf8");
+
+test("o volume vira um viseme que a avatar já conhece, e o silêncio fecha a boca", () => {
+    assert.equal(amplitudeToViseme(0), 0);
+    assert.equal(amplitudeToViseme(SILENCE_LEVEL / 2), 0);
+    assert.equal(amplitudeToViseme(NaN), 0);
+    assert.equal(amplitudeToViseme(undefined), 0);
+    const ladder = [0.02, 0.05, 0.1, 0.3].map(amplitudeToViseme);
+    assert.deepEqual(ladder, [21, 4, 1, 2], "de quase fechada a bem aberta");
+    // Todos são ids de viseme do Azure (0..21), o que o MidaModel.applyViseme espera.
+    for (const id of ladder) assert.ok(Number.isInteger(id) && id >= 0 && id <= 21);
+});
+
+test("RMS de uma trama do AnalyserNode: silêncio é 0, onda cheia é ~1", () => {
+    assert.equal(rmsFromTimeDomain(new Uint8Array(512).fill(128)), 0);
+    assert.equal(rmsFromTimeDomain(new Uint8Array(0)), 0);
+    assert.equal(rmsFromTimeDomain(null), 0);
+    const square = Uint8Array.from({ length: 512 }, (_, i) => (i % 2 ? 0 : 255));
+    assert.ok(rmsFromTimeDomain(square) > 0.98);
+});
+
+test("o resultado de uma ferramenta volta ao modelo como function_call_output", () => {
+    assert.deepEqual(functionCallOutputEvent("call_1", '{"ok":true}'), {
+        type: "conversation.item.create",
+        item: { type: "function_call_output", call_id: "call_1", output: '{"ok":true}' },
+    });
+    assert.equal(functionCallOutputEvent("c", undefined).item.output, "");
+});
+
+test("várias chamadas numa resposta: um só response.create, depois de todas e da resposta acabar", () => {
+    const sent = [];
+    const turn = createToolTurn((e) => sent.push(e.type));
+    turn.responseStarted();
+    turn.callStarted();
+    turn.callStarted();
+    turn.callFinished("a", "1");
+    assert.deepEqual(sent, ["conversation.item.create"], "a resposta ainda corre e falta uma chamada");
+    turn.responseDone();
+    assert.deepEqual(sent, ["conversation.item.create"], "ainda falta a segunda chamada");
+    turn.callFinished("b", "2");
+    assert.deepEqual(sent, ["conversation.item.create", "conversation.item.create", "response.create"]);
+    // Uma resposta sem ferramentas não pede outra resposta.
+    turn.responseStarted();
+    turn.responseDone();
+    assert.equal(sent.filter((t) => t === "response.create").length, 1);
+});
+
+test("uma ferramenta que volta depois do response.done também continua o turno", () => {
+    const sent = [];
+    const turn = createToolTurn((e) => sent.push(e.type));
+    turn.responseStarted();
+    turn.callStarted();
+    turn.responseDone();
+    assert.deepEqual(sent, []);
+    turn.callFinished("a", "{}");
+    assert.deepEqual(sent, ["conversation.item.create", "response.create"]);
+    turn.reset();
+    assert.equal(turn.pending, 0);
+    assert.equal(turn.responseActive, false);
+});
+
+test("barge-in: cancela a resposta e limpa o áudio em fila, só o que faz sentido", () => {
+    assert.deepEqual(bargeInEvents({ responseActive: true, speaking: true }).map((e) => e.type), ["response.cancel", "output_audio_buffer.clear"]);
+    assert.deepEqual(bargeInEvents({ responseActive: false, speaking: true }).map((e) => e.type), ["output_audio_buffer.clear"]);
+    assert.deepEqual(bargeInEvents({ responseActive: false, speaking: false }), [], "nada a cancelar, nada enviado");
+});
+
+test("o despacho dos eventos do realtime chama o handler certo", () => {
+    const got = [];
+    const h = new Proxy({}, { get: (_t, name) => (...args) => got.push([name, ...args]) });
+    const dispatch = createRealtimeDispatcher(h);
+    dispatch({ type: "response.created", response: { id: "r1" } });
+    dispatch({ type: "response.output_audio_transcript.delta", response_id: "r1", delta: "Olá" });
+    dispatch({ type: "response.output_audio_transcript.done", response_id: "r1", transcript: "Olá, Francisco." });
+    dispatch({ type: "conversation.item.input_audio_transcription.completed", item_id: "i1", transcript: " Quantos processos tenho? " });
+    dispatch({ type: "input_audio_buffer.speech_started" });
+    dispatch({ type: "output_audio_buffer.started" });
+    dispatch({ type: "output_audio_buffer.stopped" });
+    dispatch({ type: "response.function_call_arguments.done", call_id: "c1", name: "list_processes", arguments: '{"a":1}' });
+    dispatch({ type: "response.done", response: { id: "r1" } });
+    dispatch({ type: "error", error: { code: "response_cancel_not_active", message: "Cancellation failed: no active response found" } });
+    dispatch({ type: "error", error: { message: "Falhou" } });
+    dispatch({ type: "rate_limits.updated" });
+    dispatch(null);
+    assert.deepEqual(got, [
+        ["onResponseCreated", "r1"],
+        ["onAssistantDelta", "r1", "Olá"],
+        ["onAssistantDone", "r1", "Olá, Francisco."],
+        ["onUserTranscript", "i1", "Quantos processos tenho?"],
+        ["onSpeechStarted"],
+        ["onAudioStarted"],
+        ["onAudioStopped"],
+        ["onFunctionCall", { callId: "c1", name: "list_processes", arguments: '{"a":1}' }],
+        ["onResponseDone", "r1"],
+        ["onError", "Falhou"],
+    ]);
+});
+
+test("o hook liga-se ao Azure como a documentação GA manda, e nunca vê a chave do recurso", () => {
+    const src = read("resources/js/Components/Mida/useMidaRealtimeVoice.js");
+    assert.equal(DATA_CHANNEL, "oai-events");
+    assert.equal(SESSION_URL, "/web-api/mida/realtime/session");
+    assert.equal(TOOL_URL, "/web-api/mida/realtime/tool");
+    assert.match(src, /pc\.createDataChannel\(DATA_CHANNEL\)/);
+    assert.match(src, /getUserMedia\(/);
+    assert.match(src, /new RTCPeerConnection\(/);
+    assert.match(src, /fetch\(data\.calls_url,[\s\S]*?Authorization: `Bearer \$\{data\.client_secret\}`[\s\S]*?"Content-Type": "application\/sdp"/);
+    assert.match(src, /setRemoteDescription\(\{ type: "answer"/);
+    assert.doesNotMatch(src, /api-key|api_key/i, "o browser nunca manda nem lê a chave do recurso");
+    // As ferramentas correm no servidor, com o call_id de volta ao modelo.
+    assert.match(src, /window\.axios\.post\(apiUrl\(TOOL_URL\), \{ name, arguments: args, call_id: callId \}/);
+    assert.match(src, /session\.turn\.callFinished\(callId, output\)/);
+    // Barge-in.
+    assert.match(src, /onSpeechStarted: \(\) => \{[\s\S]*?cancelSpeech\(\)/);
+    assert.match(src, /bargeInEvents\(/);
+    // A boca segue o volume da voz dela.
+    assert.match(src, /createAnalyser\(\)/);
+    assert.match(src, /amplitudeToViseme\(rmsFromTimeDomain\(frame\)\)/);
+    // A limpeza fecha micro, peer, canal e o grafo de áudio, e corre ao desmontar.
+    assert.match(src, /session\.mic\?\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
+    assert.match(src, /session\.pc\?\.close\(\)/);
+    assert.match(src, /session\.channel\?\.close\(\)/);
+    assert.match(src, /session\.ctx\?\.close/);
+    assert.match(src, /useEffect\(\(\) => \(\) => closeSession\(\), \[closeSession\]\)/);
+    // Nunca reencaminha a fala para o chat (responderia duas vezes).
+    const code = src.replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+    assert.doesNotMatch(code, /onTranscript\b/);
+});
+
+test("o hook expõe a mesma superfície que o useMidaAzureVoice", () => {
+    const keys = (src) => {
+        const block = src.slice(src.lastIndexOf("return {"));
+        return [...block.matchAll(/^\s+(\w+)[,:]/gm)].map((m) => m[1]).sort();
+    };
+    const azure = keys(read("resources/js/Components/Mida/useMidaAzureVoice.js"));
+    const realtime = keys(read("resources/js/Components/Mida/useMidaRealtimeVoice.js"));
+    assert.deepEqual(realtime, azure);
+});
+
+test("o widget escolhe o realtime só com a prop midaRealtime, e larga-o como os outros", () => {
+    const mount = read("resources/js/Components/Mida/MidaMount.jsx");
+    assert.match(mount, /const realtime = useLivePageFlag\("midaRealtime"\);/);
+    assert.match(mount, /realtime=\{realtime\}/);
+
+    const widget = read("resources/js/Components/Mida/MidaWidget.jsx");
+    assert.match(widget, /realtime = false,/, "desligado por omissão");
+    assert.match(widget, /const voiceTier = !voice \? NO_VOICE : realtime \? realtimeVoice : speech \? azureVoice : browserVoice;/);
+    assert.match(widget, /realtimeVoiceRef\.current\?\.stopListening\?\.\(\);/);
+    assert.match(widget, /`\$\{enabled\}\|\$\{voice\}\|\$\{speech\}\|\$\{realtime\}`/);
+
+    const props = read("app/Http/Middleware/HandleInertiaRequests.php");
+    assert.match(props, /'midaRealtime' => \$midaVoice && \\App\\Services\\Mida\\MidaRealtimeSession::enabled\(\)/);
+});
