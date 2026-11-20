@@ -257,7 +257,10 @@ export function isPlaceholderTurn(m) {
  * still waiting and saves what is done. `save(m)` runs one at a time, in order;
  * its failures are swallowed (history is best effort, the chat already shows it).
  *
- * @param {(m: { role: "user"|"assistant", content: string }) => Promise<unknown>} save
+ * Each turn carries the id of the session it was spoken in (`sessionId` on the
+ * bubble → `session_id`), so the server links it to that session's sources.
+ *
+ * @param {(m: { role: "user"|"assistant", content: string, session_id: string }) => Promise<unknown>} save
  */
 export function createTurnSaver(save) {
     let queue = [];   // { id, role, content, done }, in first-seen order
@@ -266,8 +269,9 @@ export function createTurnSaver(save) {
 
     const send = (entry) => {
         finished.add(entry.id);
-        if (!entry.content.trim() || isPlaceholderTurn(entry)) return;
-        const turn = { role: entry.role, content: entry.content };
+        // No session id (never minted): nothing to link the turn to, so it is not saved.
+        if (!entry.content.trim() || isPlaceholderTurn(entry) || !entry.sessionId) return;
+        const turn = { role: entry.role, content: entry.content, session_id: entry.sessionId };
         chain = chain.then(() => save(turn)).catch(() => {});
     };
     const flush = () => {
@@ -286,7 +290,7 @@ export function createTurnSaver(save) {
                     // A new turn of hers: a reply still open above it was cut off.
                     for (const x of queue) if (x.role === "assistant") x.done = true;
                 }
-                queue.push({ id: m.id, role: m.role, content: String(m.content ?? ""), done: Boolean(m.done) });
+                queue.push({ id: m.id, role: m.role, content: String(m.content ?? ""), done: Boolean(m.done), sessionId: m.sessionId ?? null });
             }
             flush();
         },

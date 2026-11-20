@@ -207,7 +207,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         session.turn.callStarted();
         let output;
         try {
-            const res = await window.axios.post(apiUrl(TOOL_URL), { name, arguments: args, call_id: callId }, { timeout: session.toolTimeoutMs });
+            const res = await window.axios.post(apiUrl(TOOL_URL), { name, arguments: args, call_id: callId, session_id: session.id }, { timeout: session.toolTimeoutMs });
             output = res.data?.output ?? JSON.stringify({ error: "Sem resposta." });
         } catch (e) {
             output = JSON.stringify({ error: e?.response?.data?.message || "Não foi possível consultar esta informação." });
@@ -228,6 +228,8 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             transcription: true,
             // hybrid: who speaks, the sentence stream and whether a sentence is still being spoken.
             speech: "realtime", stream: null, awaitingSpeech: false,
+            // LF-101111: the server's id for this session (tool sources + saved turns).
+            id: null,
         };
         // MIDA_REALTIME_FALLBACK=speech: hand over to today's speech chain instead of failing.
         // WebRTC never came up after a good mint: tell the server's breaker (it counts
@@ -271,6 +273,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                 if (!speakingRef.current) setSpeakingBoth(true);
                 speakerRef.current?.speakNext?.(sentence);
             });
+            session.id = typeof data.session_id === "string" ? data.session_id : null;
             session.fallback = data.fallback ?? null;
             const mic = await navigator.mediaDevices.getUserMedia({
                 audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -326,18 +329,18 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                     if (session.speech === "azure") session.stream.push(delta);
                     const text = (transcriptsRef.current.get(id) || "") + delta;
                     transcriptsRef.current.set(id, text);
-                    onMessageRef.current?.({ id: `rt-${id}`, role: "assistant", content: text, done: false });
+                    onMessageRef.current?.({ id: `rt-${id}`, role: "assistant", content: text, done: false, sessionId: session.id });
                 },
                 onAssistantDone: (id, text) => {
                     if (session.speech === "azure") session.stream.end();
                     const final = text || transcriptsRef.current.get(id) || "";
                     transcriptsRef.current.delete(id);
-                    if (final) onMessageRef.current?.({ id: `rt-${id}`, role: "assistant", content: final, done: true });
+                    if (final) onMessageRef.current?.({ id: `rt-${id}`, role: "assistant", content: final, done: true, sessionId: session.id });
                 },
                 // The person's bubble opens on commit (above her reply) and fills on the transcript.
-                onUserCommitted: (id) => onMessageRef.current?.(userTurnMessage(id, "committed", { transcription: session.transcription })),
-                onUserTranscript: (id, text) => onMessageRef.current?.(userTurnMessage(id, "completed", { text })),
-                onUserTranscriptFailed: (id) => onMessageRef.current?.(userTurnMessage(id, "failed")),
+                onUserCommitted: (id) => onMessageRef.current?.({ ...userTurnMessage(id, "committed", { transcription: session.transcription }), sessionId: session.id }),
+                onUserTranscript: (id, text) => onMessageRef.current?.({ ...userTurnMessage(id, "completed", { text }), sessionId: session.id }),
+                onUserTranscriptFailed: (id) => onMessageRef.current?.({ ...userTurnMessage(id, "failed"), sessionId: session.id }),
                 // Barge-in: the person talks over her.
                 onSpeechStarted: () => {
                     if (speakingRef.current || session.turn.responseActive) cancelSpeech();

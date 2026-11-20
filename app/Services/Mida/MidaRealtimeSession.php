@@ -294,12 +294,36 @@ final class MidaRealtimeSession
 
     private const SESSION_MARK = 'mida.realtime.session.';
 
-    /** This person minted a session: for reportWindow() they may report usage or a WebRTC failure. */
-    public static function markSession(User $user): void
+    /**
+     * This person minted a session: for reportWindow() they may report usage or a
+     * WebRTC failure. LF-101111 (t41 a2): returns the session's own id; its tool
+     * sources and saved turns are keyed by it, so a second tab or a restart never
+     * borrows (or wipes) another session's sources.
+     */
+    public static function markSession(User $user): string
     {
         Cache::put(self::SESSION_MARK.$user->id, 1, self::reportWindow());
-        // LF-101111 — a new session starts with no sources of its own.
-        Cache::forget(self::SOURCES.$user->id);
+        $sid = \Illuminate\Support\Str::random(32);
+        Cache::put(self::sourcesKey($user, $sid), ['versions' => [], 'evidence' => []], self::sourcesTtl());
+
+        return $sid;
+    }
+
+    /** A session id this person minted and whose sources have not expired. */
+    public static function knownSession(User $user, mixed $sid): bool
+    {
+        return is_string($sid) && preg_match('/^[A-Za-z0-9]{32}$/', $sid) === 1 && Cache::has(self::sourcesKey($user, $sid));
+    }
+
+    private static function sourcesKey(User $user, string $sid): string
+    {
+        return self::SOURCES.$user->id.'.'.$sid;
+    }
+
+    /** Never shorter than the window in which the session may still post (t41 a2 LOW). */
+    private static function sourcesTtl(): int
+    {
+        return max(self::reportWindow(), self::SOURCES_TTL);
     }
 
     public static function hasRecentSession(User $user): bool
@@ -570,7 +594,7 @@ final class MidaRealtimeSession
      *
      * @return array{ok: bool, output: string, write_preview: bool}
      */
-    public function runTool(string $name, #[SensitiveParameter] array $args, User $user): array
+    public function runTool(string $name, #[SensitiveParameter] array $args, User $user, ?string $sid = null): array
     {
         if (in_array($name, self::excludedTools(), true) || ! $this->tools->mayUseTool($name, $user)) {
             // Same sentence as the registry's own refusal: the role is not offered this tool.
@@ -591,7 +615,9 @@ final class MidaRealtimeSession
         $result = MidaProvenance::constrainResult($name, $this->tools->executeForChat($name, $args, $user));
         $content = (string) ($result['content'] ?? '');
         // LF-101111 — what this call read, so the spoken turns saved later carry it.
-        $this->rememberSources($user, $name, $args, $result);
+        if ($sid !== null) {
+            $this->rememberSources($user, $sid, $name, $args, $result);
+        }
 
         if ($write && ($result['ok'] ?? false)) {
             $decoded = json_decode($content, true);
@@ -610,7 +636,7 @@ final class MidaRealtimeSession
 
     private const SOURCES = 'mida.realtime.sources.';
 
-    /** How long the sources of one voice session are kept between its tool calls and its saved turns. */
+    /** Minimum life of one voice session's sources (refreshed at each tool call); see sourcesTtl(). */
     private const SOURCES_TTL = 7200;
 
     /** Title of a conversation that a voice session started (never the person's words: they may name a client). */
@@ -622,14 +648,14 @@ final class MidaRealtimeSession
      * A process seen at two versions keeps 0, so a turn depending on it is
      * refused instead of being linked to a version that no longer holds.
      */
-    private function rememberSources(User $user, string $name, #[SensitiveParameter] array $args, #[SensitiveParameter] array $result): void
+    private function rememberSources(User $user, string $sid, string $name, #[SensitiveParameter] array $args, #[SensitiveParameter] array $result): void
     {
         $proposals = MidaToolRegistry::proposalsTouched($name, $args, $result);
         $receipts = (array) ($result['tool_evidence'] ?? []);
         if ($proposals === [] && $receipts === []) {
             return;
         }
-        $sources = self::sources($user);
+        $sources = self::sources($user, $sid);
         foreach (app(MidaFragmentStore::class)->snapshot($proposals, $user) as $id => $version) {
             $sources['versions'][$id] = isset($sources['versions'][$id]) && $sources['versions'][$id] !== $version ? 0 : $version;
         }
@@ -641,13 +667,13 @@ final class MidaRealtimeSession
             $bound = app(MidaToolEvidence::class)->bindProcessContext($receipts, array_keys($sources['versions']));
             $sources['evidence'] = array_values(array_unique(array_merge($sources['evidence'], $bound)));
         }
-        Cache::put(self::SOURCES.$user->id, $sources, self::SOURCES_TTL);
+        Cache::put(self::sourcesKey($user, $sid), $sources, self::sourcesTtl());
     }
 
     /** @return array{versions: array<int, int>, evidence: list<string>} */
-    public static function sources(User $user): array
+    public static function sources(User $user, string $sid): array
     {
-        $sources = Cache::get(self::SOURCES.$user->id);
+        $sources = Cache::get(self::sourcesKey($user, $sid));
 
         return [
             'versions' => is_array($sources['versions'] ?? null) ? $sources['versions'] : [],
@@ -663,13 +689,13 @@ final class MidaRealtimeSession
      * when one of those sources is no longer valid for this person (withdrawn,
      * revoked, role changed): returns null.
      */
-    public function saveTurn(MidaConversation $conversation, User $user, string $role, #[SensitiveParameter] string $content): ?MidaMessage
+    public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content): ?MidaMessage
     {
         $content = trim($content);
-        if ($content === '' || ! in_array($role, ['user', 'assistant'], true)) {
+        if ($content === '' || ! in_array($role, ['user', 'assistant'], true) || ! self::knownSession($user, $sid)) {
             return null;
         }
-        ['versions' => $versions, 'evidence' => $evidence] = self::sources($user);
+        ['versions' => $versions, 'evidence' => $evidence] = self::sources($user, $sid);
         $receipts = app(MidaToolEvidence::class);
 
         try {
