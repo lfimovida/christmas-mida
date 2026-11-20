@@ -297,8 +297,9 @@ class FineProviderChoiceTest extends TestCase
     {
         $this->assertSame('fine', MidaProviderFactory::CONSUMERS[FineExtractionService::class]);
         $this->assertSame('services.mida.fine_provider', MidaProviderFactory::FEATURES['fine']);
-        // The report about the FINE did not move with it.
-        $this->assertSame(MidaProviderFactory::AZURE_ONLY, MidaProviderFactory::CONSUMERS[\App\Services\Fine\FineReportWriter::class]);
+        // The report about the FINE did not move with it (LF-1846: its own feature, Azure by default).
+        $this->assertSame('fine_report', MidaProviderFactory::CONSUMERS[\App\Services\Fine\FineReportWriter::class]);
+        $this->assertSame('azure', MidaProviderFactory::settings('fine_report')['provider']);
     }
 
     /**

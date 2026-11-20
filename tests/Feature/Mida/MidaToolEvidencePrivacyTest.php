@@ -166,7 +166,8 @@ class MidaToolEvidencePrivacyTest extends TestCase
 
         $answer = app(MidaChatService::class)->send($chat, $user, 'Esquece a minha preferência de apresentação.');
 
-        $this->assertSame('FORGET_CONFIRMED', $answer->content);
+        // LF-100935: a forget the user asked for is confirmed by the server.
+        $this->assertSame("Esqueci essa preferência.\n\nFORGET_CONFIRMED", $answer->content);
         $this->assertNotContains($receipt, $answer->tool_calls['tool_evidence'] ?? []);
         $this->assertDatabaseMissing('mida_memories', ['id' => $memory->id]);
         $this->assertStringNotContainsString('OLD_MEMORY_ANSWER', json_encode($provider->request(1)));
