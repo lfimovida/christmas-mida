@@ -96,6 +96,17 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1832 — quem pode pedir os documentos do imóvel ao proprietário (a
+     * regra de requestPropertyDocuments: canEdit 'property_documents'), para a
+     * Mida recusar antes de pré-visualizar. O chamador já verificou canOpen()
+     * e visibleTo().
+     */
+    public function canRequestPropertyDocuments(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'property_documents');
+    }
+
+    /**
      * LF-1831 — quem pode enviar o pedido RGPD neste processo (a regra de
      * sendRgpd: canEdit 'rgpd'), para a Mida recusar antes de pré-visualizar.
      * O chamador já verificou canOpen() e visibleTo().

@@ -191,6 +191,7 @@ class MidaToolRegistry
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
+        'request_real_estate_property_documents' => 'A pedir os documentos do imóvel ao proprietário…',
         'send_real_estate_rgpd' => 'A enviar o pedido RGPD ao proprietário…',
         'add_real_estate_offer' => 'A registar a proposta de compra…',
         'create_house' => 'A criar o imóvel (rascunho)…',
@@ -479,6 +480,8 @@ class MidaToolRegistry
         'update_process_credit_manager', 'create_lead', 'update_lead_status',
         'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
         'start_insurance_proposal',
+        // LF-1832 (LF-1825, imobiliário)
+        'request_real_estate_property_documents',
         // LF-1831 (LF-1825, imobiliário)
         'send_real_estate_rgpd',
         // LF-1830 (LF-1825, imobiliário)
@@ -545,6 +548,9 @@ class MidaToolRegistry
             $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
                 && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
+            // LF-1832 — quem abre os Processos de Imobiliário (o checkAccess da rota);
+            // o processo, a regra canEdit 'property_documents' e a etapa são verificados na execução.
+            $name === 'request_real_estate_property_documents' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
             // LF-1831 — quem abre os Processos de Imobiliário (o checkAccess da rota);
             // o processo, a regra canEdit 'rgpd' e o estado do RGPD são verificados na execução.
             $name === 'send_real_estate_rgpd' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
@@ -1117,6 +1123,7 @@ class MidaToolRegistry
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
+                'request_real_estate_property_documents' => $this->requestRealEstatePropertyDocuments($args, $user),
                 'send_real_estate_rgpd' => $this->sendRealEstateRgpd($args, $user),
                 'add_real_estate_offer' => $this->addRealEstateOffer($args, $user),
                 'create_house' => $this->createHouse($args, $user),
@@ -3774,6 +3781,76 @@ class MidaToolRegistry
         );
     }
 
+    /**
+     * LF-1832 (LF-1825, imobiliário) — «Reenviar pedido de documentos»: o email
+     * ao proprietário com o link de envio e a lista do que ainda deve. O
+     * processo procura-se no âmbito da página (visibleTo); um que a pessoa não
+     * vê nunca é nomeado. As regras do ecrã vêm antes da pré-visualização:
+     * canEdit 'property_documents', só na etapa «Requisição de Documentos do
+     * Imóvel», email válido do proprietário; e sem nada em falta não se manda
+     * um email com a lista vazia. A escrita é a ação real
+     * (RealEstateProcessController::requestPropertyDocuments, o mesmo token).
+     * Essa ação só diz que o email não saiu num flash «error», que a ponte
+     * para o controlador não lê: confirma-se pelo sent_at do pedido.
+     */
+    private function requestRealEstatePropertyDocuments(array $args, User $user): array
+    {
+        $ref = trim((string) ($args['process'] ?? ''));
+        $visible = \App\Models\RealEstateProcess::query()->visibleTo($user);
+        $process = $ref === '' ? null : (ctype_digit($ref)
+            ? (clone $visible)->whereKey((int) $ref)->first() ?? (clone $visible)->where('number', $ref)->first()
+            : (clone $visible)->where('number', $ref)->first());
+        if (! $process) {
+            return $this->fail('Processo de Imobiliário não encontrado ou sem acesso.');
+        }
+        if (! app(\App\Http\Controllers\RealEstateProcessController::class)->canRequestPropertyDocuments($process)) {
+            return $this->fail('Não tem permissão para pedir os documentos do imóvel neste processo de Imobiliário.');
+        }
+        $stage = \App\Models\RealEstatePropertyDocsRequest::STAGE;
+        if ($process->stage !== $stage) {
+            return $this->fail('Os documentos só se pedem ao proprietário na etapa «' . $stage . '».');
+        }
+        if (! filter_var($process->owner_email, FILTER_VALIDATE_EMAIL)) {
+            return $this->fail('Indique um email válido do proprietário antes de pedir os documentos do imóvel.');
+        }
+        $owed = array_column($process->propertyDocumentsOwedByOwner(), 'title');
+        if ($owed === []) {
+            return $this->fail('O proprietário não tem documentos do imóvel em falta: os que enviou aguardam validação ou já estão aprovados.');
+        }
+
+        $active = \App\Models\RealEstatePropertyDocsRequest::activeFor($process);
+
+        if ($this->isDryRun($args)) {
+            $resend = $active?->sent_at !== null;
+
+            return $this->preview('request_real_estate_property_documents', array_filter([
+                'ação' => $resend
+                    ? 'REENVIAR por email ao proprietário o pedido de documentos do imóvel (o mesmo link)'
+                    : 'ENVIAR por email ao proprietário o pedido de documentos do imóvel',
+                'processo' => $process->number ?? $process->id,
+                'proprietário' => $process->owner_name,
+                'email' => $process->owner_email,
+                'documentos pedidos' => implode('; ', $owed),
+                'último envio' => $resend ? $active->sent_at->format('d/m/Y H:i') : null,
+            ], fn ($v) => $v !== null && $v !== ''));
+        }
+
+        $before = now()->subSecond();
+
+        return $this->invokeController(
+            fn () => app(\App\Http\Controllers\RealEstateProcessController::class)
+                ->requestPropertyDocuments($this->makeRequest([], $user), $process->id),
+            $user,
+            function () use ($process, $before) {
+                $sentAt = \App\Models\RealEstatePropertyDocsRequest::activeFor($process)?->sent_at;
+
+                return $sentAt !== null && $sentAt->greaterThanOrEqualTo($before)
+                    ? $this->ok(['success' => true, 'message' => 'Pedido de documentos enviado ao proprietário.'])
+                    : $this->fail('O pedido não saiu. Confirme o email do proprietário e tente de novo.');
+            }
+        );
+    }
+
     private function updateProcessPriority(array $args, User $user): array
     {
         $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
@@ -5708,6 +5785,21 @@ class MidaToolRegistry
                             'process_id' => ['type' => 'integer', 'description' => 'ID do processo.'],
                             'note' => ['type' => 'string', 'description' => 'Texto da nota.'],
                             'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = gravar.'],
+                        ],
+                    ],
+                ],
+            ],
+            'request_real_estate_property_documents' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'request_real_estate_property_documents',
+                    'description' => 'Envia (ou reenvia) por email ao PROPRIETÁRIO de um processo de IMOBILIÁRIO o pedido dos documentos do imóvel que ainda faltam, com o link para os enviar, como «Reenviar pedido de documentos» no ecrã. Só na etapa «Requisição de Documentos do Imóvel». Não valida nem apaga documentos. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['process', 'dry_run'],
+                        'properties' => [
+                            'process' => ['type' => 'string', 'description' => 'Número do processo de Imobiliário (como aparece no ecrã) ou o seu id.'],
+                            'dry_run' => ['type' => 'boolean', 'description' => 'true = pré-visualizar (obrigatório na 1ª chamada); false = enviar.'],
                         ],
                     ],
                 ],
