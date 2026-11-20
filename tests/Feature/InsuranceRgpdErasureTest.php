@@ -678,4 +678,37 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertSame(1, $count(), 'no new row after the erasure');
         $this->assertNull(DB::table('documents')->where('proposal_id', $proposal->id)->value('path'), 'the purged row stays without a file');
     }
+
+    // ---- a1 re-review of e866f509d (MED-2) ----
+
+    public function test_the_team_cannot_change_the_contact_authorisation_while_the_erasure_is_pending_or_once_it_is_done(): void
+    {
+        config(['services.insurance_contact_consent.enabled' => true]);
+        $proposal = $this->threePeople();
+        $holderId = Policyholder::firstOrFail()->id;
+        $ceo = User::factory()->create(['can_access_insurance' => true]);
+        $ceo->assignRole('CEO');
+        $rows = fn () => DB::table('client_contact_consents')->where('consentable_id', $holderId)->where('note', 'like', '%Maria Telefone%')->count();
+        $change = fn () => $this->actingAs($ceo)->post(route('proposal.insurance-contact-consent', ['id' => $proposal->id]), [
+            'email' => '1', 'whatsapp' => '0', 'note' => 'Pedido por telefone da Maria Telefone, 912000000',
+        ]);
+
+        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))->assertRedirect();
+        $this->assertTrue(InsuranceRgpdErasure::pending($proposal));
+        $change()->assertForbidden();
+        $this->assertSame(0, $rows(), 'nothing written while the erasure waits for the team');
+        auth()->logout();
+
+        $this->erase($proposal)->assertOk();
+        $change()->assertForbidden();
+        $this->assertSame(0, $rows(), 'no personal data comes back after the erasure');
+        $this->assertSame(0, DB::table('client_contact_consents')->where('consentable_id', $holderId)->count());
+
+        // A policy issued on that proposal anyway: its «Alterar» is refused too.
+        $this->makePolicyFor($proposal);
+        $policyId = (int) DB::table('policies')->where('proposal_id', $proposal->id)->value('id');
+        $this->actingAs($ceo)->post(route('proposal.policy-contact-consent', ['id' => $policyId]), ['email' => '1', 'whatsapp' => '0', 'note' => 'Maria Telefone'])
+            ->assertForbidden();
+        $this->assertSame(0, DB::table('client_contact_consents')->where('consentable_id', $holderId)->count());
+    }
 }

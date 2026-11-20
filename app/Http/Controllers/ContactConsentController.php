@@ -8,6 +8,7 @@ use App\Models\Policyholder;
 use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Insurance\ContactPreferences;
+use App\Services\Insurance\InsuranceRgpdErasure;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Support\InsuranceProposalViewAccess;
 use App\Services\TeamWhatsApp\TeamWhatsApp;
@@ -22,6 +23,14 @@ use Illuminate\Support\Facades\Auth;
  */
 class ContactConsentController extends Controller
 {
+    private const ERASURE_MESSAGE = 'Os dados desta proposta foram ou vão ser apagados (RGPD): a autorização de contacto já não pode ser alterada.';
+
+    /** The RGPD erasure of this proposal is waiting for the team or done. */
+    private static function erasureBlocks(Proposal $proposal): bool
+    {
+        return InsuranceRgpdErasure::pending($proposal) || InsuranceRgpdErasure::erased($proposal);
+    }
+
     public function updateForPolicy(Request $request, int $id): RedirectResponse
     {
         abort_unless(ClientContactConsent::insuranceEnabled(), 404);
@@ -36,6 +45,10 @@ class ContactConsentController extends Controller
         if (! TeamWhatsApp::policyWritableBy($user, $policy)) {
             abort(403, 'Sem permissão para alterar a autorização de contacto desta apólice.');
         }
+        // a1 MED-2: a policy issued while its proposal's RGPD erasure was pending or done
+        // gets no new answers either (they would bring personal data back).
+        $policyProposal = Proposal::find($policy->proposal_id);
+        abort_if($policyProposal !== null && self::erasureBlocks($policyProposal), 403, self::ERASURE_MESSAGE);
 
         $holder = Policyholder::forPolicy($policy);
         abort_if($holder === null, 404);
@@ -61,6 +74,9 @@ class ContactConsentController extends Controller
         if (! self::proposalWritableBy($user, $proposal)) {
             abort(403, 'Sem permissão para alterar a autorização de contacto desta proposta.');
         }
+        // a1 MED-2: the page hides «Alterar» once the RGPD erasure is requested; the
+        // server refuses too, or a note and the IP would bring personal data back.
+        abort_if(self::erasureBlocks($proposal), 403, self::ERASURE_MESSAGE);
 
         $holder = $proposal->insuranceProposal?->policyHolder;
         abort_if($holder === null, 404);
