@@ -204,6 +204,38 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $this->assertNull($diana->fresh()->signed_at);
     }
 
+    /** LF-1925: the page names the person's own identity document; the CC notice is for a CC only. */
+    public function test_the_page_names_the_persons_identity_document_and_flags_the_cc_notice_only_for_a_cc(): void
+    {
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $tiago = $this->consentOf($proposal, 'Tiago Tomador');
+        $page = fn (InsuranceRgpdConsent $consent, string $documents, bool $readable) => $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))
+            ->assertInertia(fn (AssertableInertia $p) => $p->where('data.documents', $documents)->where('ccReadable', $readable));
+        $setType = fn (?string $type) => DB::table('insured_people')->where('id', $diana->insured_person_id)->update(['identity_document_type' => $type]);
+
+        $page($diana, 'Cartão de Cidadão', true);
+        $setType('passport');
+        $page($diana, 'Passaporte', false);
+        $setType('titulo_residencia');
+        $page($diana, 'Título de Residência', false);
+        $setType('other');
+        $page($diana, 'Documento de identificação', false);
+        // Nothing recorded: the CC, the flow's default document.
+        $setType(null);
+        $page($diana, 'Cartão de Cidadão', true);
+
+        // The holder's own record, not the insured person's.
+        DB::table('policyholders')->where('id', $tiago->policyholder_id)->update(['identity_document_type' => 'passport']);
+        $page($tiago, 'Passaporte', false);
+        $page($diana, 'Cartão de Cidadão', true);
+
+        // A wizard reading means the document was a CC: the notice stays.
+        $this->markCcRead($tiago, User::factory()->create());
+        $this->get(route('public.insurance-rgpd.show', ['token' => $tiago->token]))
+            ->assertInertia(fn (AssertableInertia $p) => $p->where('ccReadable', true)->whereNot('ccRead', null));
+    }
+
     public function test_the_required_purpose_names_the_health_data_only_for_an_insured_person(): void
     {
         $proposal = $this->proposal();

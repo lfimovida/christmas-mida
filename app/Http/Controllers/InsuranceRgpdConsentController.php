@@ -10,6 +10,7 @@ use App\Models\Proposal;
 use App\Services\EmailNotificationService;
 use App\Services\Insurance\ContactPreferences;
 use App\Services\Insurance\InsuranceRgpdErasure;
+use App\Support\HolderIdentity;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -66,8 +67,11 @@ class InsuranceRgpdConsentController extends Controller
             // dd/mm/aaaa, as the rest of the platform shows a date to a person.
             'birth_date' => self::displayDate($person?->getRawOriginal('birth_date')),
             'email' => $consent->client_email,
-            'documents' => 'Cartão de Cidadão',
+            // LF-1925: the person's own identity document, as the wizard recorded it
+            // (HolderIdentity, the credit page's rule: nothing recorded = CC).
+            'documents' => HolderIdentity::label($person?->identity_document_type),
         ];
+        $ccRead = $this->ccReadFor($consent, $state);
 
         $proposal?->loadProposalDetails();
 
@@ -83,7 +87,10 @@ class InsuranceRgpdConsentController extends Controller
             'entity' => config('credit_intermediary.insurance_agent_entity'),
             // LF-1773 — the emission wizard already read this person's CC (date
             // and the consultant who declared the authorisation), or null.
-            'ccRead' => $this->ccReadFor($consent, $state),
+            'ccRead' => $ccRead,
+            // LF-1925: the automatic reading only reads a CC — the notice is for a CC
+            // person only; a wizard reading means the document was a CC.
+            'ccReadable' => ! $hidden && ($ccRead !== null || HolderIdentity::isCc($person?->identity_document_type)),
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
             // LF-1773 — «Como prefere ser contactado?», on the holder's page

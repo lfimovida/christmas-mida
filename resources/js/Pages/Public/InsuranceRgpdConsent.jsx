@@ -13,7 +13,7 @@ import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactS
  * withdrawn / rejected (resposta registada). LF-1773: no link do tomador, a
  * secção «Como prefere ser contactado?» em todos os estados (com a flag).
  */
-export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadContested = null, erasurePending = false, hasPolicy = false }) {
+export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadContested = null, ccReadable = true, erasurePending = false, hasPolicy = false }) {
     const [ask, askDialog] = useAskDialog();
     const { data: form, setData, post, processing, errors, setError, clearErrors } = useForm({ terms_accepted: false, cc_read_answer: "", nif: "" });
     const [busy, setBusy] = useState(false);
@@ -194,7 +194,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         <h2 className="mt-8 text-base font-bold text-black">Para que usamos os seus dados</h2>
                         {/* LF-1925 — the required purpose covers the automatic CC reading: said here (also after a
                             wizard reading). While the person answers «Não autorizei» the same place says the reading
-                            is blocked; both texts share one grid cell, so the swap never moves the radios below. */}
+                            is blocked; both texts share one grid cell, so the swap never moves the radios below.
+                            The reading only reads a CC: no notice for a passport, residence permit or other. */}
                         <p className="mt-2 text-sm text-neutral-700">
                             Analisar e emitir a proposta de seguro junto da seguradora{healthData ? ", incluindo os seus dados de saúde (peso, altura e respostas às questões de saúde)" : ""}.
                         </p>
@@ -204,9 +205,9 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                                     <p key={text} className={`col-start-1 row-start-1 ${shown ? "" : "invisible"}`} aria-hidden={shown ? undefined : "true"} data-testid={shown ? "insurance-rgpd-cc-reading-notice" : undefined}>{text}</p>
                                 ))}
                             </div>
-                        ) : (
+                        ) : ccReadable ? (
                             <p className="mt-2 text-sm text-neutral-700" data-testid="insurance-rgpd-cc-reading-notice">{ccReadingNotice}</p>
-                        )}
+                        ) : null}
                         <label htmlFor="terms_accepted" className="mt-3 flex cursor-pointer items-start gap-3 text-sm text-neutral-700">
                             <input id="terms_accepted" type="checkbox" checked={form.terms_accepted} onChange={(e) => setData("terms_accepted", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-2 focus:ring-neutral-800 focus:ring-offset-2" />
                             <span>

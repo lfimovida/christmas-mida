@@ -425,6 +425,15 @@ test('LF-1925: without a wizard reading, one plain notice and no contest text', 
     tree.unmount();
 });
 
+test('LF-1925: a person whose document is not a CC sees no notice at all', () => {
+    const { tree } = mountPage(pageProps(null, { ccReadable: false }));
+    assert.equal(byTestId(tree, 'insurance-rgpd-cc-reading-notice'), null);
+    assert.equal(noticeCell(tree).cell, undefined, 'no swap cell either');
+    assert.ok(!textOf(tree).includes('ler automaticamente'));
+    assert.ok(textOf(tree).includes('Analisar e emitir a proposta de seguro'), 'the required purpose stays');
+    tree.unmount();
+});
+
 test('LF-1925: the CC question is a question, and the hint names what is missing', () => {
     const { tree } = mountPage(pageProps(null, { ccRead: WIZARD_READ }));
     const legend = findAll(tree, (n) => n.type === 'legend')[0];
