@@ -36,8 +36,8 @@ test('count badge: os 4 tons do Figma têm classes próprias; um tom desconhecid
     const tones = badge.COUNT_BADGE_TONES;
     assert.deepEqual(tones, ['neutral', 'accent', 'inverse', 'onBand']);
     assert.equal(new Set(tones.map(cls)).size, 4, 'cada tom é diferente');
-    assert.match(cls('accent'), /\bbg-accent\b/);
-    assert.match(cls('accent'), /\btext-accent-foreground\b/, 'texto sobre o dourado: o escuro, nunca branco');
+    assert.match(cls('accent'), /\bbg-surface-accent\b/);
+    assert.match(cls('accent'), /\btext-fg-on-accent\b/, 'texto sobre o dourado: o escuro, nunca branco');
     assert.equal(cls('xpto'), cls('neutral'));
 });
 
@@ -85,8 +85,8 @@ test('segmented: tamanhos M (36 px) e S (32 px: nunca abaixo do alvo de toque)',
 test('segmented: o selecionado é a cápsula escura (nunca o dourado da ação principal)', () => {
     const h = html(SegmentedControl, { options: OPTS, value: 'new' });
     const sel = h.match(/<button[^>]*aria-checked="true"[^>]*class="([^"]*)"/)[1];
-    assert.match(sel, /\bbg-neutral-900\b/);
-    assert.doesNotMatch(h, /bg-accent/);
+    assert.match(sel, /\bbg-action-selected\b/);
+    assert.doesNotMatch(h, /bg-(surface-)?accent\b|bg-action-primary/);
 });
 
 test('segmented: teclas — setas andam e dão a volta, Home/End vão aos extremos, o resto não faz nada', () => {

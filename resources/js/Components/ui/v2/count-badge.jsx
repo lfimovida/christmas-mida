@@ -10,15 +10,14 @@
 // - `srLabel` adds hidden text for screen readers, e.g. «leads novas», so a
 //   lone number still has a meaning when read out.
 //
-// Colours use today's palette; once the 2.0 tokens (LF-100710, #987) are on
-// main they move to the semantic names in the Figma (bg/accent, bg/subtle…).
+// Colours: 2.0 tokens only (designTokensGuard), the Figma's semantic names.
 import { cn } from "@/lib/utils";
 
 const TONES = {
-    neutral: "bg-neutral-100 text-neutral-700",
-    accent: "bg-accent text-accent-foreground",
-    inverse: "bg-neutral-900 text-white",
-    onBand: "bg-white/15 text-white/80",
+    neutral: "bg-surface-subtle text-fg-secondary",
+    accent: "bg-surface-accent text-fg-on-accent",
+    inverse: "bg-surface-inverse text-fg-inverse",
+    onBand: "bg-surface-on-band text-fg-on-band-secondary",
 };
 
 export const COUNT_BADGE_TONES = Object.keys(TONES);

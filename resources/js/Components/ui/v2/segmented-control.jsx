@@ -14,10 +14,11 @@
 //   (and Home/End) move the selection, like native radio buttons.
 // - On a narrow screen the track scrolls sideways instead of overflowing the page.
 //
-// Colours use today's palette; once the 2.0 tokens (LF-100710, #987) are on
-// main they move to the semantic names (bg/subtle, action/selected, bg/hover).
+// Colours: 2.0 tokens only (designTokensGuard): surface/subtle track,
+// action/selected capsule, surface/hover; the kit's FOCUS_RING.
 import { useRef } from "react";
 import { cn } from "@/lib/utils";
+import { FOCUS_RING } from "./focus";
 
 export const SEGMENTED_MAX_OPTIONS = 5;
 
@@ -89,7 +90,7 @@ export default function SegmentedControl({ options = [], value, onChange, size =
             role="radiogroup"
             aria-label={label}
             onKeyDown={onKeyDown}
-            className={cn("inline-flex items-center gap-0.5 rounded-full bg-neutral-50", s.track)}
+            className={cn("inline-flex items-center gap-0.5 rounded-full bg-surface-subtle", s.track)}
         >
             {options.map((opt, i) => {
                 const selected = i === selectedIndex;
@@ -104,14 +105,14 @@ export default function SegmentedControl({ options = [], value, onChange, size =
                         onClick={() => pick(i)}
                         className={cn(
                             "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full transition-colors motion-reduce:transition-none",
-                            "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800 focus-visible:ring-offset-2",
+                            FOCUS_RING,
                             s.seg,
-                            selected ? "bg-neutral-900 text-white" : "text-neutral-900 hover:bg-neutral-100"
+                            selected ? "bg-action-selected text-fg-inverse" : "text-fg-primary hover:bg-surface-hover"
                         )}
                     >
                         {opt.label}
                         {opt.count !== undefined && opt.count !== null ? (
-                            <span className={cn("tabular-nums font-medium", selected ? "text-white/70" : "text-neutral-600")}>
+                            <span className={cn("tabular-nums font-medium", selected ? "text-fg-on-band-secondary" : "text-fg-secondary")}>
                                 {opt.count}
                             </span>
                         ) : null}
