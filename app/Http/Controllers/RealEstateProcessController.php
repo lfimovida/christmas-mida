@@ -96,6 +96,16 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1833 — o imóvel pode ser ligado a um processo novo por quem está
+     * autenticado (a regra de store: attachableHousesQuery), para a Mida
+     * recusar antes de pré-visualizar e sem descrever o imóvel.
+     */
+    public function canAttachHouse(int $houseId): bool
+    {
+        return $this->attachableHousesQuery()->whereKey($houseId)->exists();
+    }
+
+    /**
      * LF-1832 — quem pode pedir os documentos do imóvel ao proprietário (a
      * regra de requestPropertyDocuments: canEdit 'property_documents'), para a
      * Mida recusar antes de pré-visualizar. O chamador já verificou canOpen()
