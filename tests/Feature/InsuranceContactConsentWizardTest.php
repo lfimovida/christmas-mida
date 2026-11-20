@@ -596,6 +596,37 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->assertTrue($latest['whatsapp']->granted);
     }
 
+    /**
+     * LF-101104 — `clientAnsweredAt` (the RGPD page's «Preferências registadas
+     * em …») is the date of the client's answer while it is the latest one, in
+     * Lisbon time; after a later team «Alterar» it is empty again.
+     */
+    public function test_client_answered_at_shows_the_clients_latest_answer_and_clears_after_a_team_change(): void
+    {
+        // Summer time: Lisbon is UTC+1, so the shown hour proves the conversion.
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2027-07-15 09:30:00', 'UTC'));
+        [$consent, $holder] = $this->issuedHolderConsent(whatsapp: true);
+        $show = fn () => $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]));
+        $show()->assertInertia(fn ($page) => $page->where('contact.clientAnsweredAt', null));
+
+        $this->post(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => true, 'whatsapp' => false])->assertRedirect();
+        $this->flushSession();
+        $show()->assertInertia(fn ($page) => $page->where('contact.clientAnsweredAt', '15/07/2027 10:30'));
+
+        $this->travel(5)->minutes();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        $this->actingAs($this->consultant)
+            ->post(route('proposal.insurance-contact-consent', ['id' => $consent->proposal_id]), ['email' => true, 'whatsapp' => true, 'note' => 'cliente pediu ao telefone'])
+            ->assertRedirect();
+        $this->assertSame(ClientContactConsent::SOURCE_CONSULTANT_CHANGED, ClientContactConsent::latestRowsFor($holder)['whatsapp']->source);
+        auth()->logout();
+        $this->flushSession();
+
+        $show()->assertInertia(fn ($page) => $page
+            ->where('contact.clientAnsweredAt', null)
+            ->where('contact.answers.email', true)->where('contact.answers.whatsapp', true));
+    }
+
     /** @return array{0: InsuranceRgpdConsent, 1: Policyholder} */
     private function issuedHolderConsent(bool $whatsapp): array
     {

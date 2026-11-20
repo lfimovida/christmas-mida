@@ -196,6 +196,25 @@ class InsuranceContactConsentTest extends TestCase
             ->assertInertia(fn ($page) => $page->where('answeredByClient', true)->where('answers.email', false)->where('answers.whatsapp', true));
     }
 
+    /**
+     * LF-101104 — `answeredByClient` follows the latest answer: after the team
+     * changes the client's answer, the page no longer calls it the client's own.
+     */
+    public function test_the_client_page_stops_calling_the_answers_the_clients_after_a_team_change(): void
+    {
+        [, , $holder] = $this->insuranceProposalReadyForApproval();
+        ClientContactConsent::record($holder, ['whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::WIZARD_QUESTIONS);
+        ClientContactConsent::record($holder, ['email' => false, 'whatsapp' => true], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+        $token = $holder->contactPreferencesToken();
+        $this->get(route('public.contact-preferences.show', ['token' => $token]))
+            ->assertInertia(fn ($page) => $page->where('answeredByClient', true));
+
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CONSULTANT_CHANGED, ClientContactConsent::CONSULTANT_QUESTIONS, User::factory()->create(), note: 'cliente pediu ao telefone');
+
+        $this->get(route('public.contact-preferences.show', ['token' => $token]))
+            ->assertInertia(fn ($page) => $page->where('answeredByClient', false)->where('answers.email', true)->where('answers.whatsapp', true));
+    }
+
     public function test_an_unknown_or_malformed_token_is_a_404(): void
     {
         $this->get(route('public.contact-preferences.show', ['token' => str_repeat('a', 64)]))->assertNotFound();
