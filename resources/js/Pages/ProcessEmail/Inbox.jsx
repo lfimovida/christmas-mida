@@ -206,14 +206,14 @@ function Toolbar({ filters, onCompose, canCompose, summaryVisit = null }) {
 function EmailList({ emails, filters, selectedId, summaryVisit = null }) {
     if (!emails.data.length) {
         return (
-            <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-neutral-500" data-testid="empty-list">
+            <div className="bg-white rounded-2xl p-6 shadow-sm text-sm text-neutral-500" data-testid="empty-list">
                 {filters.q || filters.desde || filters.ate ? "Nenhum email encontrado." : filters.pasta === "por_ler" ? "Não há emails por ler." : "Ainda não há emails nesta pasta."}
             </div>
         );
     }
 
     return (
-        <div className="bg-white rounded-2xl shadow-below overflow-hidden">
+        <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
             <ul className="divide-y divide-neutral-100" data-testid="email-list">
                 {emails.data.map((e) => (
                     <li key={e.id}>
@@ -289,7 +289,7 @@ function LinkToProcess({ email }) {
     }
 
     return (
-        <div className="mt-2 rounded-xl border border-neutral-200 p-3" data-testid="process-picker">
+        <div className="mt-2 rounded-lg border border-neutral-200 p-3" data-testid="process-picker">
             <form onSubmit={search} className="flex gap-2">
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Número do processo ou nome do titular" className="block w-full rounded-lg border-neutral-300 text-sm" aria-label="Procurar processo" autoFocus />
                 <button type="submit" disabled={busy} className="px-3 rounded-lg border border-neutral-300 text-sm font-bold text-neutral-600 disabled:opacity-60">Procurar</button>
@@ -378,7 +378,7 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
         : senderName || "Remetente desconhecido";
 
     return (
-        <article className="bg-white rounded-2xl p-4 sm:p-5 shadow-below" data-testid="email-detail">
+        <article className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm" data-testid="email-detail">
             <Link href={backHref} preserveState className="md:hidden mb-2 inline-block text-sm font-bold text-primary">← Voltar à lista</Link>
             <h2 className="text-lg font-extrabold text-neutral-900 break-words">{email.subject || "(sem assunto)"}</h2>
             <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-2 gap-y-0.5 text-xs text-neutral-600">
@@ -496,7 +496,7 @@ function Composer({ mode, email, send, onClose }) {
 
     return (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-            <form onSubmit={submit} className="w-full sm:max-w-2xl max-h-[95vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 shadow-xl" data-testid="composer">
+            <form onSubmit={submit} className="w-full sm:max-w-2xl max-h-[95vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 shadow-lg" data-testid="composer">
                 <div className="flex items-center justify-between">
                     <h2 className="text-lg font-extrabold text-primary">{title}</h2>
                     <button type="button" onClick={onClose} className="text-sm text-neutral-500" aria-label="Fechar">✕</button>
@@ -585,7 +585,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
                                                 {aiEnabled && selected.can_summarize && <AiSummary userId={auth?.user?.id} payload={{ type: "single_email", source_type: "process_email", source_id: selected.id }} label="Resumir este email com a MIDA" className="mt-3" />}
                                             </>
                                         ) : (
-                                            <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-neutral-500">Escolhe um email da lista para o leres.</div>
+                                            <div className="bg-white rounded-2xl p-6 shadow-sm text-sm text-neutral-500">Escolhe um email da lista para o leres.</div>
                                         )}
                                     </div>
                                 </div>

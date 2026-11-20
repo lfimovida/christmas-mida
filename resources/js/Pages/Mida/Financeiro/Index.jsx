@@ -17,7 +17,7 @@ export default function MidaFinanceiroIndex({ auth, finance }) {
                     </p>
                     <label className="block text-sm text-neutral-600 mb-3">
                         Mês (UTC)
-                        <input type="month" className="ml-3 rounded-md border-neutral-300 text-sm"
+                        <input type="month" className="ml-3 rounded-lg border-neutral-300 text-sm"
                             value={finance.from.slice(0, 7)}
                             onChange={(e) => e.target.value && router.get(route("mida-meetings.finance"), { month: e.target.value }, { preserveScroll: true })} />
                     </label>

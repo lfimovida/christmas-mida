@@ -173,7 +173,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                                         value={b.id}
                                         checked={chosenBanks.includes(b.id)}
                                         onChange={() => toggleBank(b.id)}
-                                        className="mt-0.5 w-5 h-5 rounded-md border-neutral-300 text-accent focus:ring-accent"
+                                        className="mt-0.5 w-5 h-5 rounded-lg border-neutral-300 text-accent focus:ring-accent"
                                     />
                                     <span className="min-w-0">
                                         <span className="font-semibold">{b.bank_name}</span>
