@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect } from '../../../fixtures/test';
 import { gotoReady } from '../../../helpers/wait.helper';
 import { expectNoPageErrors } from '../../../helpers/page-errors.helper';
@@ -23,7 +23,8 @@ const SIMULATED = 'Simulação — não enviado';
 
 const subjects = [
   { team: 'Seguros', path: () => `/proposta/revisao/apolice/${POLICY_ID}`, route: () => `/whatsapp-equipas/apolice/${POLICY_ID}/mensagens` },
-  { team: 'Imobiliário', path: () => `/imobiliario/processos/detalhe/${PROCESS_ID}`, route: () => `/whatsapp-equipas/imobiliario/${PROCESS_ID}/mensagens` },
+  // LF-1771: no imobiliário o painel vive no separador «Comunicações» (sem painel, cai no Resumo).
+  { team: 'Imobiliário', path: () => `/imobiliario/processos/detalhe/${PROCESS_ID}?tab=comunicacoes`, route: () => `/whatsapp-equipas/imobiliario/${PROCESS_ID}/mensagens` },
 ] as const;
 
 /** POST com a sessão da página (cookie + X-XSRF-TOKEN), como o Inertia faz. */
@@ -36,6 +37,17 @@ async function postAsPage(page: Page, url: string, data: Record<string, string>)
   });
 }
 
+/**
+ * The demo records are never reset, so every run adds messages to them; past
+ * WHATSAPP_COLLAPSE_THRESHOLD items the panel opens collapsed and hides the
+ * list. Expand it (the choice is remembered in localStorage across reloads).
+ */
+async function expandPanel(panel: Locator) {
+  const show = panel.getByRole('button', { name: /^Mostrar (comunicações|conversa)/ });
+  if (await show.isVisible()) await show.click();
+  await expect(panel.getByRole('button', { name: 'Recolher', exact: true })).toBeVisible();
+}
+
 test.describe('WhatsApp das equipas — CEO', () => {
   test.use({ role: 'ceo' });
   test.skip(!POLICY_ID || !PROCESS_ID, 'Sem E2E_WRITE_WA_POLICY_ID / E2E_WRITE_WA_PROCESS_ID (staging com a flag)');
@@ -45,8 +57,25 @@ test.describe('WhatsApp das equipas — CEO', () => {
       await gotoReady(page, s.path());
       const panel = page.getByTestId('team-whatsapp-panel');
       await expect(panel).toHaveCount(1);
-      await expect(panel).toHaveAttribute('aria-label', `WhatsApp ${s.team}`);
+      // LF-1772 (#1240): o painel passou a «Comunicações <equipa>».
+      await expect(panel).toHaveAttribute('aria-label', `Comunicações ${s.team}`);
       await expect(panel.getByTestId('team-whatsapp-simulation-note')).toContainText('Nada é enviado ao cliente');
+      await expandPanel(panel);
+
+      // LF-1772 (#1240): texto livre só com a janela de 24 h aberta. Os
+      // registos da demo podem ter mais de 24 h: abre-a com uma mensagem do
+      // cliente simulada (só DEV/stagings). A janela em si: team-communications.spec.ts.
+      if ((await panel.getByTestId('team-whatsapp-window').getAttribute('data-open')) === 'false') {
+        const dev = panel.getByTestId('team-whatsapp-dev-inbound');
+        await dev.locator('summary').click();
+        await dev.getByLabel('Mensagem do cliente (simulada)').fill(e2eName(`WA ${s.team} cliente`));
+        await dev.getByRole('button', { name: 'Simular recebida' }).click();
+        await expect(panel.getByTestId('team-whatsapp-window')).toHaveAttribute('data-open', 'true');
+        await page.reload();
+      }
+      // Com a janela aberta à primeira, o ecrã começa em texto livre; depois de
+      // a abrir nesta página, recarregou-se: idem.
+      await expect(panel.getByTestId('team-whatsapp-template')).toHaveValue('');
 
       const text = e2eName(`WA ${s.team}`);
       await panel.getByLabel('Mensagem para o cliente').fill(text);

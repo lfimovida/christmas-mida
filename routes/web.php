@@ -326,6 +326,13 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
         ->middleware('throttle:rgpd-whatsapp-consent')
         ->name('public.rgpd.whatsapp');
 
+    // RGPD de uma pessoa numa proposta de SEGURO (LF-1113 fase 1b) — o mesmo
+    // mecanismo, tabela e texto próprios. Com a flag desligada responde 404.
+    Route::get('/rgpd-seguro/{token}', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'show'])->name('public.insurance-rgpd.show');
+    Route::post('/rgpd-seguro/{token}/aceitar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'accept'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.accept');
+    Route::post('/rgpd-seguro/{token}/recusar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'reject'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.reject');
+    Route::post('/rgpd-seguro/{token}/retirar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'withdraw'])->middleware('throttle:rgpd-withdrawal')->name('public.insurance-rgpd.withdraw');
+
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
     // mecanismo do crédito, noutra tabela e com o âmbito da mediação.
     Route::get('/rgpd-imobiliario/{token}', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'show'])->name('public.real-estate-rgpd.show');
@@ -335,6 +342,17 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::post('/rgpd-imobiliario/{token}/retirar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'withdraw'])
         ->middleware('throttle:rgpd-withdrawal')
         ->name('public.real-estate-rgpd.withdraw');
+
+    // LF-1772 (fatia 2): o cliente autoriza (ou recusa / retira) que a Mida
+    // grave as reuniões do seu registo e faça a ata. Token de 64 caracteres,
+    // sem autenticação; pedido uma vez por registo.
+    Route::get('/gravacao/{token}', [\App\Http\Controllers\TeamRecordingConsentController::class, 'show'])->name('public.team-recording-consent.show');
+    Route::post('/gravacao/{token}/aceitar', [\App\Http\Controllers\TeamRecordingConsentController::class, 'accept'])
+        ->middleware('throttle:team-recording-consent')
+        ->name('public.team-recording-consent.accept');
+    Route::post('/gravacao/{token}/retirar', [\App\Http\Controllers\TeamRecordingConsentController::class, 'withdraw'])
+        ->middleware('throttle:team-recording-consent')
+        ->name('public.team-recording-consent.withdraw');
 
     // O proprietário revê as condições e envia-nos o contrato de angariação
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
@@ -386,6 +404,9 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
     Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view')
         ->where('documentId', '[0-9]{1,18}'); // LF-100471: id não numérico/enorme era um 500
+    // LF-1792 — o formulário que a gestora anexou a um pedido «Outros documentos».
+    Route::get('/docs/{token}/formulario/{requestId}', [\App\Http\Controllers\DocumentUploadController::class, 'downloadExtraTemplate'])->name('public.docs.extra-template')
+        ->where('requestId', '[0-9]{1,18}');
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->middleware('throttle:public-token-upload')->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->middleware('throttle:public-token-upload')->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->middleware('throttle:public-token-action')->name('public.docs.submit');
@@ -858,6 +879,20 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canManageDocsValidation,canEditProposal')
             ->whereNumber('requestId')
             ->name('process.docs.extra-requests.destroy');
+        // LF-1792 — o formulário (opcional) de um pedido: anexar/substituir,
+        // tirar, e descarregar (este com a regra dos documentos do processo).
+        Route::post('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'storeExtraDocRequestTemplate'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.store');
+        Route::delete('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'destroyExtraDocRequestTemplate'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.destroy');
+        Route::get('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'showExtraDocRequestTemplate'])
+            ->middleware('authz:canViewProposalDocuments')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.show');
         // LF-1460 — documentos do imóvel para a avaliação: pedir/reenviar,
         // lembrar o cliente, e o estado «Avaliação pedida em <data>».
         Route::post('/{proposalId}/imovel/pedido', [\App\Http\Controllers\ProcessManagementController::class, 'sendPropertyDocsRequest'])
@@ -921,6 +956,19 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canViewProposalDocuments,canEditProposal')
             ->middleware('throttle:process-whatsapp-save-document')
             ->name('process.whatsapp.media.save-document');
+
+        // LF-1465 — «Transcrever» uma nota de voz da conversa. A pedido e uma vez
+        // por mensagem (o 2.º clique devolve o texto guardado); cada chamada que
+        // chega ao Azure custa dinheiro, por isso o limite é curto (limitador próprio,
+        // por utilizador: não partilha o contador com as outras rotas).
+        Route::post('/{proposalId}/whatsapp/mensagens/{messageId}/transcrever', \App\Http\Controllers\WhatsAppTranscriptionController::class)
+            ->whereNumber('proposalId')
+            ->whereNumber('messageId')
+            ->middleware(['authz:authorizeAndStart', 'throttle:whatsapp-transcribe'])
+            ->name('process.whatsapp.transcribe');
+        Route::get('/{proposalId}/whatsapp/mensagens/{messageId}/transcrever', \App\Http\Controllers\WhatsAppTranscriptionController::class)
+            ->whereNumber('proposalId')->whereNumber('messageId')
+            ->name('process.whatsapp.transcription-status');
 
         // Throttled since LF-152: a note addressed to the client can now carry a
         // free-text WhatsApp, which is the one action on this page that puts a
@@ -1360,6 +1408,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
         // Só fora de produção: uma mensagem «do cliente» para a demonstração.
         Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
+        // LF-1772 (fatia 2): marcar uma reunião no registo e enviar o convite.
+        Route::post('/reunioes', [\App\Http\Controllers\TeamWhatsAppController::class, 'scheduleMeeting'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.meeting');
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {

@@ -842,6 +842,59 @@ test('LF-100715: scroll and back answer with a snapshot; back with no history is
   assert.equal((await n.send('back', { hosts: H })).error, 'no_history');
 });
 
+test('#1176 (Vitor 17/11): back after a followed link reopens the page the run left, though Chrome skipped that history entry', async () => {
+  // Real Chrome (verified 147): after the driver's location.assign (no user gesture) tabs.goBack throws
+  // «Cannot find a next page in history.» — noHistory models exactly that.
+  const DOC = `https://${RV}/Agentes/Apolice.aspx?n=1`;
+  let w;
+  w = boot({ noHistory: true, driver: { onClick: () => setTimeout(() => {
+    w.tabs.get(10).url = DOC; w.chrome.tabs.onUpdated.fire(10, { status: 'loading' }); w.chrome.tabs.onUpdated.fire(10, { status: 'complete' });
+  }, 5) } });
+  await w.send('start', SITE_START);
+  const clicked = await w.send('click', { n: 1, hosts: H });
+  assert.equal(clicked.result.url, DOC);
+  const back = await w.send('back', { hosts: H });
+  assert.equal(back.ok, true, `back failed: ${back.error}`);
+  assert.equal(back.result.url, PAGE, 'back on the page the link was followed from');
+  assert.deepEqual(w.calls.updated.at(-1), { id: 10, url: PAGE, active: undefined });
+  assert.deepEqual(w.calls.back, [], 'the tab history (which Chrome skipped) is not used');
+  // Nothing left to go back to inside the run: the tab history answers (here none).
+  assert.equal((await w.send('back', { hosts: H })).error, 'no_history');
+  // A new run never inherits the old run's pages (the old one left PAGE; the new one starts on DOC).
+  w.tabs.get(10).url = PAGE;
+  assert.equal((await w.send('click', { n: 1, hosts: H })).result.url, DOC);
+  await w.send('start', { ...SITE_START, url: DOC });
+  assert.equal((await w.send('back', { hosts: H })).error, 'no_history');
+});
+
+test('#1176: a remembered page the tab is already on (the person went back by hand) is skipped, not reloaded', async () => {
+  const DOC = `https://${RV}/Agentes/Apolice.aspx?n=1`;
+  let w;
+  w = boot({ noHistory: true, driver: { onClick: () => setTimeout(() => {
+    w.tabs.get(10).url = DOC; w.chrome.tabs.onUpdated.fire(10, { status: 'loading' }); w.chrome.tabs.onUpdated.fire(10, { status: 'complete' });
+  }, 5) } });
+  await w.send('start', SITE_START);
+  assert.equal((await w.send('click', { n: 1, hosts: H })).result.url, DOC);
+  w.tabs.get(10).url = PAGE; // the person's own «back»
+  const updates = w.calls.updated.length;
+  assert.equal((await w.send('back', { hosts: H })).error, 'no_history', 'falls to the tab history');
+  assert.equal(w.calls.updated.length, updates, 'PAGE is not reloaded on itself');
+});
+
+test('#1176: back never reopens a remembered page the command does not allow', async () => {
+  const WWW = 'www.realvidaseguros.pt';
+  const OTHER = `https://${WWW}/x`;
+  let w;
+  w = boot({ noHistory: true, driver: { onClick: () => setTimeout(() => {
+    w.tabs.get(10).url = PAGE + '?p=2'; w.chrome.tabs.onUpdated.fire(10, { status: 'loading' }); w.chrome.tabs.onUpdated.fire(10, { status: 'complete' });
+  }, 5) } });
+  await w.send('start', { ...SITE_START, url: OTHER, hosts: [RV, WWW] });
+  assert.equal((await w.send('click', { n: 1, hosts: [RV, WWW] })).ok, true);
+  const r = await w.send('back', { hosts: H });
+  assert.equal(r.error, 'host_not_allowed');
+  assert.equal(w.calls.updated.filter((u) => u.url === OTHER).length, 1, 'only the start opened it, back never did');
+});
+
 test('LF-100715: type, scroll and back count as actions (the 30-action limit)', async () => {
   const w = boot();
   await w.send('start', SITE_START);
