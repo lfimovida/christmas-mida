@@ -74,8 +74,10 @@ class AcademyClassesController extends Controller
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
-        // Get classes where this trainer is assigned (main formador OR additional trainer)
-        $query = AcademyClass::forTrainer($trainer->id);
+        // Turmas em que dá formação (principal ou adicional) e as turmas globais
+        // (formador_id null): as mesmas que abre (show), em que inscreve e que o
+        // painel conta (LF-100824; antes a lista deixava as globais de fora).
+        $query = AcademyClass::forTrainer($trainer->id, includeGlobal: true);
 
         // Filter by status
         // - If status is explicitly provided (even if empty string), use it
