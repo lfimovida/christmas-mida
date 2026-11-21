@@ -143,3 +143,16 @@ test('MIDA_MEET_PARALLEL_KB=0: the old order (KB only after the platform answers
     const kbStart = chat.log.find((x) => x[0] === 'kb-start')[1];
     assert.ok(kbStart - ask.calls[0].at >= 190, 'KB started after the platform');
 });
+
+test('the platform answers while the KB search is still running: the KB LLM call is skipped (no cost for nothing)', async () => {
+    const chat = timedChat(50);
+    const searchKb = async () => { await h.sleep(300); return [{ src: 'seguro-saude.md', h: 'Coberturas', c: 'O seguro cobre consultas.' }]; };
+    const ask = platform(50, handled({ reply: 'Criei a lead.' }));
+    const { m } = meeting({ chat, searchKb, askPlatformAssistant: ask });
+    const av = avatar(m);
+    await m.handleUtterance('Ana', 'Mida, cria uma lead para o João Teste.');
+    await m.chain;
+    await h.sleep(400); // the search finishes after the platform reply
+    assert.deepEqual(av.spoken(), ['Criei a lead.']);
+    assert.equal(chat.log.filter((x) => x[0] === 'kb-start').length, 0, 'no KB LLM call after the platform answered');
+});

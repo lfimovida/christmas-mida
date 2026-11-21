@@ -54,7 +54,8 @@ test('a woken request goes to the platform and its reply is spoken, not the KB a
         [{ text: 'cria uma lead para o João Teste.', speaker: 'Ana', followUp: false }]);
     assert.deepEqual(av.spoken(), ['Criei a lead do João Teste.']);
     // LF-101021: a KB answer may have started alongside the platform request; it is never spoken.
-    assert.ok(!h.lib.store.readJsonl(m.sid, 'live.jsonl').some((l) => /^Resposta:/.test(l.text)), 'no KB answer spoken');
+    // Exact list of what she said (a KB answer would be a second line, e.g. «Resposta: …» from the fake chat).
+    assert.deepEqual(h.lib.store.readJsonl(m.sid, 'live.jsonl').filter((l) => l.mida).map((l) => l.text), ['Criei a lead do João Teste.'], 'no KB answer spoken');
     assert.ok(events.some((e) => e.kind === 'decision' && e.decision === 'assistant'));
     // Spoken reply lands in the transcript, so it is in the minutes.
     assert.ok(h.lib.store.readJsonl(m.sid, 'live.jsonl').some((l) => l.mida && l.text === 'Criei a lead do João Teste.'));
