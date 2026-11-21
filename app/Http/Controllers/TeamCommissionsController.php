@@ -135,7 +135,9 @@ class TeamCommissionsController extends Controller
                 $slug = $commission->commissionStatus->slug ?? 'pending-receipt';
                 $paid = $slug === 'paid';
 
-                // Uma pessoa com duas linhas no mesmo mês (não devia haver) soma.
+                // Uma pessoa com duas linhas no mesmo mês (não devia haver) soma,
+                // mas conta uma vez em «pessoas» (LF-100606).
+                $firstRowThisMonth = ! isset($cells[$key]);
                 $cells[$key] = [
                     'net_amount' => round(($cells[$key]['net_amount'] ?? 0) + $net, 2),
                     'status' => $slug,
@@ -147,7 +149,9 @@ class TeamCommissionsController extends Controller
                 if (isset($totals[$key])) {
                     $totals[$key]['net_amount'] += $net;
                     $totals[$key]['paid_amount'] += $paid ? $net : 0;
-                    $totals[$key]['people']++;
+                    if ($firstRowThisMonth) {
+                        $totals[$key]['people']++;
+                    }
                 }
             }
 

@@ -13,3 +13,4 @@ export { DataTable, toggleAllKeys, toggleKey, sortIconFor } from "./data-table";
 export { ListRow } from "./list-row";
 export { SelectBox } from "./select-box";
 export { TablePager, rangeLabel } from "./table-pager";
+export { StatGrid, StatTile, STAT_TILE_TONES } from "./stat-tile";
