@@ -33,8 +33,11 @@ class InsuranceProposal2EntryStepsTest extends TestCase
         $this->withoutVite();
         config(['features.insurance_proposal_2' => true]);
 
-        Role::findOrCreate('Consultant', 'web');
-        Role::findOrCreate('Coordinator', 'web');
+        // The issuer list reads every role the classic emission page reads
+        // (Spatie throws on a role that does not exist), so seed them all.
+        foreach (['Consultant', 'TeamDirector', 'JuniorDistrictDirector', ...\App\Http\Controllers\InsuranceProposal2Controller::COORDINATOR_ROLES] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
         $this->consultant = User::factory()->create();
         $this->consultant->assignRole('Consultant');
 
