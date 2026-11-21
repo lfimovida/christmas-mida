@@ -138,6 +138,9 @@ class MidaRealtimeVoiceTest extends TestCase
 
     public function test_the_session_sends_the_ga_shape_with_pt_pt_instructions_and_the_roles_tools(): void
     {
+        // expires_in is computed from the clock: unfrozen, a second boundary between
+        // the fake and the assertion gave 59 (suite on #1543 848bb82, 21/11, box swapping).
+        $this->freezeTime();
         $this->fakeAzure(now()->getTimestamp() + 60);
         $user = $this->staff('FinancialDirector', 'rt-session@synthetic.test');
 
