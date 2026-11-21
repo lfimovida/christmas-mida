@@ -319,6 +319,19 @@ class FundingProposalEmissionController extends Controller
             return response()->json(['error' => $message], 422);
         }
 
+        // LF-101113 — secondHolderPost only checks when the 2nd holder step is
+        // posted: holder 1 edited afterwards to holder 2's email, then a jump to
+        // funding-details, reached here with one email for both RGPD requests.
+        $firstEmail = trim((string) ($steps['proposal.first-holder']['email'] ?? ''));
+        $secondEmail = trim((string) ($steps['proposal.second-holder']['email'] ?? ''));
+        if ($firstEmail !== '' && strcasecmp($firstEmail, $secondEmail) === 0) {
+            $message = \App\Http\Controllers\ProcessManagementController::SAME_HOLDER_EMAIL_MESSAGE;
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['general' => $message]);
+            }
+            return response()->json(['error' => $message], 422);
+        }
+
         // LF-100554 — the mandatory check below counts session entries: drop
         // the ones whose file this session did not upload, and say so.
         [$proposal, $discarded, $unconfirmed, $duplicated] = CCDocumentController::reconcileFundingSessionDocuments($proposal);

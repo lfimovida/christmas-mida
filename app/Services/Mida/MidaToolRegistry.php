@@ -4876,6 +4876,11 @@ class MidaToolRegistry
                 'second_holder_email' => (string) $args['second_holder_email'],
                 'second_holder_phone' => (string) $args['second_holder_phone'],
             ];
+            // LF-101113 — refused before the preview, so the user is never asked to
+            // confirm a process the store will refuse (it re-checks the same rule).
+            if (strcasecmp(trim($payload['second_holder_email']), trim($payload['client_email'])) === 0) {
+                return $this->fail(ProcessManagementController::SAME_HOLDER_EMAIL_MESSAGE.' Peça ao utilizador o email do 2.º titular.');
+            }
         }
 
         // "Associar agente": the process is created on behalf of another agent.
