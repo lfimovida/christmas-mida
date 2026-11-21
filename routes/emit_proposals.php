@@ -55,7 +55,7 @@ Route::middleware(['auth', 'proposal'])->group(function () {
 
         Route::group(['prefix' => 'seguros', 'middleware' => \App\Http\Middleware\EnsureInsuranceStepPrerequisites::class], function () {
             Route::get('/tipo', [InsuranceProposal2Controller::class, 'type'])->name('proposal.insurance.type');
-            Route::post('/tipo', [InsuranceProposal2Controller::class, 'typePost'])->name('proposal.insurance.type-post');
+            Route::post('/tipo', [InsuranceProposal2Controller::class, 'typePost'])->middleware('authz:assertCanIssueAs')->name('proposal.insurance.type-post');
             Route::get('/tomador-2', [InsuranceProposal2Controller::class, 'holder'])->name('proposal.insurance.holder');
             Route::post('/tomador-2', [InsuranceProposal2Controller::class, 'holderPost'])->name('proposal.insurance.holder-post');
         });
