@@ -169,6 +169,9 @@ final class EmissionCitizenCard
      */
     public static function bindToStep(array $proposal, string $step): array
     {
+        if ((self::STEPS[$step] ?? null) === 1) {
+            $proposal = self::bindRead($proposal, $step);
+        }
         $pending = $proposal['cc_first'][$step] ?? null;
         unset($proposal['cc_first'][$step]);
         if (! is_array($pending)) {
@@ -242,6 +245,67 @@ final class EmissionCitizenCard
         }
 
         return $proposal;
+    }
+
+    /**
+     * LF-1773 (addendum 19/11) — a reading of this insurance person's CC is
+     * about to go to the model, on the consultant's declaration and before
+     * any RGPD consent exists. Kept in the session: WHEN and WHO, never what
+     * was read. The earliest pending read of the step stays. Insurance only
+     * and only with INSURANCE_RGPD_CONSENT_ENABLED (it ends on the person's
+     * consent row).
+     */
+    public static function noteRead(array $proposal, string $step, ?int $userId): array
+    {
+        if ((self::STEPS[$step] ?? null) !== 1 || ! \App\Models\InsuranceRgpdConsent::enabled()) {
+            return $proposal;
+        }
+        $proposal['cc_reads_pending'][$step] ??= ['at' => now()->toIso8601String(), 'by' => $userId];
+
+        return $proposal;
+    }
+
+    /**
+     * LF-1773 — the person's form was submitted: the pending read now belongs
+     * to that person, by the LF-100554 fingerprint (document + NIF). A later
+     * change of person in the same step no longer matches it. Same person
+     * read again: the earliest read stays.
+     */
+    private static function bindRead(array $proposal, string $step): array
+    {
+        $pending = $proposal['cc_reads_pending'][$step] ?? null;
+        unset($proposal['cc_reads_pending'][$step]);
+        if (! is_array($pending)) {
+            return $proposal;
+        }
+        $fingerprint = CCDocumentController::insuranceTitularToken($step, $proposal['steps'][$step] ?? []);
+        $existing = $proposal['cc_reads'][$step] ?? null;
+        if (is_array($existing) && ($existing['fingerprint'] ?? null) === $fingerprint && ($existing['at'] ?? '') <= $pending['at']) {
+            return $proposal;
+        }
+        $proposal['cc_reads'][$step] = $pending + ['fingerprint' => $fingerprint];
+
+        return $proposal;
+    }
+
+    /**
+     * LF-1773 — the reads that still belong to the person now in each step
+     * (fingerprint unchanged), for the submit.
+     *
+     * @return array<string, array{at: string, by: ?int}>
+     */
+    public static function boundReads(array $proposal): array
+    {
+        $reads = [];
+        foreach ((array) ($proposal['cc_reads'] ?? []) as $step => $read) {
+            $data = $proposal['steps'][$step] ?? null;
+            if (is_array($read) && is_array($data)
+                && ($read['fingerprint'] ?? null) === CCDocumentController::insuranceTitularToken($step, $data)) {
+                $reads[$step] = ['at' => $read['at'], 'by' => $read['by'] ?? null];
+            }
+        }
+
+        return $reads;
     }
 
     /** Apaga os ficheiros do passo do CC de uma pessoa (o consultor recomeçou ou removeu). */
