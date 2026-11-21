@@ -214,6 +214,8 @@ class InsuranceProposal2Controller extends Controller
             'question' => $proposal['steps'][self::QUESTION] ?? null,
             'stepData' => $proposal['steps'][self::HOLDER] ?? $leadPrefill,
             'ccFirst' => EmissionCitizenCard::props(self::HOLDER, $proposal),
+            // LF-1773 — as the classic «Dados do tomador»: the WhatsApp question (PersonRequest requires it on this post).
+            'asksContactConsent' => \App\Models\ClientContactConsent::insuranceEnabled(),
             'genders' => Gender::all(),
             'insuranceTypeId' => (int) $proposal['steps'][self::TYPE]['insurance'],
             'insuranceTypeName' => InsuranceType::whereKey($proposal['steps'][self::TYPE]['insurance'])->value('name'),

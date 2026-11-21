@@ -27,6 +27,8 @@ export default function Holder({
     insuranceTypeId = null,
     insuranceTypeName = null,
     simulation = null,
+    // LF-1773 — the WhatsApp question on the policyholder's own form (server flag).
+    asksContactConsent = false,
 }) {
     const initial = question?.is_first_insured;
     const [answer, setAnswer] = useState(initial === true || initial === false ? initial : null);
@@ -98,6 +100,7 @@ export default function Holder({
                         ccFirst={ccFirst}
                         postRoute={route("proposal.insurance.holder-post")}
                         extraFields={{ is_first_insured: false }}
+                        asksContactConsent={asksContactConsent}
                     />
                 </Card>
             )}

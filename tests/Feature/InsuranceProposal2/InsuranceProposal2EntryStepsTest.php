@@ -328,6 +328,29 @@ class InsuranceProposal2EntryStepsTest extends TestCase
         $this->assertSame('proposal.policyholder', session('proposal.current_route'));
     }
 
+    public function test_holder_asks_the_whatsapp_consent_like_the_classic_page_only_with_the_switch(): void
+    {
+        // LF-1773 (main): the classic «Dados do tomador» asks it; PersonRequest requires it on this post too.
+        config(['services.insurance_contact_consent.enabled' => true]);
+
+        $page = $this->withSteps(self::withType())->get(route('proposal.insurance.holder'))->assertOk()->viewData('page');
+        $this->assertTrue($page['props']['asksContactConsent']);
+
+        $this->withSteps(self::withType())
+            ->post(route('proposal.insurance.holder-post'), $this->holder(['is_first_insured' => false]))
+            ->assertSessionHasErrors('contact_consent_whatsapp');
+
+        $this->withSteps(self::withType())
+            ->post(route('proposal.insurance.holder-post'), $this->holder(['is_first_insured' => false, 'contact_consent_whatsapp' => false]))
+            ->assertSessionHasNoErrors();
+        $this->assertArrayHasKey('contact_consent_whatsapp', session('proposal.steps')['proposal.policyholder']);
+        $this->assertFalse((bool) session('proposal.steps')['proposal.policyholder']['contact_consent_whatsapp']);
+
+        config(['services.insurance_contact_consent.enabled' => false]);
+        $page = $this->withSteps(self::withType())->get(route('proposal.insurance.holder'))->assertOk()->viewData('page');
+        $this->assertFalse($page['props']['asksContactConsent']);
+    }
+
     public function test_holder_page_offers_the_lead_contacts_when_no_holder_is_stored(): void
     {
         $prefill = ['name' => 'Lead Sintética', 'email' => 'lead@example.invalid'];
