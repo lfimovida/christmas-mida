@@ -31,7 +31,7 @@ final class ContactConsentSummary
             'email' => $current[ClientContactConsent::CHANNEL_EMAIL],
             'whatsapp' => $current[ClientContactConsent::CHANNEL_WHATSAPP],
             'email_by_default' => $latest !== null && $current[ClientContactConsent::CHANNEL_EMAIL] === null,
-            'client_answered' => ClientContactConsent::clientAnswered($holder),
+            'client_answered' => ClientContactConsent::clientEverAnswered($holder),
             'refused_all' => ClientContactConsent::refusedAll($holder),
             'origin' => $latest ? $latest['source_label'] . ' · ' . $latest['at_formatted'] : null,
             'history' => $history,

@@ -352,3 +352,113 @@ test('«Aceito» refused by the server (form still shown): nothing takes the foc
     assert.deepEqual(focused, []);
     tree.unmount();
 });
+
+// ---- LF-1925 (Ricardo, 20/11/2026): «Aceito» covers the automatic CC reading ----
+// No optional box any more; the required purpose says the reading happens («voltar a
+// ler» after the emission wizard read the CC). While «Não autorizei» is chosen the same
+// place says no reading will happen; both texts share one grid cell so the radios below
+// never move. «Aceito» posts no `cc_reading`.
+
+const CC_NOTICE = 'Para preencher a proposta, podemos ler automaticamente o nome e a data de nascimento do seu Cartão de Cidadão, sempre revistos por uma pessoa.';
+const CC_NOTICE_AGAIN = 'Para preencher a proposta, podemos voltar a ler automaticamente o nome e a data de nascimento do seu Cartão de Cidadão, sempre revistos por uma pessoa.';
+const CC_CONTESTED = 'Como não autorizou a leitura, não faremos leituras automáticas do seu Cartão de Cidadão.';
+const HINT_BOX = 'Marque a autorização obrigatória acima para continuar.';
+const HINT_QUESTION = 'Responda à pergunta sobre a leitura do seu Cartão de Cidadão para continuar.';
+const WIZARD_READ = { date: '19/11/2026', consultant: null, copyKept: false };
+const ccReadingBox = (tree) => findAll(tree, (n) => n.props?.id === 'cc_reading' || n.props?.['data-testid'] === 'insurance-rgpd-cc-reading');
+const submitAccept = (tree) => {
+    globalThis.__rgpdPosts = [];
+    const form = findAll(tree, (n) => n.type === 'form' && byTestId(n, 'insurance-rgpd-accept-hint'))[0];
+    act(() => form.props.onSubmit({ preventDefault: () => {} }));
+    return globalThis.__rgpdPosts[0];
+};
+
+test('LF-1925: the required purpose says the CC reading; no optional box; «Aceito» posts no cc_reading', () => {
+    const { tree } = mountPage(pageProps(null));
+    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-cc-reading-notice')), CC_NOTICE);
+    assert.deepEqual(ccReadingBox(tree), [], 'no optional checkbox');
+    assert.ok(!textOf(tree).includes('Opcional'));
+    assert.ok(!textOf(tree).includes('Não faremos a leitura automática'), 'the box hint is gone (the refusal dialog keeps its own text)');
+    const post = submitAccept(tree);
+    assert.equal(post.url, 'public.insurance-rgpd.accept');
+    assert.ok(!('cc_reading' in post.body), JSON.stringify(post.body));
+    tree.unmount();
+});
+
+// The notice's grid cell after a wizard reading: [visible text, hidden text] — both always rendered.
+const noticeCell = (tree) => {
+    const cell = findAll(tree, (n) => n.type === 'div' && n.props['aria-live'] === 'polite' && /\bgrid\b/.test(n.props.className ?? ''))[0];
+    const [shown, hidden] = [false, true].map((h) => (cell?.children ?? []).filter((p) => (p.props['aria-hidden'] === 'true') === h));
+    return { cell, shown, hidden };
+};
+
+test('LF-1925: after a wizard reading the notice says «voltar a ler», swaps in place on «Não autorizei» and back on «Confirmo»', () => {
+    const { tree } = mountPage(pageProps(null, { ccRead: WIZARD_READ }));
+    const answer = (value) => act(() => findAll(tree, (n) => n.type === 'input' && n.props.id === `cc_read_answer_${value}`)[0].props.onChange());
+    const check = (visible, invisible, why) => {
+        const { cell, shown, hidden } = noticeCell(tree);
+        assert.ok(cell, why);
+        assert.deepEqual(shown.map(textOf), [visible], why);
+        assert.deepEqual(hidden.map(textOf), [invisible], `${why}: the other text keeps its height`);
+        assert.ok(hidden.every((p) => /\binvisible\b/.test(p.props.className) && !p.props['data-testid']), why);
+        assert.ok([...shown, ...hidden].every((p) => /col-start-1 row-start-1/.test(p.props.className)), `${why}: one grid cell`);
+        assert.equal(textOf(byTestId(tree, 'insurance-rgpd-cc-reading-notice')), visible, why);
+    };
+    check(CC_NOTICE_AGAIN, CC_CONTESTED, 'nothing chosen yet');
+    answer('contest');
+    check(CC_CONTESTED, CC_NOTICE_AGAIN, '«Não autorizei» chosen');
+    assert.ok(byTestId(tree, 'insurance-rgpd-cc-read'), 'the wizard-reading paragraph stays');
+    answer('confirm');
+    check(CC_NOTICE_AGAIN, CC_CONTESTED, 'back after switching to «Confirmo»');
+    assert.deepEqual(ccReadingBox(tree), []);
+    const post = submitAccept(tree);
+    assert.equal(post.body.cc_read_answer, 'confirm');
+    assert.ok(!('cc_reading' in post.body), JSON.stringify(post.body));
+    tree.unmount();
+});
+
+test('LF-1925: without a wizard reading, one plain notice and no contest text', () => {
+    const { tree } = mountPage(pageProps(null));
+    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-cc-reading-notice')), CC_NOTICE);
+    assert.equal(noticeCell(tree).cell, undefined);
+    assert.ok(!textOf(tree).includes(CC_CONTESTED));
+    tree.unmount();
+});
+
+test('LF-1925: a person whose document is not a CC sees no notice at all', () => {
+    const { tree } = mountPage(pageProps(null, { ccReadable: false }));
+    assert.equal(byTestId(tree, 'insurance-rgpd-cc-reading-notice'), null);
+    assert.equal(noticeCell(tree).cell, undefined, 'no swap cell either');
+    assert.ok(!textOf(tree).includes('ler automaticamente'));
+    assert.ok(textOf(tree).includes('Analisar e emitir a proposta de seguro'), 'the required purpose stays');
+    tree.unmount();
+});
+
+test('LF-1925: the CC question is a question, and the hint names what is missing', () => {
+    const { tree } = mountPage(pageProps(null, { ccRead: WIZARD_READ }));
+    const legend = findAll(tree, (n) => n.type === 'legend')[0];
+    assert.equal(textOf(legend), 'Autorizou a leitura do seu Cartão de Cidadão feita a 19/11/2026?');
+    const hint = () => textOf(byTestId(tree, 'insurance-rgpd-accept-hint'));
+    const click = (id) => act(() => findAll(tree, (n) => n.type === 'input' && n.props.id === id)[0].props.onChange({ target: { checked: true } }));
+    assert.equal(hint(), HINT_BOX, 'both missing');
+    click('terms_accepted');
+    assert.equal(hint(), HINT_QUESTION, 'box ticked, question unanswered');
+    assert.ok(acceptButton(tree).props.disabled);
+    click('cc_read_answer_confirm');
+    assert.equal(byTestId(tree, 'insurance-rgpd-accept-hint'), null, 'nothing missing');
+    tree.unmount();
+    const question = mountPage(pageProps(null, { ccRead: WIZARD_READ }));
+    act(() => findAll(question.tree, (n) => n.type === 'input' && n.props.id === 'cc_read_answer_contest')[0].props.onChange());
+    assert.equal(textOf(byTestId(question.tree, 'insurance-rgpd-accept-hint')), HINT_BOX, 'question answered, box not ticked');
+    question.tree.unmount();
+    const noRead = mountPage(pageProps(null));
+    assert.equal(textOf(byTestId(noRead.tree, 'insurance-rgpd-accept-hint')), HINT_BOX, 'no wizard reading');
+    noRead.tree.unmount();
+});
+
+test('LF-1925: once signed, no «não autorizou a leitura automática» line', () => {
+    const { tree } = mountPage(pageProps(null, { state: 'accepted', signedAt: '2026-11-20T10:00:00Z', ccRead: WIZARD_READ, ccReadingDeclined: true }));
+    assert.equal(byTestId(tree, 'insurance-rgpd-cc-reading-declined'), null);
+    assert.ok(!textOf(tree).includes('Não faremos mais leituras automáticas'));
+    tree.unmount();
+});
