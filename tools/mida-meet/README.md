@@ -26,6 +26,15 @@ answer (Azure OpenAI + read-only knowledge base of public documents) → Azure T
 camera. At the end: Recall recording + Recall's diarised pt transcript → minutes written in 15-minute blocks
 and merged.
 
+Turn-taking (LF-100584): Mida answers only when called by name (or in the follow-up/confirmation windows), and
+starts speaking only in a real pause (no `speech_on` open, no fresh STT partial for `MIDA_MEET_TURN_PAUSE_MS`).
+She speaks sentence by sentence. When someone else speaks over her for `MIDA_MEET_BARGE_IN_MIN_SPEECH_MS`, the
+TTS stops (synthesis aborted, `stop` flushes the page's audio) and the sentence is kept: «não, não, continua»,
+«podes continuar», «diz, diz»… resume there with «Como dizia, …»; a new question drops the old answer. An
+interruption is never the «sim» of a pending action: a confirmation question cut short is asked again, and a
+«sim» that started before the question finished playing is never its answer. A barge-in stops only her current
+speech (queued requests are still answered). Platform replies are never written to the meeting chat.
+
 It started as the LF-100505 prototype (mida-meet.outsmartis.dev). The prototype's own admin panel and the
 IMAP auto-join are still in the code, off by default (see env).
 
@@ -91,7 +100,8 @@ creation), JSON, header `X-Mida-Meet-Delivery: <uuid>:<n>` (same value on every 
   - `transcript`: a final live line from Azure STT (`speaker` from Recall's speech events, `rel` seconds).
   - `mida_said`: what Mida said, `channel: voice|chat` (chat = no avatar page, or a proactive hint with `confidence`).
   - `decision`: the wake-word/answer log (`decision`: addressed, bare, mention, weak-confirmed, muted, answer,
-    proactive-chat, proactive-skip, chat-fallback, greet, leave…); utterances without a wake word are not sent.
+    proactive-chat, proactive-skip, chat-fallback, greet, leave, turn-wait, turn-held, held-delivered, barge-in,
+    interruption, resume-speech, dropped, chat-withheld, vad-missing…); utterances without a wake word are not sent.
   - `chat`: a participant's chat message in the meeting.
   - `state`: `text` = new status (`joining|live|ended|failed`) or `muted|unmuted|suggestions_on|suggestions_off`.
   - `error`: STT, LLM, TTS, Recall or download errors (the meeting goes on).
@@ -217,6 +227,13 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 | `MIDA_MEET_RETENTION_DAYS` | `30` | The daily sweep deletes `ended`/`failed` meetings older than this |
 | `MIDA_MEET_RECALL_DELETE_MEDIA` | off | `1` = once the platform ACKs a meeting's artifacts, ask Recall to delete that bot's media (`POST /bot/{id}/delete_media/`); retried with backoff from `DATA_DIR/recall-purge.json`, never blocks the minutes (LF-1845). Only 2xx/404 count as done; 409 and other errors are retried; 400/401/403 give up after 3 attempts, anything else after 20 (~3 days). A give-up is kept in that file under `failed` (bot id, sid, last status, attempts, first/last attempt) until a later success or until removed by hand; `/healthz` counts it in `recall_purge.failed`. **Limit:** the deletion is triggered only by the worker's own ACK of the artifacts and its later DELETE of an ACKed meeting. Erasing the meeting on the platform (`MidaMeeting::deleting`, `PurgeMidaMeetings`) does not call the worker, so a meeting erased before its ACK, or never ACKed (e.g. a failed recording), gets no Recall deletion: its media stays at Recall until the 720 h retention ends |
 | `MIDA_MEET_MAX_MEETINGS` | `5` | Meetings joining or live at once; one more create gets `503` |
+| `MIDA_MEET_TURN_PAUSE_MS` | `700` | Mida starts speaking only after nobody has been heard (VAD or STT partial) for this long |
+| `MIDA_MEET_TURN_MAX_WAIT_MS` | `8000` | Longest she waits for that pause; then the answer is kept and only «Tenho uma resposta, digam «Mida» quando quiserem.» is said at the next pause (never the chat) |
+| `MIDA_MEET_HELD_ANSWER_MS` | `120000` | How long a kept answer waits for «Mida» before it is dropped (logged as `dropped`) |
+| `MIDA_MEET_TURN_PARTIAL_HOLD_MS` | `800` | An STT partial counts as "someone is speaking" for this long |
+| `MIDA_MEET_VAD_STALE_MS` | `30000` | A `speech_on` without `speech_off` after this long is treated as a lost event |
+| `MIDA_MEET_BARGE_IN_MIN_SPEECH_MS` | `250` | Someone else's speech must last this long before her TTS stops (shorter = blip/noise) |
+| `MIDA_MEET_INTERRUPTION_WINDOW_MS` | `15000` | The first phrase heard within this long after a barge-in is the interruption («continua» / new question) |
 | `MIDA_MEET_ALLOW_HTTP` | off | `1` = accept `http://` callback URLs for 127.0.0.1/localhost only (local dev, tests) |
 | `MIDA_MEET_LEGACY_ADMIN` | off | `1` = serve the prototype's admin panel on `/` (basic auth) |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | `andre` / (required with the flag) | Basic auth of that panel |

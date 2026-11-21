@@ -78,6 +78,25 @@ export const config = {
     greeting: 'Olá, sou a Mida, assistente virtual da LF. Esta reunião está a ser gravada e transcrita para a ata.',
     proactive: { minConfidence: 0.85, cooldownMs: 3 * 60 * 1000, everyNFinals: 4 },
     followUpWindowMs: 8000,
+    // LF-100584: when Mida takes the floor, and when she gives it back. VAD = Recall's per-participant
+    // speech_on/speech_off; partials = Azure STT `recognizing` results.
+    turn: {
+        // She starts speaking only after nobody has been heard for this long (a real pause).
+        pauseMs: num('MIDA_MEET_TURN_PAUSE_MS', 700),
+        // Longest she waits for that pause; after it the answer is kept and only a neutral cue is said at the
+        // next pause («Tenho uma resposta…»). Never the chat: a reply may carry client data.
+        maxWaitMs: num('MIDA_MEET_TURN_MAX_WAIT_MS', 8000),
+        // How long a kept answer waits for «Mida» before it is dropped (logged).
+        heldAnswerMs: num('MIDA_MEET_HELD_ANSWER_MS', 120000),
+        // A partial result counts as "someone is speaking" for this long after it arrives.
+        partialHoldMs: num('MIDA_MEET_TURN_PARTIAL_HOLD_MS', 800),
+        // A speech_on with no speech_off after this long is a lost event, not someone still talking.
+        vadStaleMs: num('MIDA_MEET_VAD_STALE_MS', 30000),
+        // Barge-in: someone else's speech must last this long before her TTS stops (shorter = a blip/noise).
+        bargeInMinSpeechMs: num('MIDA_MEET_BARGE_IN_MIN_SPEECH_MS', 250),
+        // The first phrase heard within this long after a barge-in is the interruption («não, continua» / a new question).
+        interruptionWindowMs: num('MIDA_MEET_INTERRUPTION_WINDOW_MS', 15000),
+    },
 };
 
 export function assertConfig(c = config) {
