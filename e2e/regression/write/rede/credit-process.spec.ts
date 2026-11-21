@@ -142,7 +142,7 @@ for (const [role, persists] of [
 
       // Âncoras positivas: o capital (Resumo) e o titular (Titulares, LF-100369
       // F6) gravados, à espera do RGPD.
-      await expect(page.getByText('150000.00€')).toBeVisible();
+      await expect(page.getByText('150 000,00 €')).toBeVisible();
       await openDetailTab(page, 'Titulares');
       await expect(page.getByRole('textbox', { name: 'Nome completo' })).toHaveValue(client);
       await expect(page.getByRole('textbox', { name: 'cliente@email.pt' })).toHaveValue(clientEmail);

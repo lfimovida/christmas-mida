@@ -5,10 +5,11 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** LF-1843 — uma conta externa (Discord, WhatsApp, Telegram) ligada a um utilizador. */
+/** LF-1843 — uma conta externa (Discord, WhatsApp, Telegram; LF-100390: telefone) ligada a um utilizador. */
 class MidaChannelIdentity extends Model
 {
-    public const CHANNELS = ['discord', 'whatsapp', 'telegram'];
+    // LF-100390: «phone» = the calls worker (tools/mida-calls); external_id = the caller's E.164 number.
+    public const CHANNELS = ['discord', 'whatsapp', 'telegram', 'phone'];
 
     protected $guarded = [];
 

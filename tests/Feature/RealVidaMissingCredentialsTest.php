@@ -103,6 +103,8 @@ class RealVidaMissingCredentialsTest extends TestCase
         $this->getJson(route('simulate-personal-accidents-questions', ['professionId' => 101]))->assertOk();
         $before = $this->sentCount();
         $this->assertGreaterThan(0, $before);
+        // LF-100806: as perguntas passaram a ter cache, como a lista de profissões.
+        Cache::forget('rv_personal_accidents_questions:101');
 
         config(['services.real_vida.vp.username' => '']);
 

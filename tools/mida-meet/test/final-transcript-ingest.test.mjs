@@ -26,15 +26,15 @@ test('without live STT, the final Recall transcript becomes grouped transcript e
 
 test('without live STT, a final-transcript time the platform cannot store does not stop the other lines', () => {
     const m = create(9903);
-    // Both are whole seconds, so they stay numbers whatever the final-transcript time policy is: 9e12 s is past
-    // the JS Date range (RangeError in toISOString); 3e11 s is a valid Date in year 11533, which the platform's
-    // DATETIME column cannot hold. Each line is kept, only its `at` is dropped.
+    // 9e12 s is past the JS Date range and 3e11 s lands in year 11533; both are also beyond any meeting
+    // (LF-100703: unknown time). Each line is kept, sorted last, and takes the previous line's `at`.
     h.lib.store.writeJson(m.sid, 'recall-final.json', [seg('Ana', 0, 'Bom dia'), seg('Eva', 9e12, 'fora'),
         seg('Zé', 3e11, 'ano'), seg('Rita', 10, 'Até já')]);
     assert.doesNotThrow(() => m.ingestFinalTranscript());
     assert.deepEqual(m.events.map((e) => [e.speaker, e.text, e.at]), [
         ['Ana', 'Bom dia', '2026-11-05T14:30:00.000Z'], ['Rita', 'Até já', '2026-11-05T14:30:10.000Z'],
-        ['Zé', 'ano', undefined], ['Eva', 'fora', undefined]]);
+        ['Eva', 'fora', '2026-11-05T14:30:10.000Z'], ['Zé', 'ano', '2026-11-05T14:30:10.000Z']]);
+    assert.deepEqual(m.events.map((e) => e.rel), [0, 10, undefined, undefined]);
     assert.deepEqual([...m.participants.values()].sort(), ['Ana', 'Eva', 'Rita', 'Zé']);
     assert.equal(m.states, 1);
 });
@@ -50,8 +50,8 @@ test('through the download path, an unstorable time neither reports a failed dow
     assert.deepEqual(Object.values(saved.participants).sort(), ['Ana', 'Rui']);
 });
 
-test('with the real outbox, a line without `at` is delivered stamped with its arrival time, the valid one keeps its own', async () => {
-    const sent = [], started = Date.now();
+test('with the real outbox, a line with no known time is delivered with the previous line\'s time, never its arrival time', async () => {
+    const sent = [];
     const uuid = h.uuidFor(9905);
     const m = new h.lib.meeting.Meeting({ sid: uuid.replaceAll('-', ''), uuid, generation: crypto.randomUUID(), status: 'in_call_recording', liveAt: '2026-11-05T14:30:00Z',
         callbackUrl: 'https://platform.invalid/api/mida-meet', callbackToken: 'synthetic' }, h.fakeDeps({
@@ -63,10 +63,33 @@ test('with the real outbox, a line without `at` is delivered stamped with its ar
     await h.waitFor(() => sent.filter((e) => e.kind === 'transcript').length === 2, { what: 'events delivered' });
     const [ana, eva] = sent.filter((e) => e.kind === 'transcript');
     assert.deepEqual([ana.text, ana.at], ['Bom dia', '2026-11-05T14:30:00.000Z']);
-    // The platform (MidaMeetCallbackController) parses `at` and falls back to now() only when it cannot.
-    assert.equal(eva.text, 'fora');
-    assert.match(eva.at, /^[1-9]\d{3}-\d\d-\d\dT/);
-    assert.ok(Date.parse(eva.at) >= started - 1000 && Date.parse(eva.at) <= Date.now());
+    // LF-100703: the outbox stamps arrival time only when `at` is missing; it no longer is, so the page
+    // (which orders by `at`) keeps the line where the transcript has it, not at the end of the meeting.
+    assert.deepEqual([eva.text, eva.at, eva.rel], ['fora', '2026-11-05T14:30:00.000Z', undefined]);
+});
+
+test('LF-100703: with no timed line at all, an unknown-time line takes the meeting end, else its start', () => {
+    const m = create(9906);
+    m.meta.endedAt = '2026-11-05T15:00:00Z';
+    h.lib.store.writeJson(m.sid, 'recall-final.json', [seg('Ana', -5, 'negativo')]);
+    m.ingestFinalTranscript();
+    assert.deepEqual(m.events.map((e) => [e.text, e.at, e.rel]), [['negativo', '2026-11-05T15:00:00.000Z', undefined]]);
+
+    const n = create(9907);
+    h.lib.store.writeJson(n.sid, 'recall-final.json', [seg('Ana', -5, 'negativo')]);
+    n.ingestFinalTranscript();
+    assert.deepEqual(n.events.map((e) => e.at), ['2026-11-05T14:30:00.000Z']);
+});
+
+test('LF-100703: an `at` in year 1000 UTC is no time (it would be 0999 in Lisbon on the platform)', () => {
+    const m = create(9908);
+    // liveAt in year 1000; rel 5 is a valid time, but t0 + 5 s is 1000-01-01T00:00:05Z.
+    m.meta.liveAt = '1000-01-01T00:00:00Z';
+    m.meta.endedAt = '1000-01-01T01:00:00Z';
+    h.lib.store.writeJson(m.sid, 'recall-final.json', [seg('Ana', 5, 'antigo')]);
+    m.ingestFinalTranscript();
+    assert.equal(m.events.length, 1);
+    assert.doesNotMatch(String(m.events[0].at), /^1000-/);
 });
 
 test('when live STT already produced the transcript, nothing is duplicated', () => {
