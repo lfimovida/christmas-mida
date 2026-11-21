@@ -209,6 +209,7 @@ class MidaRealtimeVoiceTest extends TestCase
 
     public function test_configured_knobs_reach_azure_and_the_browser(): void
     {
+        $this->freezeTime(); // expires_in 120 is clock-derived too (t40 a1 LOW on #1591)
         $this->fakeAzure();
         $user = $this->staff('CEO', 'rt-knobs@synthetic.test');
         config()->set('services.mida.realtime.turn_detection', 'server_vad');
