@@ -358,6 +358,16 @@ class MidaRealtimeSessionTest extends TestCase
         $this->assertStringNotContainsString('lf-res', json_encode($client));
     }
 
+    /** LF-1919 (André 20/11, opção 2): the accent, in sounds, is part of every realtime session. */
+    public function test_the_european_portuguese_rule_describes_the_lisbon_accent_in_sounds(): void
+    {
+        $rule = MidaRealtimeSession::EUROPEAN_PORTUGUESE_RULE;
+        $this->assertStringContainsString(MidaRealtimeSession::EUROPEAN_PORTUGUESE_ACCENT, $rule);
+        foreach (['Lisboa', 'nunca com sotaque brasileiro', 'soa «ch»', 'NUNCA «tchi» nem «dji»', 'vogais átonas'] as $needle) {
+            $this->assertStringContainsString($needle, $rule);
+        }
+    }
+
     public function test_the_european_portuguese_rule_names_the_brazilian_traps(): void
     {
         $rule = MidaRealtimeSession::EUROPEAN_PORTUGUESE_RULE;
