@@ -5946,7 +5946,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'navigate_platform',
-                    'description' => 'Abre uma página da plataforma. Use para pedidos de abrir, ir ou navegar e para "quero saber o total do meu recibo" (monthly_receipts). Não consulta valores nem altera registos. Para comissões ou recibos de um mês, indique month e year. Só suporta as páginas listadas; não suporta detalhes por ID ou filtros de processos pendentes. Para perguntas explicativas use o manual; para pedidos explícitos de análise ou valores no chat use as ferramentas de consulta.',
+                    'description' => 'Abre uma página da plataforma. Use para pedidos de abrir, ir ou navegar e para "quero saber o total do meu recibo" (monthly_receipts). Não consulta valores nem altera registos. Para comissões ou recibos de um mês, indique month e year. Só suporta as páginas listadas; não suporta detalhes por ID ou filtros de processos pendentes. Se a página pedida não estiver na lista, NÃO abra outra parecida (o ranking não são os recibos; o histórico de simulações não é o simulador): dê o caminho do MAPA DA PLATAFORMA e nunca diga que o perfil não tem acesso só por a página não estar aqui. Para perguntas explicativas use o manual; para pedidos explícitos de análise ou valores no chat use as ferramentas de consulta.',
                     'parameters' => [
                         'type' => 'object',
                         'required' => ['destination'],
@@ -6093,7 +6093,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_notifications',
-                    'description' => 'Lista as notificações do próprio utilizador (mais recentes primeiro).',
+                    'description' => 'Lista as notificações do próprio utilizador (o sino; mais recentes primeiro). As notificações NÃO são notícias publicadas, pedidos de suporte (tickets) nem lembretes: não as apresente como tal; para esses ecrãs use o MAPA DA PLATAFORMA.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
