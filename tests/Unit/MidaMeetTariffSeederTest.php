@@ -28,6 +28,27 @@ final class MidaMeetTariffSeederTest extends TestCase
         self::assertSame([], $quote['unknown']);
         self::assertSame('known', $quote['status']);
         self::assertCount(4, $quote['lines']);
-        self::assertSame('0.253394', $quote['totals']['USD']);
+        // Bot GPU 1375 s a 1.50/h (0.50 base + 1.00 GPU) = 0.572917, aprovado pelo André a 17/11 (LF-100505).
+        self::assertSame('0.635339', $quote['totals']['USD']);
+    }
+
+    /** O retrato 2D (web_4_core) também tem preço: antes do LF-100505 ficava "Desconhecido". */
+    public function test_the_2d_portrait_bot_is_priced_at_its_own_rate(): void
+    {
+        $quote = (new QuoteEngine)->quote([[
+            'provider' => 'recall', 'service' => 'bot', 'model' => 'web_4_core', 'unit' => 'second', 'quantity' => '600',
+            'currency' => 'USD', 'from' => '2026-11-17T10:00:00Z', 'until' => '2026-11-17T10:10:00Z',
+        ]], MidaMeetTariffSeeder::tariffs());
+
+        self::assertSame([], $quote['unknown']);
+        self::assertSame('0.100000', $quote['totals']['USD']);
+    }
+
+    public function test_the_catalogue_is_the_approved_version_only(): void
+    {
+        foreach (MidaMeetTariffSeeder::tariffs() as $tariff) {
+            self::assertSame(MidaMeetTariffSeeder::VERSION, $tariff->version);
+            self::assertStringContainsString('aprovado pelo André', $tariff->provenance);
+        }
     }
 }

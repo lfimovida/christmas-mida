@@ -98,6 +98,17 @@ class MidaVisualAssets
 
     public static function filesPresent(object $release, bool $forceVerification = true): bool
     {
+        return self::filesProblem($release, $forceVerification) === null;
+    }
+
+    /**
+     * LF-1887: null when bust and full are both usable; otherwise which slot
+     * failed and why (see assetProblem), so the error log says what to fix.
+     *
+     * @return array{slot: string, reason: string, path: ?string, owner: ?int, perms: ?string}|null
+     */
+    public static function filesProblem(object $release, bool $forceVerification = true): ?array
+    {
         $checked = [];
         foreach (['bust', 'full'] as $slot) {
             $asset = self::asset($release, $slot);
@@ -106,25 +117,40 @@ class MidaVisualAssets
             if (isset($checked[$key])) {
                 continue;
             }
-            if (! self::assetPresent($asset, $forceVerification)) {
-                return false;
+            $reason = self::assetProblem($asset, $forceVerification);
+            if ($reason !== null) {
+                return ['slot' => $slot, 'reason' => $reason] + self::fileDiagnostics($asset);
             }
             $checked[$key] = true;
         }
 
-        return true;
+        return null;
     }
 
     public static function assetPresent(array $asset, bool $forceVerification = true): bool
     {
-        if (empty($asset['path']) || empty($asset['hash']) || ! Storage::disk('private')->exists($asset['path'])) {
-            return false;
+        return self::assetProblem($asset, $forceVerification) === null;
+    }
+
+    /**
+     * null when the file is on the private disk and matches its hash; otherwise
+     * the reason: `no_path_or_hash`, `not_found`, `stat_failed`, `unreadable`
+     * (hash_file failed, e.g. a root-owned 0600 file), `hash_mismatch`, or
+     * `hash_mismatch_cached` (an earlier request hashed this exact file).
+     */
+    public static function assetProblem(array $asset, bool $forceVerification = true): ?string
+    {
+        if (empty($asset['path']) || empty($asset['hash'])) {
+            return 'no_path_or_hash';
+        }
+        if (! Storage::disk('private')->exists($asset['path'])) {
+            return 'not_found';
         }
         $path = Storage::disk('private')->path($asset['path']);
         clearstatcache(true, $path);
         $stat = @stat($path);
         if ($stat === false) {
-            return false;
+            return 'stat_failed';
         }
         $fingerprint = array_intersect_key($stat, array_flip(['size', 'mtime', 'ctime', 'ino']));
         ksort($fingerprint);
@@ -137,18 +163,40 @@ class MidaVisualAssets
         if (! $forceVerification) {
             $cached = Cache::get($key);
             if (is_bool($cached)) {
-                return $cached;
+                return $cached ? null : 'hash_mismatch_cached';
             }
         }
         self::$hashedFiles++;
-        $actual = hash_file('sha256', $path);
-        $valid = $actual !== false && hash_equals($asset['hash'], $actual);
+        $actual = @hash_file('sha256', $path);
         // Um erro de leitura (hash_file false) não fica guardado: o próximo pedido tenta outra vez.
-        if ($actual !== false) {
-            Cache::put($key, $valid, now()->addDays(self::VERIFICATION_CACHE_DAYS));
+        if ($actual === false) {
+            return 'unreadable';
+        }
+        $valid = hash_equals($asset['hash'], $actual);
+        Cache::put($key, $valid, now()->addDays(self::VERIFICATION_CACHE_DAYS));
+
+        return $valid ? null : 'hash_mismatch';
+    }
+
+    /**
+     * Who owns the file and with which mode, as the PHP process sees it: an
+     * `unreadable` file is almost always a root-owned 0600 left by a command
+     * run as root inside the container.
+     *
+     * @return array{path: ?string, owner: ?int, perms: ?string}
+     */
+    private static function fileDiagnostics(array $asset): array
+    {
+        $diagnostics = ['path' => $asset['path'] ?? null, 'owner' => null, 'perms' => null];
+        if (! empty($asset['path'])) {
+            $absolute = Storage::disk('private')->path($asset['path']);
+            $owner = @fileowner($absolute);
+            $perms = @fileperms($absolute);
+            $diagnostics['owner'] = $owner === false ? null : $owner;
+            $diagnostics['perms'] = $perms === false ? null : substr(sprintf('%o', $perms), -4);
         }
 
-        return $valid;
+        return $diagnostics;
     }
 
     public static function urls(object $release, bool $preview = false): array
@@ -171,13 +219,14 @@ class MidaVisualAssets
         $environment = self::environment($release);
         $urls['environment'] = null;
         if ($environment) {
-            if (self::assetPresent($environment, false)) {
+            $environmentProblem = self::assetProblem($environment, false);
+            if ($environmentProblem === null) {
                 $urls['environment'] = route($preview ? 'admin.mida-assets.environment' : 'mida.visual-assets.environment', [
                     'release' => $release->id,
                     'hash' => $environment['hash'],
                 ], false);
             } else {
-                Log::warning('MIDA visual release environment is unavailable', ['release_id' => $release->id]);
+                Log::warning('MIDA visual release environment is unavailable', ['release_id' => $release->id, 'reason' => $environmentProblem] + self::fileDiagnostics($environment));
             }
         }
         $urls['scene'] = self::sceneConfig($release);
@@ -196,8 +245,9 @@ class MidaVisualAssets
             if ($release === null) {
                 return null;
             }
-            if (! self::filesPresent($release, false)) {
-                Log::error('MIDA visual active release has missing files', ['release_id' => $release->id]);
+            $problem = self::filesProblem($release, false);
+            if ($problem !== null) {
+                Log::error('MIDA visual active release has missing files', ['release_id' => $release->id] + $problem);
 
                 return null;
             }

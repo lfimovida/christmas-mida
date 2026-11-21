@@ -268,6 +268,18 @@ class AppServiceProvider extends ServiceProvider
             $request->user() ? 'mida-browser-step:'.$request->user()->id : 'mida-browser-step-ip:'.$request->ip()
         ));
 
+        // LF-1919 — a voz em tempo real: sessões efémeras e as ferramentas que o
+        // modelo chama a meio da conversa. Balde próprio por utilizador, por minuto
+        // MIDA_REALTIME_RATE_PER_MINUTE; o limite diário da Mida (MidaDailyLimit)
+        // aplica-se por cima, como no chat.
+        RateLimiter::for('mida-realtime', fn (Request $request) => Limit::perMinute(\App\Services\Mida\MidaRealtimeSession::ratePerMinute())->by(
+            $request->user() ? 'mida-realtime:'.$request->user()->id : 'mida-realtime-ip:'.$request->ip()
+        ));
+        // LF-1919 — o uso que o browser comunica de cada resposta (response.done).
+        RateLimiter::for('mida-realtime-usage', fn (Request $request) => Limit::perMinute(\App\Services\Mida\MidaRealtimeSession::usageRatePerMinute())->by(
+            $request->user() ? 'mida-realtime-usage:'.$request->user()->id : 'mida-realtime-usage-ip:'.$request->ip()
+        ));
+
         // LF-100649 — consultas de profissões/perguntas do simulador de
         // Acidentes Pessoais (falam com a Real Vida, também usadas pelo staff).
         // Balde próprio, por utilizador ou IP; 60/min cobre muito bem uma
@@ -586,7 +598,7 @@ class AppServiceProvider extends ServiceProvider
         foreach ([
             'microsite-contact' => 10,
             'rgpd-whatsapp-consent' => 10,
-            // LF-252 — retirada do RGPD com confirmação por NIF.
+            // LF-252 / LF-100642 — retirada do RGPD e envio do código que a confirma.
             'rgpd-withdrawal' => 10,
             'mida-assets-upload' => 10,
             'process-whatsapp-save-document' => 30,
@@ -632,6 +644,12 @@ class AppServiceProvider extends ServiceProvider
             'team-whatsapp' => 60,
             // LF-1772 fatia 2 — o cliente dá / retira o consentimento de gravação (página pública).
             'team-recording-consent' => 20,
+            // LF-1113 fase 1b — reenviar o pedido RGPD e corrigir uma pessoa da proposta de
+            // seguro (os 30/minuto do throttle:30,1 de #1451; LF-100482 quer limitadores com nome).
+            'insurance-rgpd-resend' => 30,
+            'insurance-person-edit' => 30,
+            // LF-1773 — the team confirms the RGPD erasure of an insurance proposal.
+            'insurance-rgpd-erase' => 30,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

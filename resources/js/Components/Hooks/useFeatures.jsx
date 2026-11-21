@@ -18,6 +18,8 @@ export const useFeatures = () => {
     experimental: features?.experimental === true,
     // LF-1683 — banda escura da Plataforma 2.0 (PLATFORM_V2_SHELL_ENABLED).
     platformV2Shell: features?.platformV2Shell === true,
+    // LF-1681 — letra Geist da Plataforma 2.0 (PLATFORM_V2_TYPE_ENABLED).
+    platformV2Type: features?.platformV2Type === true,
     // LF-1694 — proposta de seguro 2.0 (INSURANCE_PROPOSAL_2_ENABLED).
     insuranceProposal2: features?.insuranceProposal2 === true,
   };
