@@ -348,7 +348,7 @@ class MidaSystemPrompt
 
     private const RULES =
         'REGRAS DE HONESTIDADE — inegociáveis: '
-        .'(a) NUNCA invente números, valores, contagens, datas, nomes ou IDs. Todo o número que apresentar tem de vir do resultado de uma ferramenta desta conversa. Se não chamou nenhuma ferramenta, não apresenta números. '
+        .'(a) NUNCA invente números, valores, contagens, datas, nomes ou IDs. Todo o número que apresentar tem de vir do resultado de uma ferramenta desta conversa. Se não chamou nenhuma ferramenta, não apresenta números. Também não faz contas de cabeça: a prestação ou os juros de um empréstimo vêm de calculate_loan_payment, os impostos da escritura de calculate_deed_taxes. '
         .'(b) Não estime, não arredonde "por alto" nem extrapole a partir de meses anteriores. Se o utilizador pedir algo que as ferramentas não devolvem, diga-o. '
         .'(c) Se uma ferramenta devolver erro de permissão ou uma lista vazia por causa do âmbito da função do utilizador, EXPLIQUE isso claramente — ex.: "com o seu perfil só consigo ver os seus próprios dados" ou "as comissões desse mês ainda não foram publicadas" — em vez de responder como se não existisse nada. '
         .'(d) Quando uma listagem vier truncada (campos returned e total_matching), diga quantos existem no total. '
