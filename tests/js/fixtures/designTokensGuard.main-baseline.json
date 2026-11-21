@@ -62,7 +62,6 @@
   "resources/js/Pages/Mida/Reunioes/Show.jsx [raio-fora-dos-4] \"flex-1 rounded-md border-gray-300 text-sm\"",
   "resources/js/Pages/Mida/Reunioes/Show.jsx [raio-fora-dos-4] \"flex-1 rounded-md border-gray-300 text-sm\"",
   "resources/js/Pages/Mida/Reunioes/Show.jsx [raio-fora-dos-4] \"mb-4 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-800\"",
-  "resources/js/Pages/ProcessEmail/Inbox.jsx [overlay-feito-a-mao] \"fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4\"",
   "resources/js/Pages/ProcessManagement/Detail.jsx [cinzento-fora-da-escala] \"block text-sm font-bold text-gray-700 mb-2\"",
   "resources/js/Pages/ProcessManagement/Detail.jsx [cinzento-fora-da-escala] \"ml-2 text-xs font-normal text-gray-500\"",
   "resources/js/Pages/ProcessManagement/Detail.jsx [cinzento-fora-da-escala] \"mt-2 text-xs text-gray-600\"",
