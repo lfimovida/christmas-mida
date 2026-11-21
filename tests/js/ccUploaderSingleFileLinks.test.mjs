@@ -126,6 +126,23 @@ await test('a wizard (session) upload has no stored document, so no links', () =
     assert.deepEqual(links(tree), []);
 });
 
+// LF-101110 — a CC uploaded next to a passport on the insurance review: the page
+// renders the CC uploader embedded inside the passport's box (children). Both
+// documents show as what they are, under one name line.
+await test('a CC embedded in the passport\'s box shows both documents under one name line', () => {
+    const cc = React.createElement(CCUploader, { ...reviewProps('cc', stored(10, 'frente.pdf'), null), embedded: true });
+    const tree = render(React.createElement(CCUploader, reviewProps('passport', stored(1909, 'PASSAPORTE.pdf')), cc));
+    const text = textOf(tree);
+    assert.ok(text.includes('PASSAPORTE.pdf') && text.includes('frente.pdf'), 'one of the two documents is missing');
+    assert.ok(text.includes('Passaporte') && text.includes('Cartão de Cidadão'), 'each document names its type');
+    assert.ok(text.includes('Frente do CC') && text.includes('Verso do CC'), 'the CC has its two slots');
+    assert.equal(text.split('(Documento de Identificação)').length - 1, 1, 'the embedded CC repeats the name line');
+    assert.deepEqual(links(tree).map((l) => l.href), [
+        '/documentos/cc/1909/visualizar', '/documentos/cc/1909/descarregar',
+        '/documentos/cc/10/visualizar', '/documentos/cc/10/descarregar',
+    ]);
+});
+
 // The section lists passports, residence permits and «Outro» too, so its title
 // names the category, not the Cartão de Cidadão.
 for (const page of ['ReviewInsuranceProposal.jsx', 'ReviewFundingProposal.jsx']) {

@@ -31,7 +31,7 @@
                         <p style="margin: 0 0 14px;">Este email serve como comprovativo de que o teu consentimento para o tratamento de dados pessoais, no âmbito da mediação do teu imóvel, foi registado com sucesso.</p>
                         <strong>Nome:</strong> {{ $data['client_name'] ?? '—' }}<br>
                         <strong>Email:</strong> {{ $data['client_email'] ?? '—' }}<br>
-                        <strong>NIF:</strong> {{ $data['client_nif'] ?? '—' }}<br>
+                        <strong>NIF:</strong> {{ \App\Services\RgpdWithdrawalCode::maskNif($data['client_nif'] ?? null) ?: '—' }}<br>{{-- LF-100642: mascarado, como no recibo --}}
                         <strong>Contacto:</strong> {{ $data['client_phone'] ?? '—' }}<br>
                         @if(!empty($data['process_number']))<strong>Processo:</strong> {{ $data['process_number'] }}<br>@endif
                         @if(!empty($data['signed_at_formatted']))<strong>Registado em:</strong> {{ $data['signed_at_formatted'] }}<br>@endif

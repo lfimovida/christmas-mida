@@ -1,7 +1,9 @@
 <!DOCTYPE html>
 {{-- LF-100369 G3 — o site é só pt-PT (o locale da app é «pt», que o
      leitor de ecrã e o motor de busca leem como português genérico). --}}
-<html lang="pt-PT">
+{{-- LF-1681 — com PLATFORM_V2_TYPE_ENABLED a letra passa a Geist (app.css);
+     no servidor, para não piscar a BwModelica antes do React. --}}
+<html lang="pt-PT"@if (\App\Support\Features::platformV2Type()) data-type="v2"@endif>
 
     <head>
         <meta charset="utf-8">

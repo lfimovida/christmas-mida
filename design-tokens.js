@@ -164,3 +164,28 @@ export const legacy = {
     danger: { DEFAULT: '#B91C1C', hover: '#991B1B', light: '#FEE2E2' },
     info: { DEFAULT: '#1D4ED8', light: '#DBEAFE' },
 };
+
+// LF-1681 (Plataforma 2.0, A2) — escala tipográfica do Design System 2.0
+// (Figma 703-845; tabela em design-tokens-2.0.md). Uma classe por estilo,
+// `type-<nome>` (type-display-xl, type-label-m, type-numeric-l…), gerada pelo
+// plugin em tailwind.config.js e só emitida quando usada. [tamanho, linha,
+// tracking em em, peso]; `responsive` = Display/XL 28 → 32 (≥768) → 36 (≥1024).
+export const typeScale = {
+    'display-xl': { size: 28, line: 34, tracking: -0.03, weight: 600, responsive: { md: [32, 38], lg: [36, 40] } },
+    'display-l': { size: 30, line: 36, tracking: -0.025, weight: 600 },
+    'display-m': { size: 22, line: 28, tracking: -0.02, weight: 600 },
+    'heading-l': { size: 18, line: 24, tracking: -0.01, weight: 600 },
+    'heading-m': { size: 16, line: 22, tracking: -0.01, weight: 600 },
+    'heading-s': { size: 14, line: 20, weight: 600 },
+    'body-l': { size: 14, line: 20, weight: 400 },
+    'body-m': { size: 13.5, line: 20, weight: 400 },
+    'body-s': { size: 12.5, line: 18, weight: 400 },
+    'label-l': { size: 13.5, line: 20, weight: 600 },
+    'label-m': { size: 13.5, line: 20, weight: 500 },
+    'label-s': { size: 12, line: 16, weight: 600 },
+    'label-xs': { size: 11, line: 14, weight: 600 },
+    caption: { size: 12, line: 16, weight: 400 },
+    overline: { size: 11.5, line: 16, tracking: 0.06, weight: 600, uppercase: true },
+    'numeric-l': { size: 30, line: 36, tracking: -0.025, weight: 600, tabular: true },
+    'numeric-m': { size: 13.5, line: 20, weight: 600, tabular: true },
+};

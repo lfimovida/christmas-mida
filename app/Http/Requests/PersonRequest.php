@@ -118,6 +118,16 @@ class PersonRequest extends FormRequest
         $isFirstInsuredAndTomador = $currentRoute === 'proposal.first-insured-person-post' && $tomadorIsFirstInsured;
         $policyHolderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
 
+        // LF-1773: the consultant records, on the policyholder's own step, the
+        // client's answer to receiving WhatsApp messages (required, nothing
+        // pre-selected). Email is not asked: it counts as authorised until the
+        // client answers (19/11). The policyholder's step is «Dados do
+        // tomador», or the first insured person's when the policyholder is
+        // that person. Off with INSURANCE_CONTACT_CONSENT_ENABLED.
+        if (($isPolicyHolderRoute || $isFirstInsuredAndTomador) && \App\Models\ClientContactConsent::insuranceEnabled()) {
+            $rules['contact_consent_whatsapp'] = ['required', 'boolean'];
+        }
+
         $requiresRelationship = $isHealthInsurance && $isInsuredPersonForm && !$isFirstInsuredAndTomador && !$policyHolderIsCompany;
 
         $rules['family_relationship_id'] = $requiresRelationship
@@ -195,6 +205,7 @@ class PersonRequest extends FormRequest
         };
 
         return [
+            'contact_consent_whatsapp.required' => 'Responde à pergunta do WhatsApp para continuar.',
             'name.required' => 'O nome é obrigatório.',
             'name.max' => 'O nome não pode ter mais de 255 caracteres.',
             'taxpayer_number.required' => 'O número de contribuinte é obrigatório.',

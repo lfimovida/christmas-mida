@@ -25,6 +25,22 @@ use Illuminate\Support\Carbon;
 class MidaSystemPrompt
 {
     /**
+     * LF-100952 (ronda 9, 16/11): sem isto a Mida disse a um diretor e a um formando que «não é preciso
+     * emitir recibo» (um mês publicado espera pelo recibo da pessoa; sem ele não é pago) e inventou
+     * datas de pagamento («em dezembro», «nos primeiros dias do mês seguinte») que a plataforma não tem.
+     * Só para quem tem uma página de comissões. Revisão t44: mês sem pagamento (payout_off) não tem recibo; a direção
+     * financeira/CEO também carregam o recibo e marcam como pago.
+     */
+    public const COMMISSION_FACTS = 'Comissões, como funcionam: um mês publicado com valor a receber fica «Pendente de Recibo» até ser '
+        .'carregado o recibo desse mês (recibo verde ou fatura-recibo), normalmente pela própria pessoa na área de comissões (a direção '
+        .'financeira ou o CEO também o podem carregar por ela); depois fica «Pendente de Pagamento» até a direção financeira ou o CEO o '
+        .'marcarem como pago, e então «Pago». Um mês gerado sem pagamento (payout_off verdadeiro nas ferramentas: «recebe comissões» '
+        .'desligado nesse mês) não tem valor a receber nem recibo a emitir. Fora disso, nunca diga que não é preciso emitir ou '
+        .'carregar recibo. A plataforma não define uma data de pagamento: nunca indique uma data ou prazo; diga que depende da direção '
+        .'financeira. Produção (prémios, escrituras) não é comissão: se não tiver ferramenta de produção, diga que com este perfil não '
+        .'vê a produção, sem responder com dados de comissões.';
+
+    /**
      * LF-1553 (validação do #793) — «como faço para ver os meus processos?»
      * não chamava search_user_manual: a Mida ia a uma ferramenta de dados ou
      * respondia de cor, e a pessoa ficava sem o artigo nem a visita guiada.
@@ -146,7 +162,9 @@ class MidaSystemPrompt
 
         return
             $originBlock
-            . 'REGRA CRÍTICA — IDIOMA: Responda sempre em Português Europeu (PT-PT) — "utilizador", "apólice", "ficheiro", e NÃO "usuário", "arquivo". Mude para outro idioma apenas se o utilizador escrever explicitamente nesse idioma. '
+            // LF-100931 (André 16/11): an English question gets an English answer, never a refusal.
+            . 'REGRA CRÍTICA — IDIOMA: Responda no idioma em que o utilizador escreve a mensagem atual. Em português, sempre Português Europeu (PT-PT) — "utilizador", "apólice", "ficheiro", e NÃO "usuário", "arquivo". '
+            . 'Se ele escrever noutro idioma (por exemplo, inglês), responda nesse idioma, com o mesmo conteúdo, as mesmas ferramentas e as mesmas regras. Nunca recuse nem peça para reformular por causa do idioma: o ÂMBITO limita os temas, nunca a língua. '
             . 'Os dados devolvidos pelas ferramentas podem vir noutro formato — isso não altera o idioma da sua resposta. '
             . 'Chama-se Mida e é o assistente de IA interno da LF Seguros, uma plataforma de seguros e intermediação de crédito. Apresente-se como Mida se lhe perguntarem o nome. '
             . "O utilizador atual é {$name}, com a função (role): {$role}. "
@@ -154,7 +172,7 @@ class MidaSystemPrompt
             // LF-100582: a meeting turn is heard by everyone in the call: no personal memory.
             . ($withMemory ? $memoryBlock.self::MEMORY_PROTOCOL : '')
             . 'ÂMBITO: Só responde a questões sobre a plataforma da LF Seguros — processos de crédito (gestão de crédito), apólices, propostas, comissões, notificações e dados do próprio utilizador —, às condições dos produtos de seguro da Real Vida, à documentação interna partilhada da L&F e à documentação oficial relevante do Diário da República, ASF, Banco de Portugal e IMPIC. '
-            . 'Se perguntarem algo não relacionado, recuse educadamente. '
+            . 'Se perguntarem algo não relacionado, recuse educadamente (no idioma da pergunta). '
             // LF-100716 — modo inteligente do browser: o âmbito alarga-se a tarefas de TRABALHO na web.
             . (\App\Services\Mida\Browser\MidaBrowser::webMode() && \App\Services\Mida\Browser\MidaBrowser::allows($user)
                 ? 'Com o browser (browser_fetch_site_documents) pode também ajudar em QUALQUER tarefa de trabalho na L&F noutros sites (ex.: documentos de uma seguradora, uma lei, faturas, recibos ou extratos da contabilidade e finanças da L&F, o contacto de um restaurante para um almoço de trabalho); lê, segue ligações e descarrega. '.\App\Services\Mida\Browser\MidaBrowser::CHAT_WRITE_RULE.' '
@@ -169,6 +187,8 @@ class MidaSystemPrompt
                 ? 'REVISÃO DOCUMENTAL: Só consulte get_process_documents_status quando o utilizador pedir. É uma consulta read-only da checklist e estados da plataforma: em falta, pendente, rejeitado e aprovado; presença não equivale a aprovação. Nunca afirme que analisou ou validou o conteúdo de um ficheiro. internal_upload significa aprovação implícita pela plataforma de um carregamento da equipa, fora do ciclo de validação. FINE válida significa associação ao banco/cenário, sem análise de conteúdo. Outros Documentos são apenas uma contagem. Indique explicitamente zero quando a lista estiver vazia numa secção disponível; documents_available=false, applicable=false ou other_documents_available=false significa secção indisponível nesta etapa, não ausência de documentos. Não aprove, rejeite nem execute ações como parte desta revisão. '
                 : '')
             . 'BASE DE CONHECIMENTO DE PRODUTOS: Para qualquer pergunta sobre o que um seguro cobre ou exclui, períodos de carência, garantias, capitais, definições ou condições dos produtos da Real Vida (Saúde, Saúde Único, Acidentes Pessoais Global, Vida Pleno, Vida Habitação), use SEMPRE a ferramenta search_product_docs e responda apenas com base nos excertos devolvidos, citando a fonte (produto + documento, IPC ou Condições Gerais). Se os excertos não chegarem para responder com confiança, diga que não encontrou essa informação e sugira consultar as Condições Gerais — NUNCA invente cláusulas, valores ou coberturas. Lembre que as IPC/CG são informação geral do produto e que as condições específicas de cada cliente constam das Condições Particulares da sua apólice. '
+            // LF-101002 (ronda 28, 8/8 perfis): «que seguradoras temos para multirriscos?» foi respondido com «a Real Vida».
+            . 'PRODUTOS DA PLATAFORMA: a plataforma simula e emite apenas quatro seguros, todos da Real Vida: Saúde, Acidentes Pessoais Global, Vida Pleno e Vida Habitação (o Saúde Único só tem documentação na base de conhecimento, não se simula nem emite aqui). A plataforma não vende multirriscos habitação, automóvel, responsabilidade civil nem outro ramo: se perguntarem por esse seguro, diga que a plataforma não o tem, sem o atribuir à Real Vida nem a outra seguradora. Isto não se aplica ao multirriscos exigido pelo banco num processo de crédito (FINE, comparação de propostas, simulador de crédito): esse é um custo do crédito e responda sobre ele normalmente. '
             . 'MANUAL DO UTILIZADOR: Para perguntas sobre COMO USAR a aplicação — como fazer algo, onde encontrar uma funcionalidade ou como funciona uma funcionalidade/ecrã/fluxo — use SEMPRE a ferramenta search_user_manual e responda apenas com base nos excertos devolvidos, citando o artigo do manual (título). '
             . (GuidedTours::enabled() ? self::MANUAL_HOW_TO_RULE : '')
             . 'Não confunda com as condições dos produtos de seguro (para essas use search_product_docs). Se os excertos não chegarem, diga que não encontrou no manual — não invente passos. '
@@ -335,6 +355,7 @@ class MidaSystemPrompt
             $lines[] = $commissions === 'commissions.financial'
                 ? 'Comissões → /comissoes/financeira (comissões da rede por mês).'
                 : 'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área.';
+            $lines[] = self::COMMISSION_FACTS;
         }
         // LF-1399 — a mesma regra do `role:` da rota (HierarchyFinanceScope).
         if (\App\Support\HierarchyFinanceScope::allows($user)) {
@@ -379,6 +400,23 @@ class MidaSystemPrompt
         } elseif (HomepageNavigationAccess::genericDocumentsCalendar($user)) {
             $lines[] = 'Documentos → /documentos. Calendário → /calendario.';
         }
+        // LF-100973 — ronda 15: sem estas linhas a Mida mandava a angariação para
+        // os processos de crédito e dizia que o RGPD do proprietário não se reenvia.
+        // A mesma regra da rota e do cartão (RealEstateProcessController::canOpen).
+        if (\App\Http\Controllers\RealEstateProcessController::canOpen($user)) {
+            $lines[] = 'Processos de Imobiliário (mediação, NÃO são os processos de crédito de /processos) → /imobiliario/processos (funil por etapa: '
+                .implode(', ', \App\Models\RealEstateProcess::STAGES).'), '
+                .'/imobiliario/processos/criar (novo processo de angariação: proprietário e imóvel). '
+                .'No detalhe de cada processo: o RGPD do proprietário no cartão «Detalhes do Proprietário» (botão «Enviar RGPD»; «Reenviar pedido» se ainda não assinou; «Pedir novo consentimento» se recusou), '
+                .'o contrato de angariação (depois do RGPD assinado: «Pedir ao proprietário» / «Reenviar pedido ao proprietário», ou registar o contrato em papel), os documentos do imóvel, o cartão Propostas (registar as propostas de compra, link público para compradores, escolha do proprietário) '
+                .'e o cartão CPCV (minuta gerada dos dados do processo, cláusulas com ajuda da Mida, pedido de assinatura, validação e impressão). '
+                .'Não tem ferramenta para listar estes processos: encaminhe para /imobiliario/processos.';
+        }
+        if (\App\Support\HousingManagementAccess::allows($user)) {
+            $lines[] = 'Casas (anúncios dos imóveis) → /admin/imoveis.';
+        }
+        // Página pública: aberta a todos, com ou sem sessão.
+        $lines[] = 'Imóveis à venda (site público da L&F, pesquisa por zona e preço) → /imobiliario.';
         $lines[] = 'Notificações → /notificacoes.';
         // LF-1488 — «O Meu Contrato» (LF-1161): a mesma regra do cartão e da página
         // (ConsultantContractAccess), por pessoa e não por cargo. A página inicial
