@@ -56,6 +56,8 @@ export const config = {
         giveUpMs: num('MIDA_MEET_CALLBACK_GIVE_UP_MS', 6 * 60 * 60 * 1000),
         clientErrorAttempts: num('MIDA_MEET_CALLBACK_CLIENT_ERROR_ATTEMPTS', 3),
     },
+    // LF-1845: after the platform's artifact ACK, ask Recall to delete that bot's media (default off).
+    recallDeleteMedia: flag('MIDA_MEET_RECALL_DELETE_MEDIA'),
     // Meetings in ended|failed older than this are deleted from DATA_DIR by the daily sweep.
     retentionDays: num('MIDA_MEET_RETENTION_DAYS', 30),
     // Meetings joining or live at once; one more create answers 503.
