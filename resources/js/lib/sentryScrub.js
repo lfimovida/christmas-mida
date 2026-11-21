@@ -9,6 +9,7 @@ const TOKEN_PREFIXES = [
     'simulacoes',
     'rgpd',
     'rgpd-imobiliario',
+    'rgpd-seguro',
     'contrato-angariacao',
     'documentos-imovel',
     'proposta-imovel',
@@ -17,6 +18,8 @@ const TOKEN_PREFIXES = [
     'docs',
     'resposta',
     'escolha',
+    // LF-1773 — preferências de contacto do cliente de seguros.
+    'contacto',
 ];
 
 const alternatives = TOKEN_PREFIXES.map((p) => p.replace(/[-]/g, '\\-')).join('|');

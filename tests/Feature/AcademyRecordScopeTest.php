@@ -205,6 +205,41 @@ class AcademyRecordScopeTest extends TestCase
         $this->assertDatabaseHas('academy_schedules', ['title' => 'Minha', 'class_id' => $this->classA->id]);
     }
 
+    /**
+     * LF-101009 — the day's document is Academy library material only. The
+     * form lists only those; a crafted id of a client's process file (or of a
+     * candidate's own file) is refused for the trainer and the director, on
+     * store and on update.
+     */
+    public function test_the_days_document_must_be_academy_library_material(): void
+    {
+        $clientFile = Document::create(['name' => 'Recibo de vencimento do cliente.pdf', 'academy_specific' => false]);
+        $candidateFile = Document::create(['name' => 'CC do candidato.pdf', 'academy_specific' => true, 'candidate_id' => $this->traineeB->candidate_id]);
+        $manual = $this->libraryDocument(null, 'Manual do dia');
+        [$schedule] = $this->scheduleFor($this->classA);
+
+        foreach ([$clientFile, $candidateFile] as $bad) {
+            $this->actingAs($this->trainerA->user)
+                ->post(route('academy.trainer.schedule.store'), $this->schedulePayload($this->classA, 'Com ficheiro '.$bad->id) + ['document_id' => $bad->id])
+                ->assertSessionHasErrors('document_id');
+            $this->patch(route('academy.trainer.schedule.update', $schedule->id), $this->schedulePayload($this->classA, 'Editada') + ['document_id' => $bad->id])
+                ->assertSessionHasErrors('document_id');
+            $this->actingAs($this->director)
+                ->post(route('academy.schedule.store'), $this->schedulePayload($this->classA, 'Diretor '.$bad->id) + ['document_id' => $bad->id])
+                ->assertSessionHasErrors('document_id');
+        }
+        $this->assertSame(0, AcademySchedule::whereIn('document_id', [$clientFile->id, $candidateFile->id])->count());
+
+        // Not vacuous: library material is accepted on both routes.
+        $this->actingAs($this->trainerA->user)
+            ->post(route('academy.trainer.schedule.store'), $this->schedulePayload($this->classA, 'Com manual') + ['document_id' => $manual->id])
+            ->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('academy_schedules', ['title' => 'Com manual', 'document_id' => $manual->id]);
+        $this->patch(route('academy.trainer.schedule.update', $schedule->id), $this->schedulePayload($this->classA, 'Editada') + ['document_id' => $manual->id])
+            ->assertSessionHasNoErrors();
+        $this->assertSame($manual->id, (int) $schedule->fresh()->document_id);
+    }
+
     public function test_a_global_class_schedule_stays_reachable_and_the_director_bypasses_the_scope(): void
     {
         $global = AcademyClass::create(['nome' => 'Turma global', 'tipo' => 'consultor', 'formador_id' => null, 'status' => 'scheduled']);

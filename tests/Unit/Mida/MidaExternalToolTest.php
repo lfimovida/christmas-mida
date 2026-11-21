@@ -3,13 +3,13 @@
 namespace Tests\Unit\Mida;
 
 use App\Models\User;
+use App\Services\Mida\External\MidaOfficialSourceBlocked;
 use App\Services\Mida\MidaDreSearchService;
 use App\Services\Mida\MidaErrorReporter;
 use App\Services\Mida\MidaExternalSearchService;
 use App\Services\Mida\MidaKnowledgeService;
 use App\Services\Mida\MidaMemoryService;
 use App\Services\Mida\MidaToolRegistry;
-use App\Services\Mida\External\MidaOfficialSourceBlocked;
 use Mockery;
 use Tests\Fixtures\MidaEvalGrader;
 use Tests\TestCase;
@@ -64,6 +64,71 @@ class MidaExternalToolTest extends TestCase
         $this->assertStringContainsString('substituição', $content['note']);
     }
 
+    public static function identifiers(): array
+    {
+        return [
+            'impic, zero-padded' => ['Circular 02/IMPIC/2020', ['2/impic/2020']],
+            'impic, no padding + suffix' => ['Circular Informativa nº 2/IMPIC/2026/BCFT', ['2/impic/2026']],
+            'spaces around slashes' => ['circular 02 / IMPIC / 2020', ['2/impic/2020']],
+            'aviso number/year' => ['o Aviso n.º 1/2022 do Banco de Portugal', ['aviso:1/2022']],
+            'norma -R' => ['Norma Regulamentar n.º 4/2025-R', ['norma:4/2025']],
+            'bare number/year is not an identifier' => ['o processo 3/2024', []],
+            'no identifier' => ['comunicações do setor imobiliário', []],
+        ];
+    }
+
+    /** LF-1818 */
+    #[\PHPUnit\Framework\Attributes\DataProvider('identifiers')]
+    public function test_identifier_keys(string $text, array $keys): void
+    {
+        $this->assertSame($keys, MidaExternalSearchService::identifierKeys($text));
+    }
+
+    /** LF-1818 — a named circular that is not indexed is said plainly, never swapped for another year's. */
+    public function test_a_named_document_that_is_not_indexed_is_reported(): void
+    {
+        $passage = [
+            'institution' => 'IMPIC', 'title' => 'Circular Informativa nº 02/IMPIC/2026/BCFT, de 1 de julho', 'published_at' => '2026-07-01',
+            'document_type' => 'Circular', 'official_identifier' => 'Circular Informativa nº 02/IMPIC/2026/BCFT',
+            'official_url' => 'https://www.impic.pt/c2026.pdf', 'heading' => 'Assunto', 'excerpt' => 'Texto.', 'score' => 0.8,
+        ];
+        $content = $this->impicSearch('Circular 02/IMPIC/2020', [$passage]);
+        $this->assertSame(['2/IMPIC/2020'], $content['requested_not_indexed']);
+        $this->assertStringContainsString('não está na base indexada de IMPIC', $content['note']);
+        $this->assertStringContainsString('não o substitua por um documento de outro número ou ano', $content['note']);
+
+        $found = $this->impicSearch('Circular 02/IMPIC/2026', [$passage]);
+        $this->assertArrayNotHasKey('requested_not_indexed', $found);
+        $this->assertStringNotContainsString('base indexada', $found['note']);
+    }
+
+    private function impicSearch(string $query, array $results): array
+    {
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldReceive('availability')->with('impic')->andReturn('ready');
+        $external->shouldReceive('search')->andReturn($results);
+        $reporter = Mockery::mock(MidaErrorReporter::class);
+        $reporter->shouldReceive('toolBreadcrumb');
+        $registry = new MidaToolRegistry(
+            Mockery::mock(MidaKnowledgeService::class),
+            Mockery::mock(MidaDreSearchService::class),
+            $external,
+            Mockery::mock(MidaMemoryService::class),
+            $reporter,
+        );
+        $user = new class extends User
+        {
+            public function getRoleNames(): \Illuminate\Support\Collection
+            {
+                return collect(['Consultant']);
+            }
+        };
+        $result = $registry->execute('search_impic', ['query' => $query], $user);
+        $this->assertTrue($result['ok'], $result['content']);
+
+        return json_decode($result['content'], true);
+    }
+
     public function test_disabled_impic_is_reported_as_disabled_instead_of_missing_corpus(): void
     {
         $external = Mockery::mock(MidaExternalSearchService::class);
@@ -104,6 +169,9 @@ class MidaExternalToolTest extends TestCase
         $this->assertSame('Autoridade de Supervisão de Seguros e Fundos de Pensões', $content['passages'][0]['origin_institution']);
         $this->assertStringStartsWith('https://files.diariodarepublica.pt/', $content['passages'][0]['official_url']);
         $this->assertStringContainsString('Não representa uma consulta direta ao site de ASF', $content['note']);
+        // LF-101012: the issuer filter hides Lei n.º 7/2019 (Assembleia da República).
+        $this->assertStringContainsString('só devolve atos emitidos por Autoridade de Supervisão de Seguros e Fundos de Pensões', $content['note']);
+        $this->assertStringContainsString('chame também search_dre', $content['note']);
     }
 
     public function test_bdp_search_falls_back_to_dre_when_direct_corpus_is_unavailable(): void
