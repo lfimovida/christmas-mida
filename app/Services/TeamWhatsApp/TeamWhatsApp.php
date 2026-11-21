@@ -3,8 +3,11 @@
 namespace App\Services\TeamWhatsApp;
 
 use App\Http\Controllers\ProposalsController;
+use App\Models\ClientContactConsent;
 use App\Models\GeneralSetting;
+use App\Models\InsuranceClientEmailLog;
 use App\Models\Policy;
+use App\Models\Policyholder;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateReminderLog;
 use App\Models\TeamWhatsAppMessage;
@@ -160,6 +163,12 @@ final class TeamWhatsApp
         $contact = ClientContactResolver::for([$policy->taxpayer_number], [$policy->id])
             ->contact($policy->taxpayer_number, $policy->id, $policy->holder_name);
         $e164 = PhoneNumber::toE164($contact['phone'] ?? null);
+        // LF-1773: the client's WhatsApp answer (null = never asked, or no
+        // in-app policyholder to ask it on). Off with
+        // INSURANCE_CONTACT_CONSENT_ENABLED: the panel of phase 1.
+        $consentOn = ClientContactConsent::insuranceEnabled();
+        $hasInAppHolder = Policyholder::forPolicy($policy) !== null;
+        $whatsapp = $consentOn ? self::policyWhatsAppAnswer($policy) : null;
 
         return self::panel(
             team: 'seguros',
@@ -173,16 +182,28 @@ final class TeamWhatsApp
             // atalho que essa regra fecha.
             clientPhoneLabel: $e164 ? self::masked($e164) : null,
             phoneUsable: $e164 !== null,
-            consent: ['ok' => false, 'label' => 'Consentimento WhatsApp por registar (os seguros ainda não o recolhem)'],
-            canWrite: self::policyWritableBy($user, $policy),
+            consent: ! $consentOn
+                ? ['ok' => false, 'label' => 'Consentimento WhatsApp por registar (os seguros ainda não o recolhem)']
+                : match ($whatsapp) {
+                    true => ['ok' => true, 'label' => 'O cliente autorizou o contacto por WhatsApp.'],
+                    false => ['ok' => false, 'label' => 'Sem envio por WhatsApp: o cliente não autorizou este canal (as mensagens abaixo são anteriores). Se o cliente mudar de ideias, usa «Alterar» na autorização de contacto.'],
+                    default => ['ok' => false, 'label' => $hasInAppHolder
+                        ? 'Autorização de WhatsApp por perguntar: pergunta ao cliente e usa «Alterar» na autorização de contacto.'
+                        : 'Autorização de WhatsApp por registar: esta apólice não tem tomador emitido na plataforma, onde a pergunta é feita.'],
+                },
+            // LF-1773: «Não» closes the composer and the meeting invite (the
+            // controller refuses them too); «not asked» stays as in phase 1.
+            canWrite: self::policyWritableBy($user, $policy) && $whatsapp !== false,
             senderName: $user->name,
-            // Os seguros ainda não registam, por apólice, os emails ao cliente:
-            // a linha do tempo mostra só o WhatsApp (LF-1772, fatia 1).
-            emails: [],
+            // LF-1773: the automatic emails to the client, sent or held back.
+            emails: $consentOn ? self::policyEmails($policy) : [],
             sendRoute: route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]),
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'apolice', 'id' => $policy->id]),
             // LF-1772 fatia 2: as apólices não têm email do cliente.
             meeting: TeamMeetings::panel(self::SUBJECT_POLICY, (int) $policy->id, false, route('team-whatsapp.meeting', ['subject' => 'apolice', 'id' => $policy->id])),
+            writeBlockedLabel: $whatsapp === false && self::policyWritableBy($user, $policy)
+                ? 'Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.'
+                : null,
         );
     }
 
@@ -224,6 +245,7 @@ final class TeamWhatsApp
         ?string $clientPhoneLabel, bool $phoneUsable, array $consent, bool $canWrite,
         ?string $senderName, array $emails, string $sendRoute, string $injectRoute,
         ?array $meeting = null,
+        ?string $writeBlockedLabel = null,
     ): array {
         $number = self::teamNumber($team);
         $messages = TeamWhatsAppMessage::query()
@@ -271,6 +293,7 @@ final class TeamWhatsApp
             'templates' => TeamWhatsAppTemplates::forTeam($team, $greetName, $senderName),
             'routes' => ['send' => $sendRoute, 'simulate_inbound' => $injectRoute],
             'meeting' => $meeting,
+            'write_blocked_label' => $writeBlockedLabel,
         ];
     }
 
@@ -299,6 +322,52 @@ final class TeamWhatsApp
             'until' => $until->toIso8601String(),
             'until_formatted' => $until->copy()->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
         ];
+    }
+
+    /**
+     * LF-1773 — the WhatsApp answer of the policy's in-app policyholder: true,
+     * false, or null when never asked (or no in-app policyholder).
+     */
+    public static function policyWhatsAppAnswer(Policy $policy): ?bool
+    {
+        $holder = Policyholder::forPolicy($policy);
+
+        return $holder ? ClientContactConsent::currentFor($holder)[ClientContactConsent::CHANNEL_WHATSAPP] : null;
+    }
+
+    /** LF-1773 — friendly names of the insurance client emails, for the timeline. */
+    private const POLICY_EMAIL_NAMES = [
+        'policy_created_client' => 'Apólice emitida — pedido de opinião',
+        'policy_payment_overdue_client' => 'Aviso de pagamento em atraso',
+    ];
+
+    /**
+     * LF-1773 — the automatic emails to the policy's client, as the platform
+     * logged them: sent, held back for lack of authorisation, or failed.
+     */
+    public static function policyEmails(Policy $policy): array
+    {
+        return InsuranceClientEmailLog::query()
+            ->where('policy_id', $policy->id)
+            ->orderByDesc('sent_at')
+            ->orderByDesc('id')
+            ->limit(self::PANEL_LIMIT)
+            ->get()
+            ->map(fn (InsuranceClientEmailLog $l) => [
+                'key' => 'email-' . $l->id,
+                'channel' => 'email',
+                'direction' => 'outbound',
+                'author' => 'Envio automático',
+                'body' => self::POLICY_EMAIL_NAMES[$l->email_type_key] ?? $l->email_type_key,
+                'status_label' => match ($l->status) {
+                    InsuranceClientEmailLog::STATUS_BLOCKED => 'Não enviado: cliente sem autorização de contacto por email',
+                    InsuranceClientEmailLog::STATUS_FAILED => 'Falhou o envio',
+                    default => 'Enviado',
+                },
+                'at' => $l->sent_at?->toIso8601String(),
+                'at_formatted' => $l->sent_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
+            ])
+            ->all();
     }
 
     /**

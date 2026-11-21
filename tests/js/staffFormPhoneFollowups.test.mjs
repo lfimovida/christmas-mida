@@ -7,7 +7,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ERROR_SELECTOR, firstErrorTarget, scrollToFirstError } from '../../resources/js/lib/scrollToFirstError.js';
+import { ERROR_SELECTOR, firstErrorTarget, scrollToErrorIfFirstIn, scrollToFirstError } from '../../resources/js/lib/scrollToFirstError.js';
 
 const js = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'resources/js');
 let passed = 0, failed = 0;
@@ -107,6 +107,27 @@ await test('errors that render a few frames late are still found; gives up after
     const empty = frames(); scrollToFirstError(el('form'), empty.win, 3);
     let n = 0; while (empty.step()) n++;
     assert.strictEqual(n, 5, `frames used: ${n}`); // 2 to start + 3 retries
+});
+await test('scrollToErrorIfFirstIn: acts only when the first error is inside the container (LF-1773)', () => {
+    // The WhatsApp question: a radio group marked aria-invalid, its buttons inside.
+    const sim = el('button'); const group = el('div', { 'aria-invalid': 'true' }, [sim, el('button')]);
+    const section = el('section', {}, [el('div', {}, [el('div'), group])]);
+    const name = el('input', { type: 'text' });
+    const form = el('form', {}, [el('div', {}, [name]), section]);
+    let fr = frames();
+    scrollToErrorIfFirstIn(form, section, fr.win); fr.step(); fr.step();
+    assert.deepStrictEqual(group.calls, [['scroll', { block: 'center', behavior: 'smooth' }]]);
+    assert.deepStrictEqual(sim.calls, [['focus', { preventScroll: true }]]);
+    // A field above also in error: nothing changes (today's behaviour).
+    const nameErr = el('input', { type: 'text', 'aria-invalid': 'true' });
+    const sim2 = el('button'); const group2 = el('div', { 'aria-invalid': 'true' }, [sim2]);
+    const section2 = el('section', {}, [el('div', {}, [group2])]);
+    const form2 = el('form', {}, [el('div', {}, [nameErr]), section2]);
+    fr = frames();
+    scrollToErrorIfFirstIn(form2, section2, fr.win); fr.step(); fr.step();
+    assert.deepStrictEqual(nameErr.calls, []);
+    assert.deepStrictEqual(group2.calls, []);
+    assert.deepStrictEqual(sim2.calls, []);
 });
 await test('reduced motion: no smooth scroll', () => {
     const { form, roleErr } = scenario();

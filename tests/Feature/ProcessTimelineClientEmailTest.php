@@ -270,6 +270,50 @@ class ProcessTimelineClientEmailTest extends TestCase
         $this->assertCount(3, $walked[0]['meta']['documents']);
     }
 
+    /**
+     * LF-100659 — o envio de uma resposta pode passar a fronteira de um segundo
+     * entre ficheiros (cifrar e escrever ficheiros grandes). Continua a ser UMA
+     * resposta: o relógio avança 2 s a cada Document criado e a cronologia
+     * mostra uma entrada, com os três ficheiros e o mesmo instante.
+     */
+    public function test_a_reply_whose_files_cross_a_second_boundary_is_still_one_entry(): void
+    {
+        $p = $this->process();
+        $this->send($this->gc, $p, ['to' => ['holder1']])->assertOk();
+        $token = ProcessClientEmailLink::latest('id')->value('token');
+        auth()->logout();
+
+        $this->travelTo(now()->startOfSecond());
+        $start = now();
+        \App\Models\Document::creating(function ($doc) {
+            if ($doc->document_type === 'client_signed_reply') {
+                $this->travel(2)->seconds();
+            }
+        });
+
+        $this->post(route('public.client-email-reply.upload', ['token' => $token]), ['files' => [
+            UploadedFile::fake()->createWithContent('a.pdf', $this->pdfBytes('A')),
+            UploadedFile::fake()->createWithContent('b.pdf', $this->pdfBytes('B')),
+            UploadedFile::fake()->createWithContent('c.pdf', $this->pdfBytes('C')),
+        ]])->assertSessionHasNoErrors();
+
+        // O relógio andou mesmo durante o envio (o teste não é vazio).
+        $this->assertGreaterThanOrEqual(6, $start->diffInSeconds(now()));
+        $stamps = \App\Models\ProcessClientEmailAttachment::where('proposal_id', $p->id)
+            ->where('source', \App\Models\ProcessClientEmailAttachment::SOURCE_REPLY)
+            ->pluck('created_at')->map(fn ($c) => $c->format('Y-m-d H:i:s'))->unique()->values();
+        $this->assertCount(1, $stamps, 'os três ficheiros têm o mesmo instante');
+        $this->assertSame($start->format('Y-m-d H:i:s'), $stamps[0]);
+
+        $chip = $this->emailsChip($this->gc, $p);
+        $this->assertSame(1, $chip->json('counts.client_reply'), 'uma resposta, não duas');
+        $sources = collect($chip->json('chips'))->firstWhere('key', 'email')['sources'];
+        $items = collect($this->tl($this->gc, $p, ['sources' => $sources])->json('items'));
+        $replies = $items->where('source', 'client_reply')->values();
+        $this->assertCount(1, $replies);
+        $this->assertCount(3, $replies[0]['meta']['documents']);
+    }
+
     // ------------------------------------------------------------------
     // Com caixa: pelo SMTP dela, no fio dela, nos Enviados dela
     // ------------------------------------------------------------------
