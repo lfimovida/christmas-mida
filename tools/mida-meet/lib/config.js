@@ -78,6 +78,9 @@ export const config = {
     greeting: 'Olá, sou a Mida, assistente virtual da LF. Esta reunião está a ser gravada e transcrita para a ata.',
     proactive: { minConfidence: 0.85, cooldownMs: 3 * 60 * 1000, everyNFinals: 4 },
     followUpWindowMs: 8000,
+    // LF-101021: start the knowledge-base answer together with the platform request (the platform's handled
+    // reply still wins; the KB one is used only when the platform does not handle it). '0' = one after the other.
+    parallelKb: env('MIDA_MEET_PARALLEL_KB', '1').trim() !== '0',
     // LF-100584: when Mida takes the floor, and when she gives it back. VAD = Recall's per-participant
     // speech_on/speech_off; partials = Azure STT `recognizing` results.
     turn: {

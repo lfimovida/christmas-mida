@@ -1020,26 +1020,53 @@ export class Meeting {
                 this.setState('idle');
                 return;
             }
-            if (this.deps.askPlatformAssistant && await this.platformAnswer(speaker, question, followUp, gen, heardAt)) return;
+            // LF-101021: the knowledge-base answer starts together with the platform request, not after it fails.
+            // Never for a «sim»/«não» follow-up (the platform owns the confirmation) and never spoken twice:
+            // a handled platform reply wins and the KB text is dropped unread.
+            const parallel = !!this.deps.askPlatformAssistant && config.parallelKb && !followUp;
+            let platformDone = false;
+            const wanted = () => this.speechAllowed(gen) && !platformDone;
+            const kbJob = parallel ? this.settled(this.kbAnswerText(speaker, question, wanted)) : null;
+            if (this.deps.askPlatformAssistant && await this.platformAnswer(speaker, question, followUp, gen, heardAt)) {
+                // A search still running skips its LLM call; a finished one is dropped unread.
+                platformDone = true;
+                if (kbJob) kbJob.then((r) => log(this.sid, `parallel KB answer ${r.ok ? 'unused' : 'failed, unused'} (platform answered)`));
+                return;
+            }
             if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
-            const t0 = Date.now();
-            const snippets = await this.countedSearch(question, 4, 0.3);
-            const kbMs = Date.now() - t0;
+            const kb = kbJob ? await kbJob : await this.settled(this.kbAnswerText(speaker, question, () => this.speechAllowed(gen)));
+            if (!kb.ok) throw kb.error;
+            if (kb.value.cancelled || !this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
+            const { answer, snippets, kbMs, llmMs, t0 } = kb.value;
             if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
-            const kbText = snippets.length
-                ? snippets.map((s, i) => `[${i + 1}] ${s.src}${s.h ? ' — ' + s.h : ''}\n${s.c.slice(0, 1200)}`).join('\n\n')
-                : '(nenhum excerto relevante)';
-            const answer = await this.countedChat('answer', [
-                { role: 'system', content: PERSONA() },
-                { role: 'user', content: `Transcrição recente da reunião:\n${this.recentLines(40)}\n\nExcertos da base de conhecimento:\n${kbText}\n\n${speaker} dirigiu-se a si: "${question}"\nResponda em voz (máximo 3 frases curtas).` },
-            ], { maxTokens: 220, temperature: 0.4 });
-            if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
-            this.decision('answer', { speaker, reason: `LLM ${Date.now() - t0} ms, ${snippets.length} kb snippets`, sources: snippets.map((s) => s.src) });
-            this.timing('answer_text', { speaker, path: 'kb', kb_ms: kbMs, llm_ms: Date.now() - t0 - kbMs, heard_to_text_ms: Date.now() - heardAt });
+            this.decision('answer', { speaker, reason: `LLM ${Date.now() - t0} ms, ${snippets.length} kb snippets${kbJob ? ', started with the platform request' : ''}`, sources: snippets.map((s) => s.src) });
+            this.timing('answer_text', { speaker, path: 'kb', kb_ms: kbMs, llm_ms: llmMs, parallel: !!kbJob, heard_to_text_ms: Date.now() - heardAt });
             const onDone = () => { this.lastAnswerAt = Date.now(); };
             const out = await this.speakNow(answer, gen, { onDone, heardAt });
             if (out === 'completed' || out === 'chat') onDone();
         }).catch((e) => { if (this.speechAllowed(gen)) { this.error('answer failed: ' + e.message); this.setState('idle'); } });
+    }
+
+    /** The knowledge-base answer text (search + LLM), not spoken. LF-101021: may run alongside the platform. */
+    async kbAnswerText(speaker, question, wanted = () => true) {
+        const t0 = Date.now();
+        const snippets = await this.countedSearch(question, 4, 0.3);
+        const kbMs = Date.now() - t0;
+        // Silenced / stopped / the platform answered while searching: no LLM call (and no cost) for nothing.
+        if (!wanted()) return { cancelled: true };
+        const kbText = snippets.length
+            ? snippets.map((s, i) => `[${i + 1}] ${s.src}${s.h ? ' — ' + s.h : ''}\n${s.c.slice(0, 1200)}`).join('\n\n')
+            : '(nenhum excerto relevante)';
+        const answer = await this.countedChat('answer', [
+            { role: 'system', content: PERSONA() },
+            { role: 'user', content: `Transcrição recente da reunião:\n${this.recentLines(40)}\n\nExcertos da base de conhecimento:\n${kbText}\n\n${speaker} dirigiu-se a si: "${question}"\nResponda em voz (máximo 3 frases curtas).` },
+        ], { maxTokens: 220, temperature: 0.4 });
+        return { answer, snippets, kbMs, llmMs: Date.now() - t0 - kbMs, t0 };
+    }
+
+    /** A promise that never rejects: { ok, value } or { ok: false, error } (a parallel job nobody may await). */
+    settled(p) {
+        return p.then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }));
     }
 
     /**

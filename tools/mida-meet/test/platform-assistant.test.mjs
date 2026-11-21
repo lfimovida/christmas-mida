@@ -53,7 +53,8 @@ test('a woken request goes to the platform and its reply is spoken, not the KB a
     assert.deepEqual(ask.calls.map(({ text, speaker, followUp }) => ({ text, speaker, followUp })),
         [{ text: 'cria uma lead para o João Teste.', speaker: 'Ana', followUp: false }]);
     assert.deepEqual(av.spoken(), ['Criei a lead do João Teste.']);
-    assert.equal(deps.chat.calls.length, 0, 'no KB / LLM call in the worker');
+    // LF-101021: a KB answer may have started alongside the platform request; it is never spoken.
+    assert.ok(!h.lib.store.readJsonl(m.sid, 'live.jsonl').some((l) => /^Resposta:/.test(l.text)), 'no KB answer spoken');
     assert.ok(events.some((e) => e.kind === 'decision' && e.decision === 'assistant'));
     // Spoken reply lands in the transcript, so it is in the minutes.
     assert.ok(h.lib.store.readJsonl(m.sid, 'live.jsonl').some((l) => l.mida && l.text === 'Criei a lead do João Teste.'));
@@ -134,7 +135,8 @@ test('a «sim» the platform did not receive is never answered from the knowledg
     await m.handleUtterance('Ana', 'Sim, confirmo.');
     await m.chain;
     assert.equal(ask.calls.length, 2);
-    assert.equal(deps.chat.calls.length, 0);
+    // LF-101021: the first request may start a KB answer alongside the platform; the «sim» never does.
+    assert.equal(deps.chat.calls.filter((c) => c.user.includes('Sim, confirmo')).length, 0);
     assert.deepEqual(av.spoken().slice(-2), ['Não consegui confirmar a ação com a plataforma.', 'Verifique lá, por favor.']);
 });
 
