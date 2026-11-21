@@ -78,6 +78,12 @@ export const config = {
     greeting: 'Olá, sou a Mida, assistente virtual da LF. Esta reunião está a ser gravada e transcrita para a ata.',
     proactive: { minConfidence: 0.85, cooldownMs: 3 * 60 * 1000, everyNFinals: 4 },
     followUpWindowMs: 8000,
+    // LF-101022: the answer's text not ready this long after the question → she says `phrase` once (audio
+    // synthesised once and cached). MIDA_MEET_HOLDING_AFTER_MS=0 turns it off; a blank phrase keeps the default.
+    holding: {
+        afterMs: num('MIDA_MEET_HOLDING_AFTER_MS', 2000),
+        phrase: env('MIDA_MEET_HOLDING_PHRASE').trim() || 'Um momento…',
+    },
     // LF-100584: when Mida takes the floor, and when she gives it back. VAD = Recall's per-participant
     // speech_on/speech_off; partials = Azure STT `recognizing` results.
     turn: {
