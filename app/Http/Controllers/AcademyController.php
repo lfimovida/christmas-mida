@@ -144,14 +144,16 @@ class AcademyController extends Controller
         $trainerClassIds = AcademyClass::forTrainer($trainer->id, includeGlobal: true)
             ->pluck('id')->toArray();
 
-        // Get all class IDs (trainer's + global) for trainee count
-        $allClassIds = $trainerClassIds;
+        // Formandos: só os das turmas DELE (sem as globais), o conjunto da lista
+        // Formandos e cuja ficha abre (LF-100410). LF-100824: antes contava
+        // também os das turmas globais e o painel não batia com a lista.
+        $ownClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id')->toArray();
 
         $stats = [
             'my_classes_count' => count($trainerClassIds),
             'my_classes_active' => AcademyClass::forTrainer($trainer->id, includeGlobal: true)
                 ->where('status', 'in_progress')->count(),
-            'my_trainees_count' => \App\Models\AcademyClassEnrollment::active()->whereIn('class_id', $allClassIds)->distinct('trainee_id')->count('trainee_id'),
+            'my_trainees_count' => \App\Models\AcademyClassEnrollment::active()->whereIn('class_id', $ownClassIds)->distinct('trainee_id')->count('trainee_id'),
             'my_quizzes_count' => \App\Models\AcademyQuiz::where(function ($query) use ($trainer) {
                 $query->where('formador_id', $trainer->id)
                       ->orWhereNull('formador_id'); // Global quizzes
