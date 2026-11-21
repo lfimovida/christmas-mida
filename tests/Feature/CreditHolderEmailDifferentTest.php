@@ -113,6 +113,33 @@ class CreditHolderEmailDifferentTest extends TestCase
         ]])->postJson(route('proposal.funding-emit-post'));
     }
 
+    /** t44 LOW: the same back-edit is caught one step earlier, on funding details. */
+    public function test_funding_details_sends_a_shared_email_back_to_the_2nd_holder_step(): void
+    {
+        $consultant = $this->staff('Consultant', 'details-same-email@synthetic.test');
+        $holder = fn (string $name, string $email) => ['name' => $name, 'birth_date' => '1990-01-01', 'email' => $email, 'phone_number' => '912000204'];
+        $session = fn (string $first) => ['proposal' => [
+            'steps' => [
+                'proposal.business-sector' => ['business_sector' => 2],
+                'proposal.first-holder' => $holder('Rui Tavares', $first) + ['add_next_holder' => true],
+                'proposal.second-holder' => $holder('Marta Tavares', 'marta@cliente.test'),
+            ],
+            'current_route' => 'proposal.funding-details',
+            'previous_route' => 'proposal.second-holder',
+            'creator_id' => $consultant->id,
+        ]];
+
+        $this->actingAs($consultant)->withSession($session('Marta@Cliente.test'))
+            ->post(route('proposal.funding-details-post'), ['requested_capital' => 150000])
+            ->assertRedirect(route('proposal.second-holder'))
+            ->assertSessionHasErrors(['email' => ProcessManagementController::SAME_HOLDER_EMAIL_MESSAGE]);
+        $this->assertArrayNotHasKey('proposal.funding-details', session('proposal')['steps']);
+
+        $this->actingAs($consultant)->withSession($session('rui@cliente.test'))
+            ->post(route('proposal.funding-details-post'), ['requested_capital' => 150000])
+            ->assertRedirect(route('proposal.funding-cc-upload'));
+    }
+
     public function test_the_wizard_emit_refuses_one_email_for_both_holders(): void
     {
         $this->emitWith('marta@cliente.test', 'Marta@Cliente.test')
