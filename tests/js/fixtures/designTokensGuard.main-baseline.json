@@ -1804,8 +1804,6 @@
   "resources/js/Pages/Proposal/Funding/FundingDetails.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-1 text-sm text-red-600\"",
   "resources/js/Pages/Proposal/Funding/FundingDetails.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-1 text-sm text-red-600\"",
   "resources/js/Pages/Proposal/Insurances/CCUpload.jsx [cor-do-tailwind-fora-dos-tokens] \"text-red-600 font-medium\"",
-  "resources/js/Pages/Proposal/Insurances/CCUpload.jsx [cor-do-tailwind-fora-dos-tokens] 'border-red-600'",
-  "resources/js/Pages/Proposal/Insurances/CCUpload.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-1 text-xs font-bold text-red-600\"",
   "resources/js/Pages/Proposal/Insurances/FullLifeInsurance/Step1.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-1 text-sm text-red-600\"",
   "resources/js/Pages/Proposal/Insurances/HealthHospitalizationInsurance/Step1.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-1 text-sm text-red-600\"",
   "resources/js/Pages/Proposal/Insurances/HomeLifeInsurance/Step1.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-1 text-sm text-red-600\"",
@@ -1908,7 +1906,6 @@
   "resources/js/Pages/Public/DocumentsRequest.jsx [cor-do-tailwind-fora-dos-tokens] \"text-sm text-red-600 max-w-md text-center font-semibold\"",
   "resources/js/Pages/Public/DocumentsRequest.jsx [cor-do-tailwind-fora-dos-tokens] \"text-sm text-red-600 max-w-md text-center font-semibold\"",
   "resources/js/Pages/Public/InsuranceRgpdConsent.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-2 text-xs font-bold text-red-600\"",
-  "resources/js/Pages/Public/InsuranceRgpdConsent.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900\"",
   "resources/js/Pages/Public/InsuranceRgpdConsent.jsx [cor-do-tailwind-fora-dos-tokens] \"border-red-600\"",
   "resources/js/Pages/Public/InsuranceRgpdConsent.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-2 text-xs font-bold text-red-600\"",
   "resources/js/Pages/Public/InsuranceRgpdConsent.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900\"",
@@ -2085,6 +2082,15 @@
   "resources/js/lib/realEstateProcess.js [cor-do-tailwind-fora-dos-tokens] \"ring-green-600\"",
   "resources/js/lib/tickets.js [cor-do-tailwind-fora-dos-tokens] \"bg-blue-100 text-blue-800\"",
   "resources/js/lib/tickets.js [cor-do-tailwind-fora-dos-tokens] \"bg-amber-100 text-amber-800\"",
-  "resources/js/lib/tickets.js [cor-do-tailwind-fora-dos-tokens] \"bg-green-100 text-green-800\""
- ]
+  "resources/js/lib/tickets.js [cor-do-tailwind-fora-dos-tokens] \"bg-green-100 text-green-800\"",
+  "resources/js/Components/ContactConsent/RgpdPageContactSection.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900 outline-none\"",
+  "resources/js/Components/Proposals/CCDocumentDisplay.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-3 border-t border-yellow-200 pt-3\"",
+  "resources/js/Components/Proposals/CCUploader.jsx [cor-do-tailwind-fora-dos-tokens] \"flex items-start gap-1 text-xs text-red-700\"",
+  "resources/js/Components/Proposals/Review/InsurancePeopleRgpd.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-2 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900\"",
+  "resources/js/Components/Proposals/Review/InsurancePeopleRgpd.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-3 rounded-lg bg-red-100 px-3 py-3 text-sm text-red-900\"",
+  "resources/js/Pages/Public/InsuranceRgpdConsent.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-2 text-xs font-bold text-red-600\"",
+  "resources/js/Pages/Public/InsuranceRgpdConsent.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900 outline-none\"",
+  "resources/js/Pages/Public/InsuranceRgpdConsent.jsx [cor-do-tailwind-fora-dos-tokens] \"mt-2 text-xs font-bold text-red-600\""
+ ],
+ "_comment_cores_2111": "LF-101048 (21/11, t42): merge de origin/main; +8 entradas de código que entrou no main depois da baseline (LF-1773 páginas RGPD, LF-101110 caixa do CC), -3 que o main já mudou (CCUpload, InsuranceRgpdConsent ganhou outline-none). Batch E vermelho por isto."
 }
