@@ -462,6 +462,9 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
 // fora e ✕ fecham, o Tab fica preso no diálogo e o foco volta ao botão que o
 // abriu. Com texto escrito, fechar pergunta «Descartar o email?» primeiro.
 // Nos telemóveis (< 640 px) continua a ser uma folha que sobe do fundo.
+// Com o aviso de cookies aberto: a folha sobe acima dele e a altura máxima
+// desconta o aviso (o topo nunca sai do ecrã); a partir de sm: o diálogo
+// centra-se na faixa ACIMA do aviso, não na janela inteira.
 export const composerIsDirty = (initial, current) =>
     current.to !== initial.to
     || current.cc !== initial.cc
@@ -487,6 +490,10 @@ export function Composer({ mode, email, send, onClose }) {
     const [dirty, setDirty] = useState(false);
     const [ask, askDialog] = useAskDialog();
     const contentRef = useRef(null);
+    // O compositor abre sem DialogTrigger, por isso o Radix não sabe a que
+    // botão devolver o foco ao fechar (ia para o <body>). Guarda-se o que
+    // tinha o foco no primeiro render («Escrever», «Responder»…) e volta-se lá.
+    const [opener] = useState(() => (typeof document !== "undefined" ? document.activeElement : null));
 
     // Esc, o clique fora (onOpenChange do Radix), ✕ e «Cancelar» passam todos por aqui.
     const requestClose = () => closeComposer({ dirty, ask, onClose });
@@ -502,7 +509,10 @@ export function Composer({ mode, email, send, onClose }) {
                         const body = contentRef.current?.querySelector("textarea");
                         if (body) { e.preventDefault(); body.focus(); }
                     }}
-                    className="lf-lift-above-cookies fixed inset-x-0 z-50 max-h-[95dvh] overflow-y-auto rounded-t-2xl bg-white p-4 shadow-lg focus:outline-none sm:left-1/2 sm:right-auto sm:w-[calc(100%-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:translate-y-1/2 sm:[--lf-lift-base:50vh] sm:rounded-2xl sm:p-5"
+                    onCloseAutoFocus={(e) => {
+                        if (opener instanceof HTMLElement && opener.isConnected) { e.preventDefault(); opener.focus(); }
+                    }}
+                    className="lf-lift-above-cookies fixed inset-x-0 z-50 max-h-[95dvh] [html.lf-cookie-notice-open_&]:max-h-[calc(95dvh_-_var(--lf-cookie-notice-height,0px))] overflow-y-auto rounded-t-2xl bg-white p-4 shadow-lg focus:outline-none sm:left-1/2 sm:right-auto sm:w-[calc(100%-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:translate-y-1/2 sm:[--lf-lift-base:calc((100vh_-_var(--lf-cookie-notice-height,0px))/2)] sm:rounded-2xl sm:p-5"
                 >
                     <ComposerForm mode={mode} email={email} send={send} onCancel={requestClose} onSent={onClose} onDirtyChange={setDirty} titleAs={DialogPrimitive.Title} />
                     {askDialog}

@@ -237,6 +237,18 @@ test('LF-101049: o compositor é o Dialog da plataforma (Esc/fora passam pelo gu
     assert.match(form, /<button type="button" class="[^"]*\bh-11 w-11\b[^"]*" aria-label="Fechar">/);
 });
 
+test('LF-101049 (Chrome 604f601): o foco volta ao botão que abriu o compositor; com o aviso de cookies aberto o topo não sai do ecrã', () => {
+    const src = readFileSync(new URL('../../resources/js/Pages/ProcessEmail/Inbox.jsx', import.meta.url), 'utf8');
+    const composer = src.slice(src.indexOf('export function Composer('), src.indexOf('export function ComposerForm('));
+    // sem DialogTrigger o Radix devolvia o foco ao <body>
+    assert.match(composer, /const \[opener\] = useState\(\(\) => \(typeof document !== "undefined" \? document\.activeElement : null\)\)/);
+    assert.match(composer, /onCloseAutoFocus=\{\(e\) => \{\s*if \(opener instanceof HTMLElement && opener\.isConnected\) \{ e\.preventDefault\(\); opener\.focus\(\); \}/);
+    // a altura desconta o aviso; o centro (sm:) é o da faixa acima do aviso, não o da janela
+    assert.match(composer, /\[html\.lf-cookie-notice-open_&\]:max-h-\[calc\(95dvh_-_var\(--lf-cookie-notice-height,0px\)\)\]/);
+    assert.match(composer, /sm:\[--lf-lift-base:calc\(\(100vh_-_var\(--lf-cookie-notice-height,0px\)\)\/2\)\]/);
+    assert.doesNotMatch(composer, /sm:\[--lf-lift-base:50vh\]/);
+});
+
 // ---------------------------------------------------------------- fonte
 
 test('a página nunca lê a caixa: só pede a vez ao scheduler e recarrega a lista', () => {
