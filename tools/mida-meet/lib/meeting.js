@@ -332,15 +332,15 @@ export class Meeting {
         return now - this.lastPartialAt < config.turn.partialHoldMs;
     }
 
-    /**
-     * Wait for a real pause before taking the floor.
-     * @returns {Promise<'ok'|'timeout'|'cancelled'>}
-     */
     /** Nobody is speaking and the last speech ended at least turn.pauseMs ago. */
     floorFree(now = Date.now()) {
         return !this.humanSpeaking(now) && now - this.lastHumanSpeechAt >= config.turn.pauseMs;
     }
 
+    /**
+     * Wait for a real pause before taking the floor.
+     * @returns {Promise<'ok'|'timeout'|'cancelled'>}
+     */
     async waitForFloor(gen) {
         const t0 = Date.now();
         for (;;) {

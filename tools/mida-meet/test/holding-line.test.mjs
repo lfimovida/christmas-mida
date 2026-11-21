@@ -109,3 +109,85 @@ test('MIDA_MEET_HOLDING_AFTER_MS=0 turns it off; the platform path gets it too',
     await b.m.chain;
     assert.deepEqual(avB.spoken(), [PHRASE, 'Criei a lead.']);
 });
+
+// a1 LOW-1 (t3y): the five guards below had no test that fails without them.
+const RUI = { id: 7, name: 'Rui' };
+const ANSWER = 'Resposta: o que cobre o seguro de saúde?';
+async function interrupt(m, player) {
+    const before = player.stops().length;
+    h.vad(m, RUI, true);
+    await h.waitFor(() => player.stops().length > before, { what: 'filler stopped', timeout: 3000, every: 5 });
+    h.vad(m, RUI, false);
+}
+async function withTurn(values, fn) {
+    const saved = { ...config.turn };
+    Object.assign(config.turn, values);
+    try { return await fn(); } finally { Object.assign(config.turn, saved); }
+}
+
+test('a barge-in on the filler is not kept for «continua»: only an answer is resumed', () => withTurn({ bargeInMinSpeechMs: 40, pauseMs: 50 }, async () => {
+    const { m } = meeting({ chat: slowChat(900) });
+    const player = h.fakePlayer(m, { playMs: (k) => (k === 1 ? 1500 : 20) });
+    await m.handleUtterance('Ana', 'Mida, o que cobre o seguro de saúde?');
+    await h.waitFor(() => player.spoken().length === 1, { what: 'filler playing' });
+    await interrupt(m, player);
+    assert.equal(m.interrupted, null, 'nothing to resume after a cut «Um momento…»');
+    await m.chain;
+    assert.deepEqual(player.spoken(), [PHRASE, ANSWER]);
+}));
+
+test('a filler cut by a barge-in after its first sentence is not written to the minutes', () => withTurn({ bargeInMinSpeechMs: 40, pauseMs: 50 }, async () => {
+    config.holding.phrase = 'Um momento, por favor. Estou a confirmar essa informação.';
+    const { m } = meeting({ chat: slowChat(1200) });
+    const player = h.fakePlayer(m, { playMs: (k) => (k === 2 ? 1500 : 20) });
+    await m.handleUtterance('Ana', 'Mida, o que cobre o seguro de saúde?');
+    await h.waitFor(() => player.spoken().length === 2, { what: 'second filler sentence playing' });
+    await interrupt(m, player);
+    await m.chain;
+    assert.deepEqual(player.spoken(), ['Um momento, por favor.', 'Estou a confirmar essa informação.', ANSWER]);
+    assert.deepEqual(live(m).filter((t) => /momento|confirmar/.test(t)), [], 'no filler line in the live transcript / minutes');
+}));
+
+test('a filler cut by a TTS failure after its first sentence is not written to the minutes', async () => {
+    config.holding.phrase = 'Um momento, por favor. Estou a confirmar essa informação.';
+    const tts = async (text) => { if (text === 'Estou a confirmar essa informação.') throw new Error('TTS error'); return h.fakeTts(text); };
+    const { m } = meeting({ chat: slowChat(500), tts });
+    const av = avatar(m);
+    await m.handleUtterance('Ana', 'Mida, o que cobre o seguro de saúde?');
+    await m.chain;
+    assert.deepEqual(av.spoken(), ['Um momento, por favor.', ANSWER]);
+    assert.deepEqual(live(m).filter((t) => /momento|confirmar/.test(t)), [], 'no filler line in the live transcript / minutes');
+});
+
+test('the answer becomes ready while the filler is being synthesised: the filler is dropped, never sent', async () => {
+    const tts = async (text) => { if (text === PHRASE) await h.sleep(400); return h.fakeTts(text); };
+    const { m } = meeting({ chat: slowChat(200), tts });
+    const av = avatar(m);
+    await m.handleUtterance('Ana', 'Mida, o que cobre o seguro de saúde?');
+    await m.chain;
+    await h.sleep(500); // the filler's audio arrives after the answer
+    assert.deepEqual(av.spoken(), [ANSWER]);
+    assert.equal(decisions(m, 'holding').length, 0);
+});
+
+test('someone still talking after the threshold: the filler is skipped, not said at their next pause', () => withTurn({ pauseMs: 100 }, async () => {
+    const { m } = meeting({ chat: slowChat(1200) });
+    const av = avatar(m);
+    await m.handleUtterance('Ana', 'Mida, o que cobre o seguro de saúde?');
+    m.onSpeechOn('p2', 'Rui');
+    await h.sleep(300); // past the 120 ms threshold
+    m.onSpeechOff('p2', 'Rui'); // a pause at ~400 ms, long before the answer
+    await m.chain;
+    assert.deepEqual(av.spoken(), [ANSWER]);
+}));
+
+test('the answer ready while the filler plays waits for it to end: never sent over it, never cuts it', async () => {
+    const { m } = meeting({ chat: slowChat(300) });
+    const player = h.fakePlayer(m, { playMs: (k) => (k === 1 ? 700 : 20) });
+    await m.handleUtterance('Ana', 'Mida, o que cobre o seguro de saúde?');
+    await m.chain;
+    assert.deepEqual(player.spoken(), [PHRASE, ANSWER]);
+    const [filler, answer] = player.log.filter((x) => x.type === 'speak');
+    assert.ok(answer.at - filler.at >= 680, `answer sent ${answer.at - filler.at} ms after the filler started (it plays 700 ms)`);
+    assert.equal(player.stops().length, 0, 'the filler was not stopped');
+});
