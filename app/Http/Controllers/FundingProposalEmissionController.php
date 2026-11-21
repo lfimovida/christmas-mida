@@ -188,7 +188,9 @@ class FundingProposalEmissionController extends Controller
                 'email',
                 'max:255',
                 function ($attribute, $value, $fail) {
-                    $firstHolderEmail = data_get(session()->get('proposal'), 'steps.proposal.first-holder.email');
+                    // LF-101112 — the step key has a dot («proposal.first-holder»): data_get split it
+                    // and always read null, so this check never refused anything.
+                    $firstHolderEmail = session()->get('proposal')['steps']['proposal.first-holder']['email'] ?? null;
                     if ($firstHolderEmail && strcasecmp($firstHolderEmail, $value) === 0) {
                         $fail('O email do 2º titular deve ser diferente do 1º titular.');
                     }
