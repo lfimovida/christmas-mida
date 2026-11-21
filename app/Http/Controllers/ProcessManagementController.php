@@ -514,11 +514,37 @@ class ProcessManagementController extends Controller
             ]);
         }
 
-        if ($latestConsent && $latestConsent->rejected_at) {
+        // A refusal is also a property of the TITULARES, not of the newest
+        // row (LF-100156): with titular B refused and titular A signing after,
+        // the newest row was A's, this guard stayed quiet and the send died
+        // further down on the generic "não foi possível enviar". Each titular
+        // is judged by his own newest row, so the refusal that blocks is named.
+        $refusals = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+            ->orderByDesc('id')
+            ->get()
+            ->unique('account_holder_id')
+            ->filter(fn ($consent) => $consent->rejected_at !== null)
+            ->values();
+        // With two refusals, the original titular's is the one that blocks for
+        // good («nova proposta»); removing the late-added one would not clear
+        // it, so naming that one first would send the GC the wrong way.
+        $refused = $refusals->first(fn ($consent) => !$consent->isLateAddition()) ?? $refusals->first();
+
+        if ($refused) {
+            // A withdrawn consent is anonymised (client_name «Removido»): «pelo
+            // titular Removido» reads as a name, so it says «por um titular».
+            $who = match (true) {
+                !$refused->client_name => '',
+                $refused->client_name === \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER => ' por um titular',
+                default => ' pelo titular ' . $refused->client_name,
+            };
+
             throw \Illuminate\Validation\ValidationException::withMessages([
-                'stage' => 'O RGPD foi recusado/expirado em '
-                    . $latestConsent->rejected_at->format('d/m/Y H:i')
-                    . '. Crie uma nova proposta para reiniciar o processo.',
+                'stage' => 'O RGPD foi recusado/expirado' . $who . ' em '
+                    . $refused->rejected_at->format('d/m/Y H:i')
+                    . ($refused->isLateAddition()
+                        ? '. Remova esse titular do processo antes de reenviar.'
+                        : '. Crie uma nova proposta para reiniciar o processo.'),
             ]);
         }
 
