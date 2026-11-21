@@ -73,14 +73,8 @@ class MidaLoanPaymentToolTest extends TestCase
         }
     }
 
-    public function test_every_profile_that_opens_the_simulator_gets_the_tool(): void
-    {
-        foreach (['Trainer', 'Trainee', 'MarketingDirector', 'CreditManager', 'FinancialDirector', 'Consultant', 'CEO'] as $role) {
-            $names = array_map(fn (array $d) => $d['function']['name'],
-                app(MidaToolRegistry::class)->definitionsForUser($this->user($role)));
-            $this->assertContains('calculate_loan_payment', $names, $role);
-        }
-    }
+    // test_every_profile_that_opens_the_simulator_gets_the_tool lives in
+    // Tests\Feature\Mida\MidaLoanPaymentToolCatalogTest (the catalog needs the roles table).
 
     public function test_the_prompt_forbids_doing_the_maths_in_the_text(): void
     {
