@@ -158,6 +158,7 @@ class MidaToolRegistry
         'get_house' => 'A consultar a casa…',
         'get_current_user' => 'A confirmar quem és…',
         'list_processes' => 'A consultar os processos de crédito…',
+        'list_escriturados' => 'A consultar os escriturados…',
         'get_process' => 'A abrir o processo…',
         'list_policies' => 'A consultar as apólices…',
         'get_policy' => 'A abrir a apólice…',
@@ -213,6 +214,7 @@ class MidaToolRegistry
         'list_insurance_types' => 'A ver os tipos de seguro…',
         'lender_bank_numbers' => 'A ver o número da L&F nos bancos…',
         'calculate_deed_taxes' => 'A calcular os impostos da escritura…',
+        'calculate_loan_payment' => 'A calcular a prestação…',
         'update_process_funding_details' => 'A atualizar os dados de financiamento…',
         'update_process_pending_side' => 'A atualizar a pendência do processo…',
         'add_process_account_holder' => 'A acrescentar o titular…',
@@ -540,6 +542,8 @@ class MidaToolRegistry
             in_array($name, ['get_policy_risk_counts', 'list_at_risk_policies', 'search_policy_holder'], true) => MidaNavigation::offersAtRisk($user),
             in_array($name, ['get_commission_summary', 'list_commission_months', 'list_commission_policies', 'get_debt_and_retention'], true) => MidaNavigation::commissionsRoute($user) !== null,
             $name === 'get_wallet_status' => MidaNavigation::commissionsRoute($user) !== null,
+            // LF-1871 — the same roles as «Financeira › Escriturados» (the route's role list).
+            $name === 'list_escriturados' => $this->roleRouteAllowed($user, 'financial.escriturados'),
             in_array($name, ['list_leads', 'get_leads_pipeline_counts', 'create_lead', ...array_keys(self::LEAD_ARGUMENT)], true) => \App\Support\HomepageNavigationAccess::leadCentre($user),
             in_array($name, ['start_insurance_proposal', 'list_insurance_types'], true) => (bool) $user->can_access_insurance,
             $name === 'list_team_members' => $this->teamPageAllowed($user),
@@ -602,6 +606,8 @@ class MidaToolRegistry
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
             // everyone); it reads no process, client or business data.
             $name === 'calculate_deed_taxes' => true,
+            // LF-100929: the same annuity as the public credit simulator; reads no data.
+            $name === 'calculate_loan_payment' => true,
             // LF-1755 — the same roles that open «Bancos Mutuantes», where the number lives.
             $name === 'lender_bank_numbers' => $this->roleRouteAllowed($user, 'bancos-mutuantes.index'),
             default => false,
@@ -1149,6 +1155,7 @@ class MidaToolRegistry
                 'get_leads_pipeline_counts' => $this->getLeadsPipelineCounts($args, $user),
                 'list_team_members' => $this->listTeamMembers($args, $user),
                 'get_production_summary' => $this->getProductionSummary($args, $user),
+                'list_escriturados' => $this->listEscriturados($args, $user),
                 'get_academy_progress' => $this->getAcademyProgress($args, $user),
                 'list_my_trainees' => $this->listMyTrainees($args, $user),
                 'list_upcoming_trainings' => $this->listUpcomingTrainings($args, $user),
@@ -1178,6 +1185,7 @@ class MidaToolRegistry
                 'list_insurance_types' => $this->listInsuranceTypes(),
                 'lender_bank_numbers' => $this->lenderBankNumbers($args),
                 'calculate_deed_taxes' => $this->calculateDeedTaxes($args),
+                'calculate_loan_payment' => $this->calculateLoanPayment($args),
                 'update_process_funding_details' => $this->updateProcessFundingDetails($args, $user),
                 'update_process_pending_side' => $this->updateProcessPendingSide($args, $user),
                 'add_process_account_holder' => $this->addProcessAccountHolder($args, $user),
@@ -4689,10 +4697,123 @@ class MidaToolRegistry
     }
 
     /**
+     * LF-100929 — prestação mensal pela MESMA anuidade do simulador de crédito
+     * (CreditSimulatorService::annuityPayment). Sem isto a Mida fazia a conta
+     * no texto e errava (1.120,80 € em vez de 1.122,61 € para 250 000 € a 30
+     * anos a 3,5%), contra a regra de honestidade (a).
+     */
+    private function calculateLoanPayment(array $args): array
+    {
+        $principal = is_numeric($args['loan_amount'] ?? null) ? (float) $args['loan_amount'] : 0.0;
+        $rate = is_numeric($args['annual_rate_pct'] ?? null) ? (float) $args['annual_rate_pct'] : null;
+        $months = is_numeric($args['term_months'] ?? null) ? (int) $args['term_months'] : 0;
+        if ($months <= 0 && is_numeric($args['term_years'] ?? null)) {
+            $months = (int) round(((float) $args['term_years']) * 12);
+        }
+        if ($principal <= 0 || $months <= 0 || $rate === null || $rate < 0 || $rate > 30 || $months > 600) {
+            return $this->fail('Preciso do montante do empréstimo, da taxa anual (TAN, em %) e do prazo para calcular a prestação.');
+        }
+
+        $payment = \App\Services\CreditSimulatorService::annuityPayment($principal, $rate, $months);
+
+        return $this->ok([
+            'prestacao_mensal' => $payment,
+            'montante' => round($principal, 2),
+            'taxa_anual_pct' => $rate,
+            'prazo_meses' => $months,
+            'total_pago' => round($payment * $months, 2),
+            'total_juros' => round($payment * $months - $principal, 2),
+            'pressupostos' => 'Prestação constante (sistema francês), taxa fixa durante todo o prazo. Não inclui seguros, comissões bancárias nem Imposto do Selo; para o cenário completo use o simulador de crédito.',
+        ]);
+    }
+
+    /**
      * LF-1755 — L&F's own (intermediary) number at each lending bank, as filled
      * in «Bancos Mutuantes». Read-only; `bank` narrows by name (case and
      * accents ignored, partial match). A bank with no number returns null.
      */
+    /**
+     * LF-1871 — «Financeira › Escriturados» as the screen shows it
+     * (EscrituradosListing, the controller's own queries): the credit
+     * processes at «Escriturado» still without a funding, and the deeded
+     * fundings by deed month. No client data: the screen shows none. A
+     * process with a pending RGPD withdrawal is left out (Mida's fence).
+     */
+    private function listEscriturados(array $args, User $user): array
+    {
+        if (! $this->roleRouteAllowed($user, 'financial.escriturados')) {
+            return $this->fail('Sem acesso aos Escriturados.');
+        }
+        $year = isset($args['year']) ? (int) $args['year'] : null;
+        $month = isset($args['month']) ? (int) $args['month'] : null;
+        if (($month !== null && ($month < 1 || $month > 12)) || ($year !== null && ($year < 2000 || $year > 2100))
+            || ($month !== null && $year === null)) {
+            return $this->fail('Mês ou ano inválido: o mês (1-12) precisa do ano.');
+        }
+        $withdrawn = app(MidaFragmentStore::class)->withdrawnProcessIds();
+
+        $pendingQuery = \App\Services\Financial\EscrituradosListing::pendingQuery();
+        if ($withdrawn !== []) {
+            $pendingQuery->whereNotIn('id', $withdrawn);
+        }
+        $pendingTotal = (clone $pendingQuery)->count();
+        $pending = $pendingQuery->with('creator:id,name')->limit(self::ESCRITURADOS_LIMIT)->get()
+            ->map(function (Proposal $proposal) {
+                $proposal->loadProposalDetails();
+                $producerId = \App\Services\ProcessAssignmentService::fundingProducerId($proposal);
+                $details = $proposal->proposalDetails;
+
+                return [
+                    'number' => $proposal->number,
+                    'stage' => $proposal->stage,
+                    'creator' => $proposal->creator?->name,
+                    'producer' => $producerId ? User::whereKey($producerId)->value('name') : null,
+                    'requested_capital' => $details?->requested_capital !== null ? (float) $details->requested_capital : null,
+                    'loan_capital' => $details?->loan_capital !== null ? (float) $details->loan_capital : null,
+                ];
+            })->values()->all();
+
+        $result = [
+            'por_escriturar' => ['total' => $pendingTotal, 'shown' => count($pending), 'items' => $pending],
+            'page' => '/financeira/escriturados',
+        ];
+        if (! empty($args['pending_only'])) {
+            return $this->ok($result);
+        }
+
+        $deeded = \App\Services\Financial\EscrituradosListing::deededQuery();
+        if ($withdrawn !== []) {
+            $deeded->where(fn ($q) => $q->whereNull('proposal_id')->orWhereNotIn('proposal_id', $withdrawn));
+        }
+        if ($year !== null) {
+            $deeded->whereYear('deed_date', $year);
+        } else {
+            $deeded->where('deed_date', '>=', now()->startOfMonth()->subMonths(11)->toDateString());
+        }
+        if ($month !== null) {
+            $deeded->whereMonth('deed_date', $month);
+        }
+        $fundings = $deeded->with('user:id,name')->get();
+        $result['escriturados_por_mes'] = $fundings
+            ->groupBy(fn ($f) => \Carbon\Carbon::parse($f->deed_date)->format('Y-m'))
+            ->map(fn ($group, $key) => ['month' => $key, 'count' => $group->count(), 'total' => round((float) $group->sum('deed_amount'), 2)])
+            ->values()->all();
+        $result['period'] = $month !== null ? sprintf('%04d-%02d', $year, $month) : ($year !== null ? (string) $year : 'últimos 12 meses');
+        if ($month !== null) {
+            $result['items'] = $fundings->take(self::ESCRITURADOS_LIMIT)->map(fn ($f) => [
+                'number' => $f->number,
+                'consultant' => $f->user?->name,
+                'deed_date' => \Carbon\Carbon::parse($f->deed_date)->format('Y-m-d'),
+                'deed_amount' => (float) $f->deed_amount,
+                'commission_month' => ($f->commission_month && $f->commission_year) ? sprintf('%04d-%02d', (int) $f->commission_year, (int) $f->commission_month) : null,
+            ])->values()->all();
+        }
+
+        return $this->ok($result);
+    }
+
+    private const ESCRITURADOS_LIMIT = 50;
+
     private function lenderBankNumbers(array $args): array
     {
         $needle = \Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii(trim((string) ($args['bank'] ?? ''))));
@@ -4885,6 +5006,11 @@ class MidaToolRegistry
                 'second_holder_email' => (string) $args['second_holder_email'],
                 'second_holder_phone' => (string) $args['second_holder_phone'],
             ];
+            // LF-101113 — refused before the preview, so the user is never asked to
+            // confirm a process the store will refuse (it re-checks the same rule).
+            if (strcasecmp(trim($payload['second_holder_email']), trim($payload['client_email'])) === 0) {
+                return $this->fail(ProcessManagementController::SAME_HOLDER_EMAIL_MESSAGE.' Peça ao utilizador o email do 2.º titular.');
+            }
         }
 
         // "Associar agente": the process is created on behalf of another agent.
@@ -5941,7 +6067,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'navigate_platform',
-                    'description' => 'Abre uma página da plataforma. Use para pedidos de abrir, ir ou navegar e para "quero saber o total do meu recibo" (monthly_receipts). Não consulta valores nem altera registos. Para comissões ou recibos de um mês, indique month e year. Só suporta as páginas listadas; não suporta detalhes por ID ou filtros de processos pendentes. Para perguntas explicativas use o manual; para pedidos explícitos de análise ou valores no chat use as ferramentas de consulta.',
+                    'description' => 'Abre uma página da plataforma. Use para pedidos de abrir, ir ou navegar e para "quero saber o total do meu recibo" (monthly_receipts). Não consulta valores nem altera registos. Para comissões ou recibos de um mês, indique month e year. Só suporta as páginas listadas; não suporta detalhes por ID ou filtros de processos pendentes. Se a página pedida não estiver na lista, NÃO abra outra parecida (o ranking não são os recibos; o histórico de simulações não é o simulador): dê o caminho do MAPA DA PLATAFORMA e nunca diga que o perfil não tem acesso só por a página não estar aqui. Para perguntas explicativas use o manual; para pedidos explícitos de análise ou valores no chat use as ferramentas de consulta.',
                     'parameters' => [
                         'type' => 'object',
                         'required' => ['destination'],
@@ -6088,7 +6214,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_notifications',
-                    'description' => 'Lista as notificações do próprio utilizador (mais recentes primeiro).',
+                    'description' => 'Lista as notificações do próprio utilizador (o sino; mais recentes primeiro). As notificações NÃO são notícias publicadas, pedidos de suporte (tickets) nem lembretes: não as apresente como tal; para esses ecrãs use o MAPA DA PLATAFORMA.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -6807,6 +6933,22 @@ class MidaToolRegistry
                     ],
                 ],
             ],
+            // LF-1871 — «Financeira › Escriturados» (CEO, Direção Financeira).
+            'list_escriturados' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'list_escriturados',
+                    'description' => 'Lista o que está em «Financeira › Escriturados», como o ecrã mostra: os processos de crédito em «Escriturado» ainda por escriturar (número, criador, produtor, capital pedido e de empréstimo) e os financiamentos já escriturados por mês da escritura (contagem e valor total; com month+year também cada escritura: número, consultor, data, valor e mês de comissão). Sem year: os últimos 12 meses. Os valores são em euros; não inventes linhas que não vieram.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'year' => ['type' => 'integer', 'minimum' => 2000, 'maximum' => 2100, 'description' => 'Ano da escritura.'],
+                            'month' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 12, 'description' => 'Mês da escritura (precisa de year); devolve as escrituras desse mês.'],
+                            'pending_only' => ['type' => 'boolean', 'description' => 'true = só os processos por escriturar.'],
+                        ],
+                    ],
+                ],
+            ],
             // LF-1163 — a mesma conta do simulador de crédito público (que é
             // de todos) e da célula IMT + Selo do Mapa de Simulações.
             'calculate_deed_taxes' => [
@@ -6823,6 +6965,24 @@ class MidaToolRegistry
                             'financing_type' => ['type' => 'string', 'enum' => \App\Services\CreditSimulatorService::financingTypes(), 'description' => 'aquisicao (por omissão), transferencia (mudança de banco) ou medida_100.'],
                         ],
                         'required' => ['loan_amount', 'term_years'],
+                    ],
+                ],
+            ],
+            // LF-100929 — a mesma anuidade do simulador de crédito público.
+            'calculate_loan_payment' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'calculate_loan_payment',
+                    'description' => 'Calcula a prestação mensal de um empréstimo (crédito à habitação ou outro) com a fórmula do simulador de crédito da plataforma: prestação constante (sistema francês). Devolve também o total pago e o total de juros. Usar SEMPRE que perguntarem quanto fica a prestação ou quanto se paga de juros; nunca faça esta conta no texto. Diga os pressupostos devolvidos.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'loan_amount' => ['type' => 'number', 'description' => 'Montante do empréstimo em euros.'],
+                            'annual_rate_pct' => ['type' => 'number', 'description' => 'Taxa de juro anual (TAN) em percentagem, ex.: 3.5 para 3,5%.'],
+                            'term_years' => ['type' => 'number', 'description' => 'Prazo em anos. Use term_months se o prazo vier em meses.'],
+                            'term_months' => ['type' => 'integer', 'description' => 'Prazo em meses (tem prioridade sobre term_years).'],
+                        ],
+                        'required' => ['loan_amount', 'annual_rate_pct'],
                     ],
                 ],
             ],

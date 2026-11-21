@@ -39,6 +39,9 @@ class ProcessManagementController extends Controller
 {
     use Concerns\ExtractsCitizenCard;
 
+    /** LF-101113 — the wizard's wording (FundingProposalEmissionController::secondHolderPost). */
+    public const SAME_HOLDER_EMAIL_MESSAGE = 'O email do 2º titular deve ser diferente do 1º titular.';
+
     /**
      * Stages that mark a credit process as terminated. Active views (priority,
      * issuer, dashboard counts) exclude these — completed processes are reached
@@ -14354,6 +14357,18 @@ class ProcessManagementController extends Controller
                 }
                 $seen[$email] = true;
             }
+        }
+
+        // LF-101113 — the 2nd holder with the 1st holder's email: each holder gets
+        // their own RGPD consent request at that address, so one person would
+        // answer for both. The wizard (FundingProposalEmissionController) and
+        // SecondHolderService::add() already refuse it; Mida's
+        // create_credit_process reaches this store too.
+        if (!$isCompany && !empty($validated['has_second_holder'])
+            && strcasecmp(trim((string) ($validated['second_holder_email'] ?? '')), trim((string) $validated['client_email'])) === 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'second_holder_email' => self::SAME_HOLDER_EMAIL_MESSAGE,
+            ]);
         }
 
         // Check if mock mode is enabled

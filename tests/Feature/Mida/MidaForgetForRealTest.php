@@ -182,6 +182,35 @@ class MidaForgetForRealTest extends TestCase
         $this->assertStringNotContainsString('Vou esquecer', implode('', $deltas));
     }
 
+    /** t41 LOW on #1359: a channel «esquece X» costs no extra round and no «diga-me qual» (forget is not offered there). */
+    public function test_a_channel_forget_gets_no_extra_round_and_points_to_the_platform(): void
+    {
+        [$user, $chat] = $this->fixture('channel');
+        $provider = $this->provider()->alwaysAnswers('Vou esquecer a preferência por respostas curtas em tópicos.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, self::ASK, ['channel' => 'discord']);
+
+        $this->assertSame(1, $provider->turns());
+        $this->assertSame(MidaMemoryClaims::CHANNEL_UNDONE, $reply->content);
+        $this->assertSame(1, MidaMemory::where('user_id', $user->id)->count(), 'nothing was forgotten');
+        $this->assertNotContains('forget', array_column(array_column($provider->request(0)['tools'], 'function'), 'name'), 'forget is not offered in a channel');
+    }
+
+    /** A channel «não te esqueças» claim is not left as «Memorizei»: it points to the platform. */
+    public function test_a_channel_remember_claim_points_to_the_platform(): void
+    {
+        $user = $this->staff('CEO', 'channel-remember@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $provider = $this->provider()->alwaysAnswers('Memorizei que prefere respostas curtas.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Não te esqueças de que prefiro respostas curtas.', ['channel' => 'discord']);
+
+        $this->assertSame(1, $provider->turns());
+        $this->assertSame(MidaMemoryClaims::CHANNEL_UNDONE, $reply->content);
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
+    }
+
     /**
      * LF-101081 F2 (DEV deepseek 18/11): remember ran and the model wrote
      * nothing; the user saw «Não consegui gerar uma resposta».
