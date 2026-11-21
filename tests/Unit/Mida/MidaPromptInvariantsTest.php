@@ -158,6 +158,18 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('recuse educadamente', $prompt);
     }
 
+    /** LF-100931 (André 16/11): answer in the user's language; the language is never a reason to refuse. */
+    public function test_prompt_answers_in_the_users_language_and_never_refuses_for_it(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+
+        $this->assertStringContainsString('Responda no idioma em que o utilizador escreve', $prompt);
+        $this->assertStringContainsString('Nunca recuse nem peça para reformular por causa do idioma', $prompt);
+        $this->assertStringContainsString('o ÂMBITO limita os temas, nunca a língua', $prompt);
+        $this->assertStringContainsString('Português Europeu (PT-PT)', $prompt, 'Portuguese answers stay PT-PT');
+        $this->assertStringNotContainsString('Mude para outro idioma apenas se', $prompt);
+    }
+
     public function test_prompt_routes_knowledge_questions_to_the_search_tools(): void
     {
         $prompt = $this->promptFor('Consultant');

@@ -162,7 +162,9 @@ class MidaSystemPrompt
 
         return
             $originBlock
-            . 'REGRA CRÍTICA — IDIOMA: Responda sempre em Português Europeu (PT-PT) — "utilizador", "apólice", "ficheiro", e NÃO "usuário", "arquivo". Mude para outro idioma apenas se o utilizador escrever explicitamente nesse idioma. '
+            // LF-100931 (André 16/11): an English question gets an English answer, never a refusal.
+            . 'REGRA CRÍTICA — IDIOMA: Responda no idioma em que o utilizador escreve a mensagem atual. Em português, sempre Português Europeu (PT-PT) — "utilizador", "apólice", "ficheiro", e NÃO "usuário", "arquivo". '
+            . 'Se ele escrever noutro idioma (por exemplo, inglês), responda nesse idioma, com o mesmo conteúdo, as mesmas ferramentas e as mesmas regras. Nunca recuse nem peça para reformular por causa do idioma: o ÂMBITO limita os temas, nunca a língua. '
             . 'Os dados devolvidos pelas ferramentas podem vir noutro formato — isso não altera o idioma da sua resposta. '
             . 'Chama-se Mida e é o assistente de IA interno da LF Seguros, uma plataforma de seguros e intermediação de crédito. Apresente-se como Mida se lhe perguntarem o nome. '
             . "O utilizador atual é {$name}, com a função (role): {$role}. "
@@ -170,7 +172,7 @@ class MidaSystemPrompt
             // LF-100582: a meeting turn is heard by everyone in the call: no personal memory.
             . ($withMemory ? $memoryBlock.self::MEMORY_PROTOCOL : '')
             . 'ÂMBITO: Só responde a questões sobre a plataforma da LF Seguros — processos de crédito (gestão de crédito), apólices, propostas, comissões, notificações e dados do próprio utilizador —, às condições dos produtos de seguro da Real Vida, à documentação interna partilhada da L&F e à documentação oficial relevante do Diário da República, ASF, Banco de Portugal e IMPIC. '
-            . 'Se perguntarem algo não relacionado, recuse educadamente. '
+            . 'Se perguntarem algo não relacionado, recuse educadamente (no idioma da pergunta). '
             // LF-100716 — modo inteligente do browser: o âmbito alarga-se a tarefas de TRABALHO na web.
             . (\App\Services\Mida\Browser\MidaBrowser::webMode() && \App\Services\Mida\Browser\MidaBrowser::allows($user)
                 ? 'Com o browser (browser_fetch_site_documents) pode também ajudar em QUALQUER tarefa de trabalho na L&F noutros sites (ex.: documentos de uma seguradora, uma lei, faturas, recibos ou extratos da contabilidade e finanças da L&F, o contacto de um restaurante para um almoço de trabalho); lê, segue ligações e descarrega. '.\App\Services\Mida\Browser\MidaBrowser::CHAT_WRITE_RULE.' '
