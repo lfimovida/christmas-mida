@@ -60,10 +60,10 @@ export async function waitFor(fn, { timeout = 10000, every = 20, what = 'conditi
 }
 
 // ---------- fake Recall ----------
-export function fakeRecall({ failCreate = false, gate = null } = {}) {
+export function fakeRecall({ failCreate = false, gate = null, deleteMediaStatus = null } = {}) {
     let n = 0;
     const bots = new Map();
-    const calls = { create: [], leave: [], delete: [], chat: [], start: [], stop: [] };
+    const calls = { create: [], leave: [], delete: [], chat: [], start: [], stop: [], deleteMedia: [] };
     const statusChange = (code) => ({ code, sub_code: null, created_at: new Date().toISOString() });
     return {
         bots, calls,
@@ -89,6 +89,11 @@ export function fakeRecall({ failCreate = false, gate = null } = {}) {
             bots.get(id).status_changes.push(statusChange('in_call_not_recording'));
         },
         async deleteBot(id) { calls.delete.push(id); },
+        async deleteMedia(id) {
+            calls.deleteMedia.push(id);
+            const status = typeof deleteMediaStatus === 'function' ? deleteMediaStatus(id) : deleteMediaStatus;
+            if (status) throw Object.assign(new Error(`Recall POST /bot/${id}/delete_media/ -> ${status}`), { status });
+        },
         async leaveCall(id) { calls.leave.push(id); },
         async sendChat(id, message) { calls.chat.push({ id, message }); },
         forget(id) { bots.delete(id); },
@@ -296,3 +301,52 @@ export async function connectAvatar(wsBase, avatarUrl) {
 }
 
 export const uuidFor = (n) => `${String(n).padStart(8, '0')}-aaaa-4bbb-8ccc-${String(n).padStart(12, '0')}`;
+
+// ---------- LF-100584: simulated voices and a fake audio player ----------
+
+/** Recall VAD for one participant: `participant_events.speech_on` / `speech_off`. */
+export function vad(m, { id, name }, on, rel = m.lastRel) {
+    m.onRecallEvent({ event: `participant_events.speech_${on ? 'on' : 'off'}`, data: { data: { participant: { id, name }, timestamp: { relative: rel } } } });
+}
+
+/**
+ * A fake avatar page that "plays" each sentence for `playMs` and then acknowledges it, like the real page.
+ * A `stop` flushes the current sentence (ended: interrupted). Every message carries its arrival time.
+ */
+export function fakePlayer(m, { playMs = 300 } = {}) {
+    const log = [];
+    let current = null;
+    let count = 0;
+    // playMs may be a function of the sentence number (1-based): a long sentence to interrupt, short others.
+    const duration = (msg) => (typeof playMs === 'function' ? playMs(++count, msg) : playMs);
+    const ws = { readyState: 1, close() {}, send(raw) {
+        const msg = JSON.parse(raw);
+        log.push({ ...msg, at: Date.now() });
+        if (msg.type === 'speak') {
+            if (current) clearTimeout(current.timer);
+            const id = msg.id;
+            current = { id, timer: setTimeout(() => { current = null; m.onAvatarMessage({ type: 'ended', id, outcome: 'completed' }, ws); }, duration(msg)) };
+        }
+        if (msg.type === 'stop' && current) {
+            clearTimeout(current.timer);
+            const { id } = current;
+            current = null;
+            m.onAvatarMessage({ type: 'ended', id, outcome: 'interrupted' }, ws);
+        }
+    } };
+    m.addAvatar(ws);
+    return {
+        ws, log,
+        spoken: () => log.filter((x) => x.type === 'speak').map((x) => x.text),
+        stops: () => log.filter((x) => x.type === 'stop'),
+        playing: () => current?.id ?? null,
+    };
+}
+
+/** fakeTts that records each sentence it synthesises and the abort signal it was given. */
+export function recordingTts() {
+    const calls = [];
+    const fn = async (text, { signal } = {}) => { calls.push({ text, signal }); return fakeTts(text); };
+    fn.calls = calls;
+    return fn;
+}

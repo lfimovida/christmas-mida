@@ -211,6 +211,96 @@ class MidaForgetForRealTest extends TestCase
         $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
     }
 
+    /**
+     * LF-101081 F2 (DEV deepseek 18/11): remember ran and the model wrote
+     * nothing; the user saw «Não consegui gerar uma resposta».
+     */
+    public function test_an_empty_reply_after_remember_gets_the_server_confirmation(): void
+    {
+        $user = $this->staff('CEO', 'remember-empty@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()
+            ->willCallTool('remember', ['key' => 'tratamento', 'value' => 'Tratar por tu.'])
+            ->willAnswer('');
+
+        $deltas = [];
+        $reply = app(MidaChatService::class)->stream($chat, $user, 'Lembra-te, para as próximas conversas: trata-me por tu.', function ($event, $data) use (&$deltas) {
+            if ($event === 'delta') {
+                $deltas[] = $data['text'];
+            }
+        });
+
+        $this->assertSame('Tratar por tu.', MidaMemory::where('user_id', $user->id)->value('value'));
+        $this->assertSame('Fica memorizado: «Tratar por tu».', $reply->content);
+        $this->assertStringNotContainsString('Não consegui gerar', implode('', $deltas).$reply->content);
+    }
+
+    /** An empty reply with no memory tool keeps the old fallback line. */
+    public function test_an_empty_reply_without_a_memory_tool_keeps_the_fallback(): void
+    {
+        $user = $this->staff('CEO', 'empty-plain@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()->willAnswer('');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Lembra-te, para as próximas conversas: trata-me por tu.');
+
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
+        $this->assertSame('Não consegui gerar uma resposta. Tente reformular a pergunta.', $reply->content);
+    }
+
+    /**
+     * LF-101081 F1 (DEV Azure and deepseek 18/11): forget deleted, a later
+     * forget found nothing, and the reply said «não tinha nada guardado».
+     */
+    public function test_a_forget_that_deleted_is_never_reported_as_nothing_stored(): void
+    {
+        [$user, $chat] = $this->fixture('denial');
+        $this->provider()
+            ->willCallTool('forget', ['key' => 'detalhe_resposta'])
+            ->willCallTool('forget', ['key' => 'tratamento'])
+            ->willAnswer('Não tinha nenhuma preferência guardada sobre isso, por isso não foi necessário apagar nada. Se quiser, diga-me como prefere.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Esquece a minha preferência de respostas curtas.');
+
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
+        $this->assertSame('Esqueci essa preferência. Se quiser, diga-me como prefere.', $reply->content);
+    }
+
+    /** t44 a1 on #1527: one key deleted, a wrong key missed; the true denial stays. */
+    public function test_a_partial_forget_keeps_the_denial_about_what_is_still_stored(): void
+    {
+        [$user, $chat] = $this->fixture('partial');
+        app(MidaMemoryService::class)->remember($user, 'formato', 'Prefere tabelas.');
+        $this->provider()
+            ->willCallTool('forget', ['key' => 'detalhe_resposta'])
+            ->willCallTool('forget', ['key' => 'formato_respostas'])
+            ->willAnswer('Esqueci a preferência das respostas curtas. Não tenho nenhuma preferência guardada sobre o formato.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Esquece a minha preferência de respostas curtas e a do formato.');
+
+        $this->assertSame(['formato'], MidaMemory::where('user_id', $user->id)->pluck('key')->all());
+        $this->assertSame('Esqueci essa preferência. Não tenho nenhuma preferência guardada sobre o formato.', $reply->content);
+    }
+
+    /** t40 a2 LOW 1 / t44 a1 on #1527: remember + a business tool, empty reply → the memory line AND «não consegui responder ao resto». */
+    public function test_an_empty_reply_on_a_mixed_turn_says_the_rest_went_unanswered(): void
+    {
+        $user = $this->staff('CEO', 'empty-mixed@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()
+            ->willCallTool('remember', ['key' => 'tratamento', 'value' => 'Tratar por tu.'])
+            ->willCallTool('get_current_user', [], 'call_2')
+            ->willAnswer('');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Lembra-te, para as próximas conversas: trata-me por tu. E quem sou eu?');
+
+        $this->assertSame('Tratar por tu.', MidaMemory::where('user_id', $user->id)->value('value'));
+        $this->assertSame('Fica memorizado: «Tratar por tu».'."\n\n".MidaChatService::REST_UNANSWERED, $reply->content);
+    }
+
     private function fixture(string $tag): array
     {
         $user = $this->staff('CEO', $tag.'-forget-real@synthetic.test');

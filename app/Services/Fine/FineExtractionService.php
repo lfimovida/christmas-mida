@@ -1877,6 +1877,10 @@ Campos de CADA cenário (usa exatamente estas chaves):
 - prazo_meses: duração do empréstimo em MESES (converte anos para meses)
 - tipo_taxa: "fixa", "variável" ou "mista" tal como o documento a designa
 - taxa_fixa_meses: duração EM MESES do período de taxa fixa (só em taxa fixa/mista)
+  NUMA TAXA VARIÁVEL, o período até à primeira revisão do indexante (ex.: os
+  primeiros 6 meses numa Euribor a 6 meses) NÃO é um período de taxa fixa:
+  taxa_fixa_meses e taxa_fixa_taxa ficam null, a taxa desse período vai em tan,
+  e tipo_cenario é variavel_6m/variavel_12m, não mista
 - taxa_fixa_taxa: taxa do período de taxa fixa, em percentagem (a CONTRATADA —
   ver "Base e contratado")
 - spread: spread em percentagem (Secção 4) — o CONTRATADO; em taxa mista, o do
