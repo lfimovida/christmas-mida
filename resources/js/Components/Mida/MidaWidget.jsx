@@ -7,7 +7,7 @@ import { stashPrefill } from "./prefill.js";
 import { runBrowserTask, browserTaskSummary, sendToExtension } from "./browserTask.js";
 import BrowserOpenConfirm from "./BrowserOpenConfirm.jsx";
 import { getLivePage } from "@/lib/livePageProps";
-import { actionReferences, lastShownAnswerId } from "./confirmation.js";
+import { confirmableReferences, lastShownAnswerId } from "./confirmation.js";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress, FaHistory, FaPen, FaTrash } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
@@ -1230,7 +1230,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                             <Fragment key={m.id}>
                                 <MidaMessage role={m.role} content={m.content} />
                                 {/* Um toque confirma pela referência: é o caminho por voz e entre separadores. */}
-                                {i === messages.length - 1 && m.role === "assistant" && !loading && actionReferences(m.content).map((ref) => (
+                                {i === messages.length - 1 && !loading && confirmableReferences(m).map((ref) => (
                                     <div key={ref} className="flex justify-start">
                                         <button
                                             type="button"

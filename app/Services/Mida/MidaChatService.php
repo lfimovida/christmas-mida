@@ -798,6 +798,16 @@ class MidaChatService
             $fragments = $emailReply
                 ? ($emailFailed ? [] : $this->generateEmailFragments($conversation, $user, $userText, $sources, $snapshots, $totalTokens, $deadline))
                 : $this->responseFragments($final, $sources, $dependencies, $memoryVersions, $toolEvidence);
+            // LF-100947 — the model's fragments, before the server's notice and blocks join them.
+            // A fragment that was nothing but a forged line is dropped.
+            $fragments = array_values(array_filter(array_map(function (array $fragment): ?array {
+                if (! is_string($fragment['content'] ?? null) || $fragment['content'] === '') {
+                    return $fragment;
+                }
+                $fragment['content'] = MidaWriteGate::withoutLookalikes($fragment['content']);
+
+                return $fragment['content'] === '' ? null : $fragment;
+            }, $fragments)));
             $fragments = array_merge($serverNotice === '' ? [] : [['content' => $serverNotice]], $fragments, $memoryNotices);
             foreach ($writeActions as $block) {
                 // Server-rendered, bound to the same sources as the answer: a
@@ -923,6 +933,10 @@ class MidaChatService
             // data.content). Emitir outro delta duplicaria a frase.
         }
 
+        // LF-100947 — only the server writes action blocks and executed notices.
+        if (is_string($final['content'] ?? null)) {
+            $final['content'] = MidaWriteGate::withoutLookalikes($final['content']);
+        }
         $content = $final['content'] ?: ($writeActions === [] && $serverNotice === '' ? 'Não consegui gerar uma resposta. Tente reformular a pergunta.' : '');
         if ($mixedMemoryLine !== '' && (string) ($final['content'] ?? '') === '') {
             $content = $mixedMemoryLine.($writeActions === [] && $serverNotice === '' ? "\n\n".self::REST_UNANSWERED : '');

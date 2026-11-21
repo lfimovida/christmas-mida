@@ -10,6 +10,17 @@ export function actionReferences(content) {
     return refs;
 }
 
+/**
+ * LF-100947 — the references a «Confirmar» button may be drawn for: only an
+ * answer the server persisted (numeric id). A bubble the widget builds itself
+ * (the browser task's result, `b-…`, with text from external sites) or an
+ * error bubble never gets a button, whatever its text imitates.
+ */
+export function confirmableReferences(message) {
+    if (message?.role !== "assistant" || !Number.isInteger(message?.id)) return [];
+    return actionReferences(message.content);
+}
+
 /** The numeric id of the last assistant answer on screen, or null (an error bubble, a live stream). */
 export function lastShownAnswerId(messages) {
     for (let i = (messages?.length ?? 0) - 1; i >= 0; i--) {
