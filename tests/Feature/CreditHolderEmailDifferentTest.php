@@ -153,6 +153,8 @@ class CreditHolderEmailDifferentTest extends TestCase
     {
         $response = $this->emitWith('rui@cliente.test', 'marta@cliente.test');
 
-        $this->assertNotSame(ProcessManagementController::SAME_HOLDER_EMAIL_MESSAGE, $response->json('error'));
+        // It fails further on (no funding details in this session); never on this rule.
+        $this->assertStringNotContainsString(ProcessManagementController::SAME_HOLDER_EMAIL_MESSAGE, (string) $response->getContent());
+        $this->assertStringNotContainsString(ProcessManagementController::SAME_HOLDER_EMAIL_MESSAGE, json_encode(session('errors')?->getBag('default')->all() ?? []));
     }
 }
