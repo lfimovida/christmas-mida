@@ -41,7 +41,7 @@ class DocsUploadTypeMessageTest extends TestCase
             'file' => UploadedFile::fake()->create('notas.txt', 2, 'text/plain'),
         ]);
 
-        $response->assertSessionHasErrors(['file' => DocumentUploadController::FILE_TYPE_MESSAGE]);
+        $response->assertSessionHasErrors(['file' => 'O documento tem de ser um PDF ou uma fotografia (JPG ou PNG).']);
         $this->assertStringNotContainsString('"file"', json_encode(session('errors')->get('file'), JSON_UNESCAPED_UNICODE));
         $this->assertSame(0, Document::where('proposal_id', $proposal->id)->count());
     }
