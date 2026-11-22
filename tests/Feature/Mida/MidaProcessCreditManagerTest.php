@@ -37,6 +37,25 @@ class MidaProcessCreditManagerTest extends TestCase
         $this->assertSame($responsible->name, $data['assigned_to']);
     }
 
+    /**
+     * Merge-up with LF-1862: the list names the GC only for the grouping roles, but the
+     * detail screen shows the «Gestor(a) de Crédito» card to every viewer, so
+     * get_process names it to the consultant responsible too (one source:
+     * processScreenFields, detail: true).
+     */
+    public function test_the_responsible_consultant_also_gets_the_credit_manager(): void
+    {
+        $gc = $this->staff('CreditManager', 'gc-gestora4@synthetic.test');
+        $responsible = $this->staff('Consultant', 'gc-responsavel4@synthetic.test');
+        [$process] = $this->creditProcess($gc, 'LFS.11.996');
+        $process->forceFill(['creator_id' => $responsible->id, 'assigned_id' => $responsible->id])->save();
+
+        $data = $this->getProcess($process->id, $responsible);
+
+        $this->assertSame($gc->name, $data['credit_manager']);
+        $this->assertSame($responsible->name, $data['assigned_to']);
+    }
+
     /** DEV 5109: no credit manager → null («Por atribuir»), never the creator or the responsible. */
     public function test_an_unassigned_credit_manager_is_null(): void
     {

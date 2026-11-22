@@ -1404,11 +1404,14 @@ class MidaToolRegistry
      *
      * @return array<int, array<string, mixed>>
      */
-    private function processScreenFields($rows, User $user): array
+    private function processScreenFields($rows, User $user, bool $detail = false): array
     {
         $details = \App\Models\FundingProposal::whereIn('proposal_id', $rows->pluck('id')->all())
             ->with('accountHolders')->get()->keyBy('proposal_id');
-        $seesGc = in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
+        // LF-100994 — the detail screen shows the «Gestor(a) de Crédito» card to every
+        // viewer of the process (Detail.jsx GcManagerCard, unconditional); the list
+        // groups by GC only for CREDIT_MANAGER_GROUPING_ROLES (LF-1862).
+        $seesGc = $detail || in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
         // Like the screen's gcTeamMap(): a GC is named only while that user still
         // holds CreditTeamManager or CreditManager (#1491 a1 LOW 1, Francisco).
         $gcNames = collect();
@@ -1490,7 +1493,7 @@ class MidaToolRegistry
 
         $names = $this->userNameMap(collect([$proposal]));
 
-        return $this->ok($this->processScreenFields(collect([$proposal]), $user)[$proposal->id] + [
+        return $this->ok($this->processScreenFields(collect([$proposal]), $user, detail: true)[$proposal->id] + [
             'id' => $proposal->id,
             // O processo RESOLVIDO: é por ele que a conversa fica ligada (RGPD).
             'process_id' => $proposal->id,
@@ -1504,9 +1507,9 @@ class MidaToolRegistry
             'pending_side' => $proposal->effectivePendingSide(),
             'creator' => $names[$proposal->creator_id] ?? null,
             'assigned_to' => $names[$proposal->assigned_id] ?? null,
-            // LF-100994 — the «Gestor(a) de Crédito» card every viewer of the
-            // process sees; null = «Por atribuir». Never the responsible person.
-            'credit_manager' => $names[$proposal->credit_manager_id] ?? null,
+            // LF-100994 — credit_manager comes from processScreenFields (detail: the card
+            // every viewer sees); null = «Por atribuir». Never the responsible person.
+            'credit_manager' => null,
             'created_at' => optional($proposal->created_at)->toDateTimeString(),
             'recent_notes' => $notes,
         ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
@@ -5773,7 +5776,7 @@ class MidaToolRegistry
     private function userNameMap($proposals): array
     {
         $ids = collect($proposals)
-            ->flatMap(fn ($p) => [$p->creator_id, $p->assigned_id, $p->credit_manager_id ?? null])
+            ->flatMap(fn ($p) => [$p->creator_id, $p->assigned_id])
             ->filter()->unique()->values();
 
         return User::whereIn('id', $ids)->pluck('name', 'id')->toArray();
