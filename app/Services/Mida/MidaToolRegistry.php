@@ -2144,7 +2144,7 @@ class MidaToolRegistry
      * Wallet (carteira) position: API of the live book against the unlock
      * threshold. Mirrors CommissionController::getUserWalletValue() and
      * CommissionSetting::getWalletUnlockThreshold(); the personal bar always uses
-     * the Consultant threshold, exactly like the dashboard.
+     * the Consultant threshold and the dashboard's own sum (LF-1860).
      */
     private function getWalletStatus(array $args, User $user): array
     {
@@ -2153,7 +2153,11 @@ class MidaToolRegistry
             return $this->fail($error);
         }
 
-        $personal = $this->walletValueFor([$target->id]);
+        // LF-1860 — a barra pessoal é a do dashboard e a do desbloqueio
+        // (ConsultantWalletUnlock): visiblePolicies(), isto é, só apólices desde
+        // a unlock_start_date, sem filtro de estado de pagamento.
+        $personal = round((float) $target->visiblePolicies()->whereNull('cancel_date')
+            ->sum(DB::raw('base_api + complementary_api')), 2);
         $threshold = (int) CommissionSetting::getWalletUnlockThreshold('Consultant', null, $target);
         $unlocked = (bool) ($target->wallet_force_unlocked ?? false) || (bool) ($target->wallet_unlocked ?? false);
 
@@ -2344,7 +2348,10 @@ class MidaToolRegistry
         $byStage = (clone $base)->selectRaw('stage, COUNT(*) as total')
             ->groupBy('stage')->pluck('total', 'stage');
 
-        $byPriority = (clone $base)->selectRaw('priority, COUNT(*) as total')
+        // LF-1860 — como os cartões alta/média/baixa de /processos: sem as fases
+        // terminadas (ProcessManagementController, Proposal::COMPLETED_STAGES).
+        $byPriority = (clone $base)->whereNotIn('stage', Proposal::COMPLETED_STAGES)
+            ->selectRaw('priority, COUNT(*) as total')
             ->groupBy('priority')->pluck('total', 'priority');
 
         $terminal = self::CLOSED_PROCESS_STAGES;
