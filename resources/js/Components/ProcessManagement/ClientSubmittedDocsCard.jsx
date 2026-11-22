@@ -2173,7 +2173,7 @@ export function OtherDocumentsCard({
     // or título de residência is filtered out of both, so it stays internal.
     const identityVisibility = identityTwoSided && documentsPaused
         ? {
-            tone: 'border-gray-200 bg-gray-50 text-gray-600',
+            tone: 'border-neutral-200 bg-neutral-50 text-neutral-600',
             node: (
                 <><strong>Documento interno, por agora.</strong> Neste tipo de financiamento ainda não há pedido
                 de documentos ao cliente, por isso ele não o vê. Fica guardado cifrado, e carregar de novo
@@ -2554,8 +2554,8 @@ export function OtherDocumentsCard({
                             </div>
                         ) : documentsPaused ? (
                             // LF-1494: no documents request for this type, so no link.
-                            <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                                <p className="text-sm text-gray-600 leading-snug">
+                            <div className="mb-4 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                                <p className="text-sm text-neutral-600 leading-snug">
                                     <strong>Documento interno, por agora.</strong> Fica
                                     {categoryTitle ? <> em <strong>{categoryTitle}</strong></> : null}
                                     {' '}como carregado pela equipa; neste tipo de financiamento ainda não há pedido de

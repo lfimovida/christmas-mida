@@ -22,6 +22,7 @@ export default function CCDocumentDisplay({
     canUpload = false,
     proposalId = null,
     identityDocumentType = null, // Type chosen for the titular, used when no document carries one
+    addedCcDocuments = [], // LF-101110: a CC added next to a non-CC document (insurance review); the credit page passes none
 }) {
     const [isDeleting, setIsDeleting] = useState({});
     const [isUploading, setIsUploading] = useState({});
@@ -51,6 +52,11 @@ export default function CCDocumentDisplay({
     // carry a front/back side, so they don't fit the slots above. Surface them
     // here as extra items (view-only) so the CC the client sent is visible in
     // this section too — kept in sync with the "Documentos pedidos" CC slot.
+    // LF-101110: with a CC added, the box holds two documents, each under its own sub-heading.
+    const hasAddedCc = addedCcDocuments.length > 0;
+    const addedFront = addedCcDocuments.find(d => sideOf(d) === 'front');
+    const addedBack = addedCcDocuments.find(d => sideOf(d) === 'back');
+
     const slotted = new Set([frontDoc, backDoc, singleDoc].filter(Boolean).map(d => d.id));
     const extraDocs = documents.filter(d => !slotted.has(d.id));
 
@@ -267,8 +273,10 @@ export default function CCDocumentDisplay({
             <div className="flex items-center gap-2 mb-3">
                 <MdLock className="text-yellow-600" size={18} />
                 <span className="text-sm font-semibold text-neutral-900">{titularName}</span>
-                <span className="text-xs text-neutral-700">({typeLabel} - Documento Sensível)</span>
+                <span className="text-xs text-neutral-700">({hasAddedCc ? 'Documento Sensível' : `${typeLabel} - Documento Sensível`})</span>
             </div>
+
+            {hasAddedCc && <h3 className="text-sm font-bold text-neutral-900 mb-2">{typeLabel}</h3>}
 
             {isTwoSided ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -277,7 +285,17 @@ export default function CCDocumentDisplay({
                 </div>
             ) : (
                 <div className="grid grid-cols-1">
-                    {renderSlot(singleDoc, 'single', typeLabel, 'Carregar documento')}
+                    {renderSlot(singleDoc, 'single', hasAddedCc ? 'Documento' : typeLabel, 'Carregar documento')}
+                </div>
+            )}
+
+            {hasAddedCc && (
+                <div className="mt-3 border-t border-yellow-200 pt-3" data-testid="cc-added-next-to-document">
+                    <h3 className="text-sm font-bold text-neutral-900 mb-2">Cartão de Cidadão (adicionado)</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {renderSlot(addedFront, 'front', 'Frente do CC', 'Carregar frente')}
+                        {renderSlot(addedBack, 'back', 'Verso do CC', 'Carregar verso')}
+                    </div>
                 </div>
             )}
 
