@@ -258,14 +258,36 @@ class DocumentStorageService
      */
     public static function getDecryptedContents(Document $document): string
     {
-        $disk = self::diskFor($document->path);
+        return self::readContents($document->path, (bool) $document->encrypted);
+    }
+
+    /**
+     * LF-1792 — the same read (and the same served type) for a file that has
+     * no `documents` row: the form a credit manager attaches to an «Outros
+     * documentos» request lives on its funding_required_documents row. The
+     * caller authorizes first, exactly as for a Document.
+     *
+     * @return array{contents: string, mime_type: string}
+     * @throws Exception
+     */
+    public static function getFileStreamForPath(string $path, bool $encrypted): array
+    {
+        return [
+            'contents' => self::readContents($path, $encrypted),
+            'mime_type' => self::getMimeType($path),
+        ];
+    }
+
+    private static function readContents(?string $path, bool $encrypted): string
+    {
+        $disk = self::diskFor($path);
         if (!$disk) {
-            throw new Exception("File not found: {$document->path}");
+            throw new Exception("File not found: {$path}");
         }
 
-        $encryptedContents = Storage::disk($disk)->get($document->path);
+        $encryptedContents = Storage::disk($disk)->get($path);
 
-        if ($document->encrypted) {
+        if ($encrypted) {
             try {
                 return Crypt::decrypt($encryptedContents);
             } catch (Exception $e) {
@@ -319,8 +341,11 @@ class DocumentStorageService
      * Returns false when a disk refused the delete (disks are configured not
      * to throw, so a failed delete is only a false) — LF-100657: a caller that
      * records the file as gone must check it.
+     *
+     * $logContext (LF-100803): a caller whose paths may name a person (the
+     * recruitment purge) passes the ids to log instead of the path.
      */
-    public static function deleteFile(?string $path): bool
+    public static function deleteFile(?string $path, ?array $logContext = null): bool
     {
         if (!$path) {
             return true;
@@ -329,7 +354,7 @@ class DocumentStorageService
         $ok = true;
         foreach ([self::DISK, 'public'] as $disk) {
             if (Storage::disk($disk)->exists($path) && Storage::disk($disk)->delete($path) === false) {
-                Log::warning('Could not delete stored file', ['disk' => $disk, 'path' => $path]);
+                Log::warning('Could not delete stored file', ['disk' => $disk] + ($logContext ?? ['path' => $path]));
                 $ok = false;
             }
         }
@@ -443,11 +468,14 @@ class DocumentStorageService
         // document row pointing at a path that has nothing behind it.
         self::putEncrypted($newPath, $encryptedContents);
 
-        // Update document record
+        // Update document record. LF-1773: a row an RGPD purge or a contested
+        // CC reading left blanked is live again with the new file — a stale
+        // purged_at would hide it from every reader while it sits on disk.
         $existingDocument->update([
             'name' => $newFile->getClientOriginalName(),
             'path' => $newPath,
             'size' => $compressedSize ?? $newFile->getSize(),
+            'purged_at' => null,
         ]);
 
         return $existingDocument->fresh();
@@ -690,11 +718,14 @@ class DocumentStorageService
         // document row pointing at a path that has nothing behind it.
         self::putEncrypted($newPath, $encryptedContents);
 
-        // Update document record
+        // Update document record. LF-1773: a row an RGPD purge or a contested
+        // CC reading left blanked is live again with the new file — a stale
+        // purged_at would hide it from every reader while it sits on disk.
         $existingDocument->update([
             'name' => $newFile->getClientOriginalName(),
             'path' => $newPath,
             'size' => $compressedSize ?? $newFile->getSize(),
+            'purged_at' => null,
         ]);
 
         return $existingDocument->fresh();

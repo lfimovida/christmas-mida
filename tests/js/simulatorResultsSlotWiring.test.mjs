@@ -60,10 +60,10 @@ for (const file of CONVERTED) {
         const error = src.match(/resultsSlot === "error" && <SimulatorResultError([^>]*)\/>/);
         assert.ok(skeleton && error, 'both slot elements are self-closing JSX tags');
         // LF-100369 D4/D14 — o painel de erro recebe ALÉM disso a saída para o
-        // contacto (e, no VP, a mensagem do servidor); o resto tem de ser igual.
+        // contacto e a mensagem do servidor; o resto tem de ser igual.
         const errorProps = error[1]
             .replace(/contact=\{simulatorFailureContact\(\{ isPublic, consultor, aboutUrl: route\("about"\) \}\)\}/, '')
-            .replace(/message=\{simulationError\?\.message \|\| undefined\}/, '');
+            .replace(/message=\{(?:simulationError\?\.message|simulationErrorMessage) \|\| undefined\}/, '');
         assert.match(error[1], /contact=\{simulatorFailureContact\(/, 'o painel de erro leva a saída para o contacto');
         assert.equal(errorProps.replace(/\s+/g, ' ').trim(), skeleton[1].replace(/\s+/g, ' ').trim());
     });
@@ -93,6 +93,13 @@ for (const file of CONVERTED) {
         }
     });
 }
+
+test('SimulatorHealth.jsx: an HTTP error shows the server message next to the contact option', () => {
+    const src = readFileSync(join(dir, 'SimulatorHealth.jsx'), 'utf8');
+    const responseError = failureBranches(src).find(({ name }) => name === '!response.ok');
+    assert.match(responseError?.body ?? '', /const errorMessage = result\.error[^\n]*\n\s*setSimulationErrorMessage\(errorMessage\)/);
+    assert.match(src, /<SimulatorResultError message=\{simulationErrorMessage \|\| undefined\} contact=\{simulatorFailureContact\(/);
+});
 
 // Post-Chrome fix of 05/09 (#268): the skeleton must sit in the result's own
 // box. Measured on lf-staging-pr268: VH / VP wrap the result in `mt-4 md:mt-8`

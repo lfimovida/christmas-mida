@@ -92,7 +92,10 @@ class EmissionCitizenCardController extends Controller
                     unset($bytes);
                 }
             }
-            $read = app(CitizenCardReader::class)->readImages($images, ['user_id' => Auth::id(), 'step' => $step], EmissionCitizenCard::READ_FIELDS[EmissionCitizenCard::STEPS[$step]]);
+            // LF-1773: the reading goes to the model now — remember when and
+            // by whom (never what), for the person's RGPD page.
+            $proposal = EmissionCitizenCard::noteRead($proposal, $step, Auth::id());
+            $read = app(CitizenCardReader::class)->readImages($images, ['user_id' => Auth::id(), 'step' => $step], EmissionCitizenCard::readFields(EmissionCitizenCard::STEPS[$step]));
             unset($images);
             $suggestions = EmissionCitizenCard::suggestions($read, EmissionCitizenCard::STEPS[$step]);
         } catch (Throwable $e) {

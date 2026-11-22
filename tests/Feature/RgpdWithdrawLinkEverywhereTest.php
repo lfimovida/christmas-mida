@@ -78,6 +78,7 @@ class RgpdWithdrawLinkEverywhereTest extends TestCase
     public function test_the_owner_can_withdraw_after_signing_with_his_nif_once(): void
     {
         $consent = $this->signedConsent();
+        $this->confirmRgpdWithdrawalWithNif();
         $marketing = MarketingConsent::create([
             'email' => 'maria.proprietaria@example.test', 'source' => MarketingConsent::SOURCE_CONTACT,
             'consented' => true, 'consented_at' => now()->subDay(), 'confirmed_at' => now()->subDay(),
