@@ -506,6 +506,24 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertSame('Outra pessoa.', DB::table('mida_messages')->where('id', $other->id)->value('content'));
     }
 
+    /** LF-101119: another client with the same name (their own NIF) keeps their Mida tool calls. */
+    public function test_a_namesakes_mida_tool_call_is_not_erased(): void
+    {
+        $proposal = $this->threePeople();
+        $chat = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Nova conversa']);
+        $receipt = fn (string $nif) => Crypt::encryptString(json_encode(['tool' => 'start_insurance_proposal', 'kind' => 'preview', 'owner' => $this->consultant->id,
+            'args' => ['name' => 'Tiago Tomador', 'taxpayer_number' => $nif], 'process_ids' => [], 'lead_ids' => []]));
+        $own = $chat->messages()->create(['role' => 'assistant', 'content' => 'Deste cliente.', 'tool_calls' => ['tool_evidence' => [$receipt('200000001')]]]);
+        $namesake = $chat->messages()->create(['role' => 'assistant', 'content' => 'De um homónimo.', 'tool_calls' => ['tool_evidence' => [$receipt('299999999')]]]);
+
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
+        $this->erase($proposal)->assertOk();
+
+        $this->assertSame('Removido', DB::table('mida_messages')->where('id', $own->id)->value('content'));
+        $this->assertSame('De um homónimo.', DB::table('mida_messages')->where('id', $namesake->id)->value('content'));
+        $this->assertNotNull(DB::table('mida_messages')->where('id', $namesake->id)->value('tool_calls'));
+    }
+
     private function makePolicyFor(Proposal $proposal): void
     {
         \App\Models\Policy::unguard();
