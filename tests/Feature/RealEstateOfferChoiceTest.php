@@ -430,6 +430,38 @@ class RealEstateOfferChoiceTest extends TestCase
             ->viewData('page')['props']['state'];
     }
 
+    /**
+     * LF-1841 — an email that does not leave changes nothing for the owner.
+     * Before, the new list superseded his link first, so with the email type
+     * off his link expired and the choice he had already made stopped counting.
+     */
+    public function test_a_send_whose_email_does_not_leave_keeps_the_owners_list_and_choice(): void
+    {
+        Notification::fake();
+        $a = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Ana']);
+        $b = $this->makeRegisteredOffer($this->process, ['buyer_name' => 'Bruno']);
+        $first = $this->sendChoice([$a, $b]);
+        $first->forceFill(['chosen_at' => now(), 'chosen_offer_id' => $b->id])->save();
+        $this->assertSame($first->id, $this->process->fresh()->activeOfferChoiceRequest()?->id, 'control: the first list is active');
+
+        $type = \App\Models\EmailNotificationType::where('key', 'real_estate_offer_choice_request')->firstOrFail();
+        \App\Models\EmailNotificationSetting::where('email_notification_type_id', $type->id)->update(['is_enabled' => false]);
+
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.send-offer-choice', ['id' => $this->process->id]), ['offer_ids' => [$a->id]])
+            ->assertSessionHas('error', fn ($m) => str_starts_with($m, 'O email não saiu, por isso nada mudou para o proprietário'));
+
+        $this->assertNull($first->fresh()->superseded_at, 'the owner link still opens');
+        $active = $this->process->fresh()->activeOfferChoiceRequest();
+        $this->assertSame($first->id, $active?->id);
+        $this->assertSame($b->id, (int) $active->chosen_offer_id, 'his choice still counts');
+        $this->assertNotSame('expired', $this->choiceState($first->token));
+        $unsent = RealEstateOfferChoiceRequest::whereKeyNot($first->id)->sole();
+        $this->assertNull($unsent->sent_at);
+        $this->assertNotNull($unsent->superseded_at, 'the unsent one never becomes the active list');
+        $this->assertSame('expired', $this->choiceState($unsent->token));
+    }
+
     // -------------------------------------------------------------- helpers
 
     /** @param array<int, \App\Models\RealEstateOffer> $offers */

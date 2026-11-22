@@ -20,6 +20,7 @@ import { bestTranscript, transcriptText, reportMarkdown } from './report.js';
 import { kbSize, reloadKb } from './kb.js';
 import { legacyAdminRouter } from './legacy-admin.js';
 import { assetAvailability, THREE_FILES } from './assets.js';
+import { createRecallPurge } from './recall-purge.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -188,7 +189,15 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         && ['joining', 'live'].includes(platformStatus(m.meta.status))
         && !(m.meta.joinAt && Date.parse(m.meta.joinAt) - Date.now() > 10 * 60 * 1000)).length;
 
+    // LF-1845: Recall's copy goes once the platform holds a verified copy (artifact ACK, ended/failed).
+    const recallPurge = createRecallPurge({ dir: config.dataDir, deleteMedia: (id) => deps.recall.deleteMedia(id) });
+    function purgeAtRecall(m) {
+        if (!config.recallDeleteMedia || !m.meta.botId || typeof deps.recall?.deleteMedia !== 'function' || !m.canDelete()) return;
+        if (recallPurge.enqueue(m.meta.botId, m.sid)) recallPurge.runOnce();
+    }
+
     function deleteMeeting(m, why) {
+        purgeAtRecall(m);
         m.dispose();
         meetings.delete(m.sid);
         store.remove(m.sid);
@@ -227,6 +236,8 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                 joining: statuses.filter((s) => s === 'joining').length,
                 total: statuses.length,
             },
+            // LF-1845: counts only (no bot ids / sids). failed > 0 = Recall media to delete by hand.
+            recall_purge: { queued: Object.keys(recallPurge.pending()).length, failed: Object.keys(recallPurge.failed()).length },
         });
     });
 
@@ -384,7 +395,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
 
     api.post('/meetings/:uuid/ack', (req, res) => {
         const m = byUuid(req, res); if (!m) return;
-        try { m.ackManifest(req.body || {}); res.json({ ok: true, manifest: m.manifest() }); }
+        try { m.ackManifest(req.body || {}); purgeAtRecall(m); res.json({ ok: true, manifest: m.manifest() }); }
         catch (e) { res.status(422).json({ error: e.message }); }
     });
 
@@ -594,14 +605,22 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         sweepTimer = setInterval(() => sweep(), 24 * 60 * 60 * 1000);
         sweepTimer.unref?.();
     }
+    // Retries of the Recall media deletion (the queue survives restarts).
+    let purgeTimer = null;
+    if (config.pollMs > 0 && config.recallDeleteMedia) {
+        recallPurge.runOnce();
+        purgeTimer = setInterval(() => recallPurge.runOnce(), 10 * 60 * 1000);
+        purgeTimer.unref?.();
+    }
 
     const worker = {
-        app, server, meetings, launchMeeting, cancelMeeting, pollAll, sweep, invites,
+        app, server, meetings, launchMeeting, cancelMeeting, pollAll, sweep, invites, recallPurge,
         byUuid: (uuid) => meetings.get(sidForUuid(uuid)),
         listen: (port = config.port, host = undefined) => new Promise((r) => server.listen(port, host, () => r(server.address().port))),
         async close() {
             if (pollTimer) clearInterval(pollTimer);
             if (sweepTimer) clearInterval(sweepTimer);
+            if (purgeTimer) clearInterval(purgeTimer);
             for (const m of meetings.values()) m.close();
             await Promise.all([...meetings.values()].map(m => m.captureControl?.safetyTask).filter(Boolean));
             for (const c of wss.clients) c.terminate();

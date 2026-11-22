@@ -32,6 +32,29 @@ class DevPopupSimulatorController extends Controller
 {
     public const SESSION_KEY = 'dev_popup_sim';
 
+    /**
+     * LF-101038 — who may use the simulator. It shows another person's real
+     * clients (names, birthdays, policies at risk), and DEV runs on a prod
+     * dump with APP_ENV=staging, so «not production» alone let any logged-in
+     * account read any consultant's carteira. Only the roles that already see
+     * every carteira in production.
+     */
+    public const ALLOWED_ROLES = ['CEO', 'SuperAdmin'];
+
+    /** Not production AND a role in ALLOWED_ROLES; HomepageController reads it too. */
+    public static function allows(?User $user): bool
+    {
+        return ! app()->environment('production')
+            && $user !== null
+            && $user->hasAnyRole(self::ALLOWED_ROLES);
+    }
+
+    /** 404 for everyone else: a refused tester learns nothing about the tool. */
+    private static function guard(Request $request): void
+    {
+        abort_unless(self::allows($request->user()), 404);
+    }
+
     /** Pop-up levels as HomepageController derives them, worst first. */
     private const LEVEL_LABELS = [
         5 => 'Cliente cancelado',
@@ -44,7 +67,7 @@ class DevPopupSimulatorController extends Controller
     /** Turn the simulation on (or update it). */
     public function apply(Request $request)
     {
-        abort_if(app()->environment('production'), 404);
+        self::guard($request);
 
         $validated = $request->validate([
             'viewer_user_id' => 'nullable|integer|exists:users,id',
@@ -60,9 +83,9 @@ class DevPopupSimulatorController extends Controller
     }
 
     /** Turn it off — the homepage goes back to the real user and real today. */
-    public function clear()
+    public function clear(Request $request)
     {
-        abort_if(app()->environment('production'), 404);
+        self::guard($request);
 
         session()->forget(self::SESSION_KEY);
 
@@ -77,7 +100,7 @@ class DevPopupSimulatorController extends Controller
      */
     public function help(Request $request)
     {
-        abort_if(app()->environment('production'), 404);
+        self::guard($request);
 
         $validated = $request->validate([
             'date' => 'nullable|date_format:Y-m-d',

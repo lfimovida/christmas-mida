@@ -150,6 +150,25 @@ class SimulationViewAccessTest extends TestCase
         $this->open($worker, $simulation->id)->assertOk();
     }
 
+    public function test_the_lead_page_with_several_simulations_does_not_lazy_load_their_lead(): void
+    {
+        // LF-1806 — with two or more simulations on the lead, a consultant (not a
+        // director, not the assignee) made viewableBy lazy-load [lead]: HTTP 500.
+        $worker = $this->user('Consultant');
+        $other = $this->user('Consultant');
+        $lead = Lead::create(['name' => 'Visitante', 'email' => 'visitante@exemplo.pt', 'source' => 'pessoal', 'interest' => 'seguro', 'owner_id' => $worker->id, 'assigned_consultant_id' => $worker->id]);
+        $this->publicSimulation(['lead_id' => $lead->id]);
+        $this->publicSimulation(['lead_id' => $lead->id]);
+
+        $simulations = $this->actingAs($worker)->get(route('leads.show', $lead->id))
+            ->assertOk()->viewData('page')['props']['lead']['simulations'];
+        $this->assertCount(2, $simulations);
+        $this->assertTrue(collect($simulations)->every(fn ($s) => $s['can_view'] === true));
+
+        // Someone outside the lead's structure still does not get the page.
+        $this->actingAs($other)->get(route('leads.show', $lead->id))->assertForbidden();
+    }
+
     public function test_a_private_simulation_opens_only_for_its_owner(): void
     {
         $owner = $this->user('Consultant');

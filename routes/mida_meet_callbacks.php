@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\MidaChannelInboundController;
 use App\Http\Controllers\MidaMeetAssistantController;
 use App\Http\Controllers\MidaMeetAuthorityController;
 use App\Http\Controllers\MidaMeetCallbackController;
@@ -27,4 +28,28 @@ Route::prefix('api/mida-meet/{uuid}')
         Route::post('/authority', [MidaMeetAuthorityController::class, 'verify'])->name('mida-meet.callback.authority');
         // LF-100582: o que pedem à Mida na reunião, feito na plataforma como o organizador.
         Route::post('/assistant', [MidaMeetAssistantController::class, 'handle'])->name('mida-meet.callback.assistant');
+    });
+
+/*
+ * LF-1843 — a porta de canais da Mida (OpenClaw sem modelo → Mida). Também fora
+ * dos grupos web/api: sem sessão nem CSRF, autentica pela assinatura HMAC do
+ * corpo (no controlador) e tem o limitador próprio por conta externa e por
+ * utilizador.
+ */
+Route::post('/mida/channel/inbound', [MidaChannelInboundController::class, 'handle'])
+    ->middleware(['throttle:mida-channel-inbound', \Illuminate\Routing\Middleware\SubstituteBindings::class])
+    ->name('mida-channel.inbound');
+
+/*
+ * LF-101089 — a Mida ao telefone com clientes (worker tools/mida-calls): o mesmo
+ * desenho e a mesma assinatura da porta de canais, desligado por omissão
+ * (MIDA_PHONE_CLIENTS_ENABLED).
+ */
+Route::prefix('/mida/phone')
+    ->middleware(['throttle:mida-channel-inbound', \Illuminate\Routing\Middleware\SubstituteBindings::class])
+    ->group(function () {
+        Route::post('/lookup', [\App\Http\Controllers\MidaPhoneController::class, 'lookup'])->name('mida-phone.lookup');
+        Route::post('/verify', [\App\Http\Controllers\MidaPhoneController::class, 'verify'])->name('mida-phone.verify');
+        Route::post('/turn', [\App\Http\Controllers\MidaPhoneController::class, 'turn'])->name('mida-phone.turn');
+        Route::post('/end', [\App\Http\Controllers\MidaPhoneController::class, 'end'])->name('mida-phone.end');
     });

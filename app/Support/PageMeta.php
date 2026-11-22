@@ -54,6 +54,8 @@ final class PageMeta
     private const TOKEN_PAGES = [
         'public.rgpd.show' => 'Consentimento RGPD',
         'public.real-estate-rgpd.show' => 'Consentimento RGPD — Imobiliário',
+        'public.contact-preferences.show' => 'Preferências de contacto',
+        'public.insurance-rgpd.show' => 'Consentimento RGPD — Seguros',
         'public.bank-choice.show' => 'Simulações e comparações',
         'public.docs.show' => 'Documentos necessários',
         'simulation.view.public' => 'Simulação',
