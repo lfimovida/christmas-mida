@@ -607,6 +607,8 @@ class AcademyQuizzesController extends Controller
     protected function sendQuizAvailableNotifications(AcademyQuizAssignment $assignment, AcademyQuiz $quiz)
     {
         $trainees = $assignment->getTargetTrainees();
+        // LF-1932 — explicit query, not a lazy load (preventLazyLoading); once per assignment.
+        $moduleName = $quiz->module()->value('nome') ?? 'N/A';
 
         foreach ($trainees as $trainee) {
             if (!$trainee || !$trainee->user) continue;
@@ -616,8 +618,7 @@ class AcademyQuizzesController extends Controller
                     'trainee_name' => $trainee->user->name,
                     'quiz_title' => $quiz->titulo,
                     'quiz_description' => $quiz->descricao,
-                    // LF-1932 — explicit query, not a lazy load (preventLazyLoading).
-                    'module_name' => $quiz->module()->value('nome') ?? 'N/A',
+                    'module_name' => $moduleName,
                     'available_from' => $assignment->available_from?->format('d/m/Y') ?? 'Agora',
                     'available_until' => $assignment->available_until?->format('d/m/Y') ?? 'Sem prazo',
                     'quiz_url' => \App\Support\AppUrl::route('academy.trainee.quizzes'),
