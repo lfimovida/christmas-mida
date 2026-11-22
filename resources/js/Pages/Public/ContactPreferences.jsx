@@ -55,6 +55,8 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
     const [confirming, setConfirming] = useState(false);
     // The server's one rule (ContactPreferences::proposalState).
     const cancellable = proposalState?.cancellable === true;
+    // LF-101116 (a1 LOW, t3y): a stale page that the server says now cancels still gets the NIF field.
+    const askNif = cancellable || !!errors.contact_nif || !!pageErrors?.contact_nif;
     const alreadyCancelled = proposalState?.cancelled === true;
     const processing = posting || confirming;
 
@@ -78,7 +80,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
     const confirmNone = () => {
         router.post(
             route("public.contact-preferences.update", { token }),
-            { email: data.email, whatsapp: data.whatsapp, confirm_none: true, ...(cancellable ? { nif: noneNif } : {}) },
+            { email: data.email, whatsapp: data.whatsapp, confirm_none: true, ...(askNif ? { nif: noneNif } : {}) },
             {
                 preserveScroll: true,
                 onStart: () => setConfirming(true),
@@ -191,7 +193,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                                     confirmLabel={cancellable ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
                                     onBack={backToChoose}
                                     onConfirm={confirmNone}
-                                    askNif={cancellable}
+                                    askNif={askNif}
                                     nif={noneNif}
                                     onNifChange={setNoneNif}
                                     nifLabel="O teu NIF"

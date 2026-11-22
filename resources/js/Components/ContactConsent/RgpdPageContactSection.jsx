@@ -44,6 +44,8 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     const busy = processing || confirming;
     // The server's one rule (ContactPreferences::proposalState).
     const cancellable = contact.proposalState?.cancellable === true;
+    // LF-101116 (a1 LOW, t3y): a stale page that the server says now cancels still gets the NIF field.
+    const askNif = cancellable || !!errors.contact_nif;
 
     const missing = data.email === null || data.whatsapp === null;
     const error = (triedEmpty && missing) || errors.email || errors.whatsapp ? MISSING : null;
@@ -75,7 +77,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     // itself (not through useForm's transform, which may not reach a post
     // made in the same tick).
     const confirmNone = () => {
-        const answers = { email: data.email, whatsapp: data.whatsapp, confirm_none: true, ...(cancellable ? { nif: noneNif } : {}) };
+        const answers = { email: data.email, whatsapp: data.whatsapp, confirm_none: true, ...(askNif ? { nif: noneNif } : {}) };
         if (pendingAction.current) {
             const action = pendingAction.current;
             pendingAction.current = null;
@@ -208,7 +210,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
                         confirmLabel={cancellable ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
                         onBack={backToChoose}
                         onConfirm={confirmNone}
-                        askNif={cancellable}
+                        askNif={askNif}
                         nif={noneNif}
                         onNifChange={setNoneNif}
                         nifLabel="O seu NIF"
