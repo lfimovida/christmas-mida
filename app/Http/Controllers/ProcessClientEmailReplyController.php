@@ -173,6 +173,12 @@ class ProcessClientEmailReplyController extends Controller
                 }
 
                 $documents = [];
+                // LF-100659 — uma resposta = um instante. A cronologia junta os
+                // ficheiros de uma resposta por «mesmo link + mesmo segundo»
+                // (ClientReplySource); com um now() por ficheiro, um envio que
+                // passe a fronteira de um segundo (ficheiros grandes, servidor
+                // carregado) aparecia como duas respostas e contava duas vezes.
+                $batchAt = now();
                 foreach ($files as $file) {
                     $extension = strtolower($file->guessExtension() ?: $file->getClientOriginalExtension());
                     $extension = $extension === 'jpeg' ? 'jpg' : $extension;
@@ -195,7 +201,7 @@ class ProcessClientEmailReplyController extends Controller
                         'document_type'     => 'client_signed_reply',
                         'is_sensitive'      => true,
                         'encrypted'         => true,
-                        'submitted_at'      => now(),
+                        'submitted_at'      => $batchAt,
                         'review_status'     => 'pending',
                         'created_by'        => null, // veio do cliente
                     ]);
@@ -209,12 +215,14 @@ class ProcessClientEmailReplyController extends Controller
                         'original_name'                => $original,
                         'mime'                         => ProcessClientEmailService::mimeForExtension($extension),
                         'size'                         => (int) $file->getSize(),
+                        'created_at'                   => $batchAt,
+                        'updated_at'                   => $batchAt,
                     ]);
                     $documents[] = $document;
                 }
 
                 $fresh->update([
-                    'last_reply_at' => now(),
+                    'last_reply_at' => $batchAt,
                     'files_count'   => (int) $fresh->files_count + count($documents),
                 ]);
 

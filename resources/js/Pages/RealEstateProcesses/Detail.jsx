@@ -1,6 +1,6 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router, usePage } from "@inertiajs/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FaArrowLeft, FaBars, FaCheck, FaChevronDown, FaExclamationTriangle, FaFilePdf, FaPaperPlane, FaSpinner, FaCircle } from "react-icons/fa";
 import { PersonIcon } from "@/Components/Icons";
 import { handleToast, toastFlash } from "@/Components/toast";
@@ -19,8 +19,12 @@ import SocialPostsCard from "@/Components/RealEstateProcesses/SocialPostsCard";
 import OffersCard from "@/Components/RealEstateProcesses/OffersCard";
 import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
 import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
-import { PRIORITY_META, PRIORITY_ORDER, formatPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
+import { PRIORITY_META, PRIORITY_ORDER, formatAskingPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
 import { Button } from "@/Components/ui/button";
+import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/Components/ui/tabs";
+import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { RE_DETAIL_TABS, availableReDetailTabs, tabFromSearch, effectiveTab, urlWithTab, tabBadges, summaryTiles, stageProgress, tabForOwnerSection } from "@/lib/realEstateDetailTabs";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
@@ -271,7 +275,9 @@ function OwnerCard({ process, permissions, constants }) {
             setCollapsed(false);
             if (section === "contract") setContractOpen(true);
             setHighlight(section);
-            requestAnimationFrame(() => document.getElementById(`owner-section-${section}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+            // LF-1771: o separador «Proprietário» pode estar escondido até ao frame
+            // seguinte (a página troca de separador com o mesmo evento).
+            requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(`owner-section-${section}`)?.scrollIntoView({ behavior: "smooth", block: "start" })));
             setTimeout(() => setHighlight((h) => (h === section ? null : h)), 1800);
         };
         window.addEventListener(FOCUS_OWNER_SECTION, onFocus);
@@ -555,7 +561,7 @@ function HouseCard({ process, permissions }) {
                         <Input label="Morada" value={form.location} onChange={(v) => setForm({ ...form, location: v })} disabled={!editing} />
                         <Input label="Localidade" value={form.city} onChange={(v) => setForm({ ...form, city: v })} disabled={!editing} />
                         <Input label="Freguesia / Zona" value={form.district} onChange={(v) => setForm({ ...form, district: v })} disabled={!editing} />
-                        <Input label="Preço (€)" type={editing ? "number" : "text"} step="0.01" value={editing ? form.price : formatPrice(house.price)} onChange={(v) => setForm({ ...form, price: v })} disabled={!editing} />
+                        <Input label="Preço (€)" type={editing ? "number" : "text"} step="0.01" value={editing ? form.price : formatAskingPrice(house.price)} onChange={(v) => setForm({ ...form, price: v })} disabled={!editing} />
                         <div className="grid grid-cols-3 gap-3">
                             <Input label="Área Bruta" type={editing ? "number" : "text"} value={editing ? form.area : formatArea(house.area)} onChange={(v) => setForm({ ...form, area: v })} disabled={!editing} />
                             <Input label="Quartos" type="number" min="0" value={form.bedrooms} onChange={(v) => setForm({ ...form, bedrooms: v })} disabled={!editing} />
@@ -789,7 +795,43 @@ function StageHistoryCard({ history }) {
     );
 }
 
-export default function Detail({ auth, process, permissions = {}, sideMenu = {}, constants = {} }) {
+/** LF-1771 — «Etapa N de 10» e a pendência, por cima dos separadores. */
+function StageHeaderBand({ stage, stages, pendingSide }) {
+    const p = stageProgress(stage, stages);
+    const side = SIDES.find((s) => s.id === pendingSide);
+    return (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl bg-white shadow-sm px-4 py-2.5 text-sm" data-testid="re-stage-band">
+            <span className="font-bold text-black">{p.step ? `Etapa ${p.step} de ${p.total} · ${p.label}` : p.label}</span>
+            {side && <span className="text-neutral-700">Pendência: <span className="font-bold text-black">{side.full}</span></span>}
+        </div>
+    );
+}
+
+/** LF-1771 — «O que falta»: quatro números, cada um leva ao seu separador. */
+function PendingTiles({ tiles, onOpen }) {
+    return (
+        <section className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm" aria-labelledby="re-pending-title">
+            <h3 id="re-pending-title" className="text-primary font-extrabold text-base sm:text-lg mb-4">O que falta</h3>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {tiles.map((t) => {
+                    const inner = (
+                        <>
+                            <span className={`block text-2xl font-black ${t.value > 0 ? "text-black" : "text-neutral-500"}`}>{t.value}</span>
+                            <span className="block text-xs sm:text-sm text-neutral-700 mt-1">{t.label}</span>
+                        </>
+                    );
+                    return t.tab ? (
+                        <button key={t.id} type="button" onClick={() => onOpen(t.tab)} className="text-left rounded-2xl bg-neutral-50 hover:bg-secondary px-4 py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" data-testid={`re-pending-${t.id}`}>{inner}</button>
+                    ) : (
+                        <div key={t.id} className="rounded-2xl bg-neutral-50 px-4 py-3" data-testid={`re-pending-${t.id}`}>{inner}</div>
+                    );
+                })}
+            </div>
+        </section>
+    );
+}
+
+export default function Detail({ auth, process, permissions = {}, sideMenu = {}, constants = {}, teamWhatsApp = null }) {
     const [ask, askDialog] = useAskDialog();
     const { url } = usePage();
     const params = new URLSearchParams(url.split("?")[1] || "");
@@ -896,6 +938,44 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
         onBack: back,
     };
 
+    // LF-1771 — separadores (mesmo padrão do crédito, LF-100369 F6). Os painéis
+    // ficam montados e só escondidos: formulários a meio e uploads continuam.
+    const stages = constants.stages || [];
+    const detailTabs = availableReDetailTabs(process, stages, { communications: !!teamWhatsApp });
+    const detailTabsKey = detailTabs.join(",");
+    const [activeTabRaw, setActiveTabRaw] = useState(() => (
+        typeof window !== "undefined" ? tabFromSearch(window.location.search, detailTabs) : detailTabs[0]
+    ));
+    const activeTab = effectiveTab(activeTabRaw, detailTabs);
+    const badges = tabBadges(process, stages);
+    const tiles = summaryTiles(process, stages, detailTabs);
+
+    // O separador vai para o URL (?tab=) sem visita Inertia: recarregar, o
+    // «voltar» e o redirect-back dos formulários mantêm-no.
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const next = urlWithTab(window.location.href, activeTab, detailTabs);
+        if (next === window.location.href) return;
+        replaceUrlKeepingInertia(next, router);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, detailTabsKey]);
+
+    // A faixa RGPD/contrato do Resumo aponta para secções do Proprietário.
+    useEffect(() => {
+        const onFocus = (e) => {
+            const tab = tabForOwnerSection(e.detail, detailTabs);
+            if (tab) setActiveTabRaw(tab);
+        };
+        window.addEventListener(FOCUS_OWNER_SECTION, onFocus);
+        return () => window.removeEventListener(FOCUS_OWNER_SECTION, onFocus);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [detailTabsKey]);
+
+    const openTab = useCallback((tab) => {
+        setActiveTabRaw(tab);
+        if (typeof window !== "undefined") window.requestAnimationFrame?.(() => document.getElementById("re-detail-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    }, []);
+
     return (
         <AuthenticatedLayout bgColor="bg-secondary" user={auth.user}>
             <Head title={`Processo N° ${process.number}`} />
@@ -924,49 +1004,104 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                                 ) : <span className="bg-white text-black text-sm font-bold px-4 py-1.5 rounded-full shadow-sm">Prioridade {PRIORITY_META[process.priority]?.label}</span>}
                                 {process.contract?.complete && process.contract?.type_label && <span className="bg-white text-black text-sm font-bold px-4 py-1.5 rounded-full shadow-sm">Contrato {process.contract.type_label}</span>}
                             </div>
+                            <StageHeaderBand stage={process.stage} stages={constants.stages || []} pendingSide={process.pending_side} />
                         </section>
 
-                        <section className="flex flex-col sm:flex-row gap-4">
-                            <ContactCard
-                                title="Superior Hierárquico"
-                                person={process.supervisor}
-                                emptyText="Sem superior hierárquico definido."
-                                extraPeople={[
-                                    process.supervisor?.team_director && { label: "DE", ...process.supervisor.team_director },
-                                    process.supervisor?.district_director && { label: "DDJ", ...process.supervisor.district_director },
-                                ].filter(Boolean)}
-                            />
-                            <ContactCard title="Consultor Responsável" person={process.consultant} emptyText="Sem consultor associado." />
-                        </section>
+                        {/* LF-1771 — separadores. Os painéis inativos ficam MONTADOS
+                            (forceMount) e só escondidos: formulários a meio, uploads e o
+                            polling continuam. O ativo vai para o URL (?tab=). Um separador
+                            sem conteúdo ainda não aparece (André 18/11). */}
+                        <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
+                            {/* Abaixo de 1440 a barra desliza na horizontal; no telemóvel
+                                fica colada ao topo ao fazer scroll. */}
+                            <div id="re-detail-tabs" className="-mx-2 px-2 overflow-x-auto scroll-mt-4 max-lg:sticky max-lg:top-0 max-lg:z-20 max-lg:bg-secondary max-lg:py-2">
+                                <TabsList aria-label="Secções do processo" className="w-max min-w-full sm:min-w-0 justify-start bg-white shadow-sm">
+                                    {RE_DETAIL_TABS.filter((t) => detailTabs.includes(t.id)).map((t) => (
+                                        <TabsTrigger key={t.id} value={t.id} className="px-4 gap-2 hover:text-neutral-900 data-[state=active]:bg-neutral-800 data-[state=active]:text-white" data-testid={`re-tab-${t.id}`}>
+                                            {t.label}
+                                            {badges[t.id] > 0 && (
+                                                <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-accent text-accent-foreground text-xs font-bold" aria-label={`${badges[t.id]} por tratar`}>{badges[t.id]}</span>
+                                            )}
+                                        </TabsTrigger>
+                                    ))}
+                                </TabsList>
+                            </div>
 
-                        <StatusBand rgpd={process.rgpd} contract={process.contract} ownerName={process.owner.name} canSendRgpd={permissions.canSendRgpd} canManageContract={permissions.canManageContract} />
+                            {/* Resumo — o que estava no topo da página + «O que falta». */}
+                            <TabsContent value="resumo" forceMount className="mt-6 space-y-6 data-[state=inactive]:hidden">
+                                <section className="flex flex-col sm:flex-row gap-4">
+                                    <ContactCard
+                                        title="Superior Hierárquico"
+                                        person={process.supervisor}
+                                        emptyText="Sem superior hierárquico definido."
+                                        extraPeople={[
+                                            process.supervisor?.team_director && { label: "DE", ...process.supervisor.team_director },
+                                            process.supervisor?.district_director && { label: "DDJ", ...process.supervisor.district_director },
+                                        ].filter(Boolean)}
+                                    />
+                                    <ContactCard title="Consultor Responsável" person={process.consultant} emptyText="Sem consultor associado." />
+                                </section>
 
-                        <section className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-6 items-stretch">
-                            <PendingSideCard pendingSide={pendingSide} isManual={process.pending_side_manual} canEdit={permissions.canEditPendingSide} onSelect={(s) => setPendingSide(s, "Pendência definida manualmente.")} onAuto={() => setPendingSide("Auto", "Pendência automática (segue a etapa).")} />
-                            <StageCard constants={constants} currentStage={process.stage} selected={selectedStage} onSelect={setSelectedStage} onSave={saveStage} saving={savingStage} canEdit={permissions.canEditStage} canClose={permissions.canClose} gateBlockReason={process.gate_block_reason} />
-                        </section>
+                                <StatusBand rgpd={process.rgpd} contract={process.contract} ownerName={process.owner.name} canSendRgpd={permissions.canSendRgpd} canManageContract={permissions.canManageContract} />
 
-                        <AutoAdvanceBand process={process} canManage={permissions.canManageAutoAdvance} />
+                                <PendingTiles tiles={tiles} onOpen={openTab} />
 
-                        <OwnerCard process={process} permissions={permissions} constants={constants} />
-                        {/* LF-1482 — documentos dos intervenientes (CC, Ficha BCFT). */}
-                        <ClientDocumentsCard process={process} canManage={permissions.canManageClientDocuments} />
-                        <HouseCard process={process} permissions={permissions} />
-                        <PropertyDocumentsCard process={process} canManage={permissions.canManagePropertyDocuments} stages={constants.stages} />
-                        <MarketingCard process={process} canManage={permissions.canManageMarketing} stages={constants.stages} />
-                        {/* LF-100243 — a etapa «Anúncio do Imóvel» e o que vive nela. */}
-                        <AdvertisingCard process={process} constants={constants} canManage={permissions.canManageMarketing} />
-                        <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
-                        <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
-                        {/* LF-100460 — publicações para redes sociais (imagem no tamanho da rede + legenda). */}
-                        <SocialPostsCard process={process} constants={constants} canManage={permissions.canManageSocialPosts} />
-                        {/* LF-100244 — propostas, CPCV e a ligação à análise de crédito. */}
-                        <OffersCard process={process} constants={constants} canManage={permissions.canManageOffers} />
-                        <CpcvCard process={process} constants={constants} canManage={permissions.canManageCpcv} />
-                        <CreditAnalysisCard process={process} constants={constants} canManage={permissions.canManageCredit} />
-                        <NotesCard process={process} canAdd={permissions.canAddNote} />
-                        <RemindersCard process={process} canManage={permissions.canManageReminders} />
-                        <StageHistoryCard history={process.stage_history} />
+                                <section className="grid grid-cols-1 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-6 items-stretch">
+                                    <PendingSideCard pendingSide={pendingSide} isManual={process.pending_side_manual} canEdit={permissions.canEditPendingSide} onSelect={(s) => setPendingSide(s, "Pendência definida manualmente.")} onAuto={() => setPendingSide("Auto", "Pendência automática (segue a etapa).")} />
+                                    <StageCard constants={constants} currentStage={process.stage} selected={selectedStage} onSelect={setSelectedStage} onSave={saveStage} saving={savingStage} canEdit={permissions.canEditStage} canClose={permissions.canClose} gateBlockReason={process.gate_block_reason} />
+                                </section>
+
+                                <AutoAdvanceBand process={process} canManage={permissions.canManageAutoAdvance} />
+                            </TabsContent>
+
+                            {/* Proprietário — detalhes, RGPD, contrato de angariação e documentos dos intervenientes. */}
+                            <TabsContent value="proprietario" forceMount className="mt-6 space-y-6 data-[state=inactive]:hidden">
+                                <OwnerCard process={process} permissions={permissions} constants={constants} />
+                                {/* LF-1482 — documentos dos intervenientes (CC, Ficha BCFT). */}
+                                <ClientDocumentsCard process={process} canManage={permissions.canManageClientDocuments} />
+                            </TabsContent>
+
+                            {/* Imóvel — detalhes, fotografias e documentos do imóvel. */}
+                            <TabsContent value="imovel" forceMount className="mt-6 space-y-6 data-[state=inactive]:hidden">
+                                <HouseCard process={process} permissions={permissions} />
+                                <PropertyDocumentsCard process={process} canManage={permissions.canManagePropertyDocuments} stages={constants.stages} />
+                            </TabsContent>
+
+                            {detailTabs.includes("marketing") && (
+                                <TabsContent value="marketing" forceMount className="mt-6 space-y-6 data-[state=inactive]:hidden">
+                                    <MarketingCard process={process} canManage={permissions.canManageMarketing} stages={constants.stages} />
+                                    {/* LF-100243 — a etapa «Anúncio do Imóvel» e o que vive nela. */}
+                                    <AdvertisingCard process={process} constants={constants} canManage={permissions.canManageMarketing} />
+                                    <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
+                                    <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
+                                    {/* LF-100460 — publicações para redes sociais (imagem no tamanho da rede + legenda). */}
+                                    <SocialPostsCard process={process} constants={constants} canManage={permissions.canManageSocialPosts} />
+                                </TabsContent>
+                            )}
+
+                            {detailTabs.includes("propostas") && (
+                                <TabsContent value="propostas" forceMount className="mt-6 space-y-6 data-[state=inactive]:hidden">
+                                    {/* LF-100244 — propostas, CPCV e a ligação à análise de crédito. */}
+                                    <OffersCard process={process} constants={constants} canManage={permissions.canManageOffers} />
+                                    <CpcvCard process={process} constants={constants} canManage={permissions.canManageCpcv} />
+                                    <CreditAnalysisCard process={process} constants={constants} canManage={permissions.canManageCredit} />
+                                </TabsContent>
+                            )}
+
+                            {detailTabs.includes("comunicacoes") && (
+                                <TabsContent value="comunicacoes" forceMount className="mt-6 space-y-6 data-[state=inactive]:hidden">
+                                    {/* LF-100389 — conversa WhatsApp da equipa de Imobiliário (flag; fase 1 sem envio).
+                                        Email e Zoom chegam com o LF-1772. */}
+                                    <TeamWhatsAppPanel panel={teamWhatsApp} userId={auth?.user?.id} className="" />
+                                </TabsContent>
+                            )}
+
+                            <TabsContent value="notas" forceMount className="mt-6 space-y-6 data-[state=inactive]:hidden">
+                                <NotesCard process={process} canAdd={permissions.canAddNote} />
+                                <RemindersCard process={process} canManage={permissions.canManageReminders} />
+                                <StageHistoryCard history={process.stage_history} />
+                            </TabsContent>
+                        </Tabs>
                     </div>
                 </div>
             </div>

@@ -54,5 +54,18 @@ return [
                 'official_url' => 'https://files.diariodarepublica.pt/2s/2024/06/108000000/0013400135.pdf',
             ],
         ],
+        // LF-101012 (8/12 demo, DEV 16/11): «regras da ASF para a distribuição de
+        // seguros» answered with NR 6/2026-R (DORA) and NR 6/2024-R (pension funds),
+        // the only ASF acts indexed. The distribution regime itself was missing.
+        'lf-distribution-2026-11' => [
+            [
+                'series' => 'I',
+                'part' => null,
+                'title' => 'Lei n.º 7/2019 - Diário da República n.º 11/2019, Série I de 2019-01-16',
+                'description' => 'Assembleia da República Aprova o regime jurídico da distribuição de seguros e de resseguros, transpondo a Diretiva (UE) 2016/97, altera a Lei n.º 147/2015, de 9 de setembro, que aprova o regime jurídico de acesso e exercício da atividade seguradora e resseguradora.',
+                'origin_institution' => 'Assembleia da República',
+                'official_url' => 'https://data.dre.pt/eli/lei/7/2019/01/16/p/dre/pt/pdf',
+            ],
+        ],
     ],
 ];
