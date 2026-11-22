@@ -1404,11 +1404,14 @@ class MidaToolRegistry
      *
      * @return array<int, array<string, mixed>>
      */
-    private function processScreenFields($rows, User $user): array
+    private function processScreenFields($rows, User $user, bool $detail = false): array
     {
         $details = \App\Models\FundingProposal::whereIn('proposal_id', $rows->pluck('id')->all())
             ->with('accountHolders')->get()->keyBy('proposal_id');
-        $seesGc = in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
+        // LF-100994 — the detail screen shows the «Gestor(a) de Crédito» card to every
+        // viewer of the process (Detail.jsx GcManagerCard, unconditional); the list
+        // groups by GC only for CREDIT_MANAGER_GROUPING_ROLES (LF-1862).
+        $seesGc = $detail || in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
         // Like the screen's gcTeamMap(): a GC is named only while that user still
         // holds CreditTeamManager or CreditManager (#1491 a1 LOW 1, Francisco).
         $gcNames = collect();
@@ -1490,7 +1493,7 @@ class MidaToolRegistry
 
         $names = $this->userNameMap(collect([$proposal]));
 
-        return $this->ok($this->processScreenFields(collect([$proposal]), $user)[$proposal->id] + [
+        return $this->ok($this->processScreenFields(collect([$proposal]), $user, detail: true)[$proposal->id] + [
             'id' => $proposal->id,
             // O processo RESOLVIDO: é por ele que a conversa fica ligada (RGPD).
             'process_id' => $proposal->id,
@@ -1504,6 +1507,9 @@ class MidaToolRegistry
             'pending_side' => $proposal->effectivePendingSide(),
             'creator' => $names[$proposal->creator_id] ?? null,
             'assigned_to' => $names[$proposal->assigned_id] ?? null,
+            // LF-100994 — credit_manager comes from processScreenFields (detail: the card
+            // every viewer sees); null = «Por atribuir». Never the responsible person.
+            'credit_manager' => null,
             'created_at' => optional($proposal->created_at)->toDateTimeString(),
             'recent_notes' => $notes,
         ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
@@ -6180,7 +6186,8 @@ class MidaToolRegistry
                 'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process',
-                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo número, pelo ID ou pela posição. Para «o meu processo mais recente» ou «o mais antigo ainda aberto» usa which em vez de list_processes; depois usa o id devolvido nas outras ferramentas do processo (documentos, nota).',
+                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, gestor(a) de crédito, notas recentes) pelo número, pelo ID ou pela posição. Para «o meu processo mais recente» ou «o mais antigo ainda aberto» usa which em vez de list_processes; depois usa o id devolvido nas outras ferramentas do processo (documentos, nota). '
+                        .'assigned_to é o responsável do processo, NÃO o gestor de crédito; credit_manager é o gestor(a) de crédito (null = «Por atribuir»: diga isso, nunca o responsável nem o criador).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
