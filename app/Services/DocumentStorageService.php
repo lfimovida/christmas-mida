@@ -494,7 +494,8 @@ class DocumentStorageService
      * Called after the new file is stored. On a refused delete the new file
      * is removed again and the row keeps its old path, so the old image is
      * still the document's file (seen, deleted and purged like any other) and
-     * the person can retry. Same path (two uploads within one second with the
+     * the person can retry. Except a contested CC copy already recorded for
+     * the daily retry (InsuranceRgpdConsent::tracksPendingCopy). Same path (two uploads within one second with the
      * same extension): the new bytes overwrote the old ones, nothing to delete.
      *
      * @throws Exception
@@ -508,6 +509,13 @@ class DocumentStorageService
         }
 
         if (self::deleteFile($oldPath, ['document_id' => $existingDocument->id, 'step' => 'replace'])) {
+            return;
+        }
+
+        // A contested CC copy the disk already refused is recorded for the
+        // daily retry, which deletes it by its path after a replacement
+        // (U1): not orphaned, so the team's new upload goes ahead.
+        if (\App\Models\InsuranceRgpdConsent::tracksPendingCopy($existingDocument, $oldPath)) {
             return;
         }
 
