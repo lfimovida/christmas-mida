@@ -109,15 +109,45 @@ final class EmissionCitizenCard
         $enabled = self::enabled() && self::stepBelongs($step, $proposal);
         $pending = $enabled ? ($proposal['cc_first'][$step] ?? []) : [];
 
+        $lastStep = $enabled ? self::lastStepCard($step, $proposal) : [];
         $files = [];
         foreach (['front', 'back'] as $side) {
             $entry = $pending[$side] ?? null;
-            $files[$side] = is_array($entry) && WizardTempUpload::usable($entry, WizardTempUpload::CC_DIRECTORY)
+            if (! (is_array($entry) && WizardTempUpload::usable($entry, WizardTempUpload::CC_DIRECTORY))) {
+                $entry = $lastStep[$side] ?? null;
+            }
+            $files[$side] = is_array($entry)
                 ? ['name' => $entry['original_name'] ?? null, 'size' => $entry['size'] ?? null]
                 : null;
         }
 
         return ['enabled' => $enabled, 'step' => $step, 'files' => $files, 'suggested' => $enabled && ! empty($pending['suggested']), 'stored' => isset($proposal['steps'][$step])];
+    }
+
+    /**
+     * LF-1934 (3) — o CC desta pessoa carregado no último passo da emissão
+     * (cc_documents, «pode carregá-lo no último passo»): voltar ao passo da
+     * pessoa dizia «ainda não carregado» com a frente e o verso lá. A ligação
+     * ficheiro → passo é a do CCDocumentController::titularStep (os dois
+     * assistentes). Só Cartão de Cidadão, com o ficheiro ainda no disco.
+     *
+     * @return array{front?: array, back?: array}
+     */
+    private static function lastStepCard(string $step, ?array $proposal): array
+    {
+        $found = [];
+        foreach (WizardTempUpload::usableCcDocuments($proposal['cc_documents'] ?? []) as $entry) {
+            $side = $entry['side'] ?? null;
+            if (($entry['document_type'] ?? null) !== 'cc' || ! in_array($side, ['front', 'back'], true)
+                || ! isset($entry['titular_type'], $entry['titular_index'])) {
+                continue;
+            }
+            if (\App\Http\Controllers\CCDocumentController::titularStep((string) $entry['titular_type'], (int) $entry['titular_index'], $proposal['steps'] ?? []) === $step) {
+                $found[$side] = $entry;
+            }
+        }
+
+        return $found;
     }
 
     /**
