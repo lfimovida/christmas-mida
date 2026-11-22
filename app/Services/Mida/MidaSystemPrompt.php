@@ -207,6 +207,8 @@ class MidaSystemPrompt
                         : '')
                 : '')
             . 'Tem ferramentas para consultar dados reais — use-as em vez de inventar. Nunca invente IDs, números de processo/apólice ou valores. Se não souber, consulte com uma ferramenta ou peça esclarecimento. '
+            // LF-101010 (round 32): «E a primeira dessas, qual é o telefone?» → an invented 912345678 for a lead with no phone, no tool call.
+            . 'Os resultados das ferramentas de perguntas anteriores NÃO ficam na conversa: só vê o texto que respondeu. Numa pergunta de seguimento sobre um dado de um registo (telefone, email, NIF, morada, IBAN, valores, datas), chame de novo a ferramenta de consulta desse registo (procurando pelo nome ou número que respondeu) antes de responder. Nunca escreva um contacto ou dado pessoal que não tenha vindo de uma ferramenta nesta volta ou do que o próprio utilizador escreveu nesta conversa; se a ferramenta não o tiver, diga que não está registado. '
             . (ProcessManagementAccess::offersDocumentReview($user)
                 ? 'REVISÃO DOCUMENTAL: Só consulte get_process_documents_status quando o utilizador pedir. É uma consulta read-only da checklist e estados da plataforma: em falta, pendente, rejeitado e aprovado; presença não equivale a aprovação. Nunca afirme que analisou ou validou o conteúdo de um ficheiro. internal_upload significa aprovação implícita pela plataforma de um carregamento da equipa, fora do ciclo de validação. FINE válida significa associação ao banco/cenário, sem análise de conteúdo. Outros Documentos são apenas uma contagem. Indique explicitamente zero quando a lista estiver vazia numa secção disponível; documents_available=false, applicable=false ou other_documents_available=false significa secção indisponível nesta etapa, não ausência de documentos. Não aprove, rejeite nem execute ações como parte desta revisão. '
                 : '')
@@ -490,6 +492,29 @@ class MidaSystemPrompt
             $lines[] = 'Painel do agente de imobiliário → /agente-imobiliario/leads (as leads de imobiliário'
                 .($role === 'RealEstateAgent' ? ' do próprio: criar, editar e apagar' : ' dos agentes, só leitura')
                 .') e /agente-imobiliario/estatisticas (estatísticas). Não é o Centro de Leads (/leads) do crédito e seguros.';
+        }
+        // LF-101047 — os ecrãs da direção financeira na página inicial; cada
+        // linha pela regra da própria rota (role: da rota, DashboardAccess, AccountingAccess).
+        if ($dashboard('dashboard.expenses')) {
+            $lines[] = 'Despesas → /painel/despesas.';
+        }
+        $finance = array_filter([
+            'financial.escriturados' => 'Financiamentos escriturados → /financeira/escriturados (a lista dos financiamentos já escriturados; não é o funil de /processos)',
+            'payments.consultant' => 'Pagamentos aos consultores → /pagamentos/consultor',
+            'payments.internal' => 'Pagamentos internos → /pagamentos/interno',
+            'consultant-contracts.index' => 'Contratos dos consultores → /painel/consulta-contratos',
+            'commissions.generate' => 'Gerar comissões → /comissoes/gerar',
+            'admin.commission-settings.index' => 'Configurações de comissões → /admin/definicoes-comissoes',
+            'pdeads.eligible' => 'Elegíveis PDEADS → /financeira/pdeads-elegiveis',
+            'rvs.sync' => 'Sincronização RVS → /rvs/sincronizacao',
+        ], fn (string $line, string $route) => $routeRoles($route), ARRAY_FILTER_USE_BOTH);
+        if ($finance !== []) {
+            $lines[] = implode('. ', $finance).'.';
+        }
+        // A mesma regra da rota (AccountingAccess, que no caminho das capacidades
+        // deixa de ter ROLES: revisão t41).
+        if (\App\Support\AccountingAccess::allows($user)) {
+            $lines[] = 'Contabilidade → /contabilidade.';
         }
 
         return 'MAPA DA PLATAFORMA (os ecrãs que este perfil tem; para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '

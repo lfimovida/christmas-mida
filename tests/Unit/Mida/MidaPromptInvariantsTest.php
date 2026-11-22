@@ -68,6 +68,18 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('Mida', $prompt);
     }
 
+    public function test_a_follow_up_reads_the_record_again_instead_of_recalling_it(): void
+    {
+        // LF-101010 (round 32, DEV 16/11): the coordinator asked for the phone of a
+        // lead listed one turn before; no tool call, and Mida answered 912345678
+        // for a lead with no phone. Earlier tool results are not in the conversation.
+        $prompt = $this->promptFor('NationalCoordinator');
+
+        $this->assertStringContainsString('resultados das ferramentas de perguntas anteriores NÃO ficam na conversa', $prompt);
+        $this->assertStringContainsString('chame de novo a ferramenta', $prompt);
+        $this->assertStringContainsString('Nunca escreva um contacto ou dado pessoal que não tenha vindo de uma ferramenta nesta volta ou do que o próprio utilizador escreveu', $prompt);
+    }
+
     public function test_an_off_topic_regulation_is_not_presented_as_the_answer(): void
     {
         // LF-101012 (8/12 demo phrase): a DORA norm and a pension-fund norm were
