@@ -132,7 +132,7 @@ class MidaChannelInboundController extends Controller
     {
         // One open conversation per user and channel, in his Mida history.
         $conversation = MidaConversation::where('user_id', $user->id)->where('channel', $channel)->orderByDesc('id')->first()
-            ?? MidaConversation::create(['user_id' => $user->id, 'title' => ucfirst($channel), 'channel' => $channel]);
+            ?? MidaConversation::create(['user_id' => $user->id, 'title' => $channel === 'phone' ? 'Telefone' : ucfirst($channel), 'channel' => $channel]);
 
         // LF-100651 — the daily Mida limit is the user's, whatever door he uses.
         if (! MidaDailyLimit::consume($user)) {
@@ -166,7 +166,7 @@ class MidaChannelInboundController extends Controller
         return ['channel' => $data['channel'], 'account' => $data['account'], 'user_id' => $user?->id];
     }
 
-    private static function key(): string
+    public static function key(): string
     {
         if (! filter_var(config('services.mida.channel_doorway.enabled', false), FILTER_VALIDATE_BOOL)) {
             return '';
@@ -175,7 +175,7 @@ class MidaChannelInboundController extends Controller
         return (string) config('services.mida.channel_doorway.key', '');
     }
 
-    private static function signatureOk(Request $request, string $raw, string $key): bool
+    public static function signatureOk(Request $request, string $raw, string $key): bool
     {
         $signature = (string) $request->header(self::SIGNATURE_HEADER, '');
 

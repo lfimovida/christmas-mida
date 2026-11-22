@@ -238,4 +238,14 @@ abstract class TestCase extends BaseTestCase
 
         exit(2);
     }
+
+    /**
+     * LF-100642: a retirada RGPD confirma-se por código; com o tipo de email
+     * desligado volta ao NIF. Para os testes do que acontece DEPOIS de confirmada.
+     */
+    protected function confirmRgpdWithdrawalWithNif(): void
+    {
+        \App\Models\EmailNotificationSetting::whereHas('notificationType', fn ($q) => $q->where('key', 'rgpd_withdrawal_code'))
+            ->update(['is_enabled' => false]);
+    }
 }

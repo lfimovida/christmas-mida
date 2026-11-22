@@ -35,6 +35,23 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('nunca os escreva na resposta', $prompt);
     }
 
+    /** LF-101002 (round 28): multirriscos was answered as a Real Vida product; the platform simulates and issues four (#1372 review t3z). */
+    public function test_prompt_lists_the_only_products_the_platform_sells(): void
+    {
+        foreach (['Consultant', 'CreditManager', 'CEO'] as $role) {
+            $prompt = $this->promptFor($role);
+            $this->assertStringContainsString('simula e emite apenas quatro seguros', $prompt, $role);
+            $this->assertStringContainsString('o Saúde Único só tem documentação', $prompt, $role);
+            foreach (['Acidentes Pessoais Global', 'Vida Pleno', 'Vida Habitação'] as $product) {
+                $this->assertStringContainsString($product, $prompt, $role);
+            }
+            $this->assertStringContainsString('não vende multirriscos habitação', $prompt, $role);
+            // the bank's multirriscos on a credit process is not that product
+            $this->assertStringContainsString('multirriscos exigido pelo banco num processo de crédito', $prompt, $role);
+            $this->assertStringContainsString('sem o atribuir à Real Vida', $prompt, $role);
+        }
+    }
+
     private function promptFor(string $role, string $name = 'Ana Ferreira'): string
     {
         $user = MidaEvalGrader::fakeUser($role, $name);
@@ -49,6 +66,28 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('Ana Ferreira', $prompt, 'She must know who she is talking to.');
         $this->assertStringContainsString('TeamDirector', $prompt, 'She must know the caller role.');
         $this->assertStringContainsString('Mida', $prompt);
+    }
+
+    public function test_a_follow_up_reads_the_record_again_instead_of_recalling_it(): void
+    {
+        // LF-101010 (round 32, DEV 16/11): the coordinator asked for the phone of a
+        // lead listed one turn before; no tool call, and Mida answered 912345678
+        // for a lead with no phone. Earlier tool results are not in the conversation.
+        $prompt = $this->promptFor('NationalCoordinator');
+
+        $this->assertStringContainsString('resultados das ferramentas de perguntas anteriores NÃO ficam na conversa', $prompt);
+        $this->assertStringContainsString('chame de novo a ferramenta', $prompt);
+        $this->assertStringContainsString('Nunca escreva um contacto ou dado pessoal que não tenha vindo de uma ferramenta nesta volta ou do que o próprio utilizador escreveu', $prompt);
+    }
+
+    public function test_an_off_topic_regulation_is_not_presented_as_the_answer(): void
+    {
+        // LF-101012 (8/12 demo phrase): a DORA norm and a pension-fund norm were
+        // presented as «as principais regras» of insurance distribution.
+        $prompt = $this->promptFor('CEO');
+
+        $this->assertStringContainsString('confirme que trata do tema perguntado', $prompt);
+        $this->assertStringContainsString('não apresente os outros como «as principais regras»', $prompt);
     }
 
     public function test_prompt_falls_back_to_a_neutral_role_label(): void
@@ -146,6 +185,18 @@ class MidaPromptInvariantsTest extends TestCase
 
         $this->assertStringContainsString('ÂMBITO', $prompt);
         $this->assertStringContainsString('recuse educadamente', $prompt);
+    }
+
+    /** LF-100931 (André 16/11): answer in the user's language; the language is never a reason to refuse. */
+    public function test_prompt_answers_in_the_users_language_and_never_refuses_for_it(): void
+    {
+        $prompt = $this->promptFor('Consultant');
+
+        $this->assertStringContainsString('Responda no idioma em que o utilizador escreve', $prompt);
+        $this->assertStringContainsString('Nunca recuse nem peça para reformular por causa do idioma', $prompt);
+        $this->assertStringContainsString('o ÂMBITO limita os temas, nunca a língua', $prompt);
+        $this->assertStringContainsString('Português Europeu (PT-PT)', $prompt, 'Portuguese answers stay PT-PT');
+        $this->assertStringNotContainsString('Mude para outro idioma apenas se', $prompt);
     }
 
     public function test_prompt_routes_knowledge_questions_to_the_search_tools(): void

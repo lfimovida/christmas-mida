@@ -197,6 +197,10 @@ class HandleInertiaRequests extends Middleware
             // Azure Speech tier available (key configured) → the voice, where the role has one,
             // uses the neural pt-PT voice + lip-sync instead of the browser APIs.
             'midaSpeech' => $midaVoice && (bool) config('services.mida.speech.key'),
+            // LF-1919 — MIDA_VOICE_ENGINE=realtime with endpoint+key configured: the voice
+            // is Azure OpenAI gpt-realtime (speech-to-speech) instead of the chain above.
+            'midaRealtime' => $midaVoice && \App\Services\Mida\MidaRealtimeSession::enabled()
+                && \App\Services\Mida\MidaRealtimeSession::configured(),
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
@@ -272,6 +276,8 @@ class HandleInertiaRequests extends Middleware
                 'experimental' => Features::experimental(),
                 // LF-1683 — banda escura da Plataforma 2.0 (desligada por omissão).
                 'platformV2Shell' => Features::platformV2Shell(),
+                // LF-1681 — letra Geist da Plataforma 2.0 (desligada por omissão).
+                'platformV2Type' => Features::platformV2Type(),
             ],
         ];
     }

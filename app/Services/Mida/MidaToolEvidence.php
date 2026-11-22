@@ -18,11 +18,17 @@ final class MidaToolEvidence
         'get_wallet_status', 'get_debt_and_retention', 'get_policy_risk_counts',
         'list_at_risk_policies', 'search_policy_holder', 'get_process_pipeline_counts',
         'get_leads_pipeline_counts', 'list_team_members', 'get_production_summary',
+        // LF-1871
+        'list_escriturados',
         'get_academy_progress', 'list_upcoming_trainings',
         // LF-100886
         'list_my_trainees',
         // LF-1559
         'get_house',
+        // LF-101042
+        'list_news',
+        // LF-101011
+        'get_day_digest',
     ];
 
     public function manualStamp(): string
@@ -72,6 +78,9 @@ final class MidaToolEvidence
         $payload = ['tool' => $tool, 'args' => $args, 'kind' => $kind, 'owner' => (int) $user->id,
             'role' => MidaProvenance::roleFingerprint($user)];
         $payload['process_ids'] = array_map('intval', array_keys($result['process_versions'] ?? []));
+        // LF-1913: real-estate processes have no process lifecycle; the tool
+        // names the ones it read or touched so a withdrawal can find this receipt.
+        $payload['real_estate_ids'] = self::realEstateIdsOf($result);
         $payload['digest'] = match (true) {
             $kind === 'read', $kind === 'preview' && $wasPreview => $this->digest($result),
             $kind === 'manual' => $manualStamp ?? throw new \RuntimeException('O contexto da Mida deixou de estar disponível.'),
@@ -174,6 +183,44 @@ final class MidaToolEvidence
 
             return ! (($payload['kind'] ?? null) === 'preview' && in_array((int) ($payload['action_id'] ?? 0), $actionIds, true));
         }));
+    }
+
+    /** LF-1913: the real-estate processes a tool result declares (`real_estate_process_ids`). */
+    public static function realEstateIdsOf(#[SensitiveParameter] array $result): array
+    {
+        return array_values(array_unique(array_filter(array_map('intval', (array) ($result['real_estate_process_ids'] ?? [])), static fn (int $id) => $id > 0)));
+    }
+
+    /** LF-1913: receipts that name none of these real-estate processes. Unreadable ones go (fail closed). */
+    public function withoutRealEstate(#[SensitiveParameter] array $receipts, array $realEstateIds): array
+    {
+        $realEstateIds = array_map('intval', $realEstateIds);
+
+        return array_values(array_filter($receipts, function ($receipt) use ($realEstateIds): bool {
+            try {
+                $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+
+                return array_intersect(array_map('intval', $payload['real_estate_ids'] ?? []), $realEstateIds) === [];
+            } catch (\Throwable) {
+                return false;
+            }
+        }));
+    }
+
+    /** LF-1913: the plain index kept next to tool_lead_ids, so a purge finds messages without decrypting. */
+    public function realEstateIds(#[SensitiveParameter] array $receipts): array
+    {
+        $ids = [];
+        foreach ($receipts as $receipt) {
+            try {
+                $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+                $ids = array_merge($ids, $payload['real_estate_ids'] ?? []);
+            } catch (\Throwable) {
+                // As leadIds(): fail-closed elsewhere.
+            }
+        }
+
+        return array_values(array_unique(array_map('intval', $ids)));
     }
 
     public function leadIds(#[SensitiveParameter] array $receipts): array
@@ -345,6 +392,7 @@ final class MidaToolEvidence
                     }
                     $metadata['tool_evidence'] = array_values(array_filter((array) ($metadata['tool_evidence'] ?? []), static fn ($receipt) => ! $matches($receipt)));
                     $metadata['tool_lead_ids'] = $this->leadIds($metadata['tool_evidence']);
+                    $metadata['tool_real_estate_ids'] = $this->realEstateIds($metadata['tool_evidence']);
                     DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($metadata, JSON_THROW_ON_ERROR)]);
                 }
             });

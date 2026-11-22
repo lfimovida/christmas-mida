@@ -65,6 +65,8 @@ class MidaEmbedder
         $url = "{$endpoint}/openai/deployments/{$deployment}/embeddings?api-version={$apiVersion}";
 
         $attempt = 0;
+        $started = microtime(true);
+        $elapsed = static fn (): int => (int) round((microtime(true) - $started) * 1000);
         while (true) {
             $attempt++;
 
@@ -84,6 +86,7 @@ class MidaEmbedder
                 Log::error('Mida Azure OpenAI embeddings error', [
                     'status' => $response->status(),
                 ]);
+                MidaAiUsageRecorder::recordEmbedding((string) $deployment, null, false, $attempt, $elapsed());
 
                 throw new RuntimeException('Falha ao gerar embeddings (HTTP '.$response->status().').');
             }
@@ -91,6 +94,9 @@ class MidaEmbedder
             // Azure returns data items carrying their input index; sort by it so
             // the returned vectors line up with the input order regardless.
             $data = $response->json('data') ?? [];
+            // LF-1784 (a) — tokens only, never the input text.
+            $tokens = $response->json('usage.prompt_tokens');
+            MidaAiUsageRecorder::recordEmbedding((string) $deployment, is_numeric($tokens) ? (int) $tokens : null, true, $attempt, $elapsed());
             usort($data, fn ($a, $b) => ($a['index'] ?? 0) <=> ($b['index'] ?? 0));
 
             return array_map(fn ($item) => $item['embedding'] ?? [], $data);

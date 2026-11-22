@@ -201,6 +201,40 @@ class MarketingConsentRegisterAlreadyConfirmedTest extends TestCase
         $this->assertSame(3, substr_count($csv, $when->format('Y-m-d H:i:s')));
     }
 
+    /**
+     * LF-1819 — validação de 13/11: «Confirmado anteriormente» não aparecia no
+     * ecrã de Administração nem no CSV. O ecrã lê confirmed_earlier; os dois CSV
+     * levam uma coluna «Nota» com o mesmo texto, só na linha que herda.
+     */
+    public function test_confirmed_earlier_reaches_the_admin_screen_and_both_csvs(): void
+    {
+        $ceo = $this->ceo();
+        $this->confirmed('ja@example.test', now()->subDays(10));
+        $this->request('ja@example.test');
+        $this->request('nunca@example.test');
+
+        $this->actingAs($ceo)->get(route('admin.marketing-consents.index'))
+            ->assertInertia(fn (AssertableInertia $p) => $p->where('consents.data', function ($rows) {
+                $rows = collect(json_decode(json_encode($rows), true));
+                $earlier = $rows->where('confirmed_earlier', true);
+
+                return $earlier->count() === 1 && $earlier->first()['email'] === 'ja@example.test';
+            }));
+
+        $admin = $this->csvRows($this->actingAs($ceo)->get(route('admin.marketing-consents.export'))->streamedContent());
+        $note = array_search('Nota', $admin[0], true);
+        $this->assertNotFalse($note);
+        $notes = array_values(array_filter(array_map(fn ($r) => ($r[$note] ?? '') !== '' ? $r[1] . '=' . $r[$note] : null, array_slice($admin, 1))));
+        $this->assertSame(['ja@example.test=Confirmado anteriormente'], $notes);
+
+        $centre = $this->csvRows($this->actingAs($ceo)->get(route('leads.consents.export'))->streamedContent());
+        $note = array_search('Nota', $centre[0], true);
+        $this->assertNotFalse($note);
+        $notes = array_values(array_filter(array_map(fn ($r) => ($r[$note] ?? '') !== '' ? $r[0] : null, array_slice($centre, 1))));
+        $this->assertSame(['ja@example.test'], $notes);
+        $this->assertStringContainsString('Confirmado anteriormente, a', implode(';', array_merge(...$centre)));
+    }
+
     /** CSV (;) → linhas com as colunas; o BOM sai da primeira. */
     private function csvRows(string $csv): array
     {
