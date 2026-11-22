@@ -69,6 +69,9 @@ const HELPERS = new Set([
     // teste, não testes.
     'stubs/HomepageLayoutStub.jsx',
     'stubs/ResponsibilityButtonStub.jsx',
+    // LF-1701 — o layout que o contratosRede2 põe no lugar do da app (opção
+    // replaceModules do renderPage). Material do teste, não testes.
+    'stubs/PassThroughLayoutStub.jsx',
     // LF-100298 — idem para os elementos fixos ao fundo (Mida, toasts); quem
     // a corre é o avisoCookiesFixosAoFundo.
     'fixtures/cookieNoticeFixedPage.jsx',
