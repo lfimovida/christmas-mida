@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use App\Support\NoStore;
 
 /**
  * Admin view over marketing_consents — the "alguém tem de conseguir ver e honrar
@@ -159,7 +160,7 @@ class MarketingConsentController extends Controller
 
         $filename = 'registo-consentimentos-marketing-' . now()->format('Y-m-d-His') . '.csv';
 
-        return response()->streamDownload(function () use ($query, $user) {
+        return NoStore::apply(response()->streamDownload(function () use ($query, $user) {
             $handle = fopen('php://output', 'w');
             // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
             fwrite($handle, "\xEF\xBB\xBF");
@@ -191,7 +192,7 @@ class MarketingConsentController extends Controller
             });
 
             fclose($handle);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']));
     }
 
     public static function canExport(?User $user): bool
