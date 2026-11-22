@@ -25,6 +25,8 @@ final class MidaToolEvidence
         'list_my_trainees',
         // LF-1559
         'get_house',
+        // LF-101042
+        'list_news',
         // LF-101011
         'get_day_digest',
     ];

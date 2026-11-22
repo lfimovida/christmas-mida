@@ -32,6 +32,8 @@ class MidaNavigation
         // quem mudou o email e ainda não o confirmou, e a Mida também (resolve()).
         'credit_simulator' => ['credit-simulator.internal', 'o simulador de crédito'],
         'policies' => ['proposal.review', 'as apólices'],
+        // LF-101046 — o separador «Propostas» do Rever (a mesma rota sem `view`).
+        'review_proposals' => ['proposal.review', 'as propostas para rever'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
         'leads' => ['leads.index', 'as leads'],
         'documents' => ['documents', 'os documentos'],
@@ -95,6 +97,8 @@ class MidaNavigation
         'credit_simulator' => 'simulador de credito(?: habitacao)?',
         'processes' => 'processos(?: de credito)?',
         'at_risk_policies' => 'apolices em risco',
+        // Antes de «apolices»: «as propostas para rever» é o outro separador do Rever.
+        'review_proposals' => '(?:propostas (?:para|a|por) rever|rever propostas)',
         'policies' => 'apolices',
         'documents' => 'documentos',
         // «Centro de Leads» é o nome que a plataforma dá ao ecrã na homepage.
@@ -489,14 +493,14 @@ class MidaNavigation
         if ($destination === 'processes' && !ProcessManagementAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
-        if (in_array($destination, ['policies', 'at_risk_policies'], true) && !$user->can_access_insurance) {
+        if (in_array($destination, ['policies', 'review_proposals', 'at_risk_policies'], true) && !$user->can_access_insurance) {
             return $this->failure('Não tem acesso a esta página: a área de seguros não está disponível para o seu perfil.');
         }
         // O destino abre /proposta/revisao. Quem lá entra decide-o UMA fonte —
         // a mesma que o controlador (404) e o cartão da página inicial usam.
         // LF-100322: aqui havia uma lista própria que esqueceu o
         // NationalCoordinator quando a rota o passou a aceitar (LF-1374).
-        if ($destination === 'policies' && !ReviewProposalsAccess::allows($user)) {
+        if (in_array($destination, ['policies', 'review_proposals'], true) && !ReviewProposalsAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
         if ($destination === 'team_commissions' && !\App\Support\HierarchyFinanceScope::allows($user)) {
