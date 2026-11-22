@@ -84,6 +84,7 @@ class MidaIntegrationWithdrawalReceiptTest extends TestCase
             $this->assertSame(1, (int) $blocker->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lock])->acquired);
         }
         try {
+            $this->confirmRgpdWithdrawalWithNif();
             $this->post(route('public.rgpd.reject', $consent->token), ['nif' => $consent->client_nif])->assertRedirect();
             $this->assertNotNull($consent->fresh()->rejected_at);
             $this->assertFalse($evidence->valid([$receipt], $owner));

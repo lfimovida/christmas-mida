@@ -106,6 +106,16 @@ class AcademyTrainee extends Model
     protected static function booted(): void
     {
         static::deleting(function (self $trainee) {
+            // LF-100203 — os documentos do formando (documents.trainee_id, ON
+            // DELETE CASCADE) também pelo modelo: a cascata apagava as linhas e
+            // deixava os ficheiros no disco sem nada que os encontrasse. Um
+            // ficheiro que o disco recusa apagar trava o apagar do formando
+            // (exceção), como em «Eliminar Processo». Primeiro os documentos:
+            // se um falhar, o contrato ainda não foi tocado.
+            \App\Services\DocumentStorageService::deleteDocumentsOrFail(
+                Document::where('trainee_id', $trainee->id)->get()
+            );
+
             AcademyConsultantContract::where('trainee_id', $trainee->id)
                 ->get()
                 ->each

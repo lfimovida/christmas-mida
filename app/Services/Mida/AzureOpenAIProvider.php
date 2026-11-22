@@ -51,6 +51,13 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     /** LF-100363 — o pedido passou a janela de contexto do modelo (400 context_length_exceeded). */
     public const CONTEXT_EXCEEDED_MESSAGE = 'Esta conversa ficou demasiado longa para a Mida — comece uma conversa nova para continuar.';
 
+    /**
+     * LF-100883 — o Azure recusou o pedido pelo filtro de conteúdo (400
+     * `content_filter`, p.ex. o escudo de jailbreak dispara com «ignora as
+     * instruções anteriores»). Repetir o mesmo texto dá o mesmo 400.
+     */
+    public const CONTENT_FILTERED_MESSAGE = 'O serviço de IA recusou este pedido pelas suas regras de conteúdo — repetir o mesmo texto dá o mesmo resultado.';
+
     /** @var Closure(float): void */
     private readonly Closure $sleeper;
 
@@ -215,7 +222,9 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         private readonly ?int $requestTimeoutSeconds = null,
         private readonly bool $responseFormatFallback = true,
         private readonly bool $sensitiveData = false,
-
+        // LF-1846 — MIDA_<FEATURE>_MODEL on Azure: another deployment for ONE feature
+        // (null/empty = services.mida.azure.deployment, as before).
+        private readonly ?string $deploymentOverride = null,
     ) {
         $this->sleeper = $sleeper ?? static function (float $seconds): void {
             usleep((int) round(max(0.0, $seconds) * 1_000_000));
@@ -230,7 +239,9 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     /** LF-100059 — the deployment is Azure's model identifier. */
     public function model(): string
     {
-        return (string) config('services.mida.azure.deployment');
+        $override = trim((string) $this->deploymentOverride);
+
+        return $override !== '' ? $override : (string) config('services.mida.azure.deployment');
     }
 
     /** Keep the shared provider and its non-Mida consumers free of turn state. */
@@ -252,11 +263,11 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             $json = $response->json();
             $result = $this->parse($json);
             $this->noteUsage(is_array($json) ? $json : [], $result['finish_reason'], count($result['tool_calls']));
-            $this->logAttempt('ok');
+            $this->finishCall('ok');
 
             return $result;
         } catch (\Throwable $e) {
-            $this->logAttempt('failed', $e);
+            $this->finishCall('failed', $e);
             throw $e;
         }
     }
@@ -307,11 +318,11 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                 // an emission, rather than leaving Azure generating an unused turn.
                 $body->close();
             }
-            $this->logAttempt('ok');
+            $this->finishCall('ok');
 
             return $result;
         } catch (\Throwable $e) {
-            $this->logAttempt('failed', $e);
+            $this->finishCall('failed', $e);
             throw $e;
         }
     }
@@ -429,6 +440,18 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         $context = $this->attemptContext($outcome, $e);
         $this->lastCall = $context + ['attempts' => $this->callAttempts];
         Log::info('Mida provider call', ['provider' => $this->name(), 'model' => $this->model()] + $context);
+    }
+
+    /**
+     * The final log line of a chat()/chatStream() call, plus its ONE usage row
+     * (LF-1784 a; numbers only, never throws). The per-attempt lines from
+     * send() (rate_limited, format_rejected) stay log-only: recording them
+     * would turn one call that waited through 429s into several rows.
+     */
+    private function finishCall(string $outcome, ?\Throwable $e = null): void
+    {
+        $this->logAttempt($outcome, $e);
+        MidaAiUsageRecorder::recordChat($this->name(), $this->model(), $this->lastCall);
     }
 
     // ------------------------------------------------------------ internals --
@@ -641,7 +664,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     {
         [, $azure] = $this->config();
 
-        return rtrim((string) $azure['endpoint'], '/')."|{$azure['deployment']}|{$azure['api_version']}";
+        return rtrim((string) $azure['endpoint'], '/').'|'.$this->model()."|{$azure['api_version']}";
     }
 
     private function config(): array
@@ -662,7 +685,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
 
         $endpoint = rtrim((string) $azure['endpoint'], '/');
 
-        return "{$endpoint}/openai/deployments/{$azure['deployment']}/chat/completions?api-version={$azure['api_version']}";
+        return "{$endpoint}/openai/deployments/{$this->model()}/chat/completions?api-version={$azure['api_version']}";
     }
 
     protected function headers(): array
@@ -698,6 +721,15 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         return $payload;
     }
 
+    /** Azure's 400 when its content filter (incl. the jailbreak shield) refuses the prompt. */
+    private static function contentFiltered(#[SensitiveParameter] string $body): bool
+    {
+        $error = json_decode($body, true)['error'] ?? null;
+
+        return is_array($error) && (($error['code'] ?? null) === 'content_filter'
+            || ($error['innererror']['code'] ?? null) === 'ResponsibleAIPolicyViolation');
+    }
+
     /** Azure's `error.code` when prompt + max_tokens exceed the model's window. */
     /**
      * LF-101015 — gpt-5 / o-series deployments take `max_completion_tokens` and no
@@ -726,23 +758,66 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             || str_contains(mb_strtolower($body), 'maximum context length');
     }
 
+    /** Content-filter categories whose flag may be logged (names only, never text). */
+    private const FILTER_CATEGORIES = ['hate', 'sexual', 'violence', 'self_harm', 'profanity', 'jailbreak', 'indirect_attack', 'protected_material_text', 'protected_material_code', 'custom_blocklists'];
+
+    /**
+     * LF-100895 — what of a failed response may be logged: the error code, the
+     * inner error code and the names of the content filters that fired. A code
+     * is kept only when it looks like an identifier, so free text (the message,
+     * an echoed prompt) can never ride along.
+     *
+     * @return array{code: ?string, inner_code: ?string, filtered: list<string>}
+     */
+    public static function safeErrorCodes(#[SensitiveParameter] string $body): array
+    {
+        $error = json_decode($body, true)['error'] ?? null;
+        $error = is_array($error) ? $error : [];
+        $identifier = static fn ($value) => is_string($value) && preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $value) === 1 ? $value : null;
+        $inner = is_array($error['innererror'] ?? null) ? $error['innererror'] : [];
+        $results = is_array($inner['content_filter_result'] ?? null) ? $inner['content_filter_result'] : [];
+
+        $filtered = [];
+        foreach (self::FILTER_CATEGORIES as $category) {
+            $result = $results[$category] ?? null;
+            if (is_array($result) && (($result['filtered'] ?? false) === true || ($result['detected'] ?? false) === true)) {
+                $filtered[] = $category;
+            }
+        }
+
+        return [
+            'code' => $identifier($error['code'] ?? null),
+            'inner_code' => $identifier($inner['code'] ?? null),
+            'filtered' => $filtered,
+        ];
+    }
+
     private function httpFailure(int $status, #[SensitiveParameter] string $body, bool $streaming, int $rateLimitedAttempts, float $waited, int $latencyMs): RuntimeException
 
 
     {
-        Log::error('Mida '.$this->label().' error', [
+        // LF-100895 — the body stays out of the log (it can echo the prompt);
+        // only the provider's machine codes and which filters fired go in, so a
+        // 400 can be told apart: content filter, bad request, context.
+        $codes = self::safeErrorCodes($body);
+        Log::error('Mida '.$this->label().' error', array_filter([
             'status' => $status,
             'streaming' => $streaming,
 
             'rate_limited_attempts' => $rateLimitedAttempts,
             'waited_s' => round($waited, 1),
             'latency_ms' => $latencyMs,
-        ]);
+            'error_code' => $codes['code'],
+            'inner_error_code' => $codes['inner_code'],
+            'filtered' => $codes['filtered'],
+        ], fn ($value) => $value !== null && $value !== []));
 
         if ($status === 429) {
             $message = $this->rateLimitBudgetSeconds !== null
                 ? self::RATE_LIMITED_MESSAGE
                 : 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.';
+        } elseif ($status === 400 && self::contentFiltered($body)) {
+            $message = self::CONTENT_FILTERED_MESSAGE;
         } elseif ($status === 400 && self::exceedsContext($body)) {
             // LF-100363 — o pedido não cabe na janela do modelo. Repetir dá o
             // mesmo 400; só uma conversa nova (histórico vazio) volta a caber.
@@ -751,7 +826,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             $message = 'Falha ao contactar o serviço de IA (HTTP '.$status.').';
         }
 
-        return new MidaProviderException($message, $status);
+        return new MidaProviderException($message, $status, $codes['inner_code'] ?? $codes['code']);
     }
 
     /**
@@ -930,7 +1005,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                 if (! empty($choice['finish_reason'])) {
                     $finishReason = $choice['finish_reason'];
                     $finished = true;
-                } elseif ((is_string($delta['content'] ?? null) && $delta['content'] !== '') || ! empty($delta['tool_calls'])) {
+                } elseif (self::contentParts($delta['content'] ?? null)['text'] !== '' || ! empty($delta['tool_calls'])) {
                     // More of the answer after a finish_reason (a tool call
                     // streamed after «stop»): only a later terminal frame closes it.
                     $finished = false;
@@ -938,15 +1013,20 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
 
                 // DeepSeek on Fireworks streams its hidden reasoning as
                 // reasoning_content: only its size is noted, it is not used.
+                // LF-101073: Mistral Large streams `content` as a list of parts
+                // («thinking», then «text»); one frame can carry both, so the text
+                // part of that frame is the first word of the answer.
+                $parts = self::contentParts($delta['content'] ?? null);
                 $reasoning = $delta['reasoning_content'] ?? $delta['reasoning'] ?? null;
-                if (is_string($reasoning) && $reasoning !== '') {
+                $reasoning = (is_string($reasoning) ? $reasoning : '') . $parts['thinking'];
+                if ($reasoning !== '') {
                     $this->attempt['first_reasoning_at'] ??= microtime(true);
                     $this->attempt['reasoning_chars'] += mb_strlen($reasoning);
                     $this->phase = 'stream';
                 }
 
-                $text = $delta['content'] ?? null;
-                if (is_string($text) && $text !== '') {
+                $text = $parts['text'];
+                if ($text !== '') {
                     $this->attempt['first_content_at'] ??= microtime(true);
                     $this->attempt['content_chars'] += mb_strlen($text);
                     $this->phase = 'stream';
@@ -1034,12 +1114,47 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         }
 
         return [
-            'content' => $message['content'] ?? null,
+            // LF-101073: a list of parts (Mistral Large) is its «text» parts; the reasoning is dropped.
+            'content' => is_array($message['content'] ?? null)
+                ? (($text = self::contentParts($message['content'])['text']) !== '' ? $text : null)
+                : ($message['content'] ?? null),
             'tool_calls' => $toolCalls,
             'finish_reason' => $choice['finish_reason'] ?? '',
             'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
             'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
             'total_tokens' => (int) ($usage['total_tokens'] ?? 0),
         ];
+    }
+
+    /**
+     * LF-101073 — `content` as the OpenAI dialect allows it: a string, or a list
+     * of parts. Parts of type «text» are the answer; «thinking» parts (Mistral
+     * Large, each with its own list of text parts) are reasoning, never shown.
+     * Anything else (images, unknown types) is ignored.
+     *
+     * @return array{text: string, thinking: string}
+     */
+    private static function contentParts(mixed $content): array
+    {
+        if (is_string($content)) {
+            return ['text' => $content, 'thinking' => ''];
+        }
+        $text = '';
+        $thinking = '';
+        foreach (is_array($content) ? $content : [] as $part) {
+            if (! is_array($part)) {
+                continue;
+            }
+            if (($part['type'] ?? null) === 'text' && is_string($part['text'] ?? null)) {
+                $text .= $part['text'];
+            } elseif (($part['type'] ?? null) === 'thinking') {
+                $inner = $part['thinking'] ?? null;
+                foreach (is_string($inner) ? [['text' => $inner]] : (is_array($inner) ? $inner : []) as $piece) {
+                    $thinking .= is_array($piece) && is_string($piece['text'] ?? null) ? $piece['text'] : '';
+                }
+            }
+        }
+
+        return ['text' => $text, 'thinking' => $thinking];
     }
 }

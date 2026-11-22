@@ -823,6 +823,13 @@ class SecondHolderService
             ->update([
                 'phone'      => $placeholder,
                 'body'       => $placeholder,
+                // LF-1465 — a transcrição de uma nota de voz dele.
+                'transcription_status' => null,
+                'transcription_attempt' => null,
+                'transcription_started_at' => null,
+                'transcription_error' => null,
+                'transcription'  => null,
+                'transcribed_at' => null,
                 'updated_at' => now(),
             ]);
 

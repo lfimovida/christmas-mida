@@ -44,6 +44,11 @@ class MidaNavigation
         'whatsapp_unmatched' => ['whatsapp-unmatched.index', 'as mensagens WhatsApp por associar'],
         // LF-1592 — «O Meu Contrato» (LF-1161): ConsultantContractAccess, por pessoa.
         'my_contract' => ['academy.trainee.contract', 'O Meu Contrato'],
+        // LF-101039 — sem estes dois, «em que lugar estou no ranking» abria os
+        // recibos e «as simulações que guardei» o simulador (o enum só tinha
+        // destinos vizinhos). As mesmas guardas que o mapa (platformMap).
+        'ranking' => ['ranking.index', 'o ranking'],
+        'simulation_history' => ['simulations.history', 'o histórico de simulações'],
     ];
 
     /**
@@ -103,6 +108,8 @@ class MidaNavigation
         'whatsapp_unmatched' => '(?:mensagens )?whats ?app por associar',
         // Só formas na primeira pessoa: «o contrato» solto é de um processo ou casa.
         'my_contract' => 'meu contrato(?: de (?:consultor|formacao))?',
+        'ranking' => 'ranking',
+        'simulation_history' => 'historico (?:das |de )?simulacoes',
     ];
 
     /**
@@ -524,6 +531,12 @@ class MidaNavigation
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         if ($destination === 'mida_finance' && !app(MidaMeetingFinancePolicy::class)->viewAny($user)->allowed()) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // LF-101039 — a rota tem `national-coordinator.blocked`; pelo nome do
+        // papel, como o mapa ($notBlocked em platformMap), que não lhe dá /ranking.
+        if ($destination === 'ranking'
+            && (string) $user->getRoleNames()->first() === \App\Support\NationalCoordinatorBlockedRoutes::ROLE) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         if (in_array($destination, ['documents', 'calendar'], true)

@@ -457,6 +457,30 @@ class OperationsDirectorDashboardTest extends TestCase
      * não pode pendurar os separadores que leem a estrutura. As Cobranças ficam
      * de fora: vão por AtRiskPolicyService::scopeFor(), o mesmo caminho de main.
      */
+    /** LF-1861 — a Mida dá ao Diretor de Operações os mesmos totais que o /painel/producao, nos dois âmbitos. */
+    public function test_a_producao_de_empresa_da_mida_segue_o_ambito_do_diretor_de_operacoes(): void
+    {
+        $mida = function () {
+            $r = app(\App\Services\Mida\MidaToolRegistry::class)->execute('get_production_summary',
+                ['scope' => 'company', 'year' => now()->year, 'month' => now()->month], $this->od);
+            $this->assertTrue($r['ok'], (string) $r['content']);
+
+            return json_decode($r['content'], true);
+        };
+
+        $network = $mida();
+        $this->assertEqualsWithDelta(6912.0, $network['insurance']['api'], 0.005);
+        $this->assertEqualsWithDelta(1137654.0, $network['funding']['amount'], 0.005);
+
+        $this->setOdScope(VisibilityScope::OWN_STRUCTURE);
+        $screen = $this->props($this->od, 'dashboard.production')['resultados']['production'];
+        $own = $mida();
+        $this->assertEqualsWithDelta($this->monthValue($screen['insurance']['yearly']), $own['insurance']['api'], 0.005);
+        $this->assertEqualsWithDelta($this->monthValue($screen['funding']['yearly']), $own['funding']['amount'], 0.005);
+        $this->assertEqualsWithDelta(1234.0, $own['insurance']['api'], 0.005);
+        $this->assertStringContainsString('estrutura própria', $own['scope']);
+    }
+
     public function test_um_ciclo_na_estrutura_nao_pendura_os_separadores(): void
     {
         $this->setOdScope(VisibilityScope::OWN_STRUCTURE);

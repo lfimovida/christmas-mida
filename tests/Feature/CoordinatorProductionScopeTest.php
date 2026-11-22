@@ -457,6 +457,63 @@ class CoordinatorProductionScopeTest extends TestCase
     // Quem não muda
     // -------------------------------------------------------------------
 
+    // -------------------------------------------------------------------
+    // LF-1861 — a Mida dá os mesmos totais de empresa que o /painel/producao
+    // -------------------------------------------------------------------
+
+    private function midaCompany(User $viewer): array
+    {
+        $result = app(\App\Services\Mida\MidaToolRegistry::class)->execute('get_production_summary',
+            ['scope' => 'company', 'year' => now()->year, 'month' => now()->month], $viewer);
+
+        return [$result['ok'], json_decode($result['content'], true)];
+    }
+
+    public function test_mida_company_production_matches_the_production_screen_for_every_role_that_has_it(): void
+    {
+        // Every role of DashboardAccess ROUTE_ROLES['dashboard.production'] (OperationsDirector: its own test).
+        foreach (['SuperAdmin', 'FinancialDirector', 'AdministrativeCoordinator'] as $extra) {
+            \Spatie\Permission\Models\Role::findOrCreate($extra, 'web');
+        }
+        foreach (['CEO', 'SuperAdmin', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator'] as $role) {
+            $viewer = $role === 'CEO' ? $this->ceo : $this->viewerWith($role);
+            $screen = $this->resultados($this->open($viewer, 'dashboard.production'))['production'];
+            [$ok, $mida] = $this->midaCompany($viewer);
+
+            $this->assertTrue($ok, "{$role}: ".json_encode($mida, JSON_UNESCAPED_UNICODE));
+            $this->assertMoney($this->thisMonth($screen['insurance']['yearly']), $mida['insurance']['api'], "{$role}: API do mês = ecrã");
+            $this->assertMoney($this->thisMonth($screen['funding']['yearly']), $mida['funding']['amount'], "{$role}: escrituras do mês = ecrã");
+        }
+        // Âncoras: o CEO vê tudo, a coordenação a rede sem o CEO (e a escritura sem dono conta).
+        $this->assertMoney(self::ALL_DEEDS, $this->midaCompany($this->ceo)[1]['funding']['amount'], 'CEO: tudo');
+        $this->assertMoney(self::NETWORK_DEEDS, $this->midaCompany($this->coordinator)[1]['funding']['amount'], 'coordenação: sem o CEO');
+        $this->assertMoney(self::NETWORK_API, $this->midaCompany($this->coordinator)[1]['insurance']['api'], 'coordenação: seguros sem o CEO');
+    }
+
+    /** #1489 LOW (t40, Francisco): the screen shows both sectors whatever can_access_insurance or the first role. */
+    public function test_mida_company_production_gives_both_sectors_like_the_screen_without_insurance_access(): void
+    {
+        $this->ceo->forceFill(['can_access_insurance' => false])->save();
+        $ceo = $this->ceo->fresh();
+        $screen = $this->resultados($this->open($ceo, 'dashboard.production'))['production'];
+        [$ok, $mida] = $this->midaCompany($ceo);
+
+        $this->assertTrue($ok);
+        $this->assertMoney($this->thisMonth($screen['insurance']['yearly']), $mida['insurance']['api'], 'CEO sem acesso a seguros: API = ecrã');
+        $this->assertMoney(self::ALL_DEEDS, $mida['funding']['amount'], 'CEO sem acesso a seguros: escrituras');
+    }
+
+    public function test_mida_company_production_is_refused_to_roles_without_the_production_screen(): void
+    {
+        foreach ([$this->consultantA, $this->teamDirector] as $viewer) {
+            $this->open($viewer, 'dashboard.production')->assertForbidden();
+            [$ok, $mida] = $this->midaCompany($viewer);
+            $this->assertFalse($ok);
+            $this->assertStringContainsString('não está disponível', $mida['error']);
+            $this->assertArrayNotHasKey('funding', $mida);
+        }
+    }
+
     public function test_the_ceo_still_sees_their_own_production(): void
     {
         $wallets = $this->resultados($this->open($this->ceo, 'dashboard.wallets'));

@@ -27,6 +27,12 @@ class PostTrainingFollowupController extends Controller
     ];
 
     /**
+     * LF-100921 — the people on a submission, as the pages read them
+     * (Index.jsx: user.name/email; ShowSubmission: filled_by.name, note.user.name).
+     */
+    private const SUBMISSION_PEOPLE = ['user:id,name,email', 'filledBy:id,name', 'notes.user:id,name'];
+
+    /**
      * Roles with full write access (create/send/review/notes).
      */
     private function checkAdminAccess(): void
@@ -114,7 +120,10 @@ class PostTrainingFollowupController extends Controller
 
         // Submissions tab: filterable by any question set, defaults to the active one
         $filterQuestionSetId = request('question_set_id', $questionSet?->id);
-        $submissions = PostTrainingFormSubmission::with(['user', 'filledBy', 'version.questionSet', 'answers.question', 'notes.user'])
+        // LF-100921: only the columns the list reads. A whole User row carries IBAN,
+        // NIF, CC and birth date (User::$hidden leaves them out on purpose), and
+        // viewers would get them for subordinates, form fillers and note authors.
+        $submissions = PostTrainingFormSubmission::with([...self::SUBMISSION_PEOPLE, 'version.questionSet', 'answers.question'])
             ->when($filterQuestionSetId, function ($query) use ($filterQuestionSetId) {
                 $query->whereHas('version', function ($q) use ($filterQuestionSetId) {
                     $q->where('question_set_id', $filterQuestionSetId);
@@ -583,7 +592,7 @@ class PostTrainingFollowupController extends Controller
     {
         $this->checkAdminAccess();
 
-        $query = PostTrainingFormSubmission::with(['user', 'version.questionSet', 'answers.question', 'notes.user']);
+        $query = PostTrainingFormSubmission::with([...self::SUBMISSION_PEOPLE, 'version.questionSet', 'answers.question']); // LF-100921
 
         // Apply filters
         if ($request->has('status') && $request->status) {
