@@ -137,4 +137,62 @@ class CreditPrecheckCalculatorTest extends TestCase
         $this->assertNull($r['holders'][0]['irs']['monthly_gross']);
         $this->assertNotContains('irs_gap', self::codes($r));
     }
+
+    // ---- #1571 a2 (t44): the newest BdP map, and malformed values ----
+
+    public function test_the_newest_bdp_map_is_the_last_uploaded_one_not_the_last_in_the_list(): void
+    {
+        $newer = self::map([['entity' => 'BANCO A', 'instalment' => 500, 'overdue' => 0]]) + ['document_id' => 42];
+        $older = self::map([['entity' => 'BANCO A', 'instalment' => 100, 'overdue' => 0]]) + ['document_id' => 7];
+
+        // The service reads documents newest first, so the older map comes LAST.
+        foreach ([[$newer, $older], [$older, $newer]] as $order) {
+            $r = Calc::compute([['id' => 1, 'label' => 'T1', 'readings' => $order]], self::today());
+            $this->assertSame(500.0, $r['process']['debt_monthly']);
+        }
+
+        // Without document ids, the last one in the list.
+        $r = Calc::compute([['id' => 1, 'label' => 'T1', 'readings' => [
+            self::map([['entity' => 'X', 'instalment' => 100]]), self::map([['entity' => 'X', 'instalment' => 300]]),
+        ]]], self::today());
+        $this->assertSame(300.0, $r['process']['debt_monthly']);
+    }
+
+    public function test_a_malformed_value_is_left_out_and_flagged_instead_of_breaking_the_process(): void
+    {
+        $r = Calc::compute([['id' => 1, 'label' => 'T1', 'readings' => [
+            self::payslip('10/2026', 1300), self::payslip('2026-10', 1500), self::payslip('2026-09', 1500), self::payslip('2026-08', 1500),
+            ['type' => 'irs', 'fields' => ['year' => self::f('dois mil'), 'global_income' => self::f(28000)]],
+            self::map([
+                ['instalment' => 50, 'overdue' => 10],              // overdue row without entity
+                ['entity' => 'BANCO B', 'instalment' => '123,45'],   // pt-PT string
+                ['entity' => 'BANCO C', 'instalment' => '1.234,50'], // pt-PT thousands
+                ['entity' => 'BANCO D', 'instalment' => 'n/d'],      // unreadable
+                'not a row',
+            ]),
+        ]]], self::today());
+
+        $this->assertSame(1500.0, $r['holders'][0]['net_avg'], 'the «10/2026» payslip is left out, the other three used');
+        $this->assertSame(round(50 + 123.45 + 1234.5, 2), $r['process']['debt_monthly']);
+        $this->assertNull($r['holders'][0]['debts'][3]['instalment']);
+        $this->assertFalse($r['holders'][0]['debts'][3]['counted']);
+        $this->assertCount(4, $r['holders'][0]['debts'], 'a row that is not an array is skipped');
+
+        $codes = self::codes($r);
+        $this->assertContains('overdue_debt', $codes);
+        $this->assertContains('no_irs', $codes, 'an unreadable year leaves no IRS');
+        $unreadable = array_values(array_filter($r['issues'], fn ($i) => $i['code'] === 'unreadable_value'));
+        $texts = implode(' | ', array_column($unreadable, 'text'));
+        $this->assertStringContainsString('mês de um recibo', $texts);
+        $this->assertStringContainsString('ano do IRS', $texts);
+        $this->assertStringContainsString('prestação no mapa', $texts);
+        $this->assertCount(3, $unreadable, 'one issue per kind of value, not per row');
+        $overdue = array_values(array_filter($r['issues'], fn ($i) => $i['code'] === 'overdue_debt'));
+        $this->assertStringContainsString('entidade não lida', $overdue[0]['text']);
+
+        foreach (['2026-10-01', 202610, '2026-13', null] as $month) {
+            $out = Calc::compute([['id' => 1, 'label' => 'T1', 'readings' => [self::payslip('2026-10', 1500), ['type' => 'payslip', 'fields' => ['month' => self::f($month), 'net' => self::f(900)]]]]], self::today());
+            $this->assertSame(1500.0, $out['holders'][0]['net_avg'], var_export($month, true));
+        }
+    }
 }
