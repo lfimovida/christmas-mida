@@ -7,6 +7,7 @@ use App\Support\MidaVisualAssets;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Permission;
@@ -325,6 +326,61 @@ class MidaVisualAssetsTest extends TestCase
 
         $this->assertNull(MidaVisualAssets::activeUrls());
         $this->actingAs($viewer)->get($url)->assertNotFound();
+    }
+
+    public function test_missing_files_error_names_the_slot_and_the_reason(): void
+    {
+        // LF-1887: the log used to say only "missing files" + release id, so a
+        // transient failure on DEV could not be told apart (gone, unreadable,
+        // bytes changed) once the container was replaced.
+        $manager = $this->manager();
+        $id = $this->release($manager);
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $id), ['expected_revision' => 0])->assertRedirect();
+        $release = DB::table('mida_visual_releases')->find($id);
+        $bust = json_decode($release->bust, true);
+        $full = json_decode($release->full, true);
+        $this->assertNull(MidaVisualAssets::filesProblem($release));
+
+        Storage::disk('private')->put($full['path'], 'changed');
+        $problem = MidaVisualAssets::filesProblem($release);
+        $this->assertSame('full', $problem['slot']);
+        $this->assertSame('hash_mismatch', $problem['reason']);
+        $this->assertSame($full['path'], $problem['path']);
+        // The verdict is cached for this exact file: the next request says so.
+        $this->assertSame('hash_mismatch_cached', MidaVisualAssets::filesProblem($release, false)['reason']);
+
+        Storage::disk('private')->delete($bust['path']);
+        $this->assertSame(
+            ['slot' => 'bust', 'reason' => 'not_found', 'path' => $bust['path'], 'owner' => null, 'perms' => null],
+            MidaVisualAssets::filesProblem($release),
+        );
+
+        Log::spy();
+        $this->assertNull(MidaVisualAssets::activeUrls());
+        Log::shouldHaveReceived('error')->once()->with('MIDA visual active release has missing files', \Mockery::on(
+            fn (array $context) => $context['release_id'] === $id && $context['slot'] === 'bust' && $context['reason'] === 'not_found'
+        ));
+    }
+
+    public function test_an_unreadable_file_is_reported_as_unreadable_not_as_an_exception(): void
+    {
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $this->markTestSkipped('root reads a 0000 file anyway');
+        }
+        $manager = $this->manager();
+        $id = $this->release($manager);
+        $release = DB::table('mida_visual_releases')->find($id);
+        $bust = json_decode($release->bust, true);
+        $absolute = Storage::disk('private')->path($bust['path']);
+        chmod($absolute, 0000);
+        try {
+            $problem = MidaVisualAssets::filesProblem($release);
+            $this->assertSame('bust', $problem['slot']);
+            $this->assertSame('unreadable', $problem['reason']);
+            $this->assertSame('0000', $problem['perms']);
+        } finally {
+            chmod($absolute, 0644);
+        }
     }
 
     public function test_environment_and_scene_are_private_until_activation_and_reusable_explicitly(): void

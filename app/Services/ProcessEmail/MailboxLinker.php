@@ -106,6 +106,11 @@ class MailboxLinker
                     'truncated'   => false,
                     'updated_at'  => now(),
                 ]);
+
+                // LF-100590 (R2) — again, now that the email is off the process and
+                // the process row is locked: a day summary written between the
+                // call above and this transaction (it read this email) goes too.
+                ProcessEmailSummaryInvalidator::forgetDaySummary((int) $email->proposal_id, $email);
             });
         });
 

@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
 
-  var VERSION = '0.3.0';
+  var VERSION = '0.4.0';
 
   var PLATFORM_ORIGINS = [
     'https://lf.outsmartis.dev',
@@ -80,10 +80,22 @@
     loadTimeoutMs: 20000,
     quietMs: 4000,
     cursorMs: 600,
+    // LF-100714 — per task, enforced here whatever the server asks: 10 minutes and 30 actions
+    // (start, open, click, fetch; a snapshot only reads). A real click or key of the person in
+    // the run tab pauses the task; a command waits this long for «Continuar» (under the
+    // platform's 30 s per command), then answers paused_by_user.
+    runMs: 600000,
+    runActions: 30,
+    pauseWaitMs: 25000,
     // LF-100716 (TOConline): open shadow roots read by a snapshot (Polymer / web-component apps).
     shadowRoots: 200,
     shadowDepth: 8,
     shadowElements: 20000,
+    // LF-100715 — fields a snapshot lists (never their values) and the longest text Mida may type.
+    fields: 30,
+    fieldLabel: 80,
+    typeChars: 200,
+    typeSettleMs: 400,
   };
 
   var ERRORS = [
@@ -91,9 +103,13 @@
     'not_a_link', 'postback_not_allowed', 'load_timeout', 'fetch_failed',
     'download_not_started', 'download_interrupted', 'bad_request',
     'download_host_not_allowed', 'download_type_not_allowed',
+    // LF-100715 — typing: the field is gone, sensitive, or the text is not allowed.
+    'field_not_found', 'field_not_allowed', 'text_not_allowed', 'no_history',
+    // Vitor 17/11 — Chrome refused the run tab's block rules (the site is not opened / the run stops).
+    'rules_failed',
   ];
 
-  var COMMAND_TYPES = ['hello', 'start', 'snapshot', 'click', 'open', 'fetch', 'stop'];
+  var COMMAND_TYPES = ['hello', 'start', 'snapshot', 'click', 'open', 'fetch', 'stop', 'type', 'scroll', 'back'];
 
   // ---------------------------------------------------------------- hosts
 
@@ -247,6 +263,70 @@
       { id: 6, priority: 2, action: { type: 'allow' }, condition: condition({
         regexFilter: '^https://(' + allowList(allow).map(function (h) { return h.replace(/[.]/g, '\\.'); }).join('|') + ')(?::443)?(?:[/?#]|$)' }) },
     ] : []);
+  }
+
+  /**
+   * LF-100715 (D2 a, phase 1 read-only) — no form POST from the run tab: a
+   * POST navigation (main frame or frame) is blocked for as long as the run
+   * lasts. The policy portal's own __doPostBack links are the one exception
+   * (André 11/11 R1 a), so the rule is only added when the run does not allow
+   * postbacks. A second layer: Mida never presses buttons or Enter, and the
+   * driver cancels a form submit it did not see the person start.
+   */
+  var POST_RULE_ID = 7;
+  function postRule(tabId) {
+    return { id: POST_RULE_ID, priority: 3, action: { type: 'block' },
+      condition: { tabIds: [tabId], resourceTypes: ['main_frame', 'sub_frame'], requestMethods: ['post'] } };
+  }
+
+  // ---------------------------------------------------------------- fields (LF-100715)
+
+  // Only short single-line fields (search, filter, a number); never email, phone,
+  // password, file, hidden or a textarea (phase 1: find things, not fill forms).
+  var TYPEABLE_TYPES = ['', 'text', 'search', 'number'];
+  var SENSITIVE_AUTOCOMPLETE = /^(cc-|one-time-code$|current-password$|new-password$)/;
+  var SENSITIVE_WORDS = /(pass|senha|palavra[- ]?chave|pwd|\bpin\b|cvv|cvc|cart[aã]o|\bcard|iban|\botp\b|c[oó]digo (de )?(acesso|verifica|seguran)|token|\blogin|\buser(name)?\b|utilizador|e-?mail|\bnif\b|contribuinte)/i;
+  // #1176 t3z: an inline handler that posts the form back or submits it.
+  var SUBMITTING_HANDLER = /__doPostBack|submit/i;
+
+  /**
+   * Is a field Mida must never type into nor read? f = {tag, type, autocomplete,
+   * name, id, label}. Sensitive = password, card, cc-<x> or one-time-code by type,
+   * autocomplete token or by its name, id or label.
+   */
+  function fieldSensitive(f) {
+    var type = String(f.type || '').toLowerCase();
+    if (type === 'password') return true;
+    var tokens = String(f.autocomplete || '').toLowerCase().split(/\s+/);
+    for (var i = 0; i < tokens.length; i++) if (SENSITIVE_AUTOCOMPLETE.test(tokens[i])) return true;
+    return SENSITIVE_WORDS.test([f.name, f.id, f.label].map(function (x) { return String(x || ''); }).join(' '));
+  }
+
+  /** A field Mida may type into: a short single-line input that is not sensitive, disabled or read-only. */
+  function fieldTypeable(f) {
+    if (String(f.tag || '').toLowerCase() !== 'input') return false;
+    if (TYPEABLE_TYPES.indexOf(String(f.type || '').toLowerCase()) === -1) return false;
+    if (f.disabled || f.readOnly) return false;
+    if (SUBMITTING_HANDLER.test(String(f.handlers || ''))) return false;
+    return !fieldSensitive(f);
+  }
+
+  /** Numbered fields for a snapshot: {f, label, type}. Never a value. */
+  function assembleFields(cands) {
+    var fields = [];
+    var tagged = [];
+    for (var i = 0; i < (cands || []).length && fields.length < LIMITS.fields; i++) {
+      if (!fieldTypeable(cands[i])) continue;
+      var f = fields.length + 1;
+      fields.push({ f: f, label: collapseText(cands[i].label || cands[i].name || '', LIMITS.fieldLabel), type: String(cands[i].type || 'text').toLowerCase() || 'text' });
+      tagged.push({ index: i, f: f });
+    }
+    return { fields: fields, tagged: tagged };
+  }
+
+  /** Text Mida may type: 1-200 characters, one line, no control characters. */
+  function typeTextValid(text) {
+    return typeof text === 'string' && text.length > 0 && text.length <= LIMITS.typeChars && !/[\u0000-\u001f\u007f]/.test(text);
   }
 
   /** The rule of a run: ctx.web === true -> denylist only; otherwise the host lists. */
@@ -494,6 +574,16 @@
         // Only a link from the last snapshot; no free-form URL downloads.
         if (!isPositiveInt(p.n) || !isStringArray(p.hosts) || p.url !== undefined) return 'bad_request';
         break;
+      case 'type':
+        // LF-100715 — only a field of the last snapshot, never a selector or a submit flag.
+        if (!isPositiveInt(p.f) || !isStringArray(p.hosts) || !typeTextValid(p.text) || p.submit !== undefined) return 'bad_request';
+        break;
+      case 'scroll':
+        if ((p.direction !== 'down' && p.direction !== 'up') || !isStringArray(p.hosts)) return 'bad_request';
+        break;
+      case 'back':
+        if (!isStringArray(p.hosts) || p.url !== undefined) return 'bad_request';
+        break;
     }
     return null;
   }
@@ -566,6 +656,12 @@
     DOCUMENT_EXTENSIONS: DOCUMENT_EXTENSIONS,
     DNR_RULE_IDS: DNR_RULE_IDS,
     dnrRules: dnrRules,
+    POST_RULE_ID: POST_RULE_ID,
+    postRule: postRule,
+    fieldSensitive: fieldSensitive,
+    fieldTypeable: fieldTypeable,
+    assembleFields: assembleFields,
+    typeTextValid: typeTextValid,
     documentTypeDenied: documentTypeDenied,
     hostDenied: hostDenied,
     hostFixedDenied: hostFixedDenied,

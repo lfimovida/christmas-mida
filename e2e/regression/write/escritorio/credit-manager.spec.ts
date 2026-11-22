@@ -116,7 +116,7 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     await expect(page.getByRole('textbox', { name: 'Nome completo' })).toHaveValue(client);
     await expect(page.getByRole('textbox', { name: 'cliente@email.pt' })).toHaveValue(clientEmail);
     await openDetailTab(page, 'Resumo');
-    await expect(page.getByText('180000.00€')).toBeVisible();
+    await expect(page.getByText('180 000,00 €')).toBeVisible();
     // Criador = responsável = o agente escolhido: um só cartão com os dois papéis.
     await expect(card(page, 'Responsável / Submetido por').getByText(agentName, { exact: true })).toBeVisible();
     // A criação pela equipa dispara logo o pedido de RGPD (dispatchForProposal):
@@ -189,9 +189,14 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     await gc.getByRole('button', { name: 'Guardar' }).click();
     expect((await assign).status()).toBeLessThan(400);
     await expect(
-      // LF-1622: the server flash wins over the page's own toast.
-      page.getByRole('region', { name: /Notifications/ }).getByText(/^Gestor\(a\) de Crédito atribuída: .+\.$/),
+      // LF-1622: a mensagem do servidor ganha (ProcessManagementController::updateCreditManager).
+      page.getByRole('region', { name: /Notifications/ }).getByText(`Gestor(a) de Crédito atribuída: ${gcName}.`),
     ).toBeVisible();
+    // LF-1622: UM aviso só. Contado já (sem esperar): o duplicado nasceria no
+    // mesmo instante, e um toHaveCount com retry passava quando ele expirasse.
+    expect(
+      await page.locator('[data-sonner-toast]').filter({ hasText: /Gestor\(a\) de Crédito (atualizada|atribuída)/ }).count(),
+    ).toBe(1);
     // Sem responsável, a página ofereceria a GC também como responsável — aqui
     // o responsável é o Consultor, e a pergunta não aparece.
     await expect(page.getByText('Definir também como responsável?')).toHaveCount(0);

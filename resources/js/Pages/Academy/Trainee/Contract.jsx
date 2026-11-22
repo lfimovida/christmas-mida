@@ -33,7 +33,7 @@ const formatDay = (value) => {
 
 // Convertido por outra via (sem passar pela validação do contrato): o processo
 // do contrato fechou-se com a conversão, não ficou à espera de uma entrega.
-const CLOSED_BY_CONVERSION = { label: 'Processo encerrado — acesso à plataforma atribuído', color: 'bg-gray-200 text-gray-700' };
+const CLOSED_BY_CONVERSION = { label: 'Processo encerrado — acesso à plataforma atribuído', color: 'bg-neutral-200 text-neutral-700' };
 
 const STATUS = {
     generated: { label: 'Minuta disponível — falta a sua entrega', color: 'bg-blue-100 text-blue-800' },

@@ -10,6 +10,7 @@ use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use App\Support\NoStore;
 
 /**
  * LF-1651 — «Comissões a guardar»: quanto dinheiro a empresa tem de ter de
@@ -105,9 +106,9 @@ class CommissionSavingsController extends Controller
         $book->setActiveSheetIndex(0);
         $filename = 'comissoes-a-guardar-' . $month . '.xlsx';
 
-        return response()->streamDownload(function () use ($book) {
+        return NoStore::apply(response()->streamDownload(function () use ($book) {
             (new Xlsx($book))->save('php://output');
-        }, $filename, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+        }, $filename, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']));
     }
 
     /**
