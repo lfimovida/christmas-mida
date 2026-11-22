@@ -22,6 +22,32 @@ class ExecutionTimeTest extends TestCase
 
         $this->assertSame([300], FakeWebExecutionTime::$calls);
     }
+
+    /** LF-1558: with no limit (0 = CLI, tests, prod web) extendExisting never imposes one. */
+    public function test_extend_existing_does_not_impose_a_limit_where_there_is_none(): void
+    {
+        $this->assertSame('0', ini_get('max_execution_time'));
+        FakeWebExecutionTime::$calls = [];
+
+        FakeWebExecutionTime::extendExisting(300);
+
+        $this->assertSame([], FakeWebExecutionTime::$calls);
+    }
+
+    /** LF-1558: with a limit already running it restarts it, web or not. */
+    public function test_extend_existing_restarts_a_limit_that_is_already_set(): void
+    {
+        $before = ini_get('max_execution_time');
+        ini_set('max_execution_time', '30');
+        FakeWebExecutionTime::$calls = [];
+        try {
+            FakeWebExecutionTime::extendExisting(300);
+        } finally {
+            ini_set('max_execution_time', $before);
+        }
+
+        $this->assertSame([300], FakeWebExecutionTime::$calls);
+    }
 }
 
 class FakeWebExecutionTime extends ExecutionTime
