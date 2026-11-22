@@ -31,7 +31,7 @@ export default function ComissoesAGuardar({ auth, month = "", rows = [], totals 
     };
 
     return (
-        <ComissoesLayout auth={auth} news={false}>
+        <ComissoesLayout auth={auth} news={false} documentTitle="Comissões a guardar">
             <div className="space-y-8">
                 <div>
                     <h1 className="text-2xl font-black text-primary uppercase">Comissões a guardar</h1>

@@ -8,6 +8,8 @@ import MbReceiptsTable from "@/Components/MbReceiptsTable";
 import { handleToast } from "@/Components/toast";
 import { Pencil } from "lucide-react";
 import Modal from "@/Components/Modal";
+import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
+import ContactConsentSection from "@/Components/ContactConsent/ContactConsentSection";
 import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
@@ -31,7 +33,7 @@ function formatCurrency(value) {
     }) + " €";
 }
 
-export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [], clientContact = null, mbReceipts = [] }) {
+export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [], clientContact = null, mbReceipts = [], teamWhatsApp = null, contactConsent = null }) {
     if (!policy) return null;
 
     // Only CEO and AdministrativeCoordinator can rename a policy. The rule is
@@ -167,6 +169,12 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                         </div>
                     </div>
                 )}
+
+                {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp). */}
+                <ContactConsentSection consent={contactConsent} />
+
+                {/* LF-100389 — conversa WhatsApp da equipa de Seguros (flag; fase 1 sem envio). */}
+                <TeamWhatsAppPanel panel={teamWhatsApp} userId={auth?.user?.id} />
 
                 {/* Price History */}
                 {policy.price_history && policy.price_history.length > 0 && (

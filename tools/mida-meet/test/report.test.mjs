@@ -119,8 +119,41 @@ test('final Recall transcript: a meeting longer than 24 h keeps its real late ti
     assert.match(text, /\[1500:00\] Ana: depois-de-25h/);
 });
 
-test('final Recall transcript: a time beyond the observed meeting duration reads as unknown', { todo: 'temporal policy pending approval (observed-duration bound)' }, () => {
+test('final Recall transcript: a time beyond the observed meeting duration reads as unknown', () => {
     const text = transcriptText(bestTranscript(finalWithTimes([['5', 'inicio'], ['72000', 'impossivel-20h'], ['1e12', 'impossivel-1e12']]), spanOf(1)).lines);
+    assert.match(text, /\[00:05\] Ana: inicio/);
     assert.match(text, /\[--:--\] Ana: impossivel-20h/);
     assert.match(text, /\[--:--\] Ana: impossivel-1e12/);
+});
+
+test('LF-100703: within the 5-minute slack a late time is kept; without meeting dates the ceiling is one day', () => {
+    assert.match(transcriptText(bestTranscript(finalWithTimes([['5', 'inicio'], ['3700', 'fecho']]), spanOf(1)).lines), /\[61:40\] Ana: fecho/);
+    const noDates = transcriptText(bestTranscript(finalWithTimes([['5', 'inicio'], ['86400', 'um-dia'], ['86401', 'depois']])).lines);
+    assert.match(noDates, /\[1440:00\] Ana: um-dia/);
+    assert.match(noDates, /\[--:--\] Ana: depois/);
+});
+
+test('LF-100703: final Recall transcript: lines with unknown time go last and outside the timed blocks', async () => {
+    const sid = finalWithTimes([['-5', 'sem-hora'], ['5', 'inicio'], ['1000', 'bloco2']]);
+    const { lines } = bestTranscript(sid, spanOf(1));
+    assert.match(transcriptText(lines), /\[--:--\] Ana: sem-hora$/);
+    const chat = h.fakeChat();
+    await generateReport(sid, spanOf(1), { chat });
+    const prompts = chat.calls.map((c) => c.user).filter((u) => u.includes('<transcricao>'));
+    assert.equal(prompts.length, 3);
+    assert.doesNotMatch(prompts[0], /sem-hora/);
+    assert.match(prompts[0], /Bloco 1 de 3/);
+    assert.match(prompts[2], /sem-hora/);
+    assert.doesNotMatch(prompts[2], /inicio|bloco2/);
+});
+
+test('LF-100703: a numeric string time reads as unknown (same rule as the platform PDF)', () => {
+    const sid = h.uuidFor(++n).replaceAll('-', '');
+    h.lib.store.writeJson(sid, 'recall-final.json', [{ participant: { name: 'Ana' }, words: [{ text: 'texto', start_timestamp: { relative: '5' }, end_timestamp: { relative: '5' } }] }]);
+    assert.equal(transcriptText(bestTranscript(sid).lines), '[--:--] Ana: texto');
+});
+
+test('LF-100703: times between 2^53 and 2^63 read as unknown (same rule as the platform PDF)', () => {
+    const text = transcriptText(bestTranscript(finalWithTimes([['9007199254740993', 'a'], ['9.0e15', 'b'], ['9.2e18', 'c']])).lines);
+    assert.equal(text, '[--:--] Ana: a\n[--:--] Ana: b\n[--:--] Ana: c');
 });

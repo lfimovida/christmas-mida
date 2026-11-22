@@ -21,6 +21,7 @@ class MidaProviderConsumerGuardTest extends TestCase
     private const NOT_CONSUMERS = [
         'Services/Mida/AzureOpenAIProvider.php',
         'Services/Mida/FireworksProvider.php',
+        'Services/Mida/OpenAiCompatibleProvider.php',
         'Services/Mida/MidaFallbackProvider.php',
         'Services/Mida/MidaProviderFactory.php',
         'Services/Mida/MidaProviderException.php',
@@ -34,9 +35,10 @@ class MidaProviderConsumerGuardTest extends TestCase
     /** Anything that reaches a model: the contract, a provider, or a raw endpoint. */
     private const AI_MARKERS = [
         '/Contracts\\\\MidaProvider\b(?!Exception)/',
-        '/\bnew\s+\\\\?(?:[\w\\\\]*\\\\)?(?:AzureOpenAIProvider|FireworksProvider|MidaFallbackProvider)\s*\(/',
+        '/\bnew\s+\\\\?(?:[\w\\\\]*\\\\)?(?:AzureOpenAIProvider|FireworksProvider|OpenAiCompatibleProvider|MidaFallbackProvider)\s*\(/',
         '/MidaProviderFactory::(?:make|forFeature|forConsumer)\s*\(/',
-        '#/chat/completions|/embeddings\b|openai/deployments#',
+        // LF-1919: openai/v1/realtime — the gpt-realtime client secrets (and calls).
+        '#/chat/completions|/embeddings\b|openai/deployments|openai/v1/realtime#',
     ];
 
     public function test_every_class_that_reaches_a_model_declares_its_provider(): void
@@ -72,11 +74,30 @@ class MidaProviderConsumerGuardTest extends TestCase
         MidaProviderFactory::forConsumer(self::class, new \App\Services\Mida\AzureOpenAIProvider);
     }
 
-    /** Azure-only consumers have no code path to another provider. */
+    /**
+     * LF-1846 — every feature has the three settings in config, and the four older
+     * switches plus the new ones are all in FEATURES.
+     */
+    public function test_every_feature_has_provider_model_and_fallback_settings(): void
+    {
+        foreach (MidaProviderFactory::FEATURES as $feature => $key) {
+            if ($key === null) {
+                continue;
+            }
+            $this->assertNotNull(config($key), "{$feature}: {$key} is not in config/services.php");
+            $this->assertNotNull(config('services.mida.'.$feature.'_model'), "{$feature}: model setting");
+            $this->assertNotNull(config('services.mida.'.$feature.'_fallback'), "{$feature}: fallback setting");
+        }
+    }
+
+    /**
+     * Consumers whose client is not a chat provider (embeddings, images) and the
+     * evals have no code path to another provider yet.
+     */
     public function test_azure_only_consumers_never_build_another_provider(): void
     {
         foreach (MidaProviderFactory::CONSUMERS as $class => $feature) {
-            if ($feature !== MidaProviderFactory::AZURE_ONLY) {
+            if ($feature !== MidaProviderFactory::AZURE_ONLY && ! in_array($feature, MidaProviderFactory::NON_CHAT_FEATURES, true)) {
                 continue;
             }
             $source = file_get_contents((new \ReflectionClass($class))->getFileName());

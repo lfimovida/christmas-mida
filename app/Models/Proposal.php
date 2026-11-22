@@ -726,6 +726,21 @@ class Proposal extends Model
      * responsibleCreditManager() above: cycles in supervisor_id must not hang
      * the request, and preventLazyLoading is on outside production.
      */
+    /**
+     * LF-1773 (D) — Email Settings recipient field: the consultant who declared
+     * the emission wizard's CC reading that a person of this insurance
+     * proposal said they did not authorise (the latest such contest).
+     */
+    public function getEmissionCcReadDeclarerIdAttribute(): ?int
+    {
+        $id = InsuranceRgpdConsent::where('proposal_id', $this->id)
+            ->whereNotNull('emission_cc_read_contested_at')
+            ->orderByDesc('emission_cc_read_contested_at')
+            ->value('emission_cc_read_by');
+
+        return $id === null ? null : (int) $id;
+    }
+
     public function getStructureDdjIdAttribute(): ?int
     {
         $node = $this->responsibleConsultant();
@@ -840,7 +855,7 @@ class Proposal extends Model
                 return [];
             }
 
-            return $this->holderNamesWithoutAnyConsent();
+            return $this->holderNamesWithoutConsentRow($consents);
         }
 
         $pendingWithARow = $consents
@@ -894,16 +909,16 @@ class Proposal extends Model
      */
     private function holderNamesWithoutConsentRow($consents): array
     {
-        if ($this->consentsPredatePerHolderRgpd($consents)) {
+        // Zero rows carry no date, so the regime cutoff cannot speak for them
+        // (every() over nothing is true); the PR #202 marker already decided.
+        $noRowsAtAll = $consents->isEmpty();
+
+        if (!$noRowsAtAll && $this->consentsPredatePerHolderRgpd($consents)) {
             return [];
         }
 
         $this->loadProposalDetails();
         $details = $this->proposalDetails;
-
-        if (!$details instanceof FundingProposal) {
-            return [];
-        }
 
         $covered = $consents
             ->pluck('account_holder_id')
@@ -911,12 +926,23 @@ class Proposal extends Model
             ->map(fn ($id) => (int) $id)
             ->all();
 
-        return $details->accountHolders()
-            ->get()
-            ->reject(fn ($holder) => in_array((int) $holder->id, $covered, true))
-            ->map(fn ($holder) => $holder->name ?: 'titular sem nome')
-            ->values()
-            ->all();
+        $names = $details instanceof FundingProposal
+            ? $details->accountHolders()
+                ->get()
+                ->reject(fn ($holder) => in_array((int) $holder->id, $covered, true))
+                ->map(fn ($holder) => $holder->name ?: 'titular sem nome')
+                ->values()
+                ->all()
+            : [];
+
+        // No rows AND no holders is the very shape that makes
+        // dispatchForProposal() no-op; callers read [] as "clear to proceed",
+        // and such a process must never be clear (PR #202).
+        if ($noRowsAtAll && $names === []) {
+            return ['titular sem consentimento registado'];
+        }
+
+        return $names;
     }
 
     /**
@@ -938,25 +964,6 @@ class Proposal extends Model
         return $consents->every(
             fn ($consent) => $consent->created_at !== null && $consent->created_at->lt($cutoff)
         );
-    }
-
-    /**
-     * Every titular of a process that has no consent row at all — they are all
-     * pending, by definition. Falls back to a generic label when the process has
-     * no holders either (the very shape that makes dispatchForProposal() no-op),
-     * because the callers read "empty array" as "clear to proceed" and such a
-     * process must never be clear.
-     */
-    private function holderNamesWithoutAnyConsent(): array
-    {
-        $this->loadProposalDetails();
-        $details = $this->proposalDetails;
-
-        $names = $details instanceof FundingProposal
-            ? $details->accountHolders()->pluck('name')->filter()->values()->all()
-            : [];
-
-        return $names !== [] ? $names : ['titular sem consentimento registado'];
     }
 
     /**

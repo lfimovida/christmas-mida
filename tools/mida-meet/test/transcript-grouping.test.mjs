@@ -42,3 +42,8 @@ test('equal timestamps keep input order; untimed or invalid fragments keep their
     assert.deepEqual(mixed.map((l) => l.text), ['z', 'a', 'sem tempo', 'nan']);
     assert.deepEqual(groupLines([]), []);
 });
+
+test('LF-100703 (t44 J1): an untimed fragment before any timed one goes last, a later one keeps its place', () => {
+    const out = groupLines([{ speaker: 'Eva', rel: null, text: 'antes' }, frag('Ana', 0, 'Bom'), { speaker: 'Rui', rel: null, text: 'meio' }, frag('Ana', 30, 'fim')]);
+    assert.deepEqual(out.map((l) => l.text), ['Bom', 'meio', 'fim', 'antes']);
+});
