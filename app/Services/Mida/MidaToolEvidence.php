@@ -314,7 +314,7 @@ final class MidaToolEvidence
             return ['argument_message_ids' => [], 'argument_receipts' => []];
         }
         MidaPrivateQueries::run(function () use ($terms, $exactTerms, $known, &$ids, &$hashes): void {
-            DB::table('mida_messages')->whereNotNull('tool_calls')->orderBy('id')->chunkById(100, function ($messages) use ($terms, &$ids, &$hashes): void {
+            DB::table('mida_messages')->whereNotNull('tool_calls')->orderBy('id')->chunkById(100, function ($messages) use ($terms, $exactTerms, $known, &$ids, &$hashes): void {
                 foreach ($messages as $message) {
                     $metadata = json_decode((string) $message->tool_calls, true) ?: [];
                     foreach ($this->receipts($metadata) as $receipt) {
