@@ -730,7 +730,6 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             || ($error['innererror']['code'] ?? null) === 'ResponsibleAIPolicyViolation');
     }
 
-    /** Azure's `error.code` when prompt + max_tokens exceed the model's window. */
     /**
      * LF-101015 — gpt-5 / o-series deployments take `max_completion_tokens` and no
      * temperature (HTTP 400 otherwise). `auto` decides by the deployment name.
@@ -749,6 +748,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         return (bool) preg_match('/^(gpt-5|o[1-9])/i', $this->model());
     }
 
+    /** Azure's `error.code` when prompt + max_tokens exceed the model's window. */
     private static function exceedsContext(#[SensitiveParameter] string $body): bool
     {
         $code = json_decode($body, true)['error']['code'] ?? null;
