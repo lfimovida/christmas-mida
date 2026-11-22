@@ -291,16 +291,29 @@ final class MidaToolEvidence
         return true;
     }
 
-    /** Discover private search arguments even when their query found no record. */
-    public function argumentPurgePlan(#[SensitiveParameter] array $terms): array
+    /**
+     * Discover private search arguments even when their query found no record.
+     *
+     * $terms are the people's full names; $exactTerms (the process numbers)
+     * match on their own. LF-101119: a name is not unique, so with the
+     * people's $identifiers (NIF, email, phone) a receipt whose arguments
+     * carry an email or a 9-digit number and NONE of them is one of these
+     * people's is a homonym's (someone else's client) and stays. Arguments
+     * with the name alone are still erased: there is nothing to tell them
+     * apart, and an erasure that misses the person is the worse mistake.
+     */
+    public function argumentPurgePlan(#[SensitiveParameter] array $terms, #[SensitiveParameter] array $identifiers = [], #[SensitiveParameter] array $exactTerms = []): array
     {
-        $terms = array_values(array_filter(array_map(static fn ($term) => trim((string) $term), $terms)));
+        $clean = static fn (array $values) => array_values(array_filter(array_map(static fn ($term) => trim((string) $term), $values)));
+        $terms = $clean($terms);
+        $exactTerms = $clean($exactTerms);
+        $known = self::identifierSet($identifiers);
         $ids = [];
         $hashes = [];
-        if ($terms === []) {
+        if ($terms === [] && $exactTerms === []) {
             return ['argument_message_ids' => [], 'argument_receipts' => []];
         }
-        MidaPrivateQueries::run(function () use ($terms, &$ids, &$hashes): void {
+        MidaPrivateQueries::run(function () use ($terms, $exactTerms, $known, &$ids, &$hashes): void {
             DB::table('mida_messages')->whereNotNull('tool_calls')->orderBy('id')->chunkById(100, function ($messages) use ($terms, &$ids, &$hashes): void {
                 foreach ($messages as $message) {
                     $metadata = json_decode((string) $message->tool_calls, true) ?: [];
@@ -311,12 +324,10 @@ final class MidaToolEvidence
                                 continue;
                             }
                             $arguments = json_encode($payload['args'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-                            foreach ($terms as $term) {
-                                if (preg_match('/(?<![\pL\pN])'.preg_quote($term, '/').'(?![\pL\pN])/iu', $arguments)) {
-                                    $ids[] = (int) $message->id;
-                                    $hashes[] = hash('sha256', $receipt);
-                                    break;
-                                }
+                            if (self::mentions($arguments, $exactTerms)
+                                || (self::mentions($arguments, $terms) && ! self::carriesOnlyOthersIdentifiers($arguments, $known))) {
+                                $ids[] = (int) $message->id;
+                                $hashes[] = hash('sha256', $receipt);
                             }
                         } catch (\Throwable) {
                             // An unreadable receipt remains unusable; never log its bytes.
@@ -327,6 +338,62 @@ final class MidaToolEvidence
         });
 
         return ['argument_message_ids' => array_values(array_unique($ids)), 'argument_receipts' => array_values(array_unique($hashes))];
+    }
+
+    /** @param array<int, string> $terms */
+    private static function mentions(string $arguments, array $terms): bool
+    {
+        foreach ($terms as $term) {
+            if (preg_match('/(?<![\pL\pN])'.preg_quote($term, '/').'(?![\pL\pN])/iu', $arguments)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * LF-101119 — the emails (lower case) and 9-digit numbers (NIF or phone,
+     * the last 9 digits so +351 and spacing do not matter) in a text.
+     *
+     * @return array<int, string>
+     */
+    private static function identifiersIn(string $text): array
+    {
+        preg_match_all('/[\pL\pN._%+-]+@[\pL\pN.-]+\.[\pL]{2,}/u', $text, $emails);
+        // A run of digits, spaces, dots and dashes between digits: «912 345 678», «+351 912345678».
+        preg_match_all('/(?<!\d)\d(?:[\d .-]*\d)?(?!\d)/', $text, $runs);
+        $numbers = [];
+        foreach ($runs[0] as $run) {
+            $digits = preg_replace('/\D/', '', $run);
+            if (strlen($digits) === 9 || (strlen($digits) === 12 && str_starts_with($digits, '351'))) {
+                $numbers[] = substr($digits, -9);
+            }
+        }
+
+        return array_values(array_unique(array_merge(array_map('mb_strtolower', $emails[0]), $numbers)));
+    }
+
+    /** @return array<int, string> the people's identifiers, normalised as identifiersIn() reads them */
+    private static function identifierSet(array $identifiers): array
+    {
+        $set = [];
+        foreach ($identifiers as $value) {
+            $set = array_merge($set, self::identifiersIn(trim((string) $value)));
+        }
+
+        return array_values(array_unique($set));
+    }
+
+    /** The arguments name someone by email or number, and none of it is these people's: a homonym. */
+    private static function carriesOnlyOthersIdentifiers(string $arguments, array $known): bool
+    {
+        if ($known === []) {
+            return false;
+        }
+        $carried = self::identifiersIn($arguments);
+
+        return $carried !== [] && array_intersect($carried, $known) === [];
     }
 
     /** Find copies committed after discovery without persisting private arguments. */
