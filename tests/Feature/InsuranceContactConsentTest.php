@@ -358,6 +358,26 @@ class InsuranceContactConsentTest extends TestCase
         $this->post($route, ['email' => true, 'whatsapp' => false])->assertSessionHasNoErrors();
     }
 
+    /** LF-101116 (a2 LOW, t40): a holder with no NIF on file cannot cancel with any NIF, and is told to talk to the consultant. */
+    public function test_a_holder_without_a_nif_on_file_cannot_cancel_by_both_no(): void
+    {
+        Notification::fake();
+        [$proposal, , $holder] = $this->insuranceProposalReadyForApproval();
+        $this->seedCancelledStatus();
+        $holder->forceFill(['taxpayer_number' => null])->save();
+        $route = route('public.contact-preferences.update', ['token' => $holder->contactPreferencesToken()]);
+
+        foreach (['', '123456789', '000000000'] as $nif) {
+            $this->postJson($route, ['email' => false, 'whatsapp' => false, 'confirm_none' => true, 'nif' => $nif])
+                ->assertStatus(422)
+                ->assertJsonPath('errors.contact_nif.0', \App\Services\Insurance\ContactPreferences::NIF_MESSAGES['informal']['unknown']);
+        }
+
+        $this->assertFalse(ClientContactConsent::refusedAll($holder));
+        $this->assertNotSame('insurance-cancelled', $proposal->fresh()->status->slug);
+        Notification::assertNothingSent();
+    }
+
     public function test_with_a_policy_nothing_is_cancelled_and_the_team_is_told_to_talk_to_the_client(): void
     {
         Notification::fake();

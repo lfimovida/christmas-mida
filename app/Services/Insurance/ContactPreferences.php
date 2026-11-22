@@ -78,10 +78,12 @@ final class ContactPreferences
         'formal' => [
             'missing' => 'Indique o seu NIF para confirmar que não quer ser contactado(a) e que a proposta é cancelada.',
             'mismatch' => 'O NIF não confere com o do tomador desta proposta.',
+            'unknown' => 'Não temos o NIF do tomador nesta proposta, por isso não a podemos cancelar por aqui. Fale com o seu consultor.',
         ],
         'informal' => [
             'missing' => 'Indica o teu NIF para confirmar que não queres ser contactado(a) e que a proposta é cancelada.',
             'mismatch' => 'O NIF não confere com o do tomador desta proposta.',
+            'unknown' => 'Não temos o NIF do tomador nesta proposta, por isso não a podemos cancelar por aqui. Fala com o teu consultor.',
         ],
     ];
 
@@ -124,10 +126,15 @@ final class ContactPreferences
         if ($none && self::proposalState($holder)['cancellable']) {
             $expected = preg_replace('/\D/', '', (string) $holder->taxpayer_number);
             $supplied = preg_replace('/\D/', '', (string) ($input['nif'] ?? ''));
+            // No NIF on file: nothing can prove who answers, so no NIF cancels
+            // (a2 LOW, t40); the holder is told to talk to the consultant.
+            if ($expected === '') {
+                throw ValidationException::withMessages(['contact_nif' => self::NIF_MESSAGES[$register]['unknown']]);
+            }
             if ($supplied === '') {
                 throw ValidationException::withMessages(['contact_nif' => self::NIF_MESSAGES[$register]['missing']]);
             }
-            if ($expected === '' || ! hash_equals($expected, $supplied)) {
+            if (! hash_equals($expected, $supplied)) {
                 throw ValidationException::withMessages(['contact_nif' => self::NIF_MESSAGES[$register]['mismatch']]);
             }
         }
