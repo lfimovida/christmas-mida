@@ -98,7 +98,7 @@ class ConsultantContractsV2Test extends TestCase
     }
 
     /** @return array<string, User> */
-    private function seed(): array
+    private function seedNetwork(): array
     {
         $p = [];
         // Finalizada com produção: tem produção mas NÃO está por tratar.
@@ -134,7 +134,7 @@ class ConsultantContractsV2Test extends TestCase
     public function test_flag_off_renders_todays_page_with_todays_props(): void
     {
         config(['features.network_v2' => false]);
-        $this->seed();
+        $this->seedNetwork();
 
         $this->actingAs($this->ceo)->get(route('consultant-contracts.index'))
             ->assertOk()
@@ -153,7 +153,7 @@ class ConsultantContractsV2Test extends TestCase
     public function test_flag_on_tiles_and_production_this_month(): void
     {
         config(['features.network_v2' => true]);
-        $p = $this->seed();
+        $p = $this->seedNetwork();
 
         $response = $this->actingAs($this->ceo)->get(route('consultant-contracts.index'))->assertOk();
         $response->assertInertia(fn (Assert $page) => $page
@@ -185,7 +185,7 @@ class ConsultantContractsV2Test extends TestCase
     public function test_tiles_ignore_the_list_filters_and_focus_filters_the_list(): void
     {
         config(['features.network_v2' => true]);
-        $p = $this->seed();
+        $p = $this->seedNetwork();
 
         $this->actingAs($this->ceo)
             ->get(route('consultant-contracts.index', ['nome' => 'Bruno', 'cargo' => 'Consultant', 'estado' => 'rejeitado']))
@@ -210,7 +210,8 @@ class ConsultantContractsV2Test extends TestCase
     {
         $roles = [
             'CEO' => 200, 'AdministrativeCoordinator' => 200, 'FinancialDirector' => 200,
-            'NationalCoordinator' => 403, 'TeamDirector' => 403, 'Consultant' => 403,
+            // RoleMiddleware recusa com um redirect para a página inicial (302), não com 403.
+            'NationalCoordinator' => 302, 'TeamDirector' => 302, 'Consultant' => 302,
         ];
         $people = [];
         foreach ($roles as $role => $_) {
@@ -220,8 +221,11 @@ class ConsultantContractsV2Test extends TestCase
         foreach ([false, true] as $flag) {
             config(['features.network_v2' => $flag]);
             foreach ($roles as $role => $status) {
-                $this->actingAs($people[$role])->get(route('consultant-contracts.index'))
+                $response = $this->actingAs($people[$role])->get(route('consultant-contracts.index'))
                     ->assertStatus($status);
+                if ($status === 302) {
+                    $response->assertRedirect(route('homepage'));
+                }
             }
         }
     }
