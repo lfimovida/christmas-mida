@@ -247,11 +247,16 @@ class MidaUnanchoredArgumentsPurgeTest extends TestCase
             $receipt(['name' => 'Ana Synthetic Silva', 'nif' => '298765432', 'note' => 'ligar à Ana Synthetic Silva']),
             $receipt(['client_name' => 'Ana Synthetic Silva', 'client_nif' => '298765432', 'client_phone' => '+351 912 345 678']),
             $receipt(['name' => 'Ana Synthetic Silva e Rui', 'nif' => '298765432']),
+            // a1/a2 delta LOWs: a phone/email alone is no proof; her own identifier elsewhere vetoes.
+            $receipt(['client_name' => 'Ana Synthetic Silva', 'client_email' => 'outra@cliente.test']),
+            $receipt(['buyer_name' => 'Ana Synthetic Silva', 'buyer_phone' => '00351 913 000 111']),
+            $receipt(['owner_name' => 'Ana Synthetic Silva', 'owner_nif' => '298765432', 'client_email' => 'Ana.Synthetic@cliente.test']),
+            $receipt(['name' => 'Ana Synthetic Silva', 'nif' => '298765432', 'notes' => 'ligar para o 912 345 678']),
         ];
         $kept = [
             $receipt(['owner_name' => 'Ana Synthetic Silva', 'owner_nif' => '298765432']),
-            $receipt(['client_name' => 'ana  synthetic silva', 'client_email' => 'outra@cliente.test']),
-            $receipt(['buyer_name' => 'Ana Synthetic Silva', 'buyer_phone' => '00351 913 000 111', 'owner_name' => 'Rui Other', 'owner_nif' => '245678913']),
+            $receipt(['client_name' => 'ana  synthetic silva', 'client_nif' => '298 765 432', 'client_email' => 'outra@cliente.test']),
+            $receipt(['buyer_name' => 'Ana Synthetic Silva', 'buyer_taxpayer_number' => '298765432', 'buyer_phone' => '913000111']),
         ];
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
         $message = fn (string $r) => $chat->messages()->create(['role' => 'assistant', 'content' => 'DERIVED', 'tool_calls' => ['tool_evidence' => [$r]]])->id;

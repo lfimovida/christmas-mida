@@ -299,9 +299,10 @@ final class MidaToolEvidence
      * as a namesake's ONLY on positive proof: every mention of the name is the
      * whole value of a `*name` argument whose own group (`owner_name` →
      * `owner_nif`/`owner_taxpayer_number`/`owner_email`/`owner_phone`,
-     * bare `name` → `nif`/`email`/`phone`) carries identifiers and none of
-     * them is one of these people's. Free text, other keys' numbers, a group
-     * without identifiers, or no known identifiers at all: erased. An erasure
+     * bare `name` → `nif`/`email`/`phone`) carries a NIF that is not
+     * theirs, and none of these people's identifiers appears anywhere in the
+     * call. Free text, other keys' numbers, a group with only a phone/email,
+     * or no known identifiers at all: erased. An erasure
      * that misses the person is the worse mistake.
      */
     public function argumentPurgePlan(#[SensitiveParameter] array $terms, #[SensitiveParameter] array $identifiers = [], #[SensitiveParameter] array $exactTerms = []): array
@@ -332,7 +333,7 @@ final class MidaToolEvidence
                             }
                             $arguments = json_encode($payload['args'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
                             $erase = self::mentions($arguments, $exactTerms)
-                                || (self::mentions($arguments, $terms) && ! self::provenNamesake($payload['args'], $terms, $known));
+                                || (self::mentions($arguments, $terms) && ! self::provenNamesake($payload['args'], $arguments, $terms, $known));
                         } catch (\Throwable) {
                             // LF-101119: a readable payload that could not be judged is erased (fail closed).
                             $erase = true;
@@ -364,6 +365,9 @@ final class MidaToolEvidence
     /** LF-101119 — the keys of a `<prefix>name` argument's own group that tell a person apart. */
     private const IDENTIFIER_KEYS = ['nif', 'taxpayer_number', 'email', 'phone', 'phone_number'];
 
+    /** LF-101119 — of those, the keys whose different value proves another person. */
+    private const NIF_KEYS = ['nif', 'taxpayer_number'];
+
     /**
      * LF-101119 — one identifier normalised: an email in lower case, or a
      * phone/NIF as its 9 digits (+351, 00351 and spacing dropped). Anything
@@ -391,6 +395,27 @@ final class MidaToolEvidence
         return strlen($digits) === 9 ? $digits : null;
     }
 
+    /**
+     * LF-101119 — every email and 9-digit number (NIF or phone; +351/00351
+     * and spacing dropped) anywhere in a text, normalised as
+     * normaliseIdentifier() reads them.
+     *
+     * @return array<int, string>
+     */
+    private static function identifiersIn(string $text): array
+    {
+        preg_match_all('/[\pL\pN._%+-]+@[\pL\pN.-]+\.[\pL]{2,}/u', $text, $emails);
+        preg_match_all('/(?<!\d)\+?\d(?:[\d .-]*\d)?(?!\d)/', $text, $runs);
+        $found = array_map('mb_strtolower', $emails[0]);
+        foreach ($runs[0] as $run) {
+            if (($id = self::normaliseIdentifier($run)) !== null) {
+                $found[] = $id;
+            }
+        }
+
+        return array_values(array_unique($found));
+    }
+
     /** @return array<int, string> the people's identifiers, normalised */
     private static function identifierSet(array $identifiers): array
     {
@@ -406,9 +431,11 @@ final class MidaToolEvidence
      * @param array<int, string> $terms
      * @param array<int, string> $known
      */
-    private static function provenNamesake(array $args, array $terms, array $known): bool
+    private static function provenNamesake(array $args, string $encoded, array $terms, array $known): bool
     {
-        if ($known === []) {
+        // Any of these people's own identifiers anywhere in the call (another
+        // key, free text) vetoes the proof (a2 delta LOW, t3y).
+        if ($known === [] || array_intersect(self::identifiersIn($encoded), $known) !== []) {
             return false;
         }
         $proven = 0;
@@ -439,12 +466,18 @@ final class MidaToolEvidence
                     return;
                 }
                 $group = [];
+                $nifs = [];
                 foreach (self::IDENTIFIER_KEYS as $suffix) {
                     if (array_key_exists($m[1].$suffix, $level) && ($id = self::normaliseIdentifier($level[$m[1].$suffix])) !== null) {
                         $group[] = $id;
+                        if (in_array($suffix, self::NIF_KEYS, true)) {
+                            $nifs[] = $id;
+                        }
                     }
                 }
-                if ($group === [] || array_intersect($group, $known) !== []) {
+                // Only a different NIF proves another person; a second phone
+                // or email can be the same person's (a1 delta LOW, t3z).
+                if ($nifs === [] || array_intersect($group, $known) !== []) {
                     $ok = false;
 
                     return;
