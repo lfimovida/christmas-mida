@@ -3,6 +3,7 @@ import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
 import { Button } from "@/Components/ui/button";
+import RgpdWithdrawalConfirm from "@/Components/RgpdWithdrawalConfirm";
 
 // Os quatro campos que o proprietário confirma antes de consentir — a mesma
 // tabela da página do crédito (Public/RgpdConsent.jsx).
@@ -19,7 +20,7 @@ const DATA_FIELDS = [
  * imobiliária: quem pede, para quê, o que se trata, e as duas autorizações
  * (obrigatória + marketing opcional).
  */
-export default function RealEstateRgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt = null, rejectedExplicit, marketingConsent = null }) {
+export default function RealEstateRgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt = null, rejectedExplicit, marketingConsent = null, withdrawalConfirmation = null }) {
     const [ask, askDialog] = useAskDialog();
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
@@ -62,13 +63,8 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
         post(route("public.real-estate-rgpd.reject", { token }));
     };
 
-    // LF-252: retirada depois de assinar, confirmada com o NIF.
-    const withdrawForm = useForm({ nif: "" });
+    // LF-252 / LF-100642: retirada depois de assinar, confirmada com o código de uso único.
     const [withdrawOpen, setWithdrawOpen] = useState(false);
-    const submitWithdrawal = (e) => {
-        e.preventDefault();
-        withdrawForm.post(route("public.real-estate-rgpd.withdraw", { token }), { preserveScroll: true });
-    };
 
     const formatDate = (iso) => { try { return iso ? new Date(iso).toLocaleString("pt-PT") : ""; } catch { return iso; } };
 
@@ -167,30 +163,16 @@ export default function RealEstateRgpdConsent({ state, token, clientName, client
                                     Retirar consentimento
                                 </button>
                             ) : (
-                                <form onSubmit={submitWithdrawal} className="mx-auto mt-4 max-w-xs">
-                                    <p id="re-rgpd-withdraw-nif-hint" className="mb-2 text-xs text-neutral-600">Para confirmares que és tu, indica o teu NIF.</p>
-                                    <input
-                                        type="text"
-                                        inputMode="numeric"
-                                        maxLength={9}
-                                        placeholder="NIF (9 dígitos)"
-                                        aria-label="NIF"
-                                        aria-describedby="re-rgpd-withdraw-nif-hint"
-                                        aria-invalid={withdrawForm.errors.nif ? true : undefined}
-                                        value={withdrawForm.data.nif}
-                                        onChange={(e) => withdrawForm.setData("nif", e.target.value.replace(/\D/g, ""))}
-                                        className="w-full rounded-full border border-neutral-300 bg-white px-4 py-2 text-center"
-                                        required
-                                        autoFocus
+                                <div className="mx-auto mt-4 max-w-xs">
+                                    <RgpdWithdrawalConfirm
+                                        confirmation={withdrawalConfirmation}
+                                        submitUrl={route("public.real-estate-rgpd.withdraw", { token })}
+                                        sendCodeUrl={route("public.real-estate-rgpd.withdrawal-code", { token })}
+                                        helpContact="Contacte o consultor responsável ou escreva para geral@lfimovida.pt."
+                                        nifHint="Para confirmares que és tu, indica o teu NIF."
+                                        onCancel={() => setWithdrawOpen(false)}
                                     />
-                                    {withdrawForm.errors.nif && <p className="mt-2 text-xs text-danger">{withdrawForm.errors.nif}</p>}
-                                    <div className="mt-3 flex justify-center gap-2">
-                                        <Button variant="secondary" type="button" onClick={() => setWithdrawOpen(false)} disabled={withdrawForm.processing}>Cancelar</Button>
-                                        <Button variant="danger" type="submit" disabled={withdrawForm.processing || withdrawForm.data.nif.length !== 9}>
-                                            {withdrawForm.processing ? "A retirar…" : "Confirmar retirada"}
-                                        </Button>
-                                    </div>
-                                </form>
+                                </div>
                             )}
                         </div>
                         {signedAt && <p className="mt-10 text-sm text-neutral-600">Registado em {formatDate(signedAt)}</p>}

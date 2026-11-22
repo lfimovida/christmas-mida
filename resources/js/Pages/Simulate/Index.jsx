@@ -3,6 +3,7 @@ import SimulatorHealth from "@/Components/Simulator/SimulatorHealth";
 import SimulatorVP from "@/Components/Simulator/SimulatorVP";
 import SimulatorVH from "@/Components/Simulator/SimulatorVH";
 import SimulatorPersonalAccidents from "@/Components/Simulator/SimulatorPersonalAccidents";
+import PublicHoneypot from "@/Components/Simulator/PublicHoneypot";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
@@ -371,6 +372,8 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                             </a>
                         </div>
                     )}
+                    {/* LF-100805 — o withHoneypot() de cada simulador lê este campo. */}
+                    <PublicHoneypot />
                     {(type === 'vh') && <SimulatorVH {...props} />}
                     {(type === 'vp') && <SimulatorVP {...props} />}
                     {(type === 'health') && <SimulatorHealth {...props} />}

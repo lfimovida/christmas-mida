@@ -40,6 +40,14 @@ return [
 
     'entity' => 'LIBERDADE FINANCEIRA, LDA',
 
+    /*
+    | NOT the credit intermediary: the insurance agent registered with the ASF
+    | under n.º 419555048 (the company the public footer names on the default
+    | side). It is the controller of the data on an insurance proposal, so the
+    | insurance RGPD consent page (LF-1113) names it instead of `entity`.
+    */
+    'insurance_agent_entity' => 'GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA',
+
     'nif' => '517750201',
 
     'group' => 'GRUPO LIBERDADE FINANCEIRA',

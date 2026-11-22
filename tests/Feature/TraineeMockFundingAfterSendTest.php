@@ -84,6 +84,11 @@ class TraineeMockFundingAfterSendTest extends TestCase
 
         $this->get($response->headers->get('Location'))->assertOk();
         $this->assertNull(session('error'));
+
+        // Training mode writes nothing real: the E2E no longer checks this
+        // (the trainee now sees its fictitious card), so the guard lives here.
+        $this->assertSame(0, \App\Models\Proposal::query()->count());
+        $this->assertSame(0, \App\Models\FundingProposal::query()->count());
     }
 
     public function test_the_rgpd_stage_lists_the_fictitious_process_the_counter_counts(): void

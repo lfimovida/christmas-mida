@@ -25,6 +25,7 @@ import { validateVpForm, erroredFieldLabels, serverFieldErrors } from "@/lib/vpF
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { withHoneypot } from "@/lib/publicHoneypot";
 import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 export default function SimulatorVP({
@@ -229,7 +230,7 @@ export default function SimulatorVP({
                     headers: {
                         "Content-Type": "application/json",
                     },
-                    body: JSON.stringify(updatedFormData)
+                    body: JSON.stringify(withHoneypot(updatedFormData, isPublic))
                 },
                 {
                     onRetry: () => {
@@ -251,6 +252,11 @@ export default function SimulatorVP({
             );
 
             const result = await response.json();
+
+            if (isPublic && response.ok && result.success === true && result.data === null) {
+                setLoading(false);
+                return;
+            }
 
             if (!response.ok || !result.success) {
                 setLoading(false);

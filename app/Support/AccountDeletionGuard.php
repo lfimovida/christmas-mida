@@ -97,6 +97,7 @@ final class AccountDeletionGuard
         // LF-1558: apagados pelo User::deleting (MarketingStudioGeneration::purgeForUser),
         // linhas e ficheiros, também em MyISAM onde a cascata não existe.
         'marketing_studio_generations.user_id' => 'pedidos e imagens da própria pessoa no Estúdio de Marketing',
+        'mida_channel_identities.user_id' => 'contas externas (Discord/WhatsApp/Telegram) ligadas à própria pessoa',
         'mida_conversations.user_id' => 'conversas da própria pessoa com a Mida',
         'mida_memories.user_id' => 'memórias da Mida sobre a própria pessoa',
         'notification_preferences.user_id' => 'preferências da própria pessoa',
