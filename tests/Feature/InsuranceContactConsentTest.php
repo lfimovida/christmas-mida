@@ -364,7 +364,7 @@ class InsuranceContactConsentTest extends TestCase
         Notification::fake();
         [$proposal, , $holder] = $this->insuranceProposalReadyForApproval();
         $this->seedCancelledStatus();
-        $holder->forceFill(['taxpayer_number' => null])->save();
+        $holder->forceFill(['taxpayer_number' => ''])->save();
         $route = route('public.contact-preferences.update', ['token' => $holder->contactPreferencesToken()]);
 
         foreach (['', '123456789', '000000000'] as $nif) {
