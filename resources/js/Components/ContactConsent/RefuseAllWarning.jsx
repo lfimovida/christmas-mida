@@ -9,8 +9,11 @@ import { Button } from "@/Components/ui/button";
  * label in its register; the server refuses both «Não» without the
  * confirmation with the same sentence. Focus starts on «Escolher uma forma de
  * contacto», the safe choice.
+ *
+ * LF-101116: when the answer cancels the proposal, the holder's NIF is asked
+ * here too (as the RGPD refusal): the server refuses the cancellation without it.
  */
-export default function RefuseAllWarning({ id, message, onBack, onConfirm, confirmLabel, busy = false }) {
+export default function RefuseAllWarning({ id, message, onBack, onConfirm, confirmLabel, busy = false, askNif = false, nif = "", onNifChange, nifLabel, nifError = null }) {
     const backRef = useRef(null);
 
     useEffect(() => {
@@ -25,6 +28,32 @@ export default function RefuseAllWarning({ id, message, onBack, onConfirm, confi
             data-testid="contact-refuse-all-warning"
         >
             <p className="font-bold">{message}</p>
+            {askNif && (
+                <div className="mt-3">
+                    <label htmlFor={`${id}-nif`} className="block font-bold text-neutral-900">
+                        {nifLabel}
+                    </label>
+                    <input
+                        id={`${id}-nif`}
+                        name="nif"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        maxLength={20}
+                        value={nif}
+                        onChange={(event) => onNifChange?.(event.target.value)}
+                        aria-invalid={nifError ? "true" : undefined}
+                        aria-describedby={nifError ? `${id}-nif-error` : undefined}
+                        className="mt-1 block w-full max-w-xs rounded-lg border-2 border-neutral-300 bg-white px-3 py-2 text-base text-neutral-900"
+                        data-testid="contact-refuse-all-nif"
+                    />
+                    {nifError && (
+                        <p id={`${id}-nif-error`} className="mt-1 font-bold">
+                            {nifError}
+                        </p>
+                    )}
+                </div>
+            )}
             <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                 <Button ref={backRef} type="button" variant="secondary" className="min-h-[44px]" onClick={onBack} disabled={busy}>
                     Escolher uma forma de contacto

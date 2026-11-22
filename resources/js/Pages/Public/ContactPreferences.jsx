@@ -48,7 +48,9 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
 
     // Both «Não»: warn before saving; the server refuses it without confirm_none.
     const [warnNone, setWarnNone] = useState(false);
-    const showWarning = warnNone || !!errors.contact || !!pageErrors?.contact;
+    // LF-101116: the NIF asked before both «Não» cancels the proposal.
+    const [noneNif, setNoneNif] = useState("");
+    const showWarning = warnNone || !!errors.contact || !!pageErrors?.contact || !!errors.contact_nif || !!pageErrors?.contact_nif;
 
     const [confirming, setConfirming] = useState(false);
     // The server's one rule (ContactPreferences::proposalState).
@@ -76,7 +78,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
     const confirmNone = () => {
         router.post(
             route("public.contact-preferences.update", { token }),
-            { email: data.email, whatsapp: data.whatsapp, confirm_none: true },
+            { email: data.email, whatsapp: data.whatsapp, confirm_none: true, ...(cancellable ? { nif: noneNif } : {}) },
             {
                 preserveScroll: true,
                 onStart: () => setConfirming(true),
@@ -189,6 +191,11 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                                     confirmLabel={cancellable ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
                                     onBack={backToChoose}
                                     onConfirm={confirmNone}
+                                    askNif={cancellable}
+                                    nif={noneNif}
+                                    onNifChange={setNoneNif}
+                                    nifLabel="O teu NIF"
+                                    nifError={errors.contact_nif || pageErrors?.contact_nif || null}
                                     busy={processing}
                                 />
                             )}

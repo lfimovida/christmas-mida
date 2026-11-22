@@ -300,7 +300,7 @@ class InsuranceContactConsentTest extends TestCase
         $token = $holder->contactPreferencesToken();
 
         $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9'])
-            ->post(route('public.contact-preferences.update', ['token' => $token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->post(route('public.contact-preferences.update', ['token' => $token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true, 'nif' => '123 456 789'])
             ->assertRedirect(route('public.contact-preferences.show', ['token' => $token]))
             ->assertSessionHas('contact_preferences_cancelled', true);
 
@@ -331,6 +331,31 @@ class InsuranceContactConsentTest extends TestCase
             ->assertSessionHas('contact_preferences_cancelled', false);
         $this->assertSame(1, DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', 'Cancelada automaticamente%')->count());
         Notification::assertSentToTimes($proposal->creator, \App\Notifications\InsuranceContactRefusedAllNotification::class, 1);
+    }
+
+    /** LF-101116: both «Não» that cancels needs the holder's NIF; without it, or with another, nothing is recorded. */
+    public function test_both_no_that_cancels_asks_for_the_holders_nif(): void
+    {
+        Notification::fake();
+        [$proposal, , $holder] = $this->insuranceProposalReadyForApproval();
+        $this->seedCancelledStatus();
+        $token = $holder->contactPreferencesToken();
+        $route = route('public.contact-preferences.update', ['token' => $token]);
+
+        $this->postJson($route, ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.contact_nif.0', \App\Services\Insurance\ContactPreferences::NIF_MESSAGES['informal']['missing']);
+        $this->postJson($route, ['email' => false, 'whatsapp' => false, 'confirm_none' => true, 'nif' => '987654321'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.contact_nif.0', 'O NIF não confere com o do tomador desta proposta.');
+
+        $this->assertFalse(ClientContactConsent::refusedAll($holder));
+        $this->assertDatabaseMissing('client_contact_consents', ['consentable_id' => $holder->id]);
+        $this->assertNotSame('insurance-cancelled', $proposal->fresh()->status->slug);
+        Notification::assertNothingSent();
+
+        // A «Sim» answer needs no NIF.
+        $this->post($route, ['email' => true, 'whatsapp' => false])->assertSessionHasNoErrors();
     }
 
     public function test_with_a_policy_nothing_is_cancelled_and_the_team_is_told_to_talk_to_the_client(): void
