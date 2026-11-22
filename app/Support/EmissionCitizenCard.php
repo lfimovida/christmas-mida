@@ -142,12 +142,46 @@ final class EmissionCitizenCard
                 || ! isset($entry['titular_type'], $entry['titular_index'])) {
                 continue;
             }
-            if (\App\Http\Controllers\CCDocumentController::titularStep((string) $entry['titular_type'], (int) $entry['titular_index'], $proposal['steps'] ?? []) === $step) {
+            if (\App\Http\Controllers\CCDocumentController::titularStep((string) $entry['titular_type'], (int) $entry['titular_index'], $proposal['steps'] ?? []) === $step
+                && self::uploadedForThisPerson($entry, $step, $proposal['steps'][$step] ?? null)) {
                 $found[$side] = $entry;
             }
         }
 
         return $found;
+    }
+
+    /**
+     * LF-1934 (3, a2 t3z LOW-1) — o ficheiro do último passo é desta PESSOA,
+     * não só deste lugar: mudar as pessoas antes de submeter não pode pôr no
+     * resumo o nome do ficheiro de outra. A mesma prova dos reconciliadores
+     * (CCDocumentController): o passo para que foi carregado e a impressão
+     * da pessoa (financiamento: os campos do LF-1591, ou a impressão antiga;
+     * seguros: insuranceTitularToken). Um ficheiro à espera de confirmação
+     * (unconfirmed/held) ainda não conta.
+     */
+    private static function uploadedForThisPerson(array $entry, string $step, ?array $stepData): bool
+    {
+        $cc = \App\Http\Controllers\CCDocumentController::class;
+        if (! empty($entry['unconfirmed']) || ! empty($entry['held']) || ($entry['titular_step'] ?? null) !== $step || ! is_array($stepData)) {
+            return false;
+        }
+        if (in_array($step, ['proposal.first-holder', 'proposal.second-holder'], true)) {
+            if (is_array($entry['titular_holder'] ?? null)) {
+                $now = $cc::fundingHolderFields($stepData);
+                foreach ($now as $field => $hash) {
+                    if (! is_string($entry['titular_holder'][$field] ?? null) || ! hash_equals($hash, $entry['titular_holder'][$field])) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            return hash_equals((string) ($entry['titular_fingerprint'] ?? ''), $cc::fundingTitularToken($step, $stepData));
+        }
+
+        return hash_equals((string) ($entry['titular_fingerprint'] ?? ''), $cc::insuranceTitularToken($step, $stepData));
     }
 
     /**

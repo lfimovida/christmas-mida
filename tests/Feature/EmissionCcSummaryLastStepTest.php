@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\CCDocumentController;
 use App\Support\EmissionCitizenCard;
 use App\Support\WizardTempUpload;
 use Illuminate\Support\Facades\Storage;
@@ -38,16 +39,25 @@ class EmissionCcSummaryLastStepTest extends TestCase
             Storage::disk('local')->put($path, 'png');
         }
 
+        // As the upload records it (CCDocumentController::upload): the step and who sat there.
+        $step = $index === 0 ? 'proposal.first-holder' : 'proposal.second-holder';
+
         return ["{$type}_{$index}_{$doc}_{$side}" => ['temp_path' => $path, 'original_name' => "{$doc}-{$side}-{$index}.png",
-            'size' => 3, 'titular_type' => $type, 'titular_index' => $index, 'document_type' => $doc, 'side' => $side]];
+            'size' => 3, 'titular_type' => $type, 'titular_index' => $index, 'document_type' => $doc, 'side' => $side,
+            'titular_step' => $step, 'titular_holder' => CCDocumentController::fundingHolderFields(self::HOLDERS[$step]),
+            'titular_fingerprint' => CCDocumentController::fundingTitularToken($step, self::HOLDERS[$step])]];
     }
+
+    private const HOLDERS = [
+        'proposal.first-holder' => ['name' => 'Titular Um', 'birth_date' => '1980-01-01', 'email' => 'um@example.invalid'],
+        'proposal.second-holder' => ['name' => 'Titular Dois', 'birth_date' => '1982-02-02', 'email' => 'dois@example.invalid'],
+    ];
 
     private function funding(array $ccDocuments): array
     {
         return ['steps' => [
             'proposal.business-sector' => ['business_sector' => 2],
-            'proposal.first-holder' => ['name' => 'Titular Um'],
-            'proposal.second-holder' => ['name' => 'Titular Dois'],
+            ...self::HOLDERS,
         ], 'cc_documents' => $ccDocuments];
     }
 
@@ -71,6 +81,23 @@ class EmissionCcSummaryLastStepTest extends TestCase
 
         $this->assertSame(['front' => null, 'back' => null], EmissionCitizenCard::props('proposal.first-holder', $proposal)['files']);
         $this->assertSame('cc-front-1.png', EmissionCitizenCard::props('proposal.second-holder', $proposal)['files']['front']['name']);
+    }
+
+    /** a2 t3z LOW-1: the file follows the person, not the slot. */
+    public function test_another_person_in_the_step_does_not_get_the_file_name(): void
+    {
+        $proposal = $this->funding($this->upload('account_holder', 0, 'cc', 'front') + $this->upload('account_holder', 0, 'cc', 'back'));
+        $proposal['steps']['proposal.first-holder'] = ['name' => 'Outra Pessoa', 'birth_date' => '1990-09-09', 'email' => 'outra@example.invalid'];
+
+        $this->assertSame(['front' => null, 'back' => null], EmissionCitizenCard::props('proposal.first-holder', $proposal)['files']);
+    }
+
+    public function test_a_file_waiting_for_confirmation_is_not_counted_yet(): void
+    {
+        $docs = $this->upload('account_holder', 0, 'cc', 'front');
+        $docs['account_holder_0_cc_front']['unconfirmed'] = true;
+
+        $this->assertNull(EmissionCitizenCard::props('proposal.first-holder', $this->funding($docs))['files']['front']);
     }
 
     public function test_a_file_read_in_the_cc_step_still_wins(): void
