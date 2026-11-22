@@ -56,6 +56,17 @@ class MidaProcessCreditManagerTest extends TestCase
         $this->assertSame($responsible->name, $data['assigned_to']);
     }
 
+    /** t43 LOW: the detail card has no role check, so a GC whose role changed is still named. */
+    public function test_an_assigned_credit_manager_whose_role_changed_is_still_named(): void
+    {
+        $ceo = $this->staff('CEO', 'gc-ceo5@synthetic.test');
+        $gc = $this->staff('CreditManager', 'gc-gestora5@synthetic.test');
+        [$process] = $this->creditProcess($gc, 'LFS.11.997');
+        $gc->syncRoles(['Consultant']);
+
+        $this->assertSame($gc->name, $this->getProcess($process->id, $ceo)['credit_manager']);
+    }
+
     /** DEV 5109: no credit manager → null («Por atribuir»), never the creator or the responsible. */
     public function test_an_unassigned_credit_manager_is_null(): void
     {

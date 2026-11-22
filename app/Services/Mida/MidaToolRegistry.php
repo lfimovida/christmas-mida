@@ -1415,7 +1415,11 @@ class MidaToolRegistry
         // Like the screen's gcTeamMap(): a GC is named only while that user still
         // holds CreditTeamManager or CreditManager (#1491 a1 LOW 1, Francisco).
         $gcNames = collect();
-        if ($seesGc) {
+        if ($detail) {
+            // The detail card reads User::find(credit_manager_id), with no role check
+            // (t43 LOW): an assigned GC whose role changed is still named there.
+            $gcNames = User::whereIn('id', $rows->pluck('credit_manager_id')->filter()->unique()->all())->pluck('name', 'id');
+        } elseif ($seesGc) {
             try {
                 $gcNames = User::role(['CreditTeamManager', 'CreditManager'])
                     ->whereIn('users.id', $rows->pluck('credit_manager_id')->filter()->unique()->all())->pluck('name', 'id');
