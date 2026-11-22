@@ -26,6 +26,9 @@ class CreditPrecheckCalculator
     /** Diferença máxima entre o ilíquido dos recibos e o do IRS (÷ 14) antes de assinalar. */
     public const IRS_GAP_LIMIT = 0.15;
 
+    /** Último mês do prazo de entrega do IRS do ano anterior (30 de junho). */
+    public const IRS_DEADLINE_MONTH = 6;
+
     /** O recibo mais antigo usado não pode ter mais do que estes meses. */
     public const PAYSLIP_MAX_AGE_MONTHS = 4;
 
@@ -111,8 +114,11 @@ class CreditPrecheckCalculator
                 $monthly = $global !== null && self::v($latest, 'household') !== 'joint' ? round($global / 14, 2) : null;
                 $gap = $monthly && $grossAvg ? round(abs($grossAvg - $monthly) / $monthly, 3) : null;
                 $irs = ['year' => $year, 'monthly_gross' => $monthly, 'gap' => $gap];
-                if ($year < $today->year - 1) {
-                    $issues[] = self::issue('old_irs', $id, "{$label}: o IRS lido é de {$year}; o mais recente é o de ".($today->year - 1).'.');
+                // O IRS de um ano entrega-se de abril a 30 de junho do ano seguinte: até ao
+                // fim de junho, o mais recente que se pode exigir é o de há dois anos (#1571 a1).
+                $expected = $today->month > self::IRS_DEADLINE_MONTH ? $today->year - 1 : $today->year - 2;
+                if ($year < $expected) {
+                    $issues[] = self::issue('old_irs', $id, "{$label}: o IRS lido é de {$year}; o mais recente é o de {$expected}.");
                 }
                 if ($gap !== null && $gap > self::IRS_GAP_LIMIT) {
                     $issues[] = self::issue('irs_gap', $id, "{$label}: o ilíquido dos recibos difere ".round($gap * 100).'% do IRS (÷ 14).');

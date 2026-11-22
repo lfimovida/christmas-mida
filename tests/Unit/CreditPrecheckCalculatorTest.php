@@ -125,6 +125,28 @@ class CreditPrecheckCalculatorTest extends TestCase
         $under = Calc::compute($holder(1100), self::today());
         $this->assertSame(0.1, $under['holders'][0]['irs']['gap']);
         $this->assertNotContains('irs_gap', self::codes($under), '10 % apart: within the limit.');
+
+        // #1571 a1 LOW-3: exactly 15 % is still within the limit; just above is not.
+        $edge = Calc::compute($holder(1150), self::today());
+        $this->assertSame(0.15, $edge['holders'][0]['irs']['gap']);
+        $this->assertNotContains('irs_gap', self::codes($edge), '15 % apart: on the limit, not flagged.');
+        $this->assertContains('irs_gap', self::codes(Calc::compute($holder(1160), self::today())), '16 % apart: flagged.');
+    }
+
+    public function test_the_irs_is_old_only_once_the_filing_deadline_has_passed(): void
+    {
+        // #1571 a1 LOW-2: the 2025 IRS is filed from April to 30 June 2026. Before
+        // July 2026 the 2024 IRS is the latest one a client can have.
+        $codes = fn (int $year, string $day) => self::codes(Calc::compute([['id' => 1, 'label' => 'A', 'readings' => [self::irs($year, 14000)]]], CarbonImmutable::parse($day)));
+
+        $this->assertNotContains('old_irs', $codes(2024, '2026-01-15'), 'January: the 2025 IRS does not exist yet.');
+        $this->assertNotContains('old_irs', $codes(2024, '2026-06-30'), 'last day of the deadline.');
+        $this->assertContains('old_irs', $codes(2024, '2026-07-01'), 'July: the 2025 IRS is due.');
+        $this->assertContains('old_irs', $codes(2023, '2026-03-10'), 'two years behind even before the deadline.');
+        $this->assertNotContains('old_irs', $codes(2025, '2026-11-20'));
+
+        $text = array_values(array_filter(Calc::compute([['id' => 1, 'label' => 'A', 'readings' => [self::irs(2023, 14000)]]], CarbonImmutable::parse('2026-03-10'))['issues'], fn ($i) => $i['code'] === 'old_irs'))[0]['text'];
+        $this->assertStringContainsString('o mais recente é o de 2024', $text);
     }
 
     public function test_a_joint_irs_is_not_cross_checked_against_one_holder(): void
