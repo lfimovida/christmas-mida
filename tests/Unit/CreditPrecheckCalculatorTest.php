@@ -200,6 +200,11 @@ class CreditPrecheckCalculatorTest extends TestCase
         $this->assertFalse($r['holders'][0]['debts'][3]['counted']);
         $this->assertCount(4, $r['holders'][0]['debts'], 'a row that is not an array is skipped');
 
+        // A negative instalment is not a debt: left out and flagged (#1571 a1 LOW-3).
+        $neg = Calc::compute([['id' => 1, 'label' => 'T1', 'readings' => [self::map([['entity' => 'X', 'instalment' => -200]])]]], self::today());
+        $this->assertSame(0.0, $neg['process']['debt_monthly']);
+        $this->assertContains('unreadable_value', self::codes($neg));
+
         $codes = self::codes($r);
         $this->assertContains('overdue_debt', $codes);
         $this->assertContains('no_irs', $codes, 'an unreadable year leaves no IRS');

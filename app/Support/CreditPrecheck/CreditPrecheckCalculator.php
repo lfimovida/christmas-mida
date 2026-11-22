@@ -19,7 +19,7 @@ use Carbon\CarbonImmutable;
 class CreditPrecheckCalculator
 {
     /** Sobe quando uma regra muda: cada resultado guarda a versão com que foi feito. */
-    public const PARAMS_VERSION = '2026-11-22.1';
+    public const PARAMS_VERSION = '2026-11-22.2';
 
     public const MIN_PAYSLIPS = 3;
 
