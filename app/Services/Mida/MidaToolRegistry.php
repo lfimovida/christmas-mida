@@ -2012,19 +2012,32 @@ class MidaToolRegistry
         $year = (int) ($args['year'] ?? 0);
         $month = (int) ($args['month'] ?? 0);
 
+        // Latest month the caller may actually see (LF-101034: also named when the
+        // asked month is missing, so «o mês passado ainda não foi publicado» comes
+        // with the month that IS there instead of an offer to go and look).
+        $latest = fn () => (clone $query)->orderByDesc('year')->orderByDesc('month')->get()
+            ->first(fn (Commission $c) => $this->commissionMonthVisible($user, (int) $c->year, (int) $c->month));
+        $latestHint = function () use ($latest): string {
+            $c = $latest();
+
+            // A gestão (COMMISSION_PRIVILEGED_ROLES) vê meses por publicar: dizê-lo.
+            return $c
+                ? sprintf(' O mês mais recente é %02d/%d%s: chame sem year/month para o ver.', (int) $c->month, (int) $c->year,
+                    GeneralSetting::isCommissionMonthPublished((int) $c->year, (int) $c->month) ? ' (publicado)' : ' (ainda não publicado: só a gestão o vê)')
+                : ' Ainda não há nenhuma comissão publicada.';
+        };
+
         if ($year > 0 && $month > 0) {
             if (! $this->commissionMonthVisible($user, $year, $month)) {
-                return $this->fail("A comissão de {$month}/{$year} ainda não foi publicada.");
+                return $this->fail("A comissão de {$month}/{$year} ainda não foi publicada.".$latestHint());
             }
-            $commission = $query->where('year', $year)->where('month', $month)->first();
+            $commission = (clone $query)->where('year', $year)->where('month', $month)->first();
         } else {
-            // Latest month the caller may actually see.
-            $commission = $query->orderByDesc('year')->orderByDesc('month')->get()
-                ->first(fn (Commission $c) => $this->commissionMonthVisible($user, (int) $c->year, (int) $c->month));
+            $commission = $latest();
         }
 
         if (! $commission) {
-            return $this->fail('Não existe comissão publicada para esse período.');
+            return $this->fail('Não existe comissão publicada para esse período.'.($year > 0 && $month > 0 ? $latestHint() : ''));
         }
 
         $policies = $commission->policies;
