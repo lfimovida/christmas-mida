@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Services\Mida\AzureOpenAIProvider;
 use App\Services\Mida\FireworksProvider;
+use App\Services\Mida\OpenAiCompatibleProvider;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -101,6 +102,32 @@ class MidaAzureReasoningParamsTest extends TestCase
         config()->set('services.mida.azure.deployment', 'gpt-5.4');
 
         (new FireworksProvider)->chat([['role' => 'user', 'content' => 'olá']]);
+
+        $body = $this->sentBody();
+        $this->assertSame(2048, $body['max_tokens']);
+        $this->assertArrayNotHasKey('max_completion_tokens', $body);
+    }
+
+    public function test_a_feature_deployment_override_decides_by_the_deployment_called(): void
+    {
+        // LF-1846 merge-up: MIDA_<FEATURE>_MODEL on Azure calls another deployment
+        // for one feature; the parameters follow the deployment actually called.
+        (new AzureOpenAIProvider(deploymentOverride: 'gpt-5.4'))->chat([['role' => 'user', 'content' => 'olá']]);
+        $this->assertArrayHasKey('max_completion_tokens', $this->sentBody());
+
+        config()->set('services.mida.azure.deployment', 'gpt-5.4');
+        (new AzureOpenAIProvider(deploymentOverride: 'gpt-4-1'))->chat([['role' => 'user', 'content' => 'olá']]);
+        $body = $this->sentBody();
+        $this->assertSame(2048, $body['max_tokens']);
+        $this->assertArrayNotHasKey('max_completion_tokens', $body);
+    }
+
+    public function test_an_openai_compatible_host_keeps_classic_parameters(): void
+    {
+        config()->set('services.mida.azure.deployment', 'gpt-5.4');
+        config()->set('services.mida.openai_compatible', ['api_key' => 'oc-test-key', 'base_url' => 'https://llm.example.test/v1', 'model' => 'gpt-5-like']);
+
+        (new OpenAiCompatibleProvider)->chat([['role' => 'user', 'content' => 'olá']]);
 
         $body = $this->sentBody();
         $this->assertSame(2048, $body['max_tokens']);

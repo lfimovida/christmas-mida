@@ -745,7 +745,8 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             return false;
         }
 
-        return (bool) preg_match('/^(gpt-5|o[1-9])/i', (string) config('services.mida.azure.deployment'));
+        // The deployment actually called (LF-1846: MIDA_<FEATURE>_MODEL may name another one).
+        return (bool) preg_match('/^(gpt-5|o[1-9])/i', $this->model());
     }
 
     private static function exceedsContext(#[SensitiveParameter] string $body): bool
