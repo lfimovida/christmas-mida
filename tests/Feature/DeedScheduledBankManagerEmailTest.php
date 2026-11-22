@@ -9,6 +9,7 @@ use App\Models\EmailNotificationType;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
 use App\Models\ProposalBankManager;
+use App\Models\ProposalEmailLog;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
@@ -446,5 +447,58 @@ class DeedScheduledBankManagerEmailTest extends TestCase
         foreach (['Rita Gestora', '210000111', 'Cliente Escritura', 'processos/detalhe/5123'] as $needle) {
             $this->assertStringContainsString($needle, (string) $html);
         }
+    }
+
+    /**
+     * LF-100438 (revisão a2 do #702): a quarta etapa com email ao cliente segue
+     * as outras três. Sem titular, a GC é avisada e fica a linha pendente; o
+     * consultor recebe os contactos na mesma. Antes, `$clientOn && $firstHolder`
+     * calava o caso.
+     */
+    public function test_without_a_titular_the_gc_is_warned_and_the_consultant_still_gets_it(): void
+    {
+        Notification::fake();
+        $proposal = $this->makeProposal();
+        $proposal->forceFill(['rgpd_consent_flow_exempt' => true])->save();
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->delete();
+        AccountHolder::where('funding_proposal_id', FundingProposal::where('proposal_id', $proposal->id)->value('id'))->delete();
+
+        $warning = $this->move($proposal, 'Escrituras Agendada')->assertSuccessful()->json('warning');
+
+        $this->assertSame('Escrituras Agendada', $proposal->fresh()->stage);
+        $this->assertIsString($warning);
+        $this->assertStringContainsString('NÃO foi enviado', $warning);
+        $this->assertStringContainsString('não tem titular', $warning);
+        $this->assertSame(1, ProposalEmailLog::pendingFor($proposal)
+            ->filter(fn ($row) => ($row->context['attempted_type_key'] ?? null) === 'funding_deed_scheduled_client')
+            ->count());
+        Notification::assertSentTo($this->consultant, FundingDeedScheduledConsultantNotification::class);
+    }
+
+    /**
+     * LF-100438: só o tipo do cliente desligado (o do consultor ligado) — o
+     * cliente não recebe, a GC é avisada com o motivo certo e fica a linha
+     * «tipo desligado». Com os DOIS desligados continua tudo calado (teste
+     * acima, decisão do LF-1112).
+     */
+    public function test_with_only_the_client_type_off_the_gc_is_told_why(): void
+    {
+        Notification::fake();
+        $this->setEnabled('funding_deed_scheduled_client', false);
+        $proposal = $this->makeProposal();
+
+        $warning = $this->move($proposal, 'Escrituras Agendada')->assertSuccessful()->json('warning');
+
+        $this->assertIsString($warning);
+        $this->assertStringContainsString('email ao cliente NÃO foi enviado', $warning);
+        $this->assertStringContainsString('desligado em Admin → Definições de Email', $warning);
+        Notification::assertNotSentTo(Notification::route('mail', self::CLIENT_EMAIL), FundingDeedScheduledClientNotification::class);
+        Notification::assertSentTo($this->consultant, FundingDeedScheduledConsultantNotification::class);
+        $row = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)
+            ->get()
+            ->firstWhere(fn ($r) => ($r->context['attempted_type_key'] ?? null) === 'funding_deed_scheduled_client');
+        $this->assertNotNull($row, 'linha persistente em «Emails enviados»');
+        $this->assertSame(ProposalEmailLog::REASON_TYPE_OFF, $row->context['reason']);
     }
 }

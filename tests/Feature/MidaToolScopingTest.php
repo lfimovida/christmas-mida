@@ -169,6 +169,25 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame(100.0, (float) $data['net_amount']);
     }
 
+    /** LF-100952 (t44) — a month generated without payment says so, so Mida does not ask for a recibo of 0 €. */
+    public function test_commission_tools_say_when_a_month_was_generated_without_payment(): void
+    {
+        $this->commissionFor($this->agent, 2026, 5, 100.00);
+        $this->commissionFor($this->agent, 2026, 4, 0.00)->forceFill(['payout_off' => true])->save();
+        GeneralSetting::publishCommissionMonth(2026, 4);
+        GeneralSetting::publishCommissionMonth(2026, 5);
+
+        [$ok, $paid] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 5], $this->agent);
+        [, $off] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 4], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertFalse($paid['payout_off']);
+        $this->assertTrue($off['payout_off']);
+
+        [$ok, $months] = $this->runTool('list_commission_months', [], $this->agent);
+        $this->assertTrue($ok);
+        $this->assertSame([5 => false, 4 => true], collect($months['months'])->mapWithKeys(fn ($m) => [$m['month'] => $m['payout_off']])->all());
+    }
+
     public function test_an_unpublished_month_is_hidden_from_a_consultant_but_not_from_the_ceo(): void
     {
         $this->commissionFor($this->agent, 2026, 6, 250.00);
@@ -181,6 +200,55 @@ class MidaToolScopingTest extends TestCase
         [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 6, 'user_id' => $this->agent->id], $this->ceo);
         $this->assertTrue($ok);
         $this->assertSame(250.0, (float) $data['net_amount']);
+    }
+
+    /** LF-101034: «o mês passado ainda não foi publicado» names the month that is. */
+    public function test_a_missing_month_names_the_latest_published_one_and_nothing_beyond_it(): void
+    {
+        $this->commissionFor($this->agent, 2026, 4, 90.00);
+        $this->commissionFor($this->agent, 2026, 5, 100.00);
+        $this->commissionFor($this->agent, 2026, 6, 250.00);   // not published
+        $this->commissionFor($this->otherAgent, 2026, 8, 999.00);
+        GeneralSetting::publishCommissionMonth(2026, 4);
+        GeneralSetting::publishCommissionMonth(2026, 5);
+        GeneralSetting::publishCommissionMonth(2026, 8);       // published, but only the other agent has it
+
+        // Unpublished month.
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 6], $this->agent);
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('ainda não foi publicada', $data['error']);
+        $this->assertStringContainsString('mais recente é 05/2026 (publicado)', $data['error']);
+
+        // Published month in which this agent has no commission: still his own latest, never the other agent's 08.
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 8], $this->agent);
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('mais recente é 05/2026', $data['error']);
+        $this->assertStringNotContainsString('999', json_encode($data));
+    }
+
+    /** Review t43: the CEO sees unpublished months, so the hint must not call one «publicado»; year beats month. */
+    public function test_for_the_ceo_the_hint_says_when_the_latest_month_is_unpublished(): void
+    {
+        $this->commissionFor($this->agent, 2025, 12, 80.00);
+        $this->commissionFor($this->agent, 2026, 1, 120.00);   // not published
+        GeneralSetting::publishCommissionMonth(2025, 12);
+
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 3, 'user_id' => $this->agent->id], $this->ceo);
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('mais recente é 01/2026 (ainda não publicado', $data['error']);
+        $this->assertStringNotContainsString('12/2025', $data['error']);
+    }
+
+    public function test_with_nothing_published_it_says_so(): void
+    {
+        $this->commissionFor($this->agent, 2026, 6, 250.00);   // not published
+
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 6], $this->agent);
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('Ainda não há nenhuma comissão publicada', $data['error']);
+        $this->assertStringNotContainsString('06/2026', $data['error']);
     }
 
     public function test_a_consultant_cannot_read_another_consultants_commission(): void
@@ -1262,6 +1330,35 @@ class MidaToolScopingTest extends TestCase
 
         $this->assertTrue($ok);
         $this->assertSame('invalid_fields', $data['status']);
+        $this->assertNull(session('proposal'));
+    }
+
+    /**
+     * LF-100939 — DEV round 8 (conv 1003, 1019, 1027, 1035): «Vida Habitação» was refused while the
+     * list Mida then showed said «Seguro de Vida Habitação». A name that means exactly one type is
+     * that type; one that fits two is still asked.
+     */
+    public function test_start_insurance_proposal_accepts_the_name_without_seguro_de_and_asks_when_two_fit(): void
+    {
+        $habitacao = $this->insuranceType('Seguro de Vida Habitação');
+        $this->insuranceType('Seguro de Vida Pleno');
+        $this->insuranceType('Seguro de Saúde e Hospitalização');
+
+        foreach (['Vida Habitação', 'vida habitacao', 'Seguro Vida Habitação', 'seguro de vida habitação'] as $asked) {
+            [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => $asked]), $this->agent);
+            $this->assertTrue($ok, $asked.': '.json_encode($data));
+            $this->assertSame($habitacao->name, $data['preview']['tipo_de_seguro'], $asked);
+        }
+
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => 'Saúde']), $this->agent);
+        $this->assertSame('Seguro de Saúde e Hospitalização', $data['preview']['tipo_de_seguro'] ?? null, json_encode($data));
+
+        // «Vida» fits two types: never guessed.
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => 'Vida']), $this->agent);
+        $this->assertSame('invalid_fields', $data['status'] ?? null, json_encode($data));
+        // A word inside another word is not a match («Hab» is not «Habitação»).
+        [$ok, $data] = $this->runTool('start_insurance_proposal', $this->insuranceArgs(['dry_run' => true, 'insurance_type' => 'Hab']), $this->agent);
+        $this->assertSame('invalid_fields', $data['status'] ?? null, json_encode($data));
         $this->assertNull(session('proposal'));
     }
 

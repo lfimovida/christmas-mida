@@ -141,6 +141,7 @@ class MidaRgpdProvenanceTest extends TestCase
             ]);
         }
         if (in_array($endpoint, ['withdraw', 'second-holder'], true)) {
+            $this->confirmRgpdWithdrawalWithNif();
             $this->post(route('public.rgpd.reject', $consent->token), ['nif' => $consent->client_nif])->assertRedirect();
             $this->assertNotNull($consent->fresh()->rejected_at);
         } else {

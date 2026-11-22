@@ -265,6 +265,33 @@ class InsuranceProposalEmissionController extends Controller
         $person->height = $isCompanyHolder ? null : ($data['height'] ?? '');
         $person->health_issues = $isCompanyHolder ? null : ($data['health_issues'] ?? '');
     }
+    /**
+     * LF-1773 — the consultant's WhatsApp answer on the policyholder's step,
+     * as the first history row. No email row: email counts as authorised
+     * until the client answers (19/11). A draft saved before LF-1773 has no
+     * answer: the proposal then reads «por perguntar». Off with the flag.
+     */
+    private function recordContactConsent(Policyholder $policyholder, array $data): void
+    {
+        if (! \App\Models\ClientContactConsent::insuranceEnabled()) {
+            return;
+        }
+        $answer = $data['contact_consent_whatsapp'] ?? null;
+        if ($answer === null || $answer === '') {
+            return;
+        }
+
+        \App\Models\ClientContactConsent::record(
+            $policyholder,
+            [\App\Models\ClientContactConsent::CHANNEL_WHATSAPP => filter_var($answer, FILTER_VALIDATE_BOOLEAN)],
+            \App\Models\ClientContactConsent::SOURCE_CONSULTANT_DECLARED,
+            \App\Models\ClientContactConsent::WIZARD_QUESTIONS,
+            Auth::user(),
+            request()->ip(),
+            request()->userAgent(),
+        );
+    }
+
     private function createPolicyholderObject($data): Policyholder
     {
         $person = new Policyholder();
@@ -441,6 +468,8 @@ class InsuranceProposalEmissionController extends Controller
             'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             'isPolicyHolder' => true,
+            // LF-1773 — the WhatsApp question on the policyholder's step.
+            'asksContactConsent' => \App\Models\ClientContactConsent::insuranceEnabled(),
             'stepData' => $this->getStepStoredData() ?? $this->leadPrefill($proposal),
             'previousRoute' => $proposal['previous_route'],
             'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
@@ -488,6 +517,8 @@ class InsuranceProposalEmissionController extends Controller
             'currentInsuredPerson' => 1,
             'allowMoreInsuredPersons' => true,
             'policyHolderIsAnInsuredPerson' => $policyHolderIsAnInsuredPerson,
+            // LF-1773 — asked here when the policyholder is this person.
+            'asksContactConsent' => $policyHolderIsAnInsuredPerson && \App\Models\ClientContactConsent::insuranceEnabled(),
             'policyHolderIsCompany' => ($proposal['steps']['proposal.policyholder']['entity_type'] ?? null) === 'company',
             'familyRelationships' => FamilyRelationship::where('rv_code', '!=', 1)->orderBy('id')->get(),
             'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
@@ -919,6 +950,9 @@ class InsuranceProposalEmissionController extends Controller
     }
 
 
+    /** LF-1773 — the insured people the last store created, by wizard step (for the CC reads). */
+    private array $storedInsuredPeopleByStep = [];
+
     private function storeProposalInformationOnDatabase()
     {
         $proposal = session()->get('proposal');
@@ -940,6 +974,7 @@ class InsuranceProposalEmissionController extends Controller
                 $data = $steps['proposal.policyholder'];
                 $policyholder = $this->createPolicyholderObject($data);
                 $insuranceProposal->policyHolder()->save($policyholder);
+                $this->recordContactConsent($policyholder, $data);
             }
 
             // The identity documents are linked to these rows by the step they
@@ -951,11 +986,13 @@ class InsuranceProposalEmissionController extends Controller
                     if ($key === 'proposal.first-insured-person' && $isPolicyholderFirstInsured) {
                         $policyholder = $this->createPolicyholderObject($data);
                         $insuranceProposal->policyHolder()->save($policyholder);
+                        $this->recordContactConsent($policyholder, $data);
                         $data['family_relationship_id'] = 1;
                     }
                     $person = $this->createInsuredPersonObject($data);
                     $insuranceProposal->insuredPeople()->save($person);
                     $insuredPeopleByStep[$key] = $person;
+                    $this->storedInsuredPeopleByStep[$key] = $person;
                 }
             }
 
@@ -1111,8 +1148,23 @@ class InsuranceProposalEmissionController extends Controller
             'rgpdConsent' => InsuranceRgpdConsent::enabled() ? [
                 'people' => self::rgpdPeopleFromSteps($steps),
                 'mock' => MockModeService::isMockModeEnabled(),
+                // LF-1773 — the holder's request also asks how they prefer to be contacted.
+                'contact' => \App\Models\ClientContactConsent::insuranceEnabled(),
             ] : null,
+            // LF-1773 — a holder without an RGPD request of their own (company,
+            // or the RGPD flag off) gets the contact-preferences email on
+            // submit; the page says so. Never in training mode (nothing is sent).
+            'contactPreferencesNotice' => \App\Models\ClientContactConsent::insuranceEnabled()
+                && ! MockModeService::isMockModeEnabled()
+                && (! InsuranceRgpdConsent::enabled() || self::holderIsCompany($steps)),
         ]);
+    }
+
+    /** LF-1773 — the wizard's holder is a company (it has no RGPD request of its own). */
+    private static function holderIsCompany(array $steps): bool
+    {
+        return ! ($steps['proposal.policyholder-question']['is_first_insured'] ?? false)
+            && ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
     }
 
     /**
@@ -1162,60 +1214,18 @@ class InsuranceProposalEmissionController extends Controller
     }
 
     /**
-     * LF-1113 fase 1b — o que o consultor decidiu no assistente: por pessoa,
-     * enviar o pedido (omissão: sim) ou não, e neste caso com um motivo curto.
-     * Devolve [decisões por índice, mensagem de erro ou null]. Corre ANTES de
-     * gravar a proposta: um «não enviar» sem motivo recusa a submissão.
-     *
-     * @return array{0: array<int, array{send: bool, reason: ?string}>, 1: ?string}
-     */
-    private function rgpdDecisions(Request $request, array $steps): array
-    {
-        $raw = (array) $request->input('rgpd', []);
-        $decisions = [];
-
-        foreach (self::rgpdPeopleFromSteps($steps) as $person) {
-            // No valid email: the wizard cannot offer the request, so there is
-            // no choice and no reason to give. Dispatch is still attempted so
-            // the failure is recorded and the detail card reads «Email inválido».
-            if (! $person['email_valid']) {
-                $decisions[$person['index']] = ['send' => true, 'reason' => null];
-
-                continue;
-            }
-            $entry = (array) ($raw[$person['index']] ?? []);
-            $send = ! array_key_exists('send', $entry) || filter_var($entry['send'], FILTER_VALIDATE_BOOLEAN);
-            $reason = trim((string) ($entry['reason'] ?? ''));
-            if (! $send && $reason === '') {
-                return [[], 'Indique o motivo para não enviar o pedido de consentimento RGPD a '.($person['name'] ?? 'esta pessoa').'.'];
-            }
-            $decisions[$person['index']] = ['send' => $send, 'reason' => $send ? null : mb_substr($reason, 0, 255)];
-        }
-
-        return [$decisions, null];
-    }
-
-    /**
      * Depois de a proposta estar gravada: um pedido por pessoa (as linhas só
-     * existem a partir daqui; o assistente vive na sessão). Nunca bloqueia a
-     * submissão: o que falhar fica no histórico de emails e no cartão da
-     * proposta («Reenviar pedido»).
-     *
-     * @param  array<int, array{send: bool, reason: ?string}>  $decisions
+     * existem a partir daqui; o assistente vive na sessão). Sai SEMPRE a todas
+     * (LF-1773, 19/11: o consultor já não desliga ninguém; um «skip» no pedido
+     * é ignorado). Nunca bloqueia a submissão: o que falhar fica no histórico
+     * de emails e no cartão da proposta («Reenviar pedido»).
      */
-    private function dispatchRgpdConsents(Proposal $proposal, array $decisions): void
+    private function dispatchRgpdConsents(Proposal $proposal): void
     {
         try {
             $proposal->unsetRelations();
-            $people = InsuranceRgpdConsent::peopleFor($proposal)->values();
             $sent = 0;
-            foreach ($people as $index => $person) {
-                $decision = $decisions[$index] ?? ['send' => true, 'reason' => null];
-                if (! $decision['send']) {
-                    InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD não enviado ('.($person['role'] ?? 'uma pessoa').'): '.$decision['reason']);
-
-                    continue;
-                }
+            foreach (InsuranceRgpdConsent::peopleFor($proposal) as $person) {
                 $consent = InsuranceRgpdConsent::dispatchForPerson($proposal, $person, Auth::id());
                 if ($consent->sent_at !== null) {
                     $sent++;
@@ -1226,6 +1236,68 @@ class InsuranceProposalEmissionController extends Controller
             }
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Pedidos de consentimento RGPD do seguro não enviados (não bloqueia): '.$e->getMessage());
+        }
+    }
+
+    /**
+     * LF-1773 (addendum 19/11) — the wizard's CC readings (LF-1556) go onto
+     * the consent row of the person they were made for: when, and which
+     * consultant declared the authorisation. Holder = 1st insured: one row,
+     * the earliest read. Never blocks the submit.
+     */
+    private function recordEmissionCcReads(Proposal $proposal, array $session): void
+    {
+        try {
+            $holder = InsuranceProposal::where('proposal_id', $proposal->id)->first()?->policyHolder;
+            // A separate holder's step the consultant left behind (he went back
+            // and answered that the holder is the 1st insured person) is not
+            // this holder: its read is never written onto them.
+            $holderIsFirstInsured = (bool) ($session['steps']['proposal.policyholder-question']['is_first_insured'] ?? false);
+            foreach (\App\Support\EmissionCitizenCard::boundReads($session) as $step => $read) {
+                if ($step === 'proposal.policyholder' && $holderIsFirstInsured) {
+                    continue;
+                }
+                $person = $step === 'proposal.policyholder'
+                    ? ($holder ? [InsuranceRgpdConsent::PERSON_POLICYHOLDER, (int) $holder->id] : null)
+                    : (isset($this->storedInsuredPeopleByStep[$step])
+                        ? InsuranceRgpdConsent::canonicalPerson($proposal, InsuranceRgpdConsent::PERSON_INSURED, (int) $this->storedInsuredPeopleByStep[$step]->id)
+                        : null);
+                $consent = $person ? InsuranceRgpdConsent::activeFor($proposal, $person[0], $person[1]) : null;
+                if ($consent === null) {
+                    continue;
+                }
+                $at = \Carbon\Carbon::parse($read['at']);
+                if ($consent->emission_cc_read_at === null || $at->lt($consent->emission_cc_read_at)) {
+                    $consent->forceFill(['emission_cc_read_at' => $at, 'emission_cc_read_by' => $read['by']])->save();
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Seguro: leituras do CC da emissão não registadas (não bloqueia): '.$e::class);
+        }
+    }
+
+    /**
+     * LF-1773 (19/11) — a holder without an RGPD request of their own (a
+     * company, or any holder while the RGPD flag is off) still gets the one
+     * message on submit, with the contact-preferences page as its link. A
+     * singular holder with the RGPD flag on gets it from dispatchForPerson.
+     */
+    private function dispatchContactPreferencesRequest(Proposal $proposal): void
+    {
+        if (! \App\Models\ClientContactConsent::insuranceEnabled()) {
+            return;
+        }
+        try {
+            $holder = InsuranceProposal::where('proposal_id', $proposal->id)->first()?->policyHolder;
+            if ($holder === null) {
+                return;
+            }
+            if (InsuranceRgpdConsent::enabled() && $holder->entity_type !== 'company') {
+                return;
+            }
+            \App\Services\Insurance\ProposalReceivedMessage::sendContactOnly($proposal, $holder);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Seguro: o pedido de preferências de contacto não saiu (não bloqueia): '.$e->getMessage());
         }
     }
 
@@ -1295,23 +1367,15 @@ class InsuranceProposalEmissionController extends Controller
                 }
             }
 
-            // LF-1113 fase 1b — com a flag desligada nada disto corre (0 linhas, 0 emails).
-            $rgpdDecisions = [];
-            if (InsuranceRgpdConsent::enabled()) {
-                [$rgpdDecisions, $rgpdError] = $this->rgpdDecisions($request, $proposal['steps']);
-                if ($rgpdError !== null) {
-                    if ($request->header('X-Inertia')) {
-                        return redirect()->back()->withErrors(['general' => $rgpdError]);
-                    }
-                    return response()->json(['error' => $rgpdError], 422);
-                }
-            }
-
             $proposalDB = $this->storeProposalInformationOnDatabase();
 
+            // LF-1113 fase 1b — com a flag desligada nada disto corre (0 linhas, 0 emails).
             if (InsuranceRgpdConsent::enabled()) {
-                $this->dispatchRgpdConsents($proposalDB, $rgpdDecisions);
+                $this->dispatchRgpdConsents($proposalDB);
+                $this->recordEmissionCcReads($proposalDB, $proposal);
             }
+            // LF-1773 — the holder without an RGPD request (off with its flag).
+            $this->dispatchContactPreferencesRequest($proposalDB);
 
             $this->linkLeadToEmittedProposal($proposal, $proposalDB);
 

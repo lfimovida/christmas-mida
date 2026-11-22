@@ -24,26 +24,23 @@ export function consentBadge(person) {
 }
 
 /**
- * Wizard: whether the request goes out for this person on submit. A person
- * without a valid email cannot be sent one, whatever the checkbox said.
+ * Wizard: whether the request goes out for this person on submit. It always
+ * does (LF-1773, 19/11: the consultant can no longer turn one off), unless the
+ * person has no valid email to send it to.
  */
-export function rgpdWillSend(person, entry) {
-    return person?.email_valid !== false && (entry?.send ?? true);
+export function rgpdWillSend(person) {
+    return person?.email_valid !== false;
 }
 
 /** Wizard: how many requests go out on submit (never in training mode). */
-export function rgpdRequestCount(people, entryOf, mock = false) {
+export function rgpdRequestCount(people, mock = false) {
     if (mock) return 0;
-    return (people ?? []).filter((person) => rgpdWillSend(person, entryOf(person.index))).length;
+    return (people ?? []).filter((person) => rgpdWillSend(person)).length;
 }
 
-/** Wizard: the people whose request is off by choice and who still need a reason. */
-export function rgpdMissingReasons(people, entryOf, mock = false) {
-    if (mock) return [];
-    return (people ?? []).filter((person) => {
-        const entry = entryOf(person.index);
-        return person.email_valid !== false && entry?.send === false && !(entry?.reason ?? '').trim();
-    });
+/** Wizard: the policyholder's line (also «Tomador e 1.ª pessoa segura»). */
+export function isHolderLine(person) {
+    return (person?.role ?? '').startsWith('Tomador');
 }
 
 /** «proposta de seguro de Vida», never «proposta de seguro Seguro de Vida». */
@@ -51,6 +48,18 @@ export function insuranceProposalLabel(insuranceType) {
     const type = (insuranceType ?? '').trim();
     if (type === '') return 'proposta de seguro';
     return /^seguro\b/i.test(type) ? `proposta de ${type}` : `proposta de seguro ${type}`;
+}
+
+/**
+ * LF-1773 — the staff card's line for a person whose CC the emission wizard
+ * read: «CC lido na emissão a {data} · declarado por {consultor}». Without the
+ * date and name (the coordinator's anonymised view): only that it happened.
+ */
+export function emissionCcReadLine(read) {
+    if (!read) return null;
+    let line = read.date ? `CC lido na emissão a ${read.date}` : 'CC lido na emissão';
+    if (read.consultant) line += ` · declarado por ${read.consultant}`;
+    return line;
 }
 
 /** The card's red alert, singular or plural. */
@@ -98,4 +107,10 @@ export const REASON_ERROR = 'Indique o motivo da correção (pelo menos 3 caract
 /** O motivo é obrigatório e tem de ter pelo menos 3 caracteres (a regra do servidor). */
 export function reasonIsValid(reason) {
     return (reason ?? '').trim().length >= 3;
+}
+
+/** LF-1923 — the policyholder's contact choices as the RGPD page says them: «Email Sim · WhatsApp Não». */
+export function contactChoicesText(answers) {
+    const yesNo = (value) => (value === true ? 'Sim' : value === false ? 'Não' : '—');
+    return `Email ${yesNo(answers?.email)} · WhatsApp ${yesNo(answers?.whatsapp)}`;
 }
