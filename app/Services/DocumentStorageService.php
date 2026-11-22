@@ -18,6 +18,9 @@ use Exception;
 
 class DocumentStorageService
 {
+    /** LF-101118 — shown to the person when the old file of a replacement could not be deleted. */
+    public const REPLACE_NOT_DELETED_MESSAGE = 'Não foi possível substituir o documento: o ficheiro anterior não pôde ser apagado. Tente novamente; se voltar a acontecer, contacte o suporte.';
+
     /**
      * The only disk that may hold a client/personal document (LF-100089).
      *
@@ -436,9 +439,6 @@ class DocumentStorageService
      */
     public static function replaceCCDocument(Document $existingDocument, UploadedFile $newFile): Document
     {
-        // Delete old file
-        self::deleteFile($existingDocument->path);
-
         // Get proposal and titular from existing document
         $proposal = $existingDocument->proposal;
         $titular = $existingDocument->getTitular();
@@ -468,6 +468,9 @@ class DocumentStorageService
         // document row pointing at a path that has nothing behind it.
         self::putEncrypted($newPath, $encryptedContents);
 
+        // LF-101118: only now, with the new file stored, the old one goes.
+        self::deleteReplacedFileOrFail($existingDocument, $newPath);
+
         // Update document record. LF-1773: a row an RGPD purge or a contested
         // CC reading left blanked is live again with the new file — a stale
         // purged_at would hide it from every reader while it sits on disk.
@@ -479,6 +482,42 @@ class DocumentStorageService
         ]);
 
         return $existingDocument->fresh();
+    }
+
+    /**
+     * LF-101118 — the file a replacement leaves behind is deleted, or the
+     * replacement does not happen. The old image used to be deleted first and
+     * its result ignored: a disk that refused the delete (disks return false,
+     * they do not throw) left the old identity document on disk with no row
+     * pointing at it, out of reach of every later delete and RGPD purge.
+     *
+     * Called after the new file is stored. On a refused delete the new file
+     * is removed again and the row keeps its old path, so the old image is
+     * still the document's file (seen, deleted and purged like any other) and
+     * the person can retry. Same path (two uploads within one second with the
+     * same extension): the new bytes overwrote the old ones, nothing to delete.
+     *
+     * @throws Exception
+     */
+    private static function deleteReplacedFileOrFail(Document $existingDocument, string $newPath): void
+    {
+        $oldPath = $existingDocument->path;
+
+        if (! $oldPath || $oldPath === $newPath) {
+            return;
+        }
+
+        if (self::deleteFile($oldPath, ['document_id' => $existingDocument->id, 'step' => 'replace'])) {
+            return;
+        }
+
+        if (! self::deleteFile($newPath, ['document_id' => $existingDocument->id, 'step' => 'replace-rollback'])) {
+            Log::error('Identity document replacement: new file left on disk after a refused delete', [
+                'document_id' => $existingDocument->id,
+            ]);
+        }
+
+        throw new Exception(self::REPLACE_NOT_DELETED_MESSAGE);
     }
 
     /**
@@ -681,9 +720,6 @@ class DocumentStorageService
      */
     public static function replaceIdentityDocument(Document $existingDocument, UploadedFile $newFile): Document
     {
-        // Delete old file
-        self::deleteFile($existingDocument->path);
-
         // Get proposal and titular from existing document
         $proposal = $existingDocument->proposal;
         $titular = $existingDocument->getTitular();
@@ -717,6 +753,9 @@ class DocumentStorageService
         // Stores 0600 or throws — a failed replacement must not leave the
         // document row pointing at a path that has nothing behind it.
         self::putEncrypted($newPath, $encryptedContents);
+
+        // LF-101118: only now, with the new file stored, the old one goes.
+        self::deleteReplacedFileOrFail($existingDocument, $newPath);
 
         // Update document record. LF-1773: a row an RGPD purge or a contested
         // CC reading left blanked is live again with the new file — a stale
