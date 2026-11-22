@@ -25,7 +25,13 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
-                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">@if(!empty($data['contacts_unconfirmed']))Foi feita no site uma simulação com um contacto de uma lead já aberta, sem prova de que seja a mesma pessoa: <strong>contactos não confirmados</strong>. A lead não foi alterada e a simulação não ficou ligada a ela. Os dados abaixo são os indicados no formulário.@elseFoi criada uma nova simulação com informações de contacto.@endif</p>
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            @if(!empty($data['contacts_unconfirmed']))
+                            Foi feita no site uma simulação com um contacto de uma lead já aberta, sem prova de que seja a mesma pessoa: <strong>contactos não confirmados</strong>. A lead não foi alterada e a simulação não ficou ligada a ela. Os dados abaixo são os indicados no formulário.
+                            @else
+                            Foi criada uma nova simulação com informações de contacto.
+                            @endif
+                        </p>
                     </td>
                 </tr>
             </table>
