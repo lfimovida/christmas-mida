@@ -161,7 +161,13 @@ class BankManagerPrecedenceTest extends TestCase
         $src = file_get_contents(__DIR__ . '/../../app/Http/Controllers/ProcessManagementController.php');
         $start = strpos($src, "'processBankManagers' =>");
         $this->assertNotFalse($start, 'prop processBankManagers não encontrada');
-        $block = substr($src, $start, 500);
+        // LF-100832: o bloco é a closure inteira da prop (até `})(),`), não os primeiros 500
+        // caracteres. O comentário que o LF-1755 juntou (d773803c4) empurrou `$layers->resolve(`
+        // para lá dos 500 e o teste ficou vermelho em main sem nada estar errado.
+        $end = strpos($src, '})(),', $start);
+        $this->assertNotFalse($end, 'fim da closure da prop processBankManagers não encontrado');
+        $block = substr($src, $start, $end - $start);
+        $this->assertLessThan(3000, strlen($block), 'o bloco da prop cresceu demais: a âncora `})(),` apanhou outra coisa?');
 
         $this->assertStringContainsString('BankContactLayers::forProposal(', $block);
         $this->assertStringContainsString('$layers->resolve(', $block,

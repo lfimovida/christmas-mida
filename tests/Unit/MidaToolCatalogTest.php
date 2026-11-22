@@ -97,6 +97,49 @@ class MidaToolCatalogTest extends TestCase
         $this->assertStringContainsString('NÃO diga que os processos são desse período', $descriptions['list_processes']);
         $this->assertStringContainsString('NÃO faça a média dos cenários', $descriptions['get_fine_summary']);
         $this->assertStringContainsString('não a taxa contratada', $descriptions['get_fine_summary']);
+        // Merge-up with LF-1862: the rows now carry deed_date, so a deed period is answerable.
+        $this->assertStringContainsString('deed_date', $descriptions['list_processes']);
+        $this->assertStringContainsString('«escriturados este mês»', $descriptions['list_processes']);
+    }
+
+    /**
+     * LF-101011 (8/12 demo, DEV 16/11): «O que tenho para hoje?» listed the last
+     * ten notifications and ended with ten «MailboxNewEmailNotification» lines.
+     * The answer is the «Para hoje» bubble: same service, same people.
+     */
+    public function test_the_day_digest_is_offered_to_whoever_sees_the_bubble(): void
+    {
+        foreach (['CEO', 'Consultant', 'Trainee', 'CreditTeamManager', 'FinancialDirector'] as $role) {
+            $this->assertContains('get_day_digest', $this->toolNames($role), $role);
+        }
+        $this->assertNotContains('get_day_digest', $this->toolNames(\App\Support\VisualDesignerAccess::ROLE));
+
+        $description = collect($this->registry()->definitionsForUser($this->fakeUser('CEO')))
+            ->firstWhere('function.name', 'get_day_digest')['function']['description'];
+        $this->assertStringContainsString('«o que tenho para hoje?»', $description);
+        $this->assertStringContainsString('Use-a PRIMEIRO', $description);
+    }
+
+    public function test_the_day_digest_returns_the_bubble_lines_without_hosts_or_severity_codes(): void
+    {
+        $this->app->instance(\App\Services\MidaDigest\MidaDigestService::class, new class extends \App\Services\MidaDigest\MidaDigestService {
+            public function forUser(User $user): array
+            {
+                return [
+                    ['key' => 'overdue', 'text' => 'Tem 4 apólices com recibos em atraso.', 'url' => 'https://lf.example/lembretes/apolices-em-risco?card=overdue', 'severity' => 'warn'],
+                    ['key' => 'notifications', 'text' => 'Tem 12 notificações por ler.', 'url' => 'https://lf.example/notificacoes', 'severity' => 'info'],
+                ];
+            }
+        });
+
+        $result = $this->registry()->execute('get_day_digest', [], $this->fakeUser('CEO'));
+
+        $this->assertTrue($result['ok'], json_encode($result));
+        $content = json_decode($result['content'], true);
+        $this->assertSame(2, $content['returned']);
+        $this->assertSame(['text' => 'Tem 4 apólices com recibos em atraso.', 'url' => '/lembretes/apolices-em-risco', 'warning' => true], $content['items'][0]);
+        $this->assertSame('/notificacoes', $content['items'][1]['url']);
+        $this->assertStringNotContainsString('Notification', $result['content']);
     }
 
     public function test_tool_names_are_unique_for_a_role(): void

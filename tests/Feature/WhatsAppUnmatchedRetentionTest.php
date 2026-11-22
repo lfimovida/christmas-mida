@@ -93,4 +93,16 @@ class WhatsAppUnmatchedRetentionTest extends TestCase
     {
         $this->artisan('whatsapp:purge-unmatched')->assertSuccessful();
     }
+
+    /** LF-100861 mutant W4 (command ignores the config): the configured window is the one a plain run uses. */
+    public function test_lf100861_a_plain_run_uses_the_configured_window(): void
+    {
+        config(['services.whatsapp.unmatched_retention_days' => 30]);
+        $this->held('wamid.OLD45', 45);
+        $this->held('wamid.NEW10', 10);
+
+        $this->artisan('whatsapp:purge-unmatched')->assertSuccessful();
+
+        $this->assertSame(['wamid.NEW10'], WhatsAppUnmatchedMessage::pluck('wa_message_id')->all());
+    }
 }

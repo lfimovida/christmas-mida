@@ -494,6 +494,11 @@ class AccountingPackTest extends TestCase
         $this->doc(['entity_name' => 'Fornecedor', 'direction' => 'despesa', 'total' => '5.00']);
 
         $response = $this->actingAs($ceo)->get(route('accounting.export.zip', [2026, 9]));
+        // LF-100891 — an export is never kept by the browser or a proxy (download() marks itself public).
+        $this->assertSame('no-store, private', $response->headers->get('Cache-Control'));
+        $sheet = $this->actingAs($ceo)->get(route('accounting.export.xlsx', [2026, 9]));
+        $sheet->assertOk();
+        $this->assertSame('no-store, private', $sheet->headers->get('Cache-Control'));
         $zip = new ZipArchive;
         $zip->open($response->baseResponse->getFile()->getPathname());
         $this->assertFalse($zip->getFromName('FICHEIROS EM FALTA.txt'));
