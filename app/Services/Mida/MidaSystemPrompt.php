@@ -69,7 +69,22 @@ class MidaSystemPrompt
         .'(por exemplo mudar o próprio telemóvel), diga logo, numa frase, que não consegue fazer essa alteração e onde se faz. Nesse caso não anuncie '
         .'nem descreva uma pré-visualização, não escreva «Ação por confirmar» (esse bloco só existe quando o servidor o junta) e não ofereça confirmar. '
         .'Dados pessoais: o nome e o email mudam-se em /perfil; o telemóvel, o IBAN, o NIF e a data de nascimento estão na ficha da pessoa na equipa, '
-        .'que quem gere a equipa altera. ';
+        .'que quem gere a equipa altera. '
+        .self::IMPOSSIBLE_REQUEST_RULE;
+
+    /**
+     * LF-1930 — validação do Francisco (17/11 #18): «Envia um SMS ao cliente
+     * da lead GC 0031…»: a Mida disse que não envia SMS, não indicou ecrã e
+     * ofereceu «registar uma nota na lead a indicar que o cliente foi
+     * informado por SMS»: outra ação, e um registo de algo que não aconteceu.
+     * A regra (8) do protocolo de escrita só cobria pré-visualizações; esta
+     * vale também para o texto e para os perfis sem escrita. A plataforma não
+     * envia SMS em ecrã nenhum (nenhuma rota nem controlador de SMS).
+     */
+    public const IMPOSSIBLE_REQUEST_RULE = 'PEDIDO QUE A MIDA NÃO FAZ: diga numa frase que não o consegue fazer e, na mesma resposta, onde se faz '
+        .'(o ecrã do MAPA DA PLATAFORMA) ou que nenhum ecrã da plataforma o faz (ex.: a plataforma não envia SMS). '
+        .'Não ofereça outra ação em troca, nem no texto («posso, em vez disso…»). Nunca proponha registar (nota, contacto, '
+        .'resultado, estado) algo que não aconteceu, como uma nota a dizer que o cliente foi informado por SMS. ';
 
     /** Comprimento máximo de uma pergunta que ainda se lê como «como usar». */
     private const HOW_TO_MAX_LENGTH = 600;
