@@ -252,6 +252,9 @@ class MidaUnanchoredArgumentsPurgeTest extends TestCase
             $receipt(['buyer_name' => 'Ana Synthetic Silva', 'buyer_phone' => '00351 913 000 111']),
             $receipt(['owner_name' => 'Ana Synthetic Silva', 'owner_nif' => '298765432', 'client_email' => 'Ana.Synthetic@cliente.test']),
             $receipt(['name' => 'Ana Synthetic Silva', 'nif' => '298765432', 'notes' => 'ligar para o 912 345 678']),
+            // a1 delta LOW (t3z): her NIF glued to another digit still vetoes.
+            $receipt(['name' => 'Ana Synthetic Silva', 'nif' => '298765432', 'notes' => 'NIF 245678913 2 vias']),
+            $receipt(['name' => 'Ana Synthetic Silva', 'nif' => '298765432', 'notes' => 'enviar a xana.synthetic@cliente.test']),
         ];
         $kept = [
             $receipt(['owner_name' => 'Ana Synthetic Silva', 'owner_nif' => '298765432']),

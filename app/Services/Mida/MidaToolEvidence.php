@@ -416,6 +416,40 @@ final class MidaToolEvidence
         return array_values(array_unique($found));
     }
 
+    /**
+     * LF-101119 — does the text carry any of these identifiers? Substring
+     * match, so a known number glued to another digit («298765432 2») or an
+     * email inside a longer token still counts (a1 delta LOW, t3z). Erring
+     * towards true only erases more.
+     *
+     * @param array<int, string> $known
+     */
+    private static function carriesAnyOf(string $text, array $known): bool
+    {
+        if (array_intersect(self::identifiersIn($text), $known) !== []) {
+            return true;
+        }
+        $lower = mb_strtolower($text);
+        preg_match_all('/\d(?:[\d .()+-]*\d)?/', $text, $runs);
+        $digitRuns = array_map(static fn ($run) => preg_replace('/\D/', '', $run), $runs[0]);
+        foreach ($known as $id) {
+            if (str_contains($id, '@')) {
+                if (str_contains($lower, $id)) {
+                    return true;
+                }
+
+                continue;
+            }
+            foreach ($digitRuns as $digits) {
+                if (str_contains($digits, $id)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /** @return array<int, string> the people's identifiers, normalised */
     private static function identifierSet(array $identifiers): array
     {
@@ -435,7 +469,7 @@ final class MidaToolEvidence
     {
         // Any of these people's own identifiers anywhere in the call (another
         // key, free text) vetoes the proof (a2 delta LOW, t3y).
-        if ($known === [] || array_intersect(self::identifiersIn($encoded), $known) !== []) {
+        if ($known === [] || self::carriesAnyOf($encoded, $known)) {
             return false;
         }
         $proven = 0;
