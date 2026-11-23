@@ -364,7 +364,7 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->assertStringContainsString('**Ação por confirmar ('.$reference.'):', $message->content);
         $this->assertSame($message->content, $json['action']['content']);
         // t44 a1 MED-1: untrusted like the typed answer carrying the same block (the remember guard).
-        $this->assertTrue((bool) $message->untrusted_content);
+        $this->assertTrue($message->tool_calls['untrusted_content'] ?? null);
         $row = DB::table('mida_write_actions')->where('user_id', $user->id)->sole();
         $this->assertSame($reference, $row->reference);
         $this->assertNotNull($row->presented_at);
