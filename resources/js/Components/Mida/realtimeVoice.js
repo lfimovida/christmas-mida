@@ -30,6 +30,24 @@ export function usagePayload(usage) {
 }
 
 /**
+ * The body POSTed to USAGE_URL for one finished transcription of what the person
+ * said (`conversation.item.input_audio_transcription.completed`), or null. The
+ * transcription model bills its own tokens apart from the response (Francisco's
+ * review 23/11: they were never counted). Token usage only: a `duration` usage
+ * (whisper-style, billed per second) carries no tokens to record.
+ */
+export function transcriptionUsagePayload(usage) {
+    if (!usage || typeof usage !== "object" || usage.type === "duration") return null;
+    const details = usage.input_token_details && typeof usage.input_token_details === "object" ? usage.input_token_details : null;
+    const input = details
+        ? { text_tokens: details.text_tokens ?? 0, audio_tokens: details.audio_tokens ?? 0 }
+        : { audio_tokens: usage.input_tokens ?? 0 };
+    const output = { text_tokens: usage.output_tokens ?? 0 };
+    if (!details && usage.input_tokens == null && usage.output_tokens == null) return null;
+    return { kind: "transcription", usage: { input_token_details: input, output_token_details: output } };
+}
+
+/**
  * The one wait that cannot come from the server: the session request itself
  * (every other timeout arrives IN its response, from MIDA_REALTIME_*).
  */
@@ -174,6 +192,33 @@ export function createToolTurn(send) {
     };
 }
 
+// ── The person's side of the chat ───────────────────────────────────────────
+// What the person says is transcribed by Azure AFTER her answer has often begun,
+// so a bubble created only on the transcript lands below her reply. The bubble
+// is opened when the audio is committed (before the response) and filled in
+// when the transcript arrives. With transcription off it says so instead of
+// waiting forever (LF-1919, André on DEV 20/11).
+
+export const USER_PENDING_TEXT = "…";
+export const USER_UNTRANSCRIBED_TEXT = "(mensagem de voz)";
+export const USER_FAILED_TEXT = "(não foi possível transcrever)";
+
+/**
+ * The chat message for one spoken turn of the person.
+ * @param {string} itemId the realtime conversation item
+ * @param {"committed"|"completed"|"failed"} stage
+ * @param {{ text?: string, transcription?: boolean }} [opts]
+ */
+export function userTurnMessage(itemId, stage, { text = "", transcription = true } = {}) {
+    const id = `rt-u-${itemId}`;
+    if (stage === "committed") {
+        return { id, role: "user", content: transcription ? USER_PENDING_TEXT : USER_UNTRANSCRIBED_TEXT, done: !transcription };
+    }
+    const clean = String(text ?? "").trim();
+    if (stage === "completed" && clean) return { id, role: "user", content: clean, done: true };
+    return { id, role: "user", content: USER_FAILED_TEXT, done: true };
+}
+
 // ── Incoming events ─────────────────────────────────────────────────────────
 
 /**
@@ -181,7 +226,8 @@ export function createToolTurn(send) {
  * events are ignored (the API sends many more than we use).
  *
  * @param {object} h handlers: onResponseCreated, onResponseDone(id, usage), onAssistantDelta(id, delta),
- *   onAssistantDone(id, text), onUserTranscript(id, text), onSpeechStarted, onSpeechStopped,
+ *   onAssistantDone(id, text), onUserCommitted(id), onUserTranscript(id, text), onUserTranscriptFailed(id),
+ *   onSpeechStarted, onSpeechStopped,
  *   onAudioStarted, onAudioStopped, onFunctionCall({ callId, name, arguments }), onError(message)
  */
 export function createRealtimeDispatcher(h) {
@@ -201,8 +247,14 @@ export function createRealtimeDispatcher(h) {
             case "response.output_audio_transcript.done":
                 call("onAssistantDone", evt.response_id ?? evt.item_id ?? "rt", String(evt.transcript ?? ""));
                 break;
+            case "input_audio_buffer.committed":
+                call("onUserCommitted", evt.item_id ?? "u");
+                break;
             case "conversation.item.input_audio_transcription.completed":
-                call("onUserTranscript", evt.item_id ?? "u", String(evt.transcript ?? "").trim());
+                call("onUserTranscript", evt.item_id ?? "u", String(evt.transcript ?? "").trim(), evt.usage ?? null);
+                break;
+            case "conversation.item.input_audio_transcription.failed":
+                call("onUserTranscriptFailed", evt.item_id ?? "u");
                 break;
             case "input_audio_buffer.speech_started":
                 call("onSpeechStarted");

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiUrl } from "@/Utils/apiUrl";
 import {
+    userTurnMessage,
     amplitudeToViseme,
     bargeInEvents,
     createRealtimeDispatcher,
@@ -16,6 +17,7 @@ import {
     REPORT_URL,
     USAGE_URL,
     usagePayload,
+    transcriptionUsagePayload,
     wantsSpeechFallback,
 } from "./realtimeVoice";
 
@@ -183,6 +185,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             pc: null, channel: null, mic: null, audio: null, ctx: null, analyser: null, raf: null, turn: null,
             // From the session response (MIDA_REALTIME_*); defaults until it arrives.
             lipsync: lipsyncThresholds(null), toolTimeoutMs: 60000, manual: false, fallback: null, connected: false,
+            transcription: true,
         };
         // MIDA_REALTIME_FALLBACK=speech: hand over to today's speech chain instead of failing.
         // WebRTC never came up after a good mint: tell the server's breaker (it counts
@@ -218,6 +221,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             session.lipsync = lipsyncThresholds(data.lipsync);
             session.toolTimeoutMs = timeoutMs(data.tool_timeout_ms, 60000);
             session.manual = data.turn_detection === "none";
+            session.transcription = data.transcription !== false;
             session.fallback = data.fallback ?? null;
             const mic = await navigator.mediaDevices.getUserMedia({
                 audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -277,9 +281,15 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                     transcriptsRef.current.delete(id);
                     if (final) onMessageRef.current?.({ id: `rt-${id}`, role: "assistant", content: final, done: true });
                 },
-                onUserTranscript: (id, text) => {
-                    if (text) onMessageRef.current?.({ id: `rt-u-${id}`, role: "user", content: text, done: true });
+                // The person's bubble opens on commit (above her reply) and fills on the transcript.
+                onUserCommitted: (id) => onMessageRef.current?.(userTurnMessage(id, "committed", { transcription: session.transcription })),
+                onUserTranscript: (id, text, usage) => {
+                    onMessageRef.current?.(userTurnMessage(id, "completed", { text }));
+                    // The transcription model's own tokens (recorded under that model).
+                    const body = transcriptionUsagePayload(usage);
+                    if (body) window.axios.post(apiUrl(USAGE_URL), body, { timeout: session.toolTimeoutMs }).catch(() => {});
                 },
+                onUserTranscriptFailed: (id) => onMessageRef.current?.(userTurnMessage(id, "failed")),
                 // Barge-in: the person talks over her.
                 onSpeechStarted: () => {
                     if (speakingRef.current || session.turn.responseActive) cancelSpeech();
