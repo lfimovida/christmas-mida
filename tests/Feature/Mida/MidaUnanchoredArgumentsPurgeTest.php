@@ -188,13 +188,48 @@ class MidaUnanchoredArgumentsPurgeTest extends TestCase
             'role' => 'assistant', 'content_format' => 'legacy', 'content' => 'DERIVED', 'tool_calls' => ['tool_evidence' => [$r]],
         ]));
 
-        $plan = $service->argumentPurgePlan(['Synthetic Same Name'], ['245678913', 'synthetic.same@cliente.test', '912 345 678']);
+        $plan = $service->argumentPurgePlan(['Synthetic Same Name'], ['245678913', 'synthetic.same@cliente.test', '912 345 678'], [], [['245678913']]);
 
         $this->assertEqualsCanonicalizing([$messages[0]->id, $messages[1]->id, $messages[2]->id], $plan['argument_message_ids']);
         $this->assertNotContains(hash('sha256', $namesake), $plan['argument_receipts']);
 
         // Without identifiers (nothing known) the name alone still decides, as before.
         $this->assertContains($messages[3]->id, $service->argumentPurgePlan(['Synthetic Same Name'])['argument_message_ids']);
+    }
+
+    /**
+     * LF-101144 (t44 re-audit MED) — a different NIF proves «another person» only
+     * when this person's own NIF is known: with no NIF on file (email/phone only),
+     * or with the NIF a call carried since corrected, the receipt is erased.
+     */
+    public function test_an_unknown_or_changed_nif_never_proves_a_namesake(): void
+    {
+        $user = $this->staff('CEO', 'homonym-nif@synthetic.test');
+        $service = app(MidaToolEvidence::class);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $store = function (array $args) use ($service, $user, $chat) {
+            $receipt = $service->capture('search_user_manual', $args, ['ok' => true, 'content' => '{"passages":[]}'], $user, $service->manualStamp());
+            $chat->messages()->create(['role' => 'assistant', 'content_format' => 'legacy', 'content' => 'DERIVED', 'tool_calls' => ['tool_evidence' => [$receipt]]]);
+
+            return $receipt;
+        };
+        $call = $store(['name' => 'Synthetic Nif Person', 'nif' => '298765432']);
+
+        // No NIF on file: email and phone are known, the NIF in the call proves nothing.
+        $noNif = $service->argumentPurgePlan(['Synthetic Nif Person'], ['nif.person@cliente.test', '912 345 678'], [], [[]]);
+        $this->assertContains(hash('sha256', $call), $noNif['argument_receipts']);
+
+        // The NIF was corrected after the search: the old one is still theirs.
+        $changed = $service->argumentPurgePlan(['Synthetic Nif Person'], ['245678913'], [], [['245678913', '298765432']]);
+        $this->assertContains(hash('sha256', $call), $changed['argument_receipts']);
+
+        // Two people, one without a NIF: nobody's NIF proves the shared name away.
+        $mixed = $service->argumentPurgePlan(['Synthetic Nif Person'], ['245678913', 'b@cliente.test'], [], [['245678913'], []]);
+        $this->assertContains(hash('sha256', $call), $mixed['argument_receipts']);
+
+        // Known and different: still the namesake's, kept.
+        $known = $service->argumentPurgePlan(['Synthetic Nif Person'], ['245678913'], [], [['245678913']]);
+        $this->assertNotContains(hash('sha256', $call), $known['argument_receipts']);
     }
 
     public function test_the_process_number_matches_whatever_identifiers_the_call_carries(): void
@@ -225,6 +260,35 @@ class MidaUnanchoredArgumentsPurgeTest extends TestCase
 
         $this->assertContains($mineMessage->id, $plan['argument_message_ids']);
         $this->assertNotContains($theirsMessage->id, $plan['argument_message_ids']);
+    }
+
+    /** LF-101144 — credit withdrawal: a holder without a NIF, or whose NIF changed, loses the namesake proof. */
+    public function test_the_credit_plans_erase_a_named_call_when_the_holders_nif_is_unknown_or_changed(): void
+    {
+        $user = $this->staff('CEO', 'credit-nif@synthetic.test');
+        $service = app(MidaToolEvidence::class);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $store = function (array $args) use ($service, $user, $chat): int {
+            $receipt = $service->capture('search_user_manual', $args, ['ok' => true, 'content' => '{"passages":[]}'], $user, $service->manualStamp());
+
+            return $chat->messages()->create(['role' => 'assistant', 'content' => 'DERIVED', 'tool_calls' => ['tool_evidence' => [$receipt]]])->id;
+        };
+
+        // No NIF on the holder nor on the consent.
+        [$noNif, $noNifHolder] = $this->creditProcess($user, 'LF-CREDIT-NONIF', 'Synthetic Sem Nif', '');
+        $call = $store(['name' => 'Synthetic Sem Nif', 'nif' => '298765432']);
+        $this->assertContains($call, RgpdConsentWithdrawalService::midaPurgePlan($noNif)['argument_message_ids']);
+        $this->assertContains($call, RgpdConsentWithdrawalService::midaPurgePlan($noNif, $noNifHolder)['argument_message_ids']);
+
+        // NIF corrected after the search: the consent still holds the old one.
+        [$changed, $changedHolder] = $this->creditProcess($user, 'LF-CREDIT-NIFCHG', 'Synthetic Nif Mudado', '245678913');
+        $changedHolder->forceFill(['nif' => '232012345'])->save();
+        $old = $store(['name' => 'Synthetic Nif Mudado', 'nif' => '245678913']);
+        $other = $store(['name' => 'Synthetic Nif Mudado', 'nif' => '298765432']);
+        foreach ([RgpdConsentWithdrawalService::midaPurgePlan($changed->fresh()), RgpdConsentWithdrawalService::midaPurgePlan($changed->fresh(), $changedHolder->fresh())] as $plan) {
+            $this->assertContains($old, $plan['argument_message_ids']);
+            $this->assertNotContains($other, $plan['argument_message_ids'], 'a NIF known to be another person still proves a namesake');
+        }
     }
 
     /**
@@ -266,7 +330,7 @@ class MidaUnanchoredArgumentsPurgeTest extends TestCase
         $erasedIds = array_map($message, $erased);
         $keptIds = array_map($message, $kept);
 
-        $plan = $service->argumentPurgePlan(['Ana Synthetic Silva'], ['245678913', 'ana.synthetic@cliente.test', '00351912345678']);
+        $plan = $service->argumentPurgePlan(['Ana Synthetic Silva'], ['245678913', 'ana.synthetic@cliente.test', '00351912345678'], [], [['245678913']]);
 
         $this->assertEqualsCanonicalizing($erasedIds, $plan['argument_message_ids']);
         foreach ($keptIds as $id) {
