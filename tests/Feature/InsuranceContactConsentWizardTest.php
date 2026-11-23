@@ -661,7 +661,11 @@ class InsuranceContactConsentWizardTest extends TestCase
             ->assertJsonPath('errors.contact.0', 'Tem de escolher pelo menos uma forma de contacto. Se não escolher nenhuma, a sua proposta de seguro será cancelada.');
         $this->assertFalse(ClientContactConsent::refusedAll($holder));
 
-        $this->post(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+        // LF-101116: the cancellation without the holder's NIF records nothing.
+        $this->postJson(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->assertStatus(422)->assertJsonPath('errors.contact_nif.0', \App\Services\Insurance\ContactPreferences::NIF_MESSAGES['formal']['missing']);
+        $this->assertFalse(ClientContactConsent::refusedAll($holder));
+        $this->post(route('public.insurance-rgpd.contact', ['token' => $consent->token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true, 'nif' => (string) $holder->taxpayer_number])
             ->assertSessionHas('insurance_rgpd_contact_cancelled', true);
         $this->assertSame('insurance-cancelled', \App\Models\Proposal::find($consent->proposal_id)->status->slug);
         $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))->assertInertia(fn ($page) => $page->where('contact.proposalCancelled', true));
@@ -691,6 +695,36 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->assertTrue($consent->fresh()->isSigned());
         $this->assertSame(['email' => true, 'whatsapp' => true], ClientContactConsent::currentFor($holder));
         $this->assertDatabaseHas('client_contact_consents', ['consentable_id' => $holder->id, 'channel' => 'whatsapp', 'granted' => true, 'source' => 'client_page', 'consent_text' => 'Aceita ser contactado(a) por WhatsApp?']);
+    }
+
+    /**
+     * LF-101108 × LF-101116 — «Aceito» continued from the both-«Não» warning (the warning sits in the
+     * answer form): a missing or wrong NIF records nothing and signs nothing; the right one cancels the
+     * proposal, and the consent is not signed on a cancelled proposal.
+     */
+    public function test_aceito_with_both_no_needs_the_holders_nif_and_never_signs(): void
+    {
+        $this->rgpdOn();
+        \App\Models\ProposalStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'insurance-cancelled', 'business_sector_id' => 1]);
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $holder = Policyholder::sole();
+        $rows = ClientContactConsent::count();
+        $none = ['email' => false, 'whatsapp' => false, 'confirm_none' => true];
+
+        foreach (['missing' => [], 'mismatch' => ['nif' => '999999990']] as $outcome => $nif) {
+            $this->postJson(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => $none + $nif])
+                ->assertStatus(422)->assertJsonPath('errors.contact_nif.0', \App\Services\Insurance\ContactPreferences::NIF_MESSAGES['formal'][$outcome]);
+            $this->assertTrue($consent->fresh()->isPending(), "{$outcome}: nothing signed");
+            $this->assertSame($rows, ClientContactConsent::count(), "{$outcome}: nothing recorded");
+            $this->assertFalse(\App\Services\Insurance\ContactPreferences::isCancelled(\App\Models\Proposal::find($consent->proposal_id)), "{$outcome}: not cancelled");
+        }
+
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => $none + ['nif' => (string) $holder->taxpayer_number]])
+            ->assertRedirect(route('public.insurance-rgpd.show', ['token' => $consent->token]));
+        $this->assertTrue(\App\Services\Insurance\ContactPreferences::isCancelled(\App\Models\Proposal::find($consent->proposal_id)), 'the right NIF cancels the proposal');
+        $this->assertFalse($consent->fresh()->isSigned(), 'and signs nothing on the cancelled proposal');
     }
 
     /**
@@ -868,7 +902,7 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->post(route('proposal.insurance-submit'))->assertRedirect();
         $consent = InsuranceRgpdConsent::sole();
 
-        $this->postRefusal($consent->token, ['contact' => ['email' => false, 'whatsapp' => false, 'confirm_none' => true]])->assertRedirect();
+        $this->postRefusal($consent->token, ['contact' => ['email' => false, 'whatsapp' => false, 'confirm_none' => true, 'nif' => (string) Policyholder::sole()->taxpayer_number]])->assertRedirect();
 
         $this->assertSame($cancelled->id, \App\Models\Proposal::find($consent->proposal_id)->proposal_status_id);
         $this->assertTrue($consent->fresh()->isRejected(), 'the refusal is recorded in the same request');
@@ -937,7 +971,7 @@ class InsuranceContactConsentWizardTest extends TestCase
 
     private function cancelByContact(InsuranceRgpdConsent $holder): void
     {
-        $this->post(route('public.insurance-rgpd.contact', ['token' => $holder->token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])->assertRedirect();
+        $this->post(route('public.insurance-rgpd.contact', ['token' => $holder->token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true, 'nif' => (string) Policyholder::find($holder->policyholder_id)->taxpayer_number])->assertRedirect();
         $this->assertTrue(\App\Services\Insurance\ContactPreferences::isCancelled(\App\Models\Proposal::find($holder->proposal_id)), 'premise: cancelled by the contact rule');
     }
 
