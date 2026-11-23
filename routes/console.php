@@ -92,6 +92,15 @@ Artisan::command('inspire', function () {
 // image as the app, proc_open enabled — checked on production 29/09/2026). No
 // host cron is needed; adding one would run each task twice.
 
+// LF-100912 (LOW-1): failed_jobs is never emptied otherwise. The mida_tickets
+// and accounting queues (database driver) keep each failure forever, with the
+// whole exception text and trace. 30 days is enough to look into a failure.
+Schedule::command('queue:prune-failed --hours=720')
+    ->dailyAt('04:25')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // LF-100521: expired rows of the mail login guard's own store (MailGuardStore).
 Schedule::command('mail-guard:prune')
     ->dailyAt('04:20')

@@ -97,7 +97,21 @@ final class MidaRealtimeSession
         .'Diga «telemóvel» (nunca «celular»), «ecrã» (nunca «tela»), «utilizador» (nunca «usuário»), «ficheiro» (nunca «arquivo»), «equipa» (nunca «time»), «autocarro», «pequeno-almoço». '
         .'Use «estou a fazer», «estou a consultar» (nunca o gerúndio brasileiro «estou fazendo», «estou consultando»). '
         .'Trate a pessoa por «você» ou pelo nome, nunca por «a gente»; pronomes à portuguesa («diga-me», «envio-lhe»), nunca «me diga», «te envio». '
-        .'Fale de forma natural e breve: no máximo três frases por resposta, sem listas, sem tabelas, sem markdown e sem ler URLs. Números e datas por extenso como se diz em Portugal. ';
+        .'Fale de forma natural e breve: no máximo três frases por resposta, sem listas, sem tabelas, sem markdown e sem ler URLs. Números e datas por extenso como se diz em Portugal. '
+        .self::EUROPEAN_PORTUGUESE_ACCENT;
+
+    /**
+     * LF-1919 (André 20/11, opção 2): o vocabulário já era de Portugal, mas a VOZ
+     * soava brasileira. A pronúncia é descrita em sons, que é o que o modelo de
+     * áudio segue: vogais átonas reduzidas, «s» chiado, «t»/«d» duros.
+     */
+    public const EUROPEAN_PORTUGUESE_ACCENT = 'SOTAQUE: você é portuguesa, de Lisboa, e fala SEMPRE com pronúncia de Portugal, nunca com sotaque brasileiro. '
+        .'As vogais átonas quase desaparecem («telefone» soa «tlefone», «pequeno» soa «p\'queno», «processo» soa «prucéssu») e o «e» final quase não se ouve («tarde», «sete», «este»). '
+        .'O «s» no fim da palavra ou antes de consoante soa «ch» («os processos» soa «uch prucéssuch», «está» soa «ichtá», «mesmo» soa «mejmu»). '
+        .'«t» e «d» antes de «i» ou «e» ficam duros, NUNCA «tchi» nem «dji» («dia», «tarde», «noite», «gente», «diferente»). '
+        .'O «l» no fim é escuro («Portugal», «mil»); o «r» no início da palavra é forte. '
+        .'Ritmo de Portugal: frases mais rápidas e secas, vogais fechadas, sem cantar as frases nem esticar as vogais. '
+        .'Diga «está bem» (nunca «tá bom»), «registo», «contacto», «facto», «equipa», «propostas»; verbos na terceira pessoa com «você» ou pelo nome, nunca «tu». ';
 
     public function __construct(private readonly MidaToolRegistry $tools) {}
 
@@ -640,6 +654,9 @@ final class MidaRealtimeSession
 
     private const SOURCES = 'mida.realtime.sources.';
 
+    /** The fragment store's message when a turn's source is no longer valid (MidaFragmentStore::emitValidated). */
+    private const CONTEXT_GONE = 'O contexto da Mida deixou de estar disponível.';
+
     /** Minimum life of one voice session's sources (refreshed at each tool call); see sourcesTtl(). */
     private const SOURCES_TTL = 7200;
 
@@ -711,7 +728,7 @@ final class MidaRealtimeSession
                     function () use ($user, $groupIds, $versions, $evidence, $receipts): void {
                         $fresh = $user->fresh();
                         if ($evidence !== [] && (! $fresh || ! $receipts->valid($evidence, $fresh))) {
-                            throw new RuntimeException('O contexto da Mida deixou de estar disponível.');
+                            throw new RuntimeException(self::CONTEXT_GONE);
                         }
                         foreach (MidaMessage::query()->whereIn('id', $groupIds)->where('content', '!=', 'Removido')->lockForUpdate()->get() as $message) {
                             foreach (array_keys($versions) as $id) {
@@ -724,8 +741,15 @@ final class MidaRealtimeSession
                             $message->forceFill(['tool_calls' => $meta])->saveQuietly();
                         }
                     });
-            } catch (RuntimeException) {
-                MidaMessage::query()->whereIn('id', $groupIds)->update(['content' => 'Removido', 'tool_calls' => null]);
+            } catch (RuntimeException $e) {
+                // Only a source that stopped being valid redacts (t44 a1 LOW): a lock
+                // timeout or a DB error leaves the turns as they are, and the next
+                // tool call of the session tries the link again.
+                if ($e->getMessage() === self::CONTEXT_GONE) {
+                    MidaMessage::query()->whereIn('id', $groupIds)->update(['content' => 'Removido', 'tool_calls' => null]);
+                } else {
+                    Log::warning('Mida realtime: saved voice turns not re-linked yet', ['messages' => count($groupIds), 'error' => $e::class]);
+                }
             }
         }
     }

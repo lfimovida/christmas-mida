@@ -647,10 +647,15 @@ class FineExtractionService
         return true;
     }
 
-    /** LF-101074 — sem tipo de cenário e sem nenhuma taxa (TAN, taxa fixa, spread, meses de taxa fixa). */
+    /**
+     * LF-101074 — sem tipo de cenário e sem nenhuma taxa (TAN, taxa fixa, spread, meses de taxa fixa).
+     * «outros» conta como sem tipo: é o tipo de recurso do prompt, e o DeepSeek (DEV, 19/11) põe-no
+     * nas secções 6–8 da fine-15 onde o Azure deixava o tipo vazio. Uma oferta «outros» a sério traz taxa.
+     */
     private static function isUntypedWithoutRate(array $scenario): bool
     {
-        if (self::scalarValue($scenario['tipo_cenario'] ?? null) !== null) {
+        $type = self::scalarValue($scenario['tipo_cenario'] ?? null);
+        if ($type !== null && mb_strtolower(trim((string) $type)) !== 'outros') {
             return false;
         }
         foreach (['tan', 'taxa_fixa_taxa', 'spread', 'taxa_fixa_meses'] as $field) {
@@ -1877,6 +1882,10 @@ Campos de CADA cenário (usa exatamente estas chaves):
 - prazo_meses: duração do empréstimo em MESES (converte anos para meses)
 - tipo_taxa: "fixa", "variável" ou "mista" tal como o documento a designa
 - taxa_fixa_meses: duração EM MESES do período de taxa fixa (só em taxa fixa/mista)
+  NUMA TAXA VARIÁVEL, o período até à primeira revisão do indexante (ex.: os
+  primeiros 6 meses numa Euribor a 6 meses) NÃO é um período de taxa fixa:
+  taxa_fixa_meses e taxa_fixa_taxa ficam null, a taxa desse período vai em tan,
+  e tipo_cenario é variavel_6m/variavel_12m, não mista
 - taxa_fixa_taxa: taxa do período de taxa fixa, em percentagem (a CONTRATADA —
   ver "Base e contratado")
 - spread: spread em percentagem (Secção 4) — o CONTRATADO; em taxa mista, o do

@@ -216,6 +216,24 @@ class MidaRealtimeHistoryTest extends TestCase
         $this->assertSame(['Removido', 'Removido'], DB::table('mida_messages')->whereIn('id', [$question, $answer])->orderBy('id')->pluck('content')->all());
     }
 
+    /** t44 a1 LOW: a lock timeout or DB error while re-linking must not redact the person's turns. */
+    public function test_a_relink_that_fails_for_another_reason_leaves_the_turn_as_it_was(): void
+    {
+        $user = $this->speaker();
+        [$process] = $this->creditProcess($user, 'LF-RT-HIST-LOCK', 'Synthetic Lock Holder');
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $question = $this->turn($user, $chat, 'user', 'Como está o processo da Synthetic Lock Holder?')->assertJsonPath('saved', true)->json('id');
+
+        // Any failure other than «source no longer valid» (here the store refuses the
+        // conversation; a lock timeout takes the same path): the turn is not touched.
+        $other = $this->staff('CEO', 'rt-history-lock-other@synthetic.test');
+        DB::table('mida_conversations')->where('id', $chat->id)->update(['user_id' => $other->id]);
+        $this->readProcess($user, $process->id);
+
+        $this->assertSame('Como está o processo da Synthetic Lock Holder?', DB::table('mida_messages')->where('id', $question)->value('content'));
+        $this->assertDatabaseMissing('mida_message_proposals', ['mida_message_id' => $question]);
+    }
+
     public function test_a_turn_stays_linked_to_its_own_session_after_another_is_minted_and_withdrawal_removes_it(): void
     {
         // t41 a2: stop + restart, or a second tab. Session 1 read P; session 2 is minted

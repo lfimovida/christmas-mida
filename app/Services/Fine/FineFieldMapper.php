@@ -188,6 +188,21 @@ class FineFieldMapper
     {
         [$extracted, $confidence] = $this->normalizeFields($rawScenario, self::SCENARIO_FIELDS);
 
+        // LF-1724 — numa FINE variável, a taxa do 1.º período de revisão (até à
+        // primeira revisão da Euribor a 6/12 meses) era lida como «período de
+        // taxa fixa» e a oferta passava a «Taxa mista». Um período que não passa
+        // do prazo do indexante é esse 1.º período, não uma parte fixa: sai, e o
+        // tipo, a estrutura e a TAN inicial ficam os de uma taxa variável.
+        // A taxa desse período não se perde: passa a TAN quando a TAN veio vazia.
+        $firstRevisionTenor = $this->firstRevisionTenor($extracted);
+        if ($firstRevisionTenor !== null) {
+            if (($extracted['tan']['value'] ?? null) === null && ($extracted['taxa_fixa_taxa']['value'] ?? null) !== null) {
+                $extracted['tan'] = $extracted['taxa_fixa_taxa'];
+                $confidence['tan'] = $confidence['taxa_fixa_taxa'] ?? null;
+            }
+            unset($extracted['taxa_fixa_meses'], $extracted['taxa_fixa_taxa'], $confidence['taxa_fixa_meses'], $confidence['taxa_fixa_taxa']);
+        }
+
         // The model's own label wins; the bank's wording ("taxa mista") is the
         // fallback, and the indexante only decides when neither says anything.
         $type = SimulationScenarioType::fromText(
@@ -202,6 +217,17 @@ class FineFieldMapper
         // fixed period SHORTER than the loan is a mixed rate by definition, and
         // one that lasts the whole loan is a fixed rate — no wording needed.
         $type = $this->typeFromRateShape($extracted) ?? $type;
+
+        // LF-1724 — o tipo_cenario do modelo nasce da mesma leitura errada
+        // (vê um «período fixo» e escreve «mista»): numa taxa variável lida
+        // com o 1.º período de revisão, o tipo é o do indexante.
+        if ($firstRevisionTenor !== null) {
+            $type = match ($firstRevisionTenor) {
+                6 => SimulationScenarioType::VARIAVEL_6M,
+                12 => SimulationScenarioType::VARIAVEL_12M,
+                default => SimulationScenarioType::OUTROS,
+            };
+        }
 
         // LF-100212 — a confiança do modelo não chega (responde 1,0 quase
         // sempre): valores fora do habitual ou incoerentes entre si também vão
@@ -458,6 +484,94 @@ class FineFieldMapper
      * whole loan is a fixed rate. Returns null when there is no fixed period to
      * reason about, leaving the text classifier in charge.
      */
+    /** #1033 — pontos percentuais: 3,40 e 3,4 são a mesma taxa; 1,9 e 3,4 não. */
+    private const SAME_RATE_TOLERANCE = 0.05;
+
+    /**
+     * LF-1724 — the index tenor in months when the «fixed period» the model read
+     * is only the first revision period of a variable rate: it is no longer
+     * than the tenor (6 months for Euribor a 6 meses) and the document's own
+     * wording (`tipo_taxa`, «tal como o documento a designa») does not say
+     * «mista» or «fixa». `tipo_cenario` is not asked: it is the model's label,
+     * born of the same misreading. A fixed period longer than the tenor is a
+     * real fixed leg (Santander: «fixa nos primeiros 24 meses e depois
+     * variável»). Null otherwise.
+     */
+    private function firstRevisionTenor(array $extracted): ?int
+    {
+        $fixedMonths = (float) ($extracted['taxa_fixa_meses']['value'] ?? 0);
+        if ($fixedMonths <= 0) {
+            return null;
+        }
+
+        $wording = self::flatText($extracted['tipo_taxa']['value'] ?? null);
+        if (str_contains($wording, 'mista') || str_contains($wording, 'fixa')) {
+            return null;
+        }
+
+        // #1033 a1 (t43): a promoção real — «1,9% fixa nos primeiros 6 meses,
+        // depois Euribor 6M + spread» — também cabe no prazo do indexante. O que
+        // a distingue do 1.º período de revisão é a taxa: a do 1.º período É a
+        // TAN; uma taxa fixa diferente da TAN é uma perna fixa a sério e fica
+        // mista, como no main. Sem uma das duas não há como comparar: a taxa
+        // fixa sozinha passa a TAN (abaixo), a TAN sozinha não decide nada.
+        $fixedRate = $extracted['taxa_fixa_taxa']['value'] ?? null;
+        $tan = $extracted['tan']['value'] ?? null;
+        if (is_numeric($fixedRate) && is_numeric($tan) && abs((float) $fixedRate - (float) $tan) > self::SAME_RATE_TOLERANCE) {
+            return null;
+        }
+
+        $tenor = self::indexTenorMonths($extracted['indexante']['value'] ?? null)
+            ?? match (self::flatText($extracted['tipo_cenario']['value'] ?? null)) {
+                SimulationScenarioType::VARIAVEL_6M => 6,
+                SimulationScenarioType::VARIAVEL_12M => 12,
+                default => null,
+            };
+
+        return $tenor !== null && $fixedMonths <= $tenor ? $tenor : null;
+    }
+
+    /**
+     * Months of a Euribor tenor: «Euribor a 6 meses», «Euribor 12M», «E6M»,
+     * «seis meses», «180 dias», «semestral», «Euribor 6-meses», a bare
+     * «Euribor 6». Null when it is not a Euribor or names no tenor.
+     */
+    public static function indexTenorMonths(?string $indexante): ?int
+    {
+        $flat = str_replace(['-', '_'], ' ', self::flatText($indexante));
+        if (! str_contains($flat, 'euribor') && ! preg_match('/\be(1|3|6|12)m\b/', $flat)) {
+            return null;
+        }
+        $flat = str_replace(['tres', 'seis', 'doze', ' um mes', ' um ano', ' 1 ano'], ['3', '6', '12', ' 1 mes', ' 12 meses', ' 12 meses'], $flat);
+
+        // #1033 delta review: the stated tenor first. A day-count note («base
+        // 360 dias»), «revisão anual» or «média mensal» elsewhere in the text
+        // must not beat «a 6 meses».
+        if (preg_match('/\be(1|3|6|12)m\b/', $flat, $m)
+            || preg_match('/euribor\D{0,4}\b(1|3|6|12)\s*(m|mes|meses|month|months)\b/', $flat, $m)
+            || preg_match('/euribor\D{0,4}\b(1|3|6|12)\b(?!\s*[,.]?\d*\s*%)(?!\s*[,.]\d)/', $flat, $m)) {
+            return (int) $m[1];
+        }
+
+        // Fallbacks, only right after «euribor»: «Euribor a 180 dias», «Euribor semestral».
+        if (preg_match('/euribor\D{0,4}\b(30|90|180|360|365)\s*dias\b/', $flat, $m)) {
+            return ['30' => 1, '90' => 3, '180' => 6, '360' => 12, '365' => 12][$m[1]];
+        }
+        if (preg_match('/euribor\s+(?:a\s+)?(trimestral|semestral)\b/', $flat, $m)) {
+            return $m[1] === 'semestral' ? 6 : 3;
+        }
+
+        return null;
+    }
+
+    private static function flatText(?string $text): string
+    {
+        $s = mb_strtolower(trim((string) $text));
+        $ascii = $s === '' ? '' : @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s);
+
+        return $ascii === false ? $s : (string) $ascii;
+    }
+
     private function typeFromRateShape(array $extracted): ?string
     {
         $fixedMonths = $extracted['taxa_fixa_meses']['value'] ?? null;

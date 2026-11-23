@@ -1,7 +1,11 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { X } from "lucide-react";
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import axios from "axios";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Dialog, DialogOverlay, DialogPortal } from "@/Components/ui/dialog";
+import { useAskDialog } from "@/Components/AskDialog";
 import { handleToast, toastFlash } from "@/Components/toast";
 import ReconnectBanner from "@/Components/ProcessEmail/ReconnectBanner";
 import AiSummary from "@/Components/ProcessEmail/AiSummary";
@@ -454,16 +458,89 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
     );
 }
 
-function Composer({ mode, email, send, onClose }) {
-    const defaults = composeDefaults(mode, email, send.from);
-    const [to, setTo] = useState(defaults.to.join(", "));
-    const [cc, setCc] = useState(defaults.cc.join(", "));
+// LF-101049 — o compositor é o diálogo da plataforma (Radix): Esc, clique
+// fora e ✕ fecham, o Tab fica preso no diálogo e o foco volta ao botão que o
+// abriu. Com texto escrito, fechar pergunta «Descartar o email?» primeiro.
+// Nos telemóveis (< 640 px) continua a ser uma folha que sobe do fundo.
+// Com o aviso de cookies aberto: a folha sobe acima dele e a altura máxima
+// desconta o aviso (o topo nunca sai do ecrã); a partir de sm: o diálogo
+// centra-se na faixa ACIMA do aviso, não na janela inteira.
+export const composerIsDirty = (initial, current) =>
+    current.to !== initial.to
+    || current.cc !== initial.cc
+    || current.subject.trim() !== ""
+    || current.body !== initial.body;
+
+export const DISCARD_DRAFT_QUESTION = {
+    title: "Descartar o email?",
+    message: "O que escreveste neste email perde-se.",
+    confirmLabel: "Descartar",
+    cancelLabel: "Continuar a escrever",
+    tone: "danger",
+};
+
+// Sem rascunho fecha logo; com rascunho só fecha se ela confirmar.
+export async function closeComposer({ dirty, ask, onClose }) {
+    if (dirty && !(await ask(DISCARD_DRAFT_QUESTION))) return false;
+    onClose();
+    return true;
+}
+
+export function Composer({ mode, email, send, onClose }) {
+    const [dirty, setDirty] = useState(false);
+    const [ask, askDialog] = useAskDialog();
+    const contentRef = useRef(null);
+    // O compositor abre sem DialogTrigger, por isso o Radix não sabe a que
+    // botão devolver o foco ao fechar (ia para o <body>). Guarda-se o que
+    // tinha o foco no primeiro render («Escrever», «Responder»…) e volta-se lá.
+    const [opener] = useState(() => (typeof document !== "undefined" ? document.activeElement : null));
+
+    // Esc, o clique fora (onOpenChange do Radix), ✕ e «Cancelar» passam todos por aqui.
+    const requestClose = () => closeComposer({ dirty, ask, onClose });
+
+    return (
+        <Dialog open onOpenChange={(open) => { if (!open) requestClose(); }}>
+            <DialogPortal>
+                <DialogOverlay />
+                <DialogPrimitive.Content
+                    ref={contentRef}
+                    aria-describedby={undefined}
+                    onOpenAutoFocus={(e) => {
+                        const body = contentRef.current?.querySelector("textarea");
+                        if (body) { e.preventDefault(); body.focus(); }
+                    }}
+                    onCloseAutoFocus={(e) => {
+                        if (opener instanceof HTMLElement && opener.isConnected) { e.preventDefault(); opener.focus(); }
+                    }}
+                    className="lf-lift-above-cookies fixed inset-x-0 z-50 max-h-[95dvh] [html.lf-cookie-notice-open_&]:max-h-[calc(95dvh_-_var(--lf-cookie-notice-height,0px))] overflow-y-auto rounded-t-2xl bg-white p-4 shadow-lg focus:outline-none sm:left-1/2 sm:right-auto sm:w-[calc(100%-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:translate-y-1/2 sm:[--lf-lift-base:calc((100vh_-_var(--lf-cookie-notice-height,0px))/2)] sm:rounded-2xl sm:p-5"
+                >
+                    <ComposerForm mode={mode} email={email} send={send} onCancel={requestClose} onSent={onClose} onDirtyChange={setDirty} titleAs={DialogPrimitive.Title} />
+                    {askDialog}
+                </DialogPrimitive.Content>
+            </DialogPortal>
+        </Dialog>
+    );
+}
+
+const COMPOSER_TITLES = { new: "Novo email", reply: "Responder", reply_all: "Responder a todos", forward: "Encaminhar" };
+
+export function ComposerForm({ mode, email, send, onCancel, onSent, onDirtyChange = () => {}, titleAs: TitleTag = "h2" }) {
+    const [initial] = useState(() => {
+        const defaults = composeDefaults(mode, email, send.from);
+        return { to: defaults.to.join(", "), cc: defaults.cc.join(", "), body: composeBody(mode, email) };
+    });
+    const [to, setTo] = useState(initial.to);
+    const [cc, setCc] = useState(initial.cc);
     const [subject, setSubject] = useState("");
-    const [body, setBody] = useState(composeBody(mode, email));
+    const [body, setBody] = useState(initial.body);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(null);
 
-    const title = { new: "Novo email", reply: "Responder", reply_all: "Responder a todos", forward: "Encaminhar" }[mode];
+    const title = COMPOSER_TITLES[mode];
+
+    useEffect(() => {
+        onDirtyChange(composerIsDirty(initial, { to, cc, subject, body }));
+    }, [to, cc, subject, body]);
 
     const submit = async (e) => {
         e.preventDefault();
@@ -485,7 +562,7 @@ function Composer({ mode, email, send, onClose }) {
                 body,
             });
             handleToast({ message: data.message || "Email enviado.", type: "success" });
-            onClose();
+            onSent();
             router.reload({ only: ["emails", "selected", "unread"], preserveScroll: true });
         } catch (err) {
             setError(firstError(err, "Não foi possível enviar o email."));
@@ -495,39 +572,39 @@ function Composer({ mode, email, send, onClose }) {
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-            <form onSubmit={submit} className="w-full sm:max-w-2xl max-h-[95vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 shadow-lg" data-testid="composer">
-                <div className="flex items-center justify-between">
-                    <h2 className="text-lg font-extrabold text-primary">{title}</h2>
-                    <button type="button" onClick={onClose} className="text-sm text-neutral-500" aria-label="Fechar">✕</button>
-                </div>
-                <p className="mt-1 text-xs text-neutral-500">Sai da tua caixa <strong>{send.from}</strong>{email?.process ? `, no processo ${email.process.number} (com o token no assunto)` : ""}.</p>
-                <label className="mt-3 block text-xs font-bold text-neutral-600">Para
-                    <input value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" placeholder="nome@exemplo.pt, outro@exemplo.pt" />
+        <form onSubmit={submit} data-testid="composer">
+            <div className="flex items-center justify-between gap-2">
+                <TitleTag className="text-lg font-extrabold text-primary">{title}</TitleTag>
+                <button type="button" onClick={onCancel} className="-mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-neutral-700 hover:bg-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-8 sm:w-8" aria-label="Fechar">
+                    <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+            </div>
+            <p className="mt-1 text-xs text-neutral-500">Sai da tua caixa <strong>{send.from}</strong>{email?.process ? `, no processo ${email.process.number} (com o token no assunto)` : ""}.</p>
+            <label className="mt-3 block text-xs font-bold text-neutral-600">Para
+                <input value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" placeholder="nome@exemplo.pt, outro@exemplo.pt" />
+            </label>
+            <label className="mt-2 block text-xs font-bold text-neutral-600">Cc
+                <input value={cc} onChange={(e) => setCc(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" />
+            </label>
+            {mode === "new" ? (
+                <label className="mt-2 block text-xs font-bold text-neutral-600">Assunto
+                    <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" />
                 </label>
-                <label className="mt-2 block text-xs font-bold text-neutral-600">Cc
-                    <input value={cc} onChange={(e) => setCc(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" />
-                </label>
-                {mode === "new" ? (
-                    <label className="mt-2 block text-xs font-bold text-neutral-600">Assunto
-                        <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" />
-                    </label>
-                ) : (
-                    <p className="mt-2 text-xs text-neutral-600"><span className="font-bold">Assunto:</span> {composeSubject(mode, email)}</p>
-                )}
-                {mode === "forward" && email.attachments.some((a) => a.url) && (
-                    <p className="mt-2 text-xs text-neutral-600">Anexos: {email.attachments.filter((a) => a.url).map((a) => a.name).join(", ")}</p>
-                )}
-                <label className="mt-2 block text-xs font-bold text-neutral-600">Mensagem
-                    <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" autoFocus />
-                </label>
-                {error && <p className="mt-2 text-xs font-semibold text-red-700" role="alert">{error}</p>}
-                <div className="mt-3 flex justify-end gap-2">
-                    <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-neutral-300 text-sm font-bold text-neutral-600">Cancelar</button>
-                    <button type="submit" disabled={busy} className="bg-primary text-white px-5 py-2 rounded-lg text-sm font-bold hover:bg-primary/90 disabled:opacity-60">{busy ? "A enviar…" : "Enviar"}</button>
-                </div>
-            </form>
-        </div>
+            ) : (
+                <p className="mt-2 text-xs text-neutral-600"><span className="font-bold">Assunto:</span> {composeSubject(mode, email)}</p>
+            )}
+            {mode === "forward" && email.attachments.some((a) => a.url) && (
+                <p className="mt-2 text-xs text-neutral-600">Anexos: {email.attachments.filter((a) => a.url).map((a) => a.name).join(", ")}</p>
+            )}
+            <label className="mt-2 block text-xs font-bold text-neutral-600">Mensagem
+                <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} className="mt-1 block w-full rounded-lg border-neutral-300 text-sm" />
+            </label>
+            {error && <p className="mt-2 text-xs font-semibold text-red-700" role="alert">{error}</p>}
+            <div className="mt-3 flex justify-end gap-2">
+                <button type="button" onClick={onCancel} className="px-4 py-2 rounded-lg border border-neutral-300 text-sm font-bold text-neutral-600">Cancelar</button>
+                <button type="submit" disabled={busy} className="bg-primary text-white px-5 py-2 rounded-lg text-sm font-bold hover:bg-primary/90 disabled:opacity-60">{busy ? "A enviar…" : "Enviar"}</button>
+            </div>
+        </form>
     );
 }
 
@@ -661,4 +738,4 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
 
 // Para os testes de render (tests/js/mailboxInbox.test.mjs): o compositor só
 // aparece depois de um clique, que um render estático não faz.
-export { Composer, EmailDetail, MailboxPanel };
+export { EmailDetail, MailboxPanel };

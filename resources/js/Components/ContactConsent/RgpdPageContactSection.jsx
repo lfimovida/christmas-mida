@@ -91,6 +91,12 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     };
 
     const focusFirstQuestion = () => document.querySelector('[aria-labelledby="rgpd-contact-q-email"] [role="radio"]')?.focus();
+    // LF-101105 — «Não aceito» calls prepare() while its confirmation is still mounted, and
+    // that dialog's focus trap would pull a focus() back: the question takes it after the render.
+    const [focusQuestion, setFocusQuestion] = useState(0);
+    useEffect(() => {
+        if (focusQuestion > 0) focusFirstQuestion();
+    }, [focusQuestion]);
 
     useImperativeHandle(ref, () => ({
         prepare(onReady, { recordUnchanged = false } = {}) {
@@ -105,7 +111,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
             }
             if (missing) {
                 setTriedEmpty(true);
-                focusFirstQuestion();
+                setFocusQuestion((n) => n + 1);
                 return;
             }
             if (bothNo) {
