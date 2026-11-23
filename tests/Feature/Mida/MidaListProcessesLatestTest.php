@@ -139,10 +139,13 @@ class MidaListProcessesLatestTest extends TestCase
     }
 
     /**
-     * t40 LOW-2 #1623: more than one page (20) of newer processes the fence drops ahead of the
-     * visible ones; the scan must reach page two. A first-page-only scan returns nothing here.
+     * t40 LOW-2 #1623: a first page (20) of newer processes the scan reads but the snapshot then drops.
+     * Withdrawn and erased processes never reach the scan (the base query removes them), so the only
+     * way here is a withdrawal landing between the page query and the snapshot: simulated by revoking
+     * the 25 newest right after the first page is read. The scan must reach page two; a first-page-only
+     * scan returns nothing.
      */
-    public function test_the_scan_goes_past_a_first_page_of_withdrawn_processes(): void
+    public function test_the_scan_goes_past_a_first_page_the_snapshot_drops(): void
     {
         $this->fixture();
         $hidden = [];
@@ -152,14 +155,28 @@ class MidaListProcessesLatestTest extends TestCase
         }
         app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds(); // configures the gate connection
         $gate = DB::connection('mida_lifecycle_gate');
-        foreach ($hidden as $id) {
-            $gate->table('mida_process_lifecycles')->insert(['proposal_id' => $id, 'version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
-        }
+        $pages = 0;
+        $revoked = false;
+        DB::listen(function ($query) use (&$pages, &$revoked, $gate, $hidden) {
+            if ($revoked || $query->connectionName === 'mida_lifecycle_gate'
+                || ! preg_match('/^select (?:[`"]?proposals[`"]?\.)?[`"]?id[`"]? from [`"]?proposals[`"]?/i', $query->sql)
+                || ! str_contains($query->sql, 'limit 20')) {
+                return;
+            }
+            $pages++;
+            $revoked = true;
+            foreach ($hidden as $id) {
+                $gate->table('mida_process_lifecycles')->insert(['proposal_id' => $id, 'version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+            }
+        });
         try {
-            $this->assertSame(['LFS.11.001', 'LFS.11.002', 'LFS.11.003'], array_column($this->list(['mine' => true, 'limit' => 3])['processes'], 'number'));
+            $data = $this->list(['mine' => true, 'limit' => 3]);
         } finally {
             $gate->table('mida_process_lifecycles')->whereIn('proposal_id', $hidden)->delete();
         }
+
+        $this->assertTrue($revoked, 'the race fired after the first page');
+        $this->assertSame(['LFS.11.001', 'LFS.11.002', 'LFS.11.003'], array_column($data['processes'], 'number'));
     }
 
     /** A process withdrawn from Mida stays out, and the list still fills up to the limit. */
