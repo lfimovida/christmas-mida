@@ -270,6 +270,43 @@ class MidaListProcessesLatestTest extends TestCase
         $this->assertSame(['LFS.11.005', 'LFS.11.004', 'LFS.11.003'], array_column($data['processes'], 'number'), 'NULL last, then newest id first');
     }
 
+    /**
+     * t40 LOW-1 #1627: a page that ENDS on a NULL updated_at row. The next page must continue by id
+     * inside the NULLs; without the id bound it re-reads the same NULL rows and the list comes back empty.
+     */
+    public function test_a_page_ending_inside_the_null_rows_continues_by_id(): void
+    {
+        $p = $this->fixture();
+        $hidden = [];
+        foreach (range(1, 25) as $i) {
+            $hidden[] = $this->process(sprintf('LFS.11.6%02d', $i), now()->toDateTimeString(),
+                ['assigned_id' => $this->ceo->id, 'creator_id' => $this->ceo->id])->id;
+        }
+        // Everything NULL: the order is id desc, so the 25 newer ids fill page one and five more of page two.
+        DB::table('proposals')->whereIn('id', [...$hidden, ...array_map(fn ($k) => $p["mine{$k}"]->id, [1, 2, 3, 4, 5])])->update(['updated_at' => null]);
+        app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds(); // configures the gate connection
+        $gate = DB::connection('mida_lifecycle_gate');
+        $fired = false;
+        DB::listen(function ($query) use (&$fired, $gate, $hidden) {
+            if ($fired || $query->connectionName === 'mida_lifecycle_gate'
+                || ! preg_match('/^select .* from [`"]?proposals[`"]? .*limit 20/i', $query->sql)) {
+                return;
+            }
+            $fired = true;
+            foreach ($hidden as $id) {
+                $gate->table('mida_process_lifecycles')->insert(['proposal_id' => $id, 'version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+            }
+        });
+        try {
+            $data = $this->list(['mine' => true, 'limit' => 3]);
+        } finally {
+            $gate->table('mida_process_lifecycles')->whereIn('proposal_id', $hidden)->delete();
+        }
+
+        $this->assertTrue($fired);
+        $this->assertSame(['LFS.11.005', 'LFS.11.004', 'LFS.11.003'], array_column($data['processes'], 'number'));
+    }
+
     public function test_the_schema_offers_mine_and_says_how_to_ask_for_the_latest(): void
     {
         $defs = app(MidaToolRegistry::class)->definitionsForUser($this->ceo);
