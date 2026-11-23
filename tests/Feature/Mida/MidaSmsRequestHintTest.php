@@ -69,10 +69,13 @@ class MidaSmsRequestHintTest extends TestCase
             ['Podes mandar um email em vez de sms ao titular?'],
             ['Envia uma mensagem por WhatsApp ao cliente, ele não lê SMS'],
             ['Envia um e-mail ao cliente a confirmar o SMS que recebeu'],
+            ['Envia um SMS e um email ao cliente a dizer que a proposta está pronta'],
+            ['Manda uma SMS ou um WhatsApp à Ana, o que for mais rápido'],
             // LF-1945: SMS as a read criterion, not the thing sent (Francisco #1622).
             ['Manda-me a lista dos clientes que pediram contacto por SMS'],
             ['Envia-me quantos clientes preferem contacto por SMS'],
             ['Quais os clientes que pediram para ser contactados por SMS?'],
+            ['Envia a lista dos clientes que pediram contacto por SMS'],
             // t43 probe: told / note.
             ['Enviei um SMS ao cliente ontem, regista'],
             ['Regista uma nota: liguei e mandei SMS'],
