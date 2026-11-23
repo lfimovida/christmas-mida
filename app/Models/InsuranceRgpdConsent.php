@@ -530,6 +530,8 @@ class InsuranceRgpdConsent extends Model
                         'insurance_type' => $details?->insuranceType?->name,
                         'proposal_id' => $proposal->id,
                         'signing_url' => $consent->publicUrl(),
+                        // LF-101106 — «Reenviar pedido» after issue (annulled included, as on the page): about the policy.
+                        'policy_issued' => Policy::where('proposal_id', $proposal->id)->exists(),
                     ],
                     $proposal,
                     $consent->client_email
