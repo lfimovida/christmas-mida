@@ -190,7 +190,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                                 <RefuseAllWarning
                                     id="contact-refuse-all"
                                     message={cancellable ? REFUSE_ALL : REFUSE_ALL_KEEPS}
-                                    confirmLabel={cancellable ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
+                                    confirmLabel={askNif ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
                                     onBack={backToChoose}
                                     onConfirm={confirmNone}
                                     askNif={askNif}
