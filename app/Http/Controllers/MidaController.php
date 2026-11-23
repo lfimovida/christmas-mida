@@ -239,9 +239,9 @@ class MidaController extends Controller
         if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
             return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
         }
-        $validated = $request->validate(['usage' => 'required|array']);
+        $validated = $request->validate(['usage' => 'required|array', 'kind' => 'sometimes|in:response,transcription']);
 
-        return response()->json(['recorded' => $realtime->recordUsage($validated['usage'])]);
+        return response()->json(['recorded' => $realtime->recordUsage($validated['usage'], $validated['kind'] ?? 'response')]);
     }
 
     /**

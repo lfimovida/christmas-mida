@@ -33,6 +33,7 @@ import {
     REPORT_URL,
     USAGE_URL,
     usagePayload,
+    transcriptionUsagePayload,
     TOOL_URL,
 } from "../../resources/js/Components/Mida/realtimeVoice.js";
 
@@ -125,7 +126,7 @@ test("o despacho dos eventos do realtime chama o handler certo", () => {
         ["onResponseCreated", "r1"],
         ["onAssistantDelta", "r1", "Olá"],
         ["onAssistantDone", "r1", "Olá, Francisco."],
-        ["onUserTranscript", "i1", "Quantos processos tenho?"],
+        ["onUserTranscript", "i1", "Quantos processos tenho?", null],
         ["onSpeechStarted"],
         ["onAudioStarted"],
         ["onAudioStopped"],
@@ -341,3 +342,29 @@ test("o hook lê a flag de transcrição da sessão e abre a bolha no commit", (
     assert.match(hook, /onUserCommitted: \(id\) => onMessageRef\.current\?\.\(\{ \.\.\.userTurnMessage\(id, "committed", \{ transcription: session\.transcription \}\), sessionId: session\.id \}\)/);
     assert.match(hook, /onUserTranscriptFailed:/);
 });
+
+// Francisco 23/11 (#1580): o custo da transcrição nunca era contado.
+test("a transcrição do que a pessoa disse reporta o seu próprio uso", () => {
+    const tokens = { type: "tokens", input_tokens: 120, output_tokens: 14, input_token_details: { text_tokens: 0, audio_tokens: 120 } };
+    assert.deepEqual(transcriptionUsagePayload(tokens), {
+        kind: "transcription",
+        usage: { input_token_details: { text_tokens: 0, audio_tokens: 120 }, output_token_details: { text_tokens: 14 } },
+    });
+    assert.deepEqual(transcriptionUsagePayload({ type: "tokens", input_tokens: 80, output_tokens: 9 }), {
+        kind: "transcription",
+        usage: { input_token_details: { audio_tokens: 80 }, output_token_details: { text_tokens: 9 } },
+    }, "sem detalhe, a entrada é áudio");
+    assert.equal(transcriptionUsagePayload({ type: "duration", seconds: 3.2 }), null);
+    assert.equal(transcriptionUsagePayload(null), null);
+    assert.equal(transcriptionUsagePayload({ type: "tokens" }), null);
+
+    const got = [];
+    createRealtimeDispatcher({ onUserTranscript: (...a) => got.push(a) })({
+        type: "conversation.item.input_audio_transcription.completed", item_id: "i7", transcript: " Olá ", usage: tokens,
+    });
+    assert.deepEqual(got, [["i7", "Olá", tokens]]);
+
+    const src = read("resources/js/Components/Mida/useMidaRealtimeVoice.js");
+    assert.match(src, /onUserTranscript: \(id, text, usage\) => \{[\s\S]*?const body = transcriptionUsagePayload\(usage\);\s*if \(body\) window\.axios\.post\(apiUrl\(USAGE_URL\), body,/);
+});
+

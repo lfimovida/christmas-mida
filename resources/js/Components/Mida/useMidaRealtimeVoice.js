@@ -19,6 +19,7 @@ import {
     REPORT_URL,
     USAGE_URL,
     usagePayload,
+    transcriptionUsagePayload,
     wantsSpeechFallback,
 } from "./realtimeVoice";
 
@@ -339,7 +340,12 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                 },
                 // The person's bubble opens on commit (above her reply) and fills on the transcript.
                 onUserCommitted: (id) => onMessageRef.current?.({ ...userTurnMessage(id, "committed", { transcription: session.transcription }), sessionId: session.id }),
-                onUserTranscript: (id, text) => onMessageRef.current?.({ ...userTurnMessage(id, "completed", { text }), sessionId: session.id }),
+                onUserTranscript: (id, text, usage) => {
+                    onMessageRef.current?.({ ...userTurnMessage(id, "completed", { text }), sessionId: session.id });
+                    // The transcription model's own tokens (recorded under that model).
+                    const body = transcriptionUsagePayload(usage);
+                    if (body) window.axios.post(apiUrl(USAGE_URL), body, { timeout: session.toolTimeoutMs }).catch(() => {});
+                },
                 onUserTranscriptFailed: (id) => onMessageRef.current?.({ ...userTurnMessage(id, "failed"), sessionId: session.id }),
                 // Barge-in: the person talks over her.
                 onSpeechStarted: () => {

@@ -372,18 +372,22 @@ final class MidaRealtimeSession
     }
 
     /**
-     * Record one clamped usage block (model = the deployment). Called from here so
-     * the recorder attributes the row to this consumer (MidaProviderFactory::CONSUMERS).
+     * Record one clamped usage block. Called from here so the recorder attributes
+     * the row to this consumer (MidaProviderFactory::CONSUMERS). `response` = the
+     * realtime deployment's own turn; `transcription` = what the transcription
+     * model billed for the person's speech, under THAT model (nothing when no
+     * transcription model is configured: a browser can't invent one).
      *
      * @return bool false when there was nothing to record (all zero)
      */
-    public function recordUsage(mixed $usage): bool
+    public function recordUsage(mixed $usage, string $kind = 'response'): bool
     {
+        $model = $kind === 'transcription' ? self::transcriptionModel() : (string) self::cfg('deployment');
         $clamped = self::clampUsage($usage);
-        if (array_sum($clamped) === 0) {
+        if ($model === '' || array_sum($clamped) === 0) {
             return false;
         }
-        MidaAiUsageRecorder::recordRealtime((string) self::cfg('deployment'), $clamped);
+        MidaAiUsageRecorder::recordRealtime($model, $clamped);
 
         return true;
     }
@@ -675,9 +679,69 @@ final class MidaRealtimeSession
             }
             Cache::put(self::sourcesKey($user, $sid), $sources, self::sourcesTtl());
         });
+        $this->relinkSavedTurns($user, $sid);
     }
 
-    /** @return array{versions: array<int, int>, evidence: list<string>} */
+    /**
+     * Francisco's review 23/11 (#1586, RGPD): a spoken question is saved when its
+     * transcript lands, usually BEFORE the tool that reads the process runs, so it
+     * was stored with no link and a withdrawal left it intact. Every time the
+     * session's sources grow, the turns it already saved are linked to them too
+     * (the chat links its question to the whole turn's sources the same way).
+     * Done under the fragment store's process locks and validation: if a source
+     * stopped being valid meanwhile (withdrawn, revoked, role changed), those
+     * turns are redacted as a withdrawal would have left them.
+     */
+    private function relinkSavedTurns(User $user, string $sid): void
+    {
+        ['versions' => $versions, 'evidence' => $evidence, 'messages' => $ids] = self::sources($user, $sid);
+        if ($ids === [] || ($versions === [] && $evidence === [])) {
+            return;
+        }
+        $receipts = app(MidaToolEvidence::class);
+        $messages = MidaMessage::query()->whereIn('id', $ids)->get();
+        foreach ($messages->groupBy('conversation_id') as $conversationId => $group) {
+            $conversation = MidaConversation::query()->find($conversationId);
+            if (! $conversation) {
+                continue;
+            }
+            $groupIds = $group->map(fn (MidaMessage $m) => (int) $m->getKey())->all();
+            try {
+                app(MidaFragmentStore::class)->emitValidated($conversation, $user, $versions, [],
+                    function () use ($user, $groupIds, $versions, $evidence, $receipts): void {
+                        $fresh = $user->fresh();
+                        if ($evidence !== [] && (! $fresh || ! $receipts->valid($evidence, $fresh))) {
+                            throw new RuntimeException('O contexto da Mida deixou de estar disponível.');
+                        }
+                        foreach (MidaMessage::query()->whereIn('id', $groupIds)->where('content', '!=', 'Removido')->lockForUpdate()->get() as $message) {
+                            foreach (array_keys($versions) as $id) {
+                                DB::table('mida_message_proposals')->insertOrIgnore(['mida_message_id' => $message->getKey(), 'proposal_id' => (int) $id]);
+                            }
+                            $meta = (array) ($message->tool_calls ?? []);
+                            $meta['tool_evidence'] = array_values(array_unique(array_merge((array) ($meta['tool_evidence'] ?? []), $evidence)));
+                            $meta['tool_lead_ids'] = $receipts->leadIds($meta['tool_evidence']);
+                            $meta['tool_real_estate_ids'] = $receipts->realEstateIds($meta['tool_evidence']);
+                            $message->forceFill(['tool_calls' => $meta])->saveQuietly();
+                        }
+                    });
+            } catch (RuntimeException) {
+                MidaMessage::query()->whereIn('id', $groupIds)->update(['content' => 'Removido', 'tool_calls' => null]);
+            }
+        }
+    }
+
+    /** Remember a turn this session saved, so later sources reach it (relinkSavedTurns). */
+    private static function rememberSavedTurn(User $user, string $sid, int $messageId): void
+    {
+        Cache::lock(self::sourcesKey($user, $sid).'.lock', 10)->block(5, function () use ($user, $sid, $messageId): void {
+            $sources = self::sources($user, $sid);
+            $sources['messages'][] = $messageId;
+            $sources['messages'] = array_values(array_unique(array_map('intval', $sources['messages'])));
+            Cache::put(self::sourcesKey($user, $sid), $sources, self::sourcesTtl());
+        });
+    }
+
+    /** @return array{versions: array<int, int>, evidence: list<string>, messages: list<int>} */
     public static function sources(User $user, string $sid): array
     {
         $sources = Cache::get(self::sourcesKey($user, $sid));
@@ -685,6 +749,7 @@ final class MidaRealtimeSession
         return [
             'versions' => is_array($sources['versions'] ?? null) ? $sources['versions'] : [],
             'evidence' => is_array($sources['evidence'] ?? null) ? $sources['evidence'] : [],
+            'messages' => is_array($sources['messages'] ?? null) ? $sources['messages'] : [],
         ];
     }
 
@@ -706,7 +771,7 @@ final class MidaRealtimeSession
         $receipts = app(MidaToolEvidence::class);
 
         try {
-            return app(MidaFragmentStore::class)->emitValidated($conversation, $user, $versions, [],
+            $saved = app(MidaFragmentStore::class)->emitValidated($conversation, $user, $versions, [],
                 function () use ($conversation, $user, $role, $content, $versions, $evidence, $receipts): MidaMessage {
                     $fresh = $user->fresh();
                     if ($evidence !== [] && (! $fresh || ! $receipts->valid($evidence, $fresh))) {
@@ -735,6 +800,9 @@ final class MidaRealtimeSession
 
                     return $message;
                 });
+            self::rememberSavedTurn($user, $sid, (int) $saved->getKey());
+
+            return $saved;
         } catch (RuntimeException) {
             return null;
         }

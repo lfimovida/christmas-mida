@@ -189,6 +189,33 @@ class MidaRealtimeHistoryTest extends TestCase
         $this->assertSame(2, $chat->messages()->count());
     }
 
+    /**
+     * Francisco 23/11 (#1586, RGPD): a spoken «Como está o processo da X?» is saved
+     * when its transcript lands, BEFORE get_process runs. The previous test read the
+     * process first, which hid it: the question stayed unlinked and survived the
+     * withdrawal. Now the read re-links the turns the session already saved.
+     */
+    public function test_a_question_saved_before_the_tool_reads_the_process_is_linked_and_removed_on_withdrawal(): void
+    {
+        $user = $this->speaker();
+        [$process, , $consent] = $this->creditProcess($user, 'LF-RT-HIST-EARLY', 'Synthetic Early Holder');
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+
+        $question = $this->turn($user, $chat, 'user', 'Como está o processo da Synthetic Early Holder?')->assertJsonPath('saved', true)->json('id');
+        $this->assertDatabaseMissing('mida_message_proposals', ['mida_message_id' => $question]);
+
+        $this->readProcess($user, $process->id);
+        $answer = $this->turn($user, $chat, 'assistant', 'O processo LF-RT-HIST-EARLY está em simulação banco.')->assertJsonPath('saved', true)->json('id');
+
+        foreach ([$question, $answer] as $id) {
+            $this->assertSame([$process->id], DB::table('mida_message_proposals')->where('mida_message_id', $id)->pluck('proposal_id')->map(fn ($p) => (int) $p)->all());
+        }
+
+        $this->confirmRgpdWithdrawalWithNif();
+        $this->post(route('public.rgpd.reject', $consent->token), ['nif' => $consent->client_nif])->assertRedirect();
+        $this->assertSame(['Removido', 'Removido'], DB::table('mida_messages')->whereIn('id', [$question, $answer])->orderBy('id')->pluck('content')->all());
+    }
+
     public function test_a_turn_stays_linked_to_its_own_session_after_another_is_minted_and_withdrawal_removes_it(): void
     {
         // t41 a2: stop + restart, or a second tab. Session 1 read P; session 2 is minted
