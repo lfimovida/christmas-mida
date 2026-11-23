@@ -129,6 +129,7 @@ class MidaLeadsParityTest extends TestCase
     public function test_a_lead_whose_process_the_user_cannot_open_is_listed_without_the_link(): void
     {
         $other = User::factory()->create();
+        \App\Models\BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
         $status = \App\Models\ProposalStatus::forceCreate(['slug' => 'leads-parity', 'name' => 'Leads', 'business_sector_id' => 2]);
         $process = \App\Models\Proposal::create(['user_id' => $other->id, 'business_sector_id' => 2, 'proposal_status_id' => $status->id,
             'number' => 'LP-1', 'stage' => 'Documentos Aprovados', 'priority' => 'media']);
