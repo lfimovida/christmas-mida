@@ -25,7 +25,8 @@ import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
 import { Tabs, TabsContent } from "@/Components/ui/tabs";
 import DetailTabsBar from "@/Components/DetailTabsBar";
 import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
-import { RE_DETAIL_TABS, availableReDetailTabs, tabFromSearch, effectiveTab, urlWithTab, tabBadges, summaryTiles, stageProgress, tabForOwnerSection } from "@/lib/realEstateDetailTabs";
+import { RE_DETAIL_TABS, availableReDetailTabs, tabBadges, summaryTiles, stageProgress, tabForOwnerSection } from "@/lib/realEstateDetailTabs";
+import { useDetailTab } from "@/lib/useDetailTab";
 
 const toastErrors = (errors, fallback) => handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
 
@@ -944,22 +945,12 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
     const stages = constants.stages || [];
     const detailTabs = availableReDetailTabs(process, stages, { communications: !!teamWhatsApp });
     const detailTabsKey = detailTabs.join(",");
-    const [activeTabRaw, setActiveTabRaw] = useState(() => (
-        typeof window !== "undefined" ? tabFromSearch(window.location.search, detailTabs) : detailTabs[0]
-    ));
-    const activeTab = effectiveTab(activeTabRaw, detailTabs);
+    // O separador inicial (?tab=) e o URL (recarregar, o «voltar» e o
+    // redirect-back dos formulários mantêm-no): lib/useDetailTab, partilhado
+    // com o crédito e os seguros (LF-100389).
+    const { activeTab, chooseTab, setActiveTab: setActiveTabRaw } = useDetailTab(detailTabs);
     const badges = tabBadges(process, stages);
     const tiles = summaryTiles(process, stages, detailTabs);
-
-    // O separador vai para o URL (?tab=) sem visita Inertia: recarregar, o
-    // «voltar» e o redirect-back dos formulários mantêm-no.
-    useEffect(() => {
-        if (typeof window === "undefined") return;
-        const next = urlWithTab(window.location.href, activeTab, detailTabs);
-        if (next === window.location.href) return;
-        replaceUrlKeepingInertia(next, router);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTab, detailTabsKey]);
 
     // A faixa RGPD/contrato do Resumo aponta para secções do Proprietário.
     useEffect(() => {
@@ -1012,11 +1003,11 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                             (forceMount) e só escondidos: formulários a meio, uploads e o
                             polling continuam. O ativo vai para o URL (?tab=). Um separador
                             sem conteúdo ainda não aparece (André 18/11). */}
-                        <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
+                        <Tabs value={activeTab} onValueChange={chooseTab}>
                             {/* Abaixo de 1440 a barra desliza na horizontal; no telemóvel
                                 fica colada ao topo ao fazer scroll (DetailTabsBar, partilhada
                                 com a proposta de seguro e a apólice). */}
-                            <DetailTabsBar id="re-detail-tabs" tabs={RE_DETAIL_TABS} available={detailTabs} badges={badges} ariaLabel="Secções do processo" testIdPrefix="re-tab-" />
+                            <DetailTabsBar id="re-detail-tabs" tabs={RE_DETAIL_TABS} available={detailTabs} activeTab={activeTab} badges={badges} ariaLabel="Secções do processo" testIdPrefix="re-tab-" />
 
                             {/* Resumo — o que estava no topo da página + «O que falta». */}
                             <TabsContent value="resumo" forceMount className="mt-6 space-y-6 data-[state=inactive]:hidden">

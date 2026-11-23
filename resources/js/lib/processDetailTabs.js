@@ -85,3 +85,26 @@ export function tabFromHash(hash, available) {
     const id = String(hash || '').replace(/^#/, '');
     return id ? tabForSection(id, available) : null;
 }
+
+// ---- LF-100389 (D3): one tab state for every detail page -------------------
+// The credit process, real estate, the insurance proposal and the policy all
+// pick their starting tab, and write the active one to the URL, the same way
+// (lib/useDetailTab). These are the pure halves, tested here.
+
+/** The starting tab: the page's anchor rule first (if it has one), then ?tab=, then the first. */
+export function initialDetailTab(search, hash, available, fromHash = null) {
+    return (fromHash ? fromHash(hash, available) : null) ?? tabFromSearch(search, available);
+}
+
+/**
+ * The URL for the active tab. `dropHash`: the user chose a tab, so an anchor
+ * that opened another one no longer applies (UX U17) — without this, a reload
+ * went back to the anchor's tab.
+ */
+export function detailTabHref(href, tab, available, { dropHash = false } = {}) {
+    const next = urlWithTab(href, tab, available);
+    if (!dropHash) return next;
+    const url = new URL(next);
+    url.hash = '';
+    return url.toString();
+}
