@@ -372,30 +372,26 @@ class MidaRealtimeVoiceTest extends TestCase
     {
         [$user, $conversation, $json] = $this->voicePreviewInConversation();
         $reference = $json['action']['reference'];
-        // As the chat model calls it on the confirm turn: the same arguments, dry_run=false.
-        $args = ['all' => true, 'dry_run' => false];
-        $gate = app(\App\Services\Mida\MidaWriteGate::class);
-
-        // Spoken: «sim» and even «confirmo M-XXXX» said aloud never execute.
-        $this->assertSame(\App\Services\Mida\MidaWriteGate::REFERENCE_REQUIRED, $gate->authorize('mark_notification_read', $args, $user, (int) $conversation->id, 'sim'));
-        $this->assertSame(\App\Services\Mida\MidaWriteGate::VOICE_NOT_ACCEPTED, $gate->authorize('mark_notification_read', $args, $user, (int) $conversation->id, 'confirmo '.$reference, ['voice' => true]));
-        $this->assertSame(3, $user->unreadNotifications()->count());
-
-        // The tap sends «confirmo M-XXXX» as a written turn: the chat's registry path executes it, once.
+        $write = ['all' => true, 'dry_run' => false];
+        $provider = new \Tests\Fixtures\MidaFakeProvider;
+        $this->app->instance(\App\Services\Mida\Contracts\MidaProvider::class, $provider);
+        $provider->willCallTool('mark_notification_read', $write, 'call_spoken')->willAnswer('SPOKEN')
+            ->willCallTool('mark_notification_read', $write, 'call_tap')->willAnswer('DONE')
+            ->willCallTool('mark_notification_read', $write, 'call_again')->willAnswer('AGAIN');
+        $chat = app(\App\Services\Mida\MidaChatService::class);
         $this->actingAs($user);
-        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
-        $registry->forConversation((int) $conversation->id);
-        $registry->forTurn('confirmo '.$reference, ['voice' => false]);
-        $done = $registry->executeForChat('mark_notification_read', $args, $user);
-        $this->assertTrue($done['ok'], (string) ($done['content'] ?? ''));
-        $this->assertSame(0, $user->fresh()->unreadNotifications()->count());
 
-        // The same confirmation again is refused (single use).
-        $this->notify($user, 1);
-        $registry->forTurn('confirmo '.$reference, ['voice' => false]);
-        $again = $registry->executeForChat('mark_notification_read', $args, $user);
-        $this->assertStringContainsString(\App\Services\Mida\MidaWriteGate::ALREADY_USED, (string) $again['content']);
-        $this->assertSame(1, $user->fresh()->unreadNotifications()->count());
+        // A confirmation that arrives as speech (the widget's voice mark) never executes.
+        $chat->send($conversation->fresh(), $user, 'confirmo '.$reference, ['voice' => true]);
+        $this->assertSame(3, $user->fresh()->unreadNotifications()->count(), 'spoken: nothing written');
+
+        // The tap sends «confirmo M-XXXX» as a written turn of the same conversation: it runs, once.
+        $chat->send($conversation->fresh(), $user, 'confirmo '.$reference);
+        $this->assertSame(0, $user->fresh()->unreadNotifications()->count(), 'the tap executes');
+
+        $this->notify($user, 2);
+        $chat->send($conversation->fresh(), $user, 'confirmo '.$reference);
+        $this->assertSame(2, $user->fresh()->unreadNotifications()->count(), 'a used confirmation runs nothing');
     }
 
     public function test_a_voice_tool_call_into_someone_elses_conversation_is_refused_and_registers_nothing(): void
