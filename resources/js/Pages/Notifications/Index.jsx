@@ -3,6 +3,7 @@ import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Button } from "@/Components/ui/button";
 import { rgpdConsentTitle, rgpdConsentMessage } from "@/lib/rgpdConsentLabels";
+import { insuranceNotificationTab } from "@/lib/insuranceDetailTabs";
 
 export default function NotificationsIndex({ auth, notifications, highlightId = null }) {
     const { unreadNotificationsCount = 0 } = usePage().props;
@@ -533,8 +534,11 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'proposal_rejected':
             case 'insurance_rgpd_request_failed': {
                 const proposalId = data.proposal_id || notification.data?.related_model_id;
+                // LF-100389 (R1): on the tab holding what the notice is about
+                // («Pedido RGPD não enviado» → «Pessoas e RGPD»); Resumo otherwise.
+                const tab = insuranceNotificationTab(notificationType);
                 if (proposalId) {
-                    router.visit(route('proposal.review-insurance-specific', { id: proposalId }));
+                    router.visit(route('proposal.review-insurance-specific', { id: proposalId, ...(tab ? { tab } : {}) }));
                 } else {
                     router.visit(route('proposal.review'));
                 }

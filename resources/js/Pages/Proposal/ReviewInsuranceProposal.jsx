@@ -30,11 +30,10 @@ import ContactConsentSection from "@/Components/ContactConsent/ContactConsentSec
 import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
 import { Tabs, TabsContent } from "@/Components/ui/tabs";
 import DetailTabsBar from "@/Components/DetailTabsBar";
-import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
-import { PROPOSAL_TABS, availableProposalTabs, initialInsuranceTab, effectiveTab, urlWithTab, insuranceTabBadges } from "@/lib/insuranceDetailTabs";
-
-// «Comunicações»: the number is the client's messages awaiting a reply.
-const COMMUNICATIONS_BADGE_LABEL = (n, tab) => (tab === "comunicacoes" ? `${n} ${n === 1 ? "mensagem" : "mensagens"} do cliente por responder` : `${n} por tratar`);
+import { useDetailTab } from "@/lib/useDetailTab";
+import { PROPOSAL_TABS, availableProposalTabs, insuranceTabFromHash, insuranceTabBadges, insuranceBadgeLabel } from "@/lib/insuranceDetailTabs";
+import { rgpdPendingActions } from "@/lib/insuranceRgpd";
+import { formatMoneyPt } from "@/lib/formatPt";
 import InsurancePeopleRgpd from "@/Components/Proposals/Review/InsurancePeopleRgpd";
 
 export default function ReviewInsuranceProposal({
@@ -59,6 +58,7 @@ export default function ReviewInsuranceProposal({
     assignableUsers = [],
     contactConsent = null,
     teamWhatsApp = null,
+    policyUrl = null,
 }) {
     // Safety check - ensure proposal exists
     if (!proposal) {
@@ -74,22 +74,16 @@ export default function ReviewInsuranceProposal({
         documents: !isCoordinator,
         communications: !!(contactConsent || teamWhatsApp),
     });
-    const detailTabsKey = detailTabs.join(",");
-    const [activeTabRaw, setActiveTabRaw] = useState(() => (
-        typeof window !== "undefined" ? initialInsuranceTab(window.location.search, window.location.hash, detailTabs) : detailTabs[0]
-    ));
-    const activeTab = effectiveTab(activeTabRaw, detailTabs);
-    const badges = insuranceTabBadges(teamWhatsApp);
-
-    // O separador vai para o URL (?tab=) sem visita Inertia: recarregar, o
-    // «voltar» e o regresso do formulário do estado mantêm-no.
-    useEffect(() => {
-        if (typeof window === "undefined") return;
-        const next = urlWithTab(window.location.href, activeTab, detailTabs);
-        if (next === window.location.href) return;
-        replaceUrlKeepingInertia(next, router);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTab, detailTabsKey]);
+    // The starting tab (#comunicacoes, #autorizacao-contacto, #rgpd, ?tab=) and
+    // the URL: lib/useDetailTab, shared with credit and real estate (D3).
+    const { activeTab, chooseTab } = useDetailTab(detailTabs, { fromHash: insuranceTabFromHash });
+    const badges = insuranceTabBadges(teamWhatsApp, insuranceRgpd);
+    // U9: what the RGPD block needs from the team, said on Resumo too.
+    const rgpdPending = detailTabs.includes("pessoas") ? rgpdPendingActions(insuranceRgpd) : { total: 0, unsent: 0, erasure: null };
+    const openRgpdTab = () => {
+        chooseTab("pessoas");
+        if (typeof window !== "undefined") window.requestAnimationFrame?.(() => document.getElementById("insurance-proposal-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    };
     // LF-101110: «Carregar Cartão de Cidadão» opened for a person whose document is not a CC
     // (keyed `${type}_${id}`), and where keyboard focus goes after opening or cancelling it.
     const [addingCc, setAddingCc] = useState({});
@@ -260,7 +254,8 @@ export default function ReviewInsuranceProposal({
         // Check if this is an approval
         const isApproving = statusIsApproved();
 
-        // LF-100389: the tab goes with the post, so the redirect lands on it again.
+        // LF-100389: the tab goes with the post, so the redirect lands on it again
+        // (the form is on Resumo since D1, so normally none).
         post(route("proposal.review-insurance-specific-post", { id: proposal.id, ...(activeTab && activeTab !== "resumo" ? { tab: activeTab } : {}) }), {
             onSuccess: (response) => {
                 if (isApproving) {
@@ -470,6 +465,34 @@ export default function ReviewInsuranceProposal({
         });
     };
 
+
+    // U11: a viewer who cannot change the status reads the last note as text,
+    // with a plain «só leitura»; nothing when there is none.
+    const lastNote = statusHistory[0]?.description?.trim() || "";
+    const readOnlyNotes = lastNote ? (
+        <div data-testid="proposal-notes-read-only">
+            <p className="text-primary uppercase font-bold">
+                Notas <span className="ml-1 text-xs font-semibold normal-case text-neutral-600">só leitura</span>
+            </p>
+            <p className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-neutral-50 px-4 py-3 text-sm text-neutral-800">{lastNote}</p>
+        </div>
+    ) : null;
+
+    // U9: what the RGPD block needs from the team, on Resumo, with the way there.
+    const rgpdNoticeText = [
+        rgpdPending.erasure
+            ? `Dados por apagar: ${rgpdPending.erasure.role} ${rgpdPending.erasure.withdrawn ? "retirou" : "recusou"} o consentimento RGPD${rgpdPending.erasure.date ? ` a ${rgpdPending.erasure.date}` : ""}.`
+            : null,
+        rgpdPending.unsent > 0
+            ? `${rgpdPending.unsent} ${rgpdPending.unsent === 1 ? "pedido de consentimento RGPD por enviar" : "pedidos de consentimento RGPD por enviar"}.`
+            : null,
+    ].filter(Boolean).join(" ");
+    const rgpdNotice = rgpdPending.total > 0 ? (
+        <div role="status" className={`mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${rgpdPending.erasure ? "border-danger/30 bg-danger-light text-danger" : "border-warning/30 bg-warning-light text-warning"}`} data-testid="rgpd-pending-notice">
+            <p className="min-w-0 font-semibold">{rgpdNoticeText}</p>
+            <Button variant="secondary" size="sm" type="button" onClick={openRgpdTab}>Abrir Pessoas e RGPD</Button>
+        </div>
+    ) : null;
 
     return (
         <AuthenticatedLayout
@@ -761,6 +784,10 @@ export default function ReviewInsuranceProposal({
                                 {proposal?.status?.name && (
                                     <span className="rounded-full bg-white px-3 py-0.5 text-xs font-semibold text-neutral-800 shadow-sm">{proposal.status.name}</span>
                                 )}
+                                {/* U18: the issued policy's own page, to whom may open it. */}
+                                {policyUrl && (
+                                    <Link href={policyUrl} className="font-semibold text-accent-ink underline underline-offset-2" data-testid="proposal-to-policy">Ver apólice</Link>
+                                )}
                             </p>
                         )}
                     </div>
@@ -769,7 +796,8 @@ export default function ReviewInsuranceProposal({
                             {/* Moved from the policy card (tabs proposal, 23/11). */}
                             {policy && canManagePolicy && (
                                 !policy.cancel_date ? (
-                                    <Button variant="danger"
+                                    // U10: reversible — the dark style of «Cancelar Proposta»; only delete is red.
+                                    <Button variant="dark"
                                         type="button"
                                         onClick={() => setIsCancelDialogOpen(true)}
                                         disabled={isProcessingAction}
@@ -838,11 +866,13 @@ export default function ReviewInsuranceProposal({
                     crédito e o imobiliário. Os painéis inativos ficam MONTADOS (forceMount)
                     e só escondidos: formulários a meio e uploads continuam. O ativo vai para
                     o URL (?tab=); #comunicacoes, #autorizacao-contacto e #rgpd abrem o seu. */}
-                <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
-                    <DetailTabsBar id="insurance-proposal-tabs" tabs={PROPOSAL_TABS} available={detailTabs} badges={badges} ariaLabel="Secções da proposta" testIdPrefix="proposal-tab-" badgeLabel={COMMUNICATIONS_BADGE_LABEL} />
+                <Tabs value={activeTab} onValueChange={chooseTab}>
+                    <DetailTabsBar id="insurance-proposal-tabs" tabs={PROPOSAL_TABS} available={detailTabs} activeTab={activeTab} badges={badges} ariaLabel="Secções da proposta" testIdPrefix="proposal-tab-" badgeLabel={insuranceBadgeLabel} />
 
-                    {/* Resumo — a proposta, o responsável e, depois de emitida, a apólice. */}
+                    {/* Resumo — a proposta e o responsável; à direita o estado e as notas e,
+                        depois de emitida, a apólice. */}
                     <TabsContent value="resumo" forceMount className="mt-6 data-[state=inactive]:hidden">
+                        {rgpdNotice}
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-8 items-start">
                             <div className="space-y-4">
                                 <DetailsProposal proposal={proposal} isCoordinator={isCoordinator} />
@@ -863,132 +893,341 @@ export default function ReviewInsuranceProposal({
                                     />
                                 )}
                             </div>
-                            {policy && (
+                            {/* D1 (Ricardo, 23/11): o estado e as notas, ao lado dos detalhes; depois
+                                de emitida, a apólice por baixo. */}
+                            <div className="space-y-4">
                             <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
-                                {/* Policy Information Section - Show on right side when policy exists */}
-                                {policy && (
-                                    <div className="mb-6">
-                                        <h2 className="text-xl font-bold text-primary mb-6 uppercase">
-                                            Informações da Apólice
-                                        </h2>
-                                        <div className="space-y-4">
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                                <div>
-                                                    <label className="uppercase text-sm font-semibold mb-2 block">
-                                                        Número da Apólice
-                                                    </label>
-                                                    <input
-                                                        type="text"
-                                                        value={policy.number || "N/A"}
-                                                        disabled
-                                                        className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                <form onSubmit={submit}>
+                                    <div className="flex flex-col">
+                                        <button
+                                            type="button"
+                                            className="cursor-pointer text-accent-ink font-semibold text-xs underline text-end"
+                                            onClick={() => setIsModalOpen(true)}
+                                        >
+                                            Ver atualizações de estado
+                                        </button>
+
+                                        {/* Hide form fields when policy exists, only show notes */}
+                                        {!policy ? (
+                                            <>
+                                                <div className="space-y-6">
+                                                    <SingleSelectionInput
+                                                        variant="radio"
+                                                        title="Atribuir estado"
+                                                        value={data.new_status}
+                                                        options={sortedStatuses}
+                                                        onChange={onStatusChanged}
+                                                        eloquent
+                                                        disabled={isReadOnly}
+                                                        errorMessage={
+                                                            errors.new_status &&
+                                                                "Insira um estado"
+                                                        }
                                                     />
-                                                    {canEditNumber && (
-                                                        <Button variant="secondary" size="sm" className="mt-2 gap-1.5"
-                                                            type="button"
-                                                            onClick={() => { setNewNumber(policy.number || ""); setEditNumberError(""); setIsEditNumberOpen(true); }}
-                                                            title="Editar número da apólice"
-                                                        >
-                                                            <Pencil size={14} />
-                                                            Editar número
-                                                        </Button>
+
+                                                    {isReadOnly ? readOnlyNotes : (
+                                                        <TextAreaInput
+                                                            title="Notas"
+                                                            optional
+                                                            placeholder={
+                                                                statusHistory[0]?.description ??
+                                                                "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
+                                                            }
+                                                            className="mt-2 rounded-lg bg-neutral-50 "
+                                                            onChange={(e) =>
+                                                                setData("notes", e.target.value)
+                                                            }
+                                                            errorMessage={
+                                                                errors.notes &&
+                                                                    "Insira uma descrição para o estado"
+                                                            }
+                                                        />
                                                     )}
                                                 </div>
-                                                <div>
-                                                    <label className="uppercase text-sm font-semibold mb-2 block">
-                                                        Estado da Apólice
-                                                    </label>
-                                                    <input
-                                                        type="text"
-                                                        value={policy.policy_status?.name || "N/A"}
-                                                        disabled
-                                                        className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
-                                                    />
-                                                </div>
-                                            </div>
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                                <div>
-                                                    <label className="uppercase text-sm font-semibold mb-2 block">
-                                                        Data de Início
-                                                    </label>
-                                                    <input
-                                                        type="text"
-                                                        value={
-                                                            policy.start_date
-                                                                ? new Date(policy.start_date).toLocaleDateString("pt-PT")
-                                                                : "N/A"
+
+                                                <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
+                                                    Preencher em caso de aprovação
+                                                </span>
+
+                                                <div className="space-y-6">
+                                                    <MonetaryInput
+                                                        title="Atribuir API Base"
+                                                        className="mt-2 rounded-lg"
+                                                        onChange={(e) =>
+                                                            setData("base_api", e.target.value)
                                                         }
-                                                        disabled
-                                                        className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                        errorMessage={
+                                                            errors.base_api &&
+                                                                "Insira o API base"
+                                                        }
+                                                        disabled={isReadOnly || !statusIsApproved()}
+                                                        optional={!statusIsApproved()}
+                                                        value={data.base_api}
                                                     />
+
+                                                    <MonetaryInput
+                                                        title="Atribuir API Complementar"
+                                                        className="mt-2 rounded-lg"
+                                                        onChange={(e) =>
+                                                            setData(
+                                                                "complementary_api",
+                                                                e.target.value
+                                                            )
+                                                        }
+                                                        errorMessage={
+                                                            errors.complementary_api &&
+                                                                "Insira o API complementar"
+                                                        }
+                                                        value={data.complementary_api}
+                                                        optional={!statusIsApproved()}
+                                                        disabled={isReadOnly || !statusIsApproved()}
+                                                    />
+
+                                                    <div className="w-full">
+                                                        <TitleWithErrorInput
+                                                            title="Atribuir Número de Apólice"
+                                                            optional={!statusIsApproved()}
+                                                            disabled={!statusIsApproved()}
+                                                            errorMessage={
+                                                                errors.number &&
+                                                                "Insira o número da apólice"
+                                                            }
+                                                        />
+                                                        <div className="flex space-x-2 w-full">
+                                                            <input
+                                                                value={
+                                                                    proposal.proposal_details?.insurance_type?.acronym ||
+                                                                    proposal.proposal_details?.insurance_type?.rv_code ||
+                                                                    ''
+                                                                }
+                                                                disabled={isReadOnly || !statusIsApproved()}
+                                                                className={`mt-2 rounded-lg bg-primary-light text-center w-1/4 text-sm ${
+                                                                    errors.number
+                                                                        ? "border border-red-500 focus:border-red-500 focus:ring-0"
+                                                                        : "border-none focus:border-none focus:ring-0"
+                                                                }`}
+                                                                readOnly
+                                                            />
+                                                            <input
+                                                                type="text"
+                                                                value={data.number}
+                                                                className={`mt-2 rounded-lg bg-primary-light w-full ${
+                                                                    errors.number
+                                                                        ? "border border-red-500 focus:border-red-500 focus:ring-0"
+                                                                        : "border-none focus:border-none focus:ring-0"
+                                                                }`}
+                                                                onChange={(e) =>
+                                                                    setData(
+                                                                        "number",
+                                                                        e.target.value
+                                                                    )
+                                                                }
+                                                                disabled={isReadOnly || !statusIsApproved()}
+                                                            />
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
+                                                        <Link href={route("proposal.review")}>
+                                                            <Button variant="primary" className="w-full sm:w-auto">
+                                                                Voltar
+                                                            </Button>
+                                                        </Link>
+
+                                                        {!isReadOnly && (
+                                                            <Button variant="dark" className="w-full sm:w-auto sm:ml-2"
+                                                                type="submit"
+                                                                disabled={processing}
+                                                            >
+                                                                CONFIRMAR
+                                                            </Button>
+                                                        )}
+                                                        {isReadOnly && (
+                                                            <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
+                                                                {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 </div>
-                                                {policy.cancel_date && (
+                                            </>
+                                        ) : (
+                                            /* When policy exists, only the notes, read-only (U11: never a
+                                               disabled box inviting to write). */
+                                            readOnlyNotes && <div className="mt-4">{readOnlyNotes}</div>
+                                        )}
+                                            {false && (
+                                                <>
+                                                    <div>
+                                                        <label className="uppercase text-xs font-bold text-primary">
+                                                            ENVIAR DOCUMENTOS
+                                                        </label>
+                                                        <div className="uppercase bg-neutral-50 p-5 rounded-2xl mt-2 text-primary">
+                                                            Estás a enviar e-mail para
+                                                            <br />
+                                                            <b>Cliente@email.com</b> com
+                                                            o e-mail
+                                                            <br />
+                                                            <b>
+                                                                Geral@lfimovida.pt
+                                                            </b>{" "}
+                                                            podes alterar os dados de
+                                                            envio{" "}
+                                                            <b className="text-accent-ink cursor-pointer">
+                                                                AQUI
+                                                            </b>
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex items-center space-x-2 text-neutral-800">
+                                                        {/* Ícone de Upload */}
+                                                        <IoMdDownload
+                                                            className="text-blue-500"
+                                                            size={20}
+                                                        />
+
+                                                        {/* Texto */}
+                                                        <span className="text-sm font-medium">
+                                                            UPLOAD DE DOCUMENTOS
+                                                        </span>
+                                                    </div>
+                                                    <div className="flex justify-end p-4">
+                                                        <Button variant="dark"
+                                                            disabled
+                                                        >
+                                                            ENVIAR E-MAIL
+                                                        </Button>
+                                                    </div>
+                                                </>
+                                            )}
+                                    </div>
+                                </form>
+                            </div>
+                                {policy && (
+                                <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
+                                    {/* Policy Information Section - Show on right side when policy exists */}
+                                    {policy && (
+                                        <div className="mb-6">
+                                            <h2 className="text-xl font-bold text-primary mb-6 uppercase">
+                                                Informações da Apólice
+                                            </h2>
+                                            <div className="space-y-4">
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                                     <div>
                                                         <label className="uppercase text-sm font-semibold mb-2 block">
-                                                            Data de Cancelamento
+                                                            Número da Apólice
                                                         </label>
                                                         <input
                                                             type="text"
-                                                            value={new Date(policy.cancel_date).toLocaleDateString("pt-PT")}
+                                                            value={policy.number || "N/A"}
+                                                            disabled
+                                                            className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                        />
+                                                        {canEditNumber && (
+                                                            <Button variant="secondary" size="sm" className="mt-2 gap-1.5"
+                                                                type="button"
+                                                                onClick={() => { setNewNumber(policy.number || ""); setEditNumberError(""); setIsEditNumberOpen(true); }}
+                                                                title="Editar número da apólice"
+                                                            >
+                                                                <Pencil size={14} />
+                                                                Editar número
+                                                            </Button>
+                                                        )}
+                                                    </div>
+                                                    <div>
+                                                        <label className="uppercase text-sm font-semibold mb-2 block">
+                                                            Estado da Apólice
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            value={policy.policy_status?.name || "N/A"}
                                                             disabled
                                                             className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                                         />
                                                     </div>
+                                                </div>
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                                    <div>
+                                                        <label className="uppercase text-sm font-semibold mb-2 block">
+                                                            Data de Início
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            value={
+                                                                policy.start_date
+                                                                    ? new Date(policy.start_date).toLocaleDateString("pt-PT")
+                                                                    : "N/A"
+                                                            }
+                                                            disabled
+                                                            className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                        />
+                                                    </div>
+                                                    {policy.cancel_date && (
+                                                        <div>
+                                                            <label className="uppercase text-sm font-semibold mb-2 block">
+                                                                Data de Cancelamento
+                                                            </label>
+                                                            <input
+                                                                type="text"
+                                                                value={new Date(policy.cancel_date).toLocaleDateString("pt-PT")}
+                                                                disabled
+                                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                            />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                                    <div>
+                                                        <label className="uppercase text-sm font-semibold mb-2 block">
+                                                            API Base
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            value={formatMoneyPt(policy.base_api || 0)}
+                                                            disabled
+                                                            className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="uppercase text-sm font-semibold mb-2 block">
+                                                            API Complementar
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            value={formatMoneyPt(policy.complementary_api || 0)}
+                                                            disabled
+                                                            className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                        />
+                                                    </div>
+                                                </div>
+                                                {canEditApi && (
+                                                    <Button variant="secondary" size="sm" className="gap-1.5"
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setNewBaseApi(String(policy.base_api ?? ""));
+                                                            setNewCompApi(String(policy.complementary_api ?? ""));
+                                                            setEditApiError("");
+                                                            setIsEditApiOpen(true);
+                                                        }}
+                                                        title="Editar valores de API da apólice"
+                                                    >
+                                                        <Pencil size={14} />
+                                                        Editar API
+                                                    </Button>
                                                 )}
+                                                <PolicyPriceHistory priceHistory={policy.price_history} />
+                                                <PolicyNumberHistory numberHistory={numberHistory} />
                                             </div>
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                                <div>
-                                                    <label className="uppercase text-sm font-semibold mb-2 block">
-                                                        API Base
-                                                    </label>
-                                                    <input
-                                                        type="text"
-                                                        value={`€ ${parseFloat(policy.base_api || 0).toFixed(2)}`}
-                                                        disabled
-                                                        className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <label className="uppercase text-sm font-semibold mb-2 block">
-                                                        API Complementar
-                                                    </label>
-                                                    <input
-                                                        type="text"
-                                                        value={`€ ${parseFloat(policy.complementary_api || 0).toFixed(2)}`}
-                                                        disabled
-                                                        className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
-                                                    />
-                                                </div>
-                                            </div>
-                                            {canEditApi && (
-                                                <Button variant="secondary" size="sm" className="gap-1.5"
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setNewBaseApi(String(policy.base_api ?? ""));
-                                                        setNewCompApi(String(policy.complementary_api ?? ""));
-                                                        setEditApiError("");
-                                                        setIsEditApiOpen(true);
-                                                    }}
-                                                    title="Editar valores de API da apólice"
-                                                >
-                                                    <Pencil size={14} />
-                                                    Editar API
-                                                </Button>
-                                            )}
-                                            <PolicyPriceHistory priceHistory={policy.price_history} />
-                                            <PolicyNumberHistory numberHistory={numberHistory} />
                                         </div>
-                                    </div>
+                                    )}
+
+
+                                </div>
                                 )}
-
-
                             </div>
-                            )}
                         </div>
                     </TabsContent>
 
                     {detailTabs.includes("pessoas") && (
-                        <TabsContent value="pessoas" forceMount className="mt-6 lg:max-w-4xl data-[state=inactive]:hidden">
+                        <TabsContent value="pessoas" forceMount className="mt-6 data-[state=inactive]:hidden">
                             {/* LF-1113 fase 1b — consentimento RGPD por pessoa + correção de nome / data (nada com as flags desligadas). */}
                             {!isMock && <InsurancePeopleRgpd proposalId={proposal.id} data={insuranceRgpd} />}
                         </TabsContent>
@@ -1251,232 +1490,9 @@ export default function ReviewInsuranceProposal({
                         </TabsContent>
                     )}
 
-                    {/* Estado e notas — o formulário do estado e «Ver atualizações de estado». */}
-                    <TabsContent value="estado" forceMount className="mt-6 lg:max-w-4xl data-[state=inactive]:hidden">
-                        <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
-                            <form onSubmit={submit}>
-                                <div className="flex flex-col">
-                                    <button
-                                        type="button"
-                                        className="cursor-pointer text-accent-ink font-semibold text-xs underline text-end"
-                                        onClick={() => setIsModalOpen(true)}
-                                    >
-                                        Ver atualizações de estado
-                                    </button>
-
-                                    {/* Hide form fields when policy exists, only show notes */}
-                                    {!policy ? (
-                                        <>
-                                            <div className="space-y-6">
-                                                <SingleSelectionInput
-                                                    title="Atribuir estado"
-                                                    value={data.new_status}
-                                                    options={sortedStatuses}
-                                                    onChange={onStatusChanged}
-                                                    eloquent
-                                                    disabled={isReadOnly}
-                                                    errorMessage={
-                                                        errors.new_status &&
-                                                            "Insira um estado"
-                                                    }
-                                                />
-
-                                                <TextAreaInput
-                                                    title="Notas"
-                                                    optional
-                                                    placeholder={
-                                                        statusHistory[0]?.description ??
-                                                        "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
-                                                    }
-                                                    className="mt-2 rounded-lg bg-neutral-50 "
-                                                    onChange={(e) =>
-                                                        setData("notes", e.target.value)
-                                                    }
-                                                    disabled={isReadOnly}
-                                                    errorMessage={
-                                                        errors.notes &&
-                                                            "Insira uma descrição para o estado"
-                                                    }
-                                                />
-                                            </div>
-
-                                            <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
-                                                Preencher em caso de aprovação
-                                            </span>
-
-                                            <div className="space-y-6">
-                                                <MonetaryInput
-                                                    title="Atribuir API Base"
-                                                    className="mt-2 rounded-lg"
-                                                    onChange={(e) =>
-                                                        setData("base_api", e.target.value)
-                                                    }
-                                                    errorMessage={
-                                                        errors.base_api &&
-                                                            "Insira o API base"
-                                                    }
-                                                    disabled={isReadOnly || !statusIsApproved()}
-                                                    optional={!statusIsApproved()}
-                                                    value={data.base_api}
-                                                />
-
-                                                <MonetaryInput
-                                                    title="Atribuir API Complementar"
-                                                    className="mt-2 rounded-lg"
-                                                    onChange={(e) =>
-                                                        setData(
-                                                            "complementary_api",
-                                                            e.target.value
-                                                        )
-                                                    }
-                                                    errorMessage={
-                                                        errors.complementary_api &&
-                                                            "Insira o API complementar"
-                                                    }
-                                                    value={data.complementary_api}
-                                                    optional={!statusIsApproved()}
-                                                    disabled={isReadOnly || !statusIsApproved()}
-                                                />
-
-                                                <div className="w-full">
-                                                    <TitleWithErrorInput
-                                                        title="Atribuir Número de Apólice"
-                                                        optional={!statusIsApproved()}
-                                                        disabled={!statusIsApproved()}
-                                                        errorMessage={
-                                                            errors.number &&
-                                                            "Insira o número da apólice"
-                                                        }
-                                                    />
-                                                    <div className="flex space-x-2 w-full">
-                                                        <input
-                                                            value={
-                                                                proposal.proposal_details?.insurance_type?.acronym ||
-                                                                proposal.proposal_details?.insurance_type?.rv_code ||
-                                                                ''
-                                                            }
-                                                            disabled={isReadOnly || !statusIsApproved()}
-                                                            className={`mt-2 rounded-lg bg-primary-light text-center w-1/4 text-sm ${
-                                                                errors.number
-                                                                    ? "border border-red-500 focus:border-red-500 focus:ring-0"
-                                                                    : "border-none focus:border-none focus:ring-0"
-                                                            }`}
-                                                            readOnly
-                                                        />
-                                                        <input
-                                                            type="text"
-                                                            value={data.number}
-                                                            className={`mt-2 rounded-lg bg-primary-light w-full ${
-                                                                errors.number
-                                                                    ? "border border-red-500 focus:border-red-500 focus:ring-0"
-                                                                    : "border-none focus:border-none focus:ring-0"
-                                                            }`}
-                                                            onChange={(e) =>
-                                                                setData(
-                                                                    "number",
-                                                                    e.target.value
-                                                                )
-                                                            }
-                                                            disabled={isReadOnly || !statusIsApproved()}
-                                                        />
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
-                                                    <Link href={route("proposal.review")}>
-                                                        <Button variant="primary" className="w-full sm:w-auto">
-                                                            Voltar
-                                                        </Button>
-                                                    </Link>
-
-                                                    {!isReadOnly && (
-                                                        <Button variant="dark" className="w-full sm:w-auto sm:ml-2"
-                                                            type="submit"
-                                                            disabled={processing}
-                                                        >
-                                                            CONFIRMAR
-                                                        </Button>
-                                                    )}
-                                                    {isReadOnly && (
-                                                        <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
-                                                            {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </>
-                                    ) : (
-                                        /* When policy exists, only show notes */
-                                        <div className="space-y-6 mt-4">
-                                            <TextAreaInput
-                                                title="Notas"
-                                                optional
-                                                placeholder={
-                                                    statusHistory[0]?.description ??
-                                                    "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
-                                                }
-                                                className="mt-2 rounded-lg bg-neutral-50 "
-                                                onChange={(e) =>
-                                                    setData("notes", e.target.value)
-                                                }
-                                                disabled={isReadOnly}
-                                                errorMessage={
-                                                    errors.notes &&
-                                                        "Insira uma descrição para o estado"
-                                                }
-                                            />
-                                        </div>
-                                    )}
-                                        {false && (
-                                            <>
-                                                <div>
-                                                    <label className="uppercase text-xs font-bold text-primary">
-                                                        ENVIAR DOCUMENTOS
-                                                    </label>
-                                                    <div className="uppercase bg-neutral-50 p-5 rounded-2xl mt-2 text-primary">
-                                                        Estás a enviar e-mail para
-                                                        <br />
-                                                        <b>Cliente@email.com</b> com
-                                                        o e-mail
-                                                        <br />
-                                                        <b>
-                                                            Geral@lfimovida.pt
-                                                        </b>{" "}
-                                                        podes alterar os dados de
-                                                        envio{" "}
-                                                        <b className="text-accent-ink cursor-pointer">
-                                                            AQUI
-                                                        </b>
-                                                    </div>
-                                                </div>
-                                                <div className="flex items-center space-x-2 text-neutral-800">
-                                                    {/* Ícone de Upload */}
-                                                    <IoMdDownload
-                                                        className="text-blue-500"
-                                                        size={20}
-                                                    />
-
-                                                    {/* Texto */}
-                                                    <span className="text-sm font-medium">
-                                                        UPLOAD DE DOCUMENTOS
-                                                    </span>
-                                                </div>
-                                                <div className="flex justify-end p-4">
-                                                    <Button variant="dark"
-                                                        disabled
-                                                    >
-                                                        ENVIAR E-MAIL
-                                                    </Button>
-                                                </div>
-                                            </>
-                                        )}
-                                </div>
-                            </form>
-                        </div>
-                    </TabsContent>
 
                     {detailTabs.includes("comunicacoes") && (
-                        <TabsContent value="comunicacoes" forceMount className="mt-6 space-y-4 lg:max-w-4xl data-[state=inactive]:hidden">
+                        <TabsContent value="comunicacoes" forceMount className="mt-6 space-y-4 data-[state=inactive]:hidden">
                             <div id="autorizacao-contacto" className="scroll-mt-20">
                             {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp), debaixo das notas. */}
                             <ContactConsentSection consent={contactConsent} look="proposal" />

@@ -76,6 +76,12 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(null);
     const [composer, setComposer] = useState("whatsapp");
+    // U15: after a send the focus goes back to where the user was writing, and
+    // a polite live region says what happened (the toast is not read out).
+    const bodyRef = useRef(null);
+    const templateRef = useRef(null);
+    const inboundRef = useRef(null);
+    const [announce, setAnnounce] = useState("");
     const seen = useRef(new Set(messages.map((m) => m.id)));
     const unseen = useMemo(() => (collapsed ? unseenInbound(messages, seen.current) : 0), [collapsed, messages]);
 
@@ -96,14 +102,21 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
         saveCollapsed(storage, `team-${userId}`, next);
     };
 
-    const post = (url, text, reset, tpl = "") => {
+    const post = (url, text, reset, tpl = "", { done = "", focus = null } = {}) => {
         if ((!tpl && !text.trim()) || busy) return;
         setBusy(true);
         setError(null);
+        setAnnounce("");
         router.post(url, tpl ? { template: tpl } : { body: text }, {
             preserveScroll: true,
+            // Without it Inertia remounts the page and the focus falls to <body>.
+            preserveState: true,
             only: ["teamWhatsApp", "flash", "errors"],
-            onSuccess: () => reset(""),
+            onSuccess: () => {
+                reset("");
+                setAnnounce(done);
+                focus?.current?.focus();
+            },
             onError: (errs) => setError(errs.body || errs.template || Object.values(errs)[0] || "Não foi possível registar a mensagem."),
             onFinish: () => setBusy(false),
         });
@@ -211,7 +224,7 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
             {panel.can_write && panel.meeting && composer === "meeting" ? (
                 <MeetingForm meeting={panel.meeting} team={panel.team} />
             ) : panel.can_write && !nothingToSend ? (
-                <form onSubmit={(e) => { e.preventDefault(); post(panel.routes.send, body, setBody, template); }} className="flex flex-col gap-2">
+                <form onSubmit={(e) => { e.preventDefault(); post(panel.routes.send, body, setBody, template, { done: "Mensagem registada como simulação — não foi enviada ao cliente.", focus: template ? templateRef : bodyRef }); }} className="flex flex-col gap-2">
                     {templates.length > 0 && (
                         <div>
                             <label htmlFor={`team-wa-template-${panel.team}`} className="text-xs font-bold text-neutral-700">
@@ -219,6 +232,7 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
                             </label>
                             <select
                                 id={`team-wa-template-${panel.team}`}
+                                ref={templateRef}
                                 value={template}
                                 onChange={(e) => setTemplate(e.target.value)}
                                 className="mt-1 min-h-[44px] w-full rounded-lg border border-neutral-300 px-3 text-base sm:text-sm"
@@ -252,6 +266,7 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
                                 <label htmlFor={`team-wa-body-${panel.team}`} className="sr-only">Mensagem para o cliente</label>
                                 <textarea
                                     id={`team-wa-body-${panel.team}`}
+                                    ref={bodyRef}
                                     value={body}
                                     onChange={(e) => setBody(e.target.value)}
                                     maxLength={panel.max_body}
@@ -274,10 +289,11 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
             {panel.can_simulate_inbound && (
                 <details className="mt-3 mr-16 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2 sm:mr-0" data-testid="team-whatsapp-dev-inbound">
                     <summary className="cursor-pointer text-xs font-bold text-neutral-600">Simular mensagem do cliente (só DEV)</summary>
-                    <form onSubmit={(e) => { e.preventDefault(); post(panel.routes.simulate_inbound, inbound, setInbound); }} className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <form onSubmit={(e) => { e.preventDefault(); post(panel.routes.simulate_inbound, inbound, setInbound, "", { done: "Mensagem do cliente simulada.", focus: inboundRef }); }} className="mt-2 flex flex-col gap-2 sm:flex-row">
                         <label htmlFor={`team-wa-inbound-${panel.team}`} className="sr-only">Mensagem do cliente (simulada)</label>
                         <input
                             id={`team-wa-inbound-${panel.team}`}
+                            ref={inboundRef}
                             value={inbound}
                             onChange={(e) => setInbound(e.target.value)}
                             maxLength={panel.max_body}
@@ -292,6 +308,7 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
             )}
 
             {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
+            <p className="sr-only" role="status" aria-live="polite" data-testid="team-whatsapp-announce">{announce}</p>
         </section>
     );
 }

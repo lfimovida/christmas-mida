@@ -10,7 +10,8 @@
 // • o número de «Comunicações»: as mensagens do cliente por responder
 //   (calculado no servidor), nunca um total.
 
-import { tabFromSearch } from "./processDetailTabs.js";
+import { initialDetailTab } from "./processDetailTabs.js";
+import { rgpdPendingActions } from "./insuranceRgpd.js";
 
 export { tabFromSearch, effectiveTab, urlWithTab, DETAIL_TAB_PARAM } from "./processDetailTabs.js";
 
@@ -18,7 +19,6 @@ export const PROPOSAL_TABS = [
     { id: "resumo", label: "Resumo" },
     { id: "pessoas", label: "Pessoas e RGPD" },
     { id: "documentos", label: "Documentos" },
-    { id: "estado", label: "Estado e notas" },
     { id: "comunicacoes", label: "Comunicações" },
 ];
 
@@ -29,12 +29,14 @@ export const POLICY_TABS = [
     { id: "historico", label: "Histórico" },
 ];
 
-// Resumo e Estado existem sempre. «Pessoas e RGPD» com o RGPD dos seguros
+// D1 (Ricardo, 23/11): «Estado e notas» saiu — o formulário do estado está no
+// Resumo; um ?tab=estado antigo abre o Resumo (o primeiro).
+// Resumo existe sempre. «Pessoas e RGPD» com o RGPD dos seguros
 // ligado (o servidor manda `insuranceRgpd`); «Documentos» nunca para um
 // coordenador (como os cartões de cidadão); «Comunicações» quando o servidor
 // manda a autorização de contacto ou a conversa.
 export function availableProposalTabs({ rgpd = false, documents = true, communications = false } = {}) {
-    const on = { resumo: true, pessoas: !!rgpd, documentos: !!documents, estado: true, comunicacoes: !!communications };
+    const on = { resumo: true, pessoas: !!rgpd, documentos: !!documents, comunicacoes: !!communications };
     return PROPOSAL_TABS.filter((t) => on[t.id]).map((t) => t.id);
 }
 
@@ -58,12 +60,31 @@ export function insuranceTabFromHash(hash, available) {
 
 // O hash ganha ao `?tab=` (é o mais específico); sem nenhum, o primeiro.
 export function initialInsuranceTab(search, hash, available) {
-    return insuranceTabFromHash(hash, available) ?? tabFromSearch(search, available);
+    return initialDetailTab(search, hash, available, insuranceTabFromHash);
 }
 
 const count = (n) => (Number.isFinite(Number(n)) && Number(n) > 0 ? Number(n) : 0);
 
-// O número ao lado de «Comunicações»: as mensagens do cliente por responder.
-export function insuranceTabBadges(teamWhatsApp) {
-    return { comunicacoes: count(teamWhatsApp?.awaiting_reply) };
+// O número ao lado de «Comunicações»: as mensagens do cliente por responder
+// (D2: desde a última resposta escrita pela equipa). Ao lado de «Pessoas e
+// RGPD»: os pedidos por enviar e um apagamento por confirmar (U9).
+export function insuranceTabBadges(teamWhatsApp, insuranceRgpd = null) {
+    return { comunicacoes: count(teamWhatsApp?.awaiting_reply), pessoas: rgpdPendingActions(insuranceRgpd).total };
+}
+
+// The accessible text of each tab's number.
+export function insuranceBadgeLabel(n, tab) {
+    if (tab === "comunicacoes") return `${n} ${n === 1 ? "mensagem" : "mensagens"} do cliente por responder`;
+    if (tab === "pessoas") return `${n} ${n === 1 ? "assunto" : "assuntos"} de RGPD por tratar`;
+    return `${n} por tratar`;
+}
+
+// R1: the bell notifications that open these pages, each on the tab holding
+// what it is about (null = Resumo).
+const NOTIFICATION_TABS = {
+    insurance_rgpd_request_failed: "pessoas",
+};
+
+export function insuranceNotificationTab(type) {
+    return NOTIFICATION_TABS[type] ?? null;
 }

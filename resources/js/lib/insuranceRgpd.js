@@ -124,3 +124,18 @@ export function contactChoicesText(answers) {
     const yesNo = (value) => (value === true ? 'Sim' : value === false ? 'Não' : '—');
     return `Email ${yesNo(answers?.email)} · WhatsApp ${yesNo(answers?.whatsapp)}`;
 }
+
+/**
+ * LF-100389 (UX U9) — what the RGPD block needs from the team: the requests
+ * that have not gone out (never sent, failed, email switched off, invalid
+ * email) and a pending erasure. Drives the «Pessoas e RGPD» tab's number and
+ * the line on Resumo. Nothing once the data were erased.
+ */
+const UNSENT = ['none', 'pending', 'send_failed', 'type_off', 'email_invalid'];
+
+export function rgpdPendingActions(data) {
+    if (!data || !data.consent_enabled || data.erased_on) return { unsent: 0, erasure: null, total: 0 };
+    const unsent = (data.people ?? []).filter((p) => UNSENT.includes(p?.state)).length;
+    const erasure = data.erasure ?? null;
+    return { unsent, erasure, total: unsent + (erasure ? 1 : 0) };
+}

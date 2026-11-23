@@ -255,7 +255,7 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
             {consentOn && erasure && (
                 <div role="alert" className="mt-3 rounded-lg bg-red-100 px-3 py-3 text-sm text-red-900" data-testid="insurance-rgpd-erasure-pending">
                     <strong>Dados por apagar — {erasure.role} {erasure.withdrawn ? "retirou" : "recusou"} o consentimento RGPD{erasure.date ? ` a ${erasure.date}` : ""}.</strong>
-                    {erasure.can_confirm && <p className="mt-2">Se a proposta já foi enviada e a Real Vida ainda não a retirou, peça primeiro a anulação à seguradora e só depois confirme aqui.</p>}
+                    {erasure.can_confirm && <p className="mt-2">Se a proposta já foi enviada e a Real Vida ainda não a retirou, pede primeiro a anulação à seguradora e só depois confirma aqui.</p>}
                     {erasure.can_confirm && (
                         <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                             {ERASE_ACTIONS.map(([choice, label, message]) => (

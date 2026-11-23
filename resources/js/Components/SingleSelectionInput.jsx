@@ -14,6 +14,10 @@ export default function SingleSelectionInput({
     disabled = false,
     tooltipContent = null,
     listClassName = "",
+    // LF-100389 (UX U19): "radio" draws the one-of-many choice as a radio
+    // group (fieldset + legend, arrow keys between options). Same values, same
+    // onChange; the default keeps the checkbox look everywhere else.
+    variant = "checkbox",
 }) {
     const [selectedOption, setSelectedOption] = useState("");
 
@@ -33,6 +37,35 @@ export default function SingleSelectionInput({
             setSelectedOption("");
         }
     }, [value]);
+
+    if (variant === "radio" && eloquent) {
+        const groupName = `single-selection-${String(title ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+        return (
+            <fieldset className={`flex flex-col ${disabled ? 'opacity-60' : ''}`} disabled={disabled} aria-invalid={errorMessage ? true : undefined}>
+                <legend className={`inline-flex items-center gap-2 text-primary uppercase font-bold ${disabled ? 'text-neutral-600' : ''}`}>
+                    {title}
+                    {!optional && <span className="text-accent-ink uppercase font-bold" aria-hidden="true">*</span>}
+                </legend>
+                {errorMessage && <InputError className="mt-1" message={errorMessage} />}
+                <div className={`mt-2 ${listClassName}`}>
+                    {options.map((item) => (
+                        <label key={item.id} className="flex min-h-11 items-center gap-2">
+                            <input
+                                type="radio"
+                                name={groupName}
+                                value={item.id}
+                                checked={selectedOption == item.id}
+                                onChange={(e) => { if (!disabled) { setSelectedOption(e.target.value); onChange(e.target.value); } }}
+                                disabled={disabled || !!item.disabled}
+                                className="h-5 w-5 border-neutral-300 text-primary focus:ring-primary disabled:cursor-not-allowed"
+                            />
+                            <span className={`text-black ${disabled || item.disabled ? 'opacity-50' : 'cursor-pointer select-none'}`}>{item.display_name ?? item.name}</span>
+                        </label>
+                    ))}
+                </div>
+            </fieldset>
+        );
+    }
 
     return (
         <div className={`flex flex-col ${disabled ? 'opacity-60' : ''}`}>

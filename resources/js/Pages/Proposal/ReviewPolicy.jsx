@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router } from "@inertiajs/react";
 import InputReadOnly from "@/Components/Proposals/Review/InputReadOnly";
@@ -16,10 +16,16 @@ import { cn } from "@/lib/utils";
 import { POLICY_STATUS_TONE, statusBadge } from "@/lib/statusStyles";
 import { Tabs, TabsContent } from "@/Components/ui/tabs";
 import DetailTabsBar from "@/Components/DetailTabsBar";
-import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
-import { POLICY_TABS, availablePolicyTabs, initialInsuranceTab, effectiveTab, urlWithTab, insuranceTabBadges } from "@/lib/insuranceDetailTabs";
+import { useDetailTab } from "@/lib/useDetailTab";
+import { POLICY_TABS, availablePolicyTabs, insuranceTabFromHash, insuranceTabBadges, insuranceBadgeLabel } from "@/lib/insuranceDetailTabs";
 
-const COMMUNICATIONS_BADGE_LABEL = (n) => `${n} ${n === 1 ? "mensagem" : "mensagens"} do cliente por responder`;
+// U18: the policy's payment status in pt-PT (Policy::current_payment_status).
+const PAYMENT_STATUS_LABELS = {
+    all_paid: "Tudo pago",
+    in_collection: "Em cobrança",
+    some_overdue: "Com recibos em atraso",
+    cancelled: "Cancelada",
+};
 
 const statusColors = Object.fromEntries(
     Object.keys(POLICY_STATUS_TONE).map((k) => [k, statusBadge(POLICY_STATUS_TONE, k)]),
@@ -39,7 +45,7 @@ function formatCurrency(value) {
     }) + " €";
 }
 
-export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [], clientContact = null, mbReceipts = [], teamWhatsApp = null, contactConsent = null }) {
+export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [], clientContact = null, mbReceipts = [], teamWhatsApp = null, contactConsent = null, proposalLink = null }) {
     if (!policy) return null;
 
     // Only CEO and AdministrativeCoordinator can rename a policy. The rule is
@@ -53,19 +59,9 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
 
     // LF-100389 fase 2 — separadores (lib/insuranceDetailTabs), como a proposta.
     const detailTabs = availablePolicyTabs({ receipts: mbReceipts.length > 0, communications: !!(contactConsent || teamWhatsApp) });
-    const detailTabsKey = detailTabs.join(",");
-    const [activeTabRaw, setActiveTabRaw] = useState(() => (
-        typeof window !== "undefined" ? initialInsuranceTab(window.location.search, window.location.hash, detailTabs) : detailTabs[0]
-    ));
-    const activeTab = effectiveTab(activeTabRaw, detailTabs);
+    // The starting tab and the URL: lib/useDetailTab, shared by every detail page (D3).
+    const { activeTab, chooseTab } = useDetailTab(detailTabs, { fromHash: insuranceTabFromHash });
     const badges = insuranceTabBadges(teamWhatsApp);
-    useEffect(() => {
-        if (typeof window === "undefined") return;
-        const next = urlWithTab(window.location.href, activeTab, detailTabs);
-        if (next === window.location.href) return;
-        replaceUrlKeepingInertia(next, router);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTab, detailTabsKey]);
 
     const submitEdit = (e) => {
         e.preventDefault();
@@ -111,8 +107,8 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
 
             <div className="max-w-4xl mx-auto py-8 px-4">
                 {/* Header */}
-                <div className="flex items-center justify-between mb-6">
-                    <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                    <div className="flex min-w-0 items-center gap-4">
                         <button
                             onClick={() => window.history.back()}
                             className="text-accent-ink hover:text-accent-ink/80 text-sm font-medium"
@@ -123,7 +119,13 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                             <h1 className="text-2xl font-bold text-accent-ink">
                                 Detalhes da Apólice
                             </h1>
-                            <p className="text-sm text-neutral-600" data-testid="policy-header-number">{policy.number || "Sem número"}</p>
+                            <p className="flex flex-wrap items-center gap-x-3 text-sm text-neutral-600">
+                                <span className="break-all" data-testid="policy-header-number">{policy.number || "Sem número"}</span>
+                                {/* U18: back to the proposal, to whom may open it. */}
+                                {proposalLink && (
+                                    <Link href={proposalLink.url} className="font-semibold text-accent-ink underline underline-offset-2" data-testid="policy-to-proposal">{proposalLink.label}</Link>
+                                )}
+                            </p>
                         </div>
                     </div>
                     <span className={`px-3 py-1 rounded-full text-sm font-semibold ${statusColor}`}>
@@ -134,20 +136,21 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                 {/* LF-100389 fase 2 (Ricardo, 23/11) — separadores, como a proposta, o
                     crédito e o imobiliário. Painéis montados e só escondidos (forceMount);
                     o ativo vai para o URL (?tab=); #comunicacoes abre o seu. */}
-                <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
-                <DetailTabsBar id="policy-tabs" tabs={POLICY_TABS} available={detailTabs} badges={badges} ariaLabel="Secções da apólice" testIdPrefix="policy-tab-" badgeLabel={COMMUNICATIONS_BADGE_LABEL} />
+                <Tabs value={activeTab} onValueChange={chooseTab}>
+                <DetailTabsBar id="policy-tabs" tabs={POLICY_TABS} available={detailTabs} activeTab={activeTab} badges={badges} ariaLabel="Secções da apólice" testIdPrefix="policy-tab-" badgeLabel={insuranceBadgeLabel} />
 
                 <TabsContent value="resumo" forceMount className="mt-6 data-[state=inactive]:hidden">
                 {/* Policy info */}
                 <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                     <h2 className="text-lg font-semibold text-accent-ink mb-4">Informação da Apólice</h2>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="flex items-end gap-2">
-                            <div className="flex-1">
+                        {/* U14: at 320 the number keeps the whole width and the button goes under it. */}
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                            <div className="min-w-0 flex-1">
                                 <InputReadOnly title="Número da Apólice" value={policy.number || "—"} />
                             </div>
                             {canEditNumber && (
-                                <Button variant="secondary" size="sm" className="mb-1 gap-1.5"
+                                <Button variant="secondary" size="sm" className="mb-1 gap-1.5 self-start sm:self-auto"
                                     type="button"
                                     onClick={() => { setNewNumber(policy.number || ""); setEditError(""); setIsEditOpen(true); }}
                                     title="Editar número da apólice"
@@ -163,7 +166,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                         <InputReadOnly title="NIF" value={policy.nif || "—"} />
                         <InputReadOnly title="Data de Início" value={formatDate(policy.start_date)} />
                         <InputReadOnly title="Data de Cancelamento" value={formatDate(policy.cancel_date)} />
-                        <InputReadOnly title="Estado de Pagamento" value={policy.current_payment_status || "—"} />
+                        <InputReadOnly title="Estado de Pagamento" value={PAYMENT_STATUS_LABELS[policy.current_payment_status] ?? policy.current_payment_status ?? "—"} />
                         {/* LF-100239 / LF-100307 — o contacto do cliente só aparece
                             quando há razão para ligar (atraso, em anulação, recibo
                             anulado, apólice anulada); o servidor manda `null` nos

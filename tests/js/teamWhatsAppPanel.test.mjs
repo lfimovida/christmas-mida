@@ -303,4 +303,14 @@ test('UX U6 + U8: data na linha do autor sem quebrar; filtros e «Recolher» com
     assert.ok(/<div class="mr-14 grid sm:mr-0[^"]*"><button type="submit"/.test(html), html);
 });
 
+test('UX U15: depois de enviar, o foco volta à caixa e uma região viva diz o que aconteceu', () => {
+    const src = readFileSync(new URL('../../resources/js/Components/TeamWhatsApp/TeamWhatsAppPanel.jsx', import.meta.url), 'utf8');
+    // Without preserveState Inertia remounts the page and the focus falls to <body>.
+    assert.ok(/router\.post\(url,[\s\S]{0,300}preserveState: true/.test(src), 'preserveState on the send');
+    assert.ok(/onSuccess: \(\) => \{\s*reset\(""\);\s*setAnnounce\(done\);\s*focus\?\.current\?\.focus\(\);/.test(src), 'focus and announce on success');
+    assert.ok(/focus: template \? templateRef : bodyRef/.test(src), 'back to the box the user wrote in');
+    const html = renderPage(Panel, { panel, userId: 1 });
+    assert.ok(/<p class="sr-only" role="status" aria-live="polite" data-testid="team-whatsapp-announce"><\/p>/.test(html), html);
+});
+
 console.log(`${passed} passed`);
