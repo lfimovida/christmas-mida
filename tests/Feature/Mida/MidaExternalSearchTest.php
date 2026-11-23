@@ -52,6 +52,19 @@ class MidaExternalSearchTest extends TestCase
         $this->assertSame(['https://www.impic.pt/c2026.pdf'], array_column($unnamed, 'official_url'), 'no identifier: similarity and min_score as before');
     }
 
+    /** LF-101012 — «NR 4/2025-R» names a Norma Regulamentar as surely as its full title. */
+    public function test_a_norm_named_by_nr_abbreviation_comes_first(): void
+    {
+        $this->document('asf', 'Norma Regulamentar n.º 6/2026-R', 'https://www.asf.com.pt/nr6.pdf', [1.0, 0.0], 'Norma Regulamentar n.º 6/2026-R');
+        $this->document('asf', 'Norma Regulamentar n.º 4/2025-R', 'https://www.asf.com.pt/nr4.pdf', [0.0, 1.0], 'Norma Regulamentar n.º 4/2025-R');
+        $embedder = Mockery::mock(MidaEmbedder::class);
+        $embedder->shouldReceive('embedOne')->andReturn([1.0, 0.0]);
+        $service = new MidaExternalSearchService($embedder);
+
+        $this->assertSame('https://www.asf.com.pt/nr4.pdf', $service->search('asf', 'o que diz a NR 4/2025-R?', 5, 0.25)[0]['official_url']);
+        $this->assertSame(['https://www.asf.com.pt/nr6.pdf'], array_column($service->search('asf', 'o que diz a NR 13/2020-R?', 5, 0.25), 'official_url'));
+    }
+
     private function document(string $source, string $title, string $url, array $embedding, string $identifier = 'Norma Regulamentar n.º 4/2025-R'): MidaExternalDocument
     {
         $document = MidaExternalDocument::create([

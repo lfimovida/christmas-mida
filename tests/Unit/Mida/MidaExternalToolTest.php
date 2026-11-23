@@ -72,6 +72,9 @@ class MidaExternalToolTest extends TestCase
             'spaces around slashes' => ['circular 02 / IMPIC / 2020', ['2/impic/2020']],
             'aviso number/year' => ['o Aviso n.º 1/2022 do Banco de Portugal', ['aviso:1/2022']],
             'norma -R' => ['Norma Regulamentar n.º 4/2025-R', ['norma:4/2025']],
+            'NR abbreviation' => ['a NR 13/2020-R da ASF', ['norma:13/2020']],
+            'NR n.º' => ['NR n.º 13/2020-R', ['norma:13/2020']],
+            'bare -R suffix' => ['o que diz a 13/2020-R?', ['norma:13/2020']],
             'bare number/year is not an identifier' => ['o processo 3/2024', []],
             'no identifier' => ['comunicações do setor imobiliário', []],
         ];
@@ -93,13 +96,141 @@ class MidaExternalToolTest extends TestCase
             'official_url' => 'https://www.impic.pt/c2026.pdf', 'heading' => 'Assunto', 'excerpt' => 'Texto.', 'score' => 0.8,
         ];
         $content = $this->impicSearch('Circular 02/IMPIC/2020', [$passage]);
-        $this->assertSame(['2/IMPIC/2020'], $content['requested_not_indexed']);
-        $this->assertStringContainsString('não está na base indexada de IMPIC', $content['note']);
-        $this->assertStringContainsString('não o substitua por um documento de outro número ou ano', $content['note']);
+        $this->assertSame('requested_norm_not_found', $content['status']);
+        $this->assertSame(['2/IMPIC/2020'], $content['requested']);
+        $this->assertArrayNotHasKey('passages', $content);
+        $this->assertSame(0, $content['returned_passages']);
+        $this->assertSame([[
+            'title' => 'Circular Informativa nº 02/IMPIC/2026/BCFT, de 1 de julho',
+            'official_identifier' => 'Circular Informativa nº 02/IMPIC/2026/BCFT',
+        ]], $content['nearest_loaded']);
+        $this->assertStringNotContainsString('Texto.', json_encode($content, JSON_UNESCAPED_UNICODE));
+        $this->assertStringContainsString('não está carregado na base de IMPIC', $content['note']);
+        $this->assertStringContainsString('não responda com outra norma', $content['note']);
 
         $found = $this->impicSearch('Circular 02/IMPIC/2026', [$passage]);
-        $this->assertArrayNotHasKey('requested_not_indexed', $found);
-        $this->assertStringNotContainsString('base indexada', $found['note']);
+        $this->assertSame('success', $found['status']);
+        $this->assertArrayNotHasKey('requested', $found);
+        $this->assertStringNotContainsString('não está carregado', $found['note']);
+
+        // Two named, one loaded: passages stay, the missing one is still named.
+        $partial = $this->impicSearch('Circular 02/IMPIC/2020 e Circular 02/IMPIC/2026', [$passage]);
+        $this->assertSame('success', $partial['status']);
+        $this->assertSame(['2/IMPIC/2020'], $partial['requested_not_indexed']);
+        $this->assertStringContainsString('não está na base indexada de IMPIC', $partial['note']);
+    }
+
+    /** LF-101012 — PROD: «NR 13/2020-R» (not loaded) was answered with NR 6/2026-R (DORA). */
+    public function test_a_named_asf_norm_missing_from_the_corpus_is_not_replaced(): void
+    {
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldReceive('availability')->once()->with('asf')->andReturn('ready');
+        $external->shouldReceive('search')->once()->andReturn(array_map(fn (string $identifier) => [
+            'institution' => 'Autoridade de Supervisão de Seguros e Fundos de Pensões', 'title' => $identifier, 'published_at' => '2026-01-01',
+            'document_type' => 'Norma Regulamentar', 'official_identifier' => $identifier,
+            'official_url' => 'https://www.asf.com.pt/'.md5($identifier).'.pdf', 'heading' => 'Artigo 1.º', 'excerpt' => 'Texto DORA.', 'score' => 0.6,
+        ], ['Norma Regulamentar n.º 6/2026-R', 'Norma Regulamentar n.º 4/2025-R', 'Norma Regulamentar n.º 3/2024-R', 'Norma Regulamentar n.º 1/2023-R']));
+
+        $content = $this->execute('search_asf', $external, Mockery::mock(MidaDreSearchService::class), ['query' => 'O que diz a Norma Regulamentar n.º 13/2020-R?']);
+
+        $this->assertSame('requested_norm_not_found', $content['status']);
+        $this->assertSame(['NORMA:13/2020'], $content['requested']);
+        $this->assertArrayNotHasKey('passages', $content);
+        $this->assertCount(3, $content['nearest_loaded']);
+        $this->assertSame('Norma Regulamentar n.º 6/2026-R', $content['nearest_loaded'][0]['official_identifier']);
+        $this->assertStringNotContainsString('Texto DORA', json_encode($content, JSON_UNESCAPED_UNICODE));
+    }
+
+    /** LF-101012 — the DRE fallback filters on the issuer, never on the number: it must not answer 13/2020-R with 6/2026-R. */
+    public function test_dre_fallback_does_not_replace_a_named_asf_norm(): void
+    {
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldReceive('availability')->once()->with('asf')->andReturn('no_corpus');
+        $external->shouldNotReceive('search');
+        $dre = Mockery::mock(MidaDreSearchService::class);
+        $dre->shouldReceive('availability')->once()->andReturn('ready');
+        $dre->shouldReceive('search')->once()->andReturn([$this->drePassage(
+            'Autoridade de Supervisão de Seguros e Fundos de Pensões',
+            'Norma Regulamentar n.º 6/2026-R'
+        )]);
+
+        $content = $this->execute('search_asf', $external, $dre, ['query' => 'NR 13/2020-R']);
+
+        $this->assertSame('requested_norm_not_found', $content['status']);
+        $this->assertSame(['NORMA:13/2020'], $content['requested']);
+        $this->assertArrayNotHasKey('passages', $content);
+        $this->assertSame('dre_fallback', $content['source_route']);
+        $this->assertSame([['title' => 'Norma Regulamentar n.º 6/2026-R', 'official_identifier' => 'Norma Regulamentar n.º 6/2026-R']], $content['nearest_loaded']);
+        $this->assertStringContainsString('não está carregado na base de ASF', $content['note']);
+
+        $dre = Mockery::mock(MidaDreSearchService::class);
+        $dre->shouldReceive('availability')->once()->andReturn('ready');
+        $dre->shouldReceive('search')->once()->andReturn([$this->drePassage(
+            'Autoridade de Supervisão de Seguros e Fundos de Pensões',
+            'Norma Regulamentar n.º 6/2026-R'
+        )]);
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldReceive('availability')->once()->with('asf')->andReturn('no_corpus');
+        $found = $this->execute('search_asf', $external, $dre, ['query' => 'NR 6/2026-R']);
+        $this->assertSame('success', $found['status']);
+        $this->assertCount(1, $found['passages']);
+    }
+
+    public static function creditQuestions(): array
+    {
+        return [
+            ['Que norma da ASF regula o crédito à habitação?'],
+            ['regras do credito ao consumo'],
+            ['crédito hipotecário'],
+            ['intermediação de crédito'],
+        ];
+    }
+
+    /** LF-101012 — PROD: the mortgage-credit question was answered with NR 6/2024-R; credit is Banco de Portugal's. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('creditQuestions')]
+    public function test_asf_search_refuses_credit_questions_and_points_to_bdp(string $query): void
+    {
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldNotReceive('availability');
+        $external->shouldNotReceive('search');
+        $dre = Mockery::mock(MidaDreSearchService::class);
+        $dre->shouldNotReceive('search');
+
+        $content = $this->execute('search_asf', $external, $dre, ['query' => $query]);
+
+        $this->assertSame('out_of_scope', $content['status']);
+        $this->assertSame(0, $content['returned_passages']);
+        $this->assertArrayNotHasKey('passages', $content);
+        $this->assertStringContainsString('Banco de Portugal', $content['note']);
+        $this->assertStringContainsString('search_bdp', $content['note']);
+    }
+
+    /** LF-101012 — insurance linked to credit is still an ASF question. */
+    public function test_asf_search_still_answers_insurance_linked_to_credit(): void
+    {
+        $query = 'seguro de vida do crédito à habitação';
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldReceive('availability')->once()->with('asf')->andReturn('ready');
+        $external->shouldReceive('search')->once()->with('asf', $query, 5)->andReturn([[
+            'institution' => 'Autoridade de Supervisão de Seguros e Fundos de Pensões', 'title' => 'Norma Regulamentar n.º 4/2025-R', 'published_at' => '2025-05-27',
+            'document_type' => 'Norma Regulamentar', 'official_identifier' => 'Norma Regulamentar n.º 4/2025-R',
+            'official_url' => 'https://www.asf.com.pt/n.pdf', 'heading' => 'Artigo 1.º', 'excerpt' => 'Texto.', 'score' => 0.8,
+        ]]);
+
+        $content = $this->execute('search_asf', $external, Mockery::mock(MidaDreSearchService::class), ['query' => $query]);
+
+        $this->assertSame('success', $content['status']);
+        $this->assertCount(1, $content['passages']);
+
+        // Banco de Portugal is the right place for credit: no guard there.
+        $bdp = Mockery::mock(MidaExternalSearchService::class);
+        $bdp->shouldReceive('availability')->once()->with('bdp')->andReturn('ready');
+        $bdp->shouldReceive('search')->once()->andReturn([[
+            'institution' => 'Banco de Portugal', 'title' => 'Aviso n.º 5/2017', 'published_at' => '2017-01-01',
+            'document_type' => 'Aviso', 'official_identifier' => 'Aviso n.º 5/2017',
+            'official_url' => 'https://www.bportugal.pt/a.pdf', 'heading' => 'Artigo 1.º', 'excerpt' => 'Texto.', 'score' => 0.8,
+        ]]);
+        $this->assertSame('success', $this->execute('search_bdp', $bdp, Mockery::mock(MidaDreSearchService::class), ['query' => 'crédito à habitação'])['status']);
     }
 
     private function impicSearch(string $query, array $results): array

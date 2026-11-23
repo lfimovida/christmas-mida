@@ -28,7 +28,7 @@ class MidaPromptInvariantsTest extends TestCase
     public function test_source_status_is_explained_without_conflating_disabled_with_missing_content(): void
     {
         $prompt = $this->promptFor('Consultant');
-        foreach (['disabled significa fonte desativada', 'no_corpus significa fonte ativa', 'no_matches significa pesquisa executada', 'unavailable significa fonte direta indisponível', 'failed significa erro', 'disabled_sources não foram consultadas'] as $rule) {
+        foreach (['disabled significa fonte desativada', 'no_corpus significa fonte ativa', 'no_matches significa pesquisa executada', 'unavailable significa fonte direta indisponível', 'failed significa erro', 'requested_norm_not_found significa', 'out_of_scope significa', 'disabled_sources não foram consultadas'] as $rule) {
             $this->assertStringContainsString($rule, $prompt);
         }
         // DEV 29/10: the codes are for the model, never for the user.
