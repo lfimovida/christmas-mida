@@ -6343,7 +6343,9 @@ class MidaToolRegistry
                 'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'list_processes',
-                    'description' => 'Lista processos de crédito (gestão de crédito) visíveis para o utilizador, com filtros opcionais. Devolve apenas os processos a que o utilizador tem acesso.',
+                    'description' => 'Lista processos de crédito (gestão de crédito) visíveis para o utilizador, com filtros opcionais. Devolve apenas os processos a que o utilizador tem acesso. '
+                        .'Mostra a etapa ATUAL de cada processo, não quando lá chegou: não há filtro por data nem data de aprovação. Se o utilizador pedir um período («este mês», «este ano»), NÃO diga que os processos são desse período: diga que a lista é dos que estão hoje nessa etapa, seja qual for a data (updated_at é a última alteração, não a data da etapa). '
+                        .'A exceção é a escritura: cada linha escriturada traz deed_date (a data da escritura), por isso «escriturados este mês» responde-se pelos deed_date desse período (diga o período); para a lista da Financeira use list_escriturados quando a tiver.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -6622,7 +6624,8 @@ class MidaToolRegistry
                 'roles' => self::FINE_VIEW_ROLES,
                 'def' => [
                     'name' => 'get_fine_summary',
-                    'description' => 'Resumo das FINE (Fichas de Informação Normalizada) extraídas de um processo de crédito: banco, cenários com montante, prazo, tipo de taxa, período e taxa fixa (taxa mista), indexante, spread, TAN e prestação. Os valores são extraídos automaticamente e carecem de confirmação do gestor de crédito.',
+                    'description' => 'Resumo das FINE (Fichas de Informação Normalizada) extraídas de um processo de crédito: banco, cenários com montante, prazo, tipo de taxa, período e taxa fixa (taxa mista), indexante, spread, TAN e prestação. Os valores são extraídos automaticamente e carecem de confirmação do gestor de crédito. '
+                        .'Cada cenário é uma proposta de um banco, não a taxa contratada: NÃO faça a média dos cenários nem a apresente como «a taxa» do processo ou de um conjunto de processos; mostre os valores por banco e diga que esta ferramenta não indica qual o banco escolhido.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
