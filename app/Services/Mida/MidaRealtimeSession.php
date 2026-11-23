@@ -688,7 +688,7 @@ final class MidaRealtimeSession
      */
     private function presentPreview(MidaConversation $conversation, User $user, string $sid, int $actionId, string $block): ?array
     {
-        $message = $this->saveTurn($conversation, $user, $sid, 'assistant', $block, trusted: true);
+        $message = $this->saveTurn($conversation, $user, $sid, 'assistant', $block);
         if ($message === null) {
             return null;
         }
@@ -840,7 +840,7 @@ final class MidaRealtimeSession
      * when one of those sources is no longer valid for this person (withdrawn,
      * revoked, role changed): returns null.
      */
-    public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content, bool $trusted = false): ?MidaMessage
+    public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content): ?MidaMessage
     {
         $content = trim($content);
         if ($content === '' || ! in_array($role, ['user', 'assistant'], true) || ! self::knownSession($user, $sid)) {
@@ -851,7 +851,7 @@ final class MidaRealtimeSession
 
         try {
             $saved = app(MidaFragmentStore::class)->emitValidated($conversation, $user, $versions, [],
-                function () use ($conversation, $user, $role, $content, $versions, $evidence, $receipts, $trusted): MidaMessage {
+                function () use ($conversation, $user, $role, $content, $versions, $evidence, $receipts): MidaMessage {
                     $fresh = $user->fresh();
                     if ($evidence !== [] && (! $fresh || ! $receipts->valid($evidence, $fresh))) {
                         throw new RuntimeException('O contexto da Mida deixou de estar disponível.');
@@ -861,8 +861,9 @@ final class MidaRealtimeSession
                         'tool_calls' => [
                             'realtime' => true,
                             'source_role' => MidaProvenance::roleFingerprint($user),
-                            // The model's spoken words are untrusted; a preview block is the server's own text.
-                            'untrusted_content' => $role === 'assistant' && ! $trusted,
+                            // Mida's side is untrusted — a write preview block too, as typed (t44 a1 MED-1:
+                            // write tools are not TRUSTED_TOOLS; the remember guard must see the same).
+                            'untrusted_content' => $role === 'assistant',
                             'tool_evidence' => $evidence,
                             'tool_lead_ids' => $receipts->leadIds($evidence),
                             'tool_real_estate_ids' => $receipts->realEstateIds($evidence),

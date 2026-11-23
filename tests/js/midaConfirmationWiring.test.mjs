@@ -49,7 +49,7 @@ test('the voice flag belongs to its turn', () => {
     // Review r5 LOW-4: a dictation dropped while a turn loads cleared the flag
     // of the turn in flight. The turn reads and clears it once, up front.
     const send = widget.slice(widget.indexOf('const send = useCallback'), widget.indexOf('const sendStreaming = useCallback'));
-    assert.match(send, /const turnVoice = lastInputVoiceRef\.current;\s*lastInputVoiceRef\.current = false;/);
+    assert.match(send, /const turnVoice = tap \? false : lastInputVoiceRef\.current;\s*if \(!tap\) lastInputVoiceRef\.current = false;/);
     const afterRead = send.slice(send.indexOf('const turnVoice'));
     assert.equal((afterRead.match(/lastInputVoiceRef\.current/g) || []).length, 2, 'only the read and the clear');
     const streaming = widget.slice(widget.indexOf('const sendStreaming = useCallback'));
@@ -57,7 +57,10 @@ test('the voice flag belongs to its turn', () => {
 });
 
 test('a tap confirms by reference, as a typed message', () => {
-    assert.match(widget, /onClick=\{\(\) => send\(`confirmo \$\{ref\}`\)\}/);
+    assert.match(widget, /onClick=\{\(\) => send\(`confirmo \$\{ref\}`, \{ tap: true \}\)\}/);
+    // t44 a1 LOW-3: a tap is never voice-marked, and an unsent dictation keeps its own mark.
+    assert.match(widget, /const turnVoice = tap \? false : lastInputVoiceRef\.current;/);
+    assert.match(widget, /if \(!tap\) lastInputVoiceRef\.current = false;/);
 });
 
 // LF-1953 part 3 — by voice, Mida's spoken reply lands after the preview block.

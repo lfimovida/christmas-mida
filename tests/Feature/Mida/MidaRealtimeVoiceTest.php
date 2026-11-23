@@ -5,6 +5,7 @@ namespace Tests\Feature\Mida;
 use App\Models\User;
 use App\Notifications\AcademyContractReadyNotification;
 use App\Services\Mida\MidaRealtimeSession;
+use App\Services\Mida\MidaWriteGate;
 use App\Support\VisualDesignerAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
@@ -362,6 +363,8 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->assertSame('assistant', $message->role);
         $this->assertStringContainsString('**Ação por confirmar ('.$reference.'):', $message->content);
         $this->assertSame($message->content, $json['action']['content']);
+        // t44 a1 MED-1: untrusted like the typed answer carrying the same block (the remember guard).
+        $this->assertTrue((bool) $message->untrusted_content);
         $row = DB::table('mida_write_actions')->where('user_id', $user->id)->sole();
         $this->assertSame($reference, $row->reference);
         $this->assertNotNull($row->presented_at);
@@ -369,6 +372,9 @@ class MidaRealtimeVoiceTest extends TestCase
         // The model is told to point at the button, never that «sim» works.
         $output = json_decode($json['output'], true);
         $this->assertFalse($output['executed']);
+        // t44 a1 LOW-2: the very block the gate renders and hashes for the typed path, byte for byte.
+        $this->assertSame(MidaWriteGate::block('mark_notification_read', $reference, $output['preview']), $message->content);
+        $this->assertSame(MidaWriteGate::keyed(hash('sha256', $message->content)), $row->block_hash);
         $this->assertSame(sprintf(MidaRealtimeSession::VOICE_TAP_NOTICE, $reference, $reference, $reference), $output['notice']);
         $this->assertSame(3, $user->unreadNotifications()->count(), 'voice without the tap writes nothing');
     }
