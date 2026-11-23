@@ -401,7 +401,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
             {!isHomepage && <Breadcrumbs />}
             </>)}
 
-            <main className="overflow-x-clip">{children}</main>
+            <main className="overflow-x-clip lf-mida-clear">{children}</main>
 
             <NewTicketModal
                 show={showTicketModal}

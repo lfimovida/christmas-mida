@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { buildPannellumConfig, sceneKey } from "@/lib/virtualTours";
+import { buildPannellumConfig, enhancePannellumControls, sceneKey } from "@/lib/virtualTours";
 
 /**
  * Visualizador 360° (LF-1554) — Pannellum, vindo do npm e empacotado pelo
@@ -10,10 +10,17 @@ import { buildPannellumConfig, sceneKey } from "@/lib/virtualTours";
  * `scenes` = [{ id, name, url, thumb_url }], pela ordem da visita. A primeira é
  * a de entrada. Não há setas entre divisões nesta versão: muda-se de divisão
  * pelos botões por baixo.
+ *
+ * LF-101088: `onStart` avisa quem monta o visualizador da primeira ação que
+ * arranca o 360° (clique no botão de iniciar, ou uma divisão escolhida);
+ * `largeControls` (página pública) dá 44×44 px a cada controlo do Pannellum.
  */
-export default function PanoramaViewer({ scenes = [], autoLoad = false, className = "" }) {
+export default function PanoramaViewer({ scenes = [], autoLoad = false, onStart, largeControls = false, className = "" }) {
     const containerRef = useRef(null);
     const viewerRef = useRef(null);
+    // Num ref para o efeito não depender do callback (recriaria o visualizador).
+    const onStartRef = useRef(onStart);
+    onStartRef.current = onStart;
     const [current, setCurrent] = useState(scenes[0] ? sceneKey(scenes[0]) : null);
     const [failed, setFailed] = useState(false);
     const signature = JSON.stringify(
@@ -27,20 +34,33 @@ export default function PanoramaViewer({ scenes = [], autoLoad = false, classNam
 
     useEffect(() => {
         let cancelled = false;
+        let cleanupControls = () => {};
         if (!containerRef.current || scenes.length === 0) return undefined;
 
         Promise.all([import("pannellum/build/pannellum.js"), import("pannellum/build/pannellum.css")])
             .then(() => {
-                if (cancelled || !containerRef.current || !window.pannellum) return;
-                const viewer = window.pannellum.viewer(containerRef.current, buildPannellumConfig(scenes, { autoLoad }));
+                const container = containerRef.current;
+                if (cancelled || !container || !window.pannellum) return;
+                const viewer = window.pannellum.viewer(container, buildPannellumConfig(scenes, { autoLoad }));
                 viewer.on("scenechange", (key) => setCurrent(key));
                 viewerRef.current = viewer;
                 setCurrent(sceneKey(scenes[0]));
+
+                // O Pannellum cria os controlos no construtor: já estão no DOM.
+                const releaseControls = enhancePannellumControls(container);
+                const loadButton = container.querySelector(".pnlm-load-button");
+                const onLoadClick = () => onStartRef.current?.();
+                loadButton?.addEventListener("click", onLoadClick);
+                cleanupControls = () => {
+                    releaseControls();
+                    loadButton?.removeEventListener("click", onLoadClick);
+                };
             })
             .catch(() => !cancelled && setFailed(true));
 
         return () => {
             cancelled = true;
+            cleanupControls();
             try {
                 viewerRef.current?.destroy();
             } catch {
@@ -55,12 +75,15 @@ export default function PanoramaViewer({ scenes = [], autoLoad = false, classNam
 
     const goTo = (scene) => {
         const key = sceneKey(scene);
-        if (viewerRef.current && key !== current) viewerRef.current.loadScene(key);
+        if (viewerRef.current && key !== current) {
+            viewerRef.current.loadScene(key);
+            onStartRef.current?.();
+        }
     };
 
     return (
         <div className={className}>
-            <div className="relative w-full aspect-[16/9] rounded-2xl overflow-hidden bg-neutral-900">
+            <div className={`relative w-full aspect-[16/9] rounded-2xl overflow-hidden bg-neutral-900${largeControls ? " lf-pano-large-controls" : ""}`}>
                 <div ref={containerRef} className="absolute inset-0" />
                 {failed && (
                     <p className="absolute inset-0 flex items-center justify-center text-sm text-white p-4 text-center">

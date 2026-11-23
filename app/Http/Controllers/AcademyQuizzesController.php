@@ -14,6 +14,7 @@ use App\Services\EmailNotificationService;
 use App\Support\AcademyRecordScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 
@@ -26,8 +27,10 @@ class AcademyQuizzesController extends Controller
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
         if ($trainer) {
-            // Trainers see only their own quizzes
-            $quizzes = AcademyQuiz::where('formador_id', $trainer->id)
+            // Os testes dele e os do diretor da academia (formador_id null), os
+            // mesmos que show() lhe abre (Q9 do André, 07/11) e que o painel conta
+            // (LF-100824). Os de outros formadores não.
+            $quizzes = AcademyQuiz::where(fn ($q) => $q->where('formador_id', $trainer->id)->orWhereNull('formador_id'))
                 ->with(['module', 'trainer.user:id,name', 'questions'])
                 ->withCount('questions')
                 ->orderBy('created_at', 'desc')
@@ -533,58 +536,62 @@ class AcademyQuizzesController extends Controller
 
         $assignmentsCreated = [];
 
-        // Assign to class
-        if (!empty($validated['class_id'])) {
-            $assignment = AcademyQuizAssignment::create([
-                'quiz_id' => $quiz->id,
-                'class_id' => $validated['class_id'],
-                'trainee_id' => null,
-                'assigned_by' => $user->id,
-                'available_from' => $validated['available_from'] ?? now(),
-                'available_until' => $validated['available_until'] ?? null,
-            ]);
-            $assignmentsCreated[] = $assignment;
-        }
+        // LF-1932 — the writes are all-or-nothing: a failure answers an error and
+        // saves nothing; the notifications run only after the commit.
+        DB::transaction(function () use ($validated, $quiz, $user, &$assignmentsCreated) {
+            // Assign to class
+            if (!empty($validated['class_id'])) {
+                $assignment = AcademyQuizAssignment::create([
+                    'quiz_id' => $quiz->id,
+                    'class_id' => $validated['class_id'],
+                    'trainee_id' => null,
+                    'assigned_by' => $user->id,
+                    'available_from' => $validated['available_from'] ?? now(),
+                    'available_until' => $validated['available_until'] ?? null,
+                ]);
+                $assignmentsCreated[] = $assignment;
+            }
 
-        // Assign to specific trainees
-        if (!empty($validated['trainee_ids'])) {
-            // Remove duplicates from trainee_ids array
-            $uniqueTraineeIds = array_unique($validated['trainee_ids']);
+            // Assign to specific trainees
+            if (!empty($validated['trainee_ids'])) {
+                // Remove duplicates from trainee_ids array
+                $uniqueTraineeIds = array_unique($validated['trainee_ids']);
             
-            foreach ($uniqueTraineeIds as $traineeId) {
-                // Check if assignment already exists for this quiz and trainee
-                $existingAssignment = AcademyQuizAssignment::where('quiz_id', $quiz->id)
-                    ->where('trainee_id', $traineeId)
-                    ->whereNull('class_id')
-                    ->first();
+                foreach ($uniqueTraineeIds as $traineeId) {
+                    // Check if assignment already exists for this quiz and trainee
+                    $existingAssignment = AcademyQuizAssignment::where('quiz_id', $quiz->id)
+                        ->where('trainee_id', $traineeId)
+                        ->whereNull('class_id')
+                        ->first();
                 
-                if ($existingAssignment) {
-                    // Update existing assignment instead of creating duplicate
-                    $existingAssignment->update([
-                        'assigned_by' => $user->id,
-                        'available_from' => $validated['available_from'] ?? now(),
-                        'available_until' => $validated['available_until'] ?? null,
-                    ]);
-                    // LF-100237 — voltar a atribuir é o que permite uma nova
-                    // tentativa (AcademyQuizAttemptsController::start compara o
-                    // updated_at com a última entrega). Com as mesmas datas o
-                    // update() não grava nada; o touch() marca a reatribuição.
-                    $existingAssignment->touch();
-                    $assignmentsCreated[] = $existingAssignment;
-                } else {
-                    // Create new assignment
-                    $assignment = AcademyQuizAssignment::create([
-                        'quiz_id' => $quiz->id,
-                        'class_id' => null,
-                        'trainee_id' => $traineeId,
-                        'assigned_by' => $user->id,
-                        'available_from' => $validated['available_from'] ?? now(),
-                        'available_until' => $validated['available_until'] ?? null,
-                    ]);
-                    $assignmentsCreated[] = $assignment;
+                    if ($existingAssignment) {
+                        // Update existing assignment instead of creating duplicate
+                        $existingAssignment->update([
+                            'assigned_by' => $user->id,
+                            'available_from' => $validated['available_from'] ?? now(),
+                            'available_until' => $validated['available_until'] ?? null,
+                        ]);
+                        // LF-100237 — voltar a atribuir é o que permite uma nova
+                        // tentativa (AcademyQuizAttemptsController::start compara o
+                        // updated_at com a última entrega). Com as mesmas datas o
+                        // update() não grava nada; o touch() marca a reatribuição.
+                        $existingAssignment->touch();
+                        $assignmentsCreated[] = $existingAssignment;
+                    } else {
+                        // Create new assignment
+                        $assignment = AcademyQuizAssignment::create([
+                            'quiz_id' => $quiz->id,
+                            'class_id' => null,
+                            'trainee_id' => $traineeId,
+                            'assigned_by' => $user->id,
+                            'available_from' => $validated['available_from'] ?? now(),
+                            'available_until' => $validated['available_until'] ?? null,
+                        ]);
+                        $assignmentsCreated[] = $assignment;
+                    }
                 }
             }
-        }
+        });
 
         // Send notifications
         foreach ($assignmentsCreated as $assignment) {
@@ -600,6 +607,8 @@ class AcademyQuizzesController extends Controller
     protected function sendQuizAvailableNotifications(AcademyQuizAssignment $assignment, AcademyQuiz $quiz)
     {
         $trainees = $assignment->getTargetTrainees();
+        // LF-1932 — explicit query, not a lazy load (preventLazyLoading); once per assignment.
+        $moduleName = $quiz->module()->value('nome') ?? 'N/A';
 
         foreach ($trainees as $trainee) {
             if (!$trainee || !$trainee->user) continue;
@@ -609,7 +618,7 @@ class AcademyQuizzesController extends Controller
                     'trainee_name' => $trainee->user->name,
                     'quiz_title' => $quiz->titulo,
                     'quiz_description' => $quiz->descricao,
-                    'module_name' => $quiz->module?->nome ?? 'N/A',
+                    'module_name' => $moduleName,
                     'available_from' => $assignment->available_from?->format('d/m/Y') ?? 'Agora',
                     'available_until' => $assignment->available_until?->format('d/m/Y') ?? 'Sem prazo',
                     'quiz_url' => \App\Support\AppUrl::route('academy.trainee.quizzes'),
@@ -621,7 +630,9 @@ class AcademyQuizzesController extends Controller
                     'trainee_id' => $trainee->id,
                     'quiz_id' => $quiz->id,
                 ]);
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
+                // LF-1932 — the assignment is already saved; one trainee's failed
+                // email must not turn the whole answer into «Erro no servidor».
                 Log::warning('Failed to send quiz notification: ' . $e->getMessage(), [
                     'trainee_id' => $trainee->id,
                     'quiz_id' => $quiz->id,

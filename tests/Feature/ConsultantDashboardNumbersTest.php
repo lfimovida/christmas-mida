@@ -179,6 +179,28 @@ class ConsultantDashboardNumbersTest extends TestCase
         );
     }
 
+    public function test_mida_reports_the_same_wallet_value_as_the_dashboard_bar(): void
+    {
+        // LF-1860 — a Mida somava todas as apólices (sem a unlock_start_date) e
+        // tirava as de pagamento 'cancelled'; o dashboard e o desbloqueio
+        // (ConsultantWalletUnlock) usam visiblePolicies() sem esse filtro.
+        $this->consultant->forceFill(['unlock_start_date' => '2025-10-18'])->save();
+        $this->policy($this->consultant, '2025-01-10', null, 1000);  // antes da janela
+        $this->policy($this->consultant, '2025-10-18', null, 300);
+        $this->policy($this->consultant, '2026-02-01', null, 200)->forceFill(['current_payment_status' => 'cancelled'])->save();
+        $this->policy($this->consultant, '2026-02-02', '2026-03-01', 50); // anulada
+
+        $bar = null;
+        $this->dashboard()->assertInertia(function (Assert $page) use (&$bar) {
+            $bar = (float) $page->toArray()['props']['resultados']['api']['current'];
+        });
+        $this->assertEqualsWithDelta(500.0, $bar, 0.005, 'âncora: a barra do dashboard');
+
+        $result = app(\App\Services\Mida\MidaToolRegistry::class)->execute('get_wallet_status', [], $this->consultant);
+        $this->assertTrue($result['ok'], $result['content']);
+        $this->assertEqualsWithDelta($bar, json_decode($result['content'], true)['personal']['wallet_value'], 0.005, 'a Mida diz o valor da barra');
+    }
+
     // -------------------------------------------------------------------
     // Propostas (seguros)
     // -------------------------------------------------------------------

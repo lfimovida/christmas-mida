@@ -181,10 +181,12 @@ const INALCANCAVEIS_PERMITIDOS = {
 // Só para um kit que chega antes dos ecrãs que o usam; cada peça é coberta
 // pelos seus próprios testes. A pasta sai daqui quando já nada nela estiver
 // por usar (o teste abaixo obriga).
-// LF-1687: com a página inicial do CEO já tudo em Components/ui/v2/ é usado,
-// por isso a pasta do kit saiu (um kit novo que chegue antes do ecrã volta a
-// pô-la aqui, com a razão).
-const PASTAS_INALCANCAVEIS_PERMITIDAS = {};
+// LF-1687: a página inicial do CEO passou a usar o kit que existia; depois o
+// main juntou 8 peças novas (checklist, count-badge, filter-chip, kbd, radio,
+// segmented-control, step-track, toggle) ainda sem ecrã, por isso a pasta volta.
+const PASTAS_INALCANCAVEIS_PERMITIDAS = {
+    "Components/ui/v2/": "kit da Plataforma 2.0 (LF-1680, fase A): os componentes entram antes dos ecrãs; cobertos pelos testes uiV2* e pelo designTokensGuard; os ecrãs ligam-nos a partir da fase B",
+};
 
 export function permitidoPorPasta(r, pastas = PASTAS_INALCANCAVEIS_PERMITIDAS) {
     return Object.keys(pastas).some((p) => r.startsWith(p));

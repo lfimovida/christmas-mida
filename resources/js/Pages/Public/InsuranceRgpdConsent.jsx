@@ -3,7 +3,7 @@ import { router, useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
 import { Button } from "@/Components/ui/button";
-import { contactChoicesText, displayDateTime, insuranceProposalLabel } from "@/lib/insuranceRgpd";
+import { contactChoicesText, displayDateTime, insurancePolicyLabel, insuranceProposalLabel } from "@/lib/insuranceRgpd";
 import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactSection";
 
 /**
@@ -13,15 +13,17 @@ import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactS
  * withdrawn / rejected (resposta registada). LF-1773: no link do tomador, a
  * secção «Como prefere ser contactado?» em todos os estados (com a flag).
  */
-export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadingDeclined = false, ccReadContested = null, erasurePending = false, hasPolicy = false }) {
+export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadContested = null, ccReadable = true, erasurePending = false, hasPolicy = false, policyActive = false }) {
     const [ask, askDialog] = useAskDialog();
-    const { data: form, setData, post, processing, errors, setError, clearErrors } = useForm({ terms_accepted: false, cc_reading: false, cc_read_answer: "", nif: "" });
+    const { data: form, setData, post, processing, errors, setError, clearErrors } = useForm({ terms_accepted: false, cc_read_answer: "", nif: "" });
     const [busy, setBusy] = useState(false);
     // LF-1773 — «Aceito» / «Não aceito» also send the contact section's changed answers.
     const contactRef = useRef(null);
     const withContact = (send, options) => (contactRef.current ? contactRef.current.prepare(send, options) : send(null));
-    // LF-1923 — set while «Aceito» / «Não aceito» is on its way.
+    // LF-1923 — set while «Aceito» / «Não aceito» is on its way (and, LF-101105, once a withdrawal went through).
     const answering = useRef(false);
+    // LF-101105 — the button of a refusal on its way: a refused NIF brings the focus back to it.
+    const refuser = useRef(null);
     const postRgpd = (routeName, body) => router.post(route(routeName, { token }), body, {
         onStart: () => {
             answering.current = true;
@@ -34,14 +36,21 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         onFinish: () => setBusy(false),
     });
 
+    // LF-101106 — with a policy no reads happen, so none are mentioned; an annulled policy
+    // (hasPolicy, not policyActive) is not «em vigor»: only the team is told. `verb`: «será» / «foi».
+    const policyInForce = (verb) => (policyActive
+        ? `A sua apólice mantém-se em vigor e a equipa ${verb} avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.`
+        : `A equipa ${verb} avisada.`);
     // LF-1773 — the emission wizard already read the CC: say so, never «we will not read it».
     const noMoreReads = hasPolicy
-        ? "A sua apólice mantém-se em vigor. Deixámos de fazer leituras automáticas dos seus documentos e a equipa foi avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor."
+        ? policyInForce("foi")
         : ccRead
         ? `Não faremos mais leituras automáticas dos seus documentos. A leitura feita a ${ccRead.date} serviu apenas para preencher a proposta.`
         : "Não faremos a leitura automática dos seus documentos.";
     // U6 — before the click, with a policy.
-    const policyKept = "A sua apólice mantém-se em vigor. Deixaremos de fazer leituras automáticas dos seus documentos e a equipa será avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.";
+    const policyKept = policyInForce("será");
+    // LF-101106 — an active policy: said below the buttons and read with «Não aceito».
+    const policyKeptHint = policyActive ? "insurance_rgpd_policy_kept" : undefined;
 
     const answerFormShown = state === "pending" && !proposalCancelled;
     // LF-1923 — once answered the form is gone: its result takes the focus (never
@@ -49,7 +58,14 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     useEffect(() => {
         if (busy || !answering.current) return;
         answering.current = false;
-        if (!answerFormShown) document.getElementById("insurance-rgpd-result")?.focus();
+        const refused = refuser.current;
+        refuser.current = null;
+        // LF-101105 — a refusal the server sent back (a wrong NIF, said right below its button, the
+        // cancelled proposal's too): that button, enabled again, with the error scrolled into view.
+        if (state === "pending" && refused?.isConnected) {
+            refused.focus();
+            document.getElementById("reject_nif_error")?.scrollIntoView({ block: "nearest" });
+        } else if (!answerFormShown) document.getElementById("insurance-rgpd-result")?.focus();
     }, [busy, answerFormShown]);
     const contactResult = contact?.savedAt ? "rgpd-contact-saved" : undefined;
 
@@ -59,18 +75,26 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         ? `Ao aceitar, confirma também como prefere ser contactado: ${contactChoicesText(contactChoices)} (pode mudar mais abaixo).`
         : null;
     const acceptBlocked = !form.terms_accepted || (ccRead && form.cc_read_answer === "");
+    // LF-1925 — the hint names what is missing: the required box first, then the CC question.
+    const acceptHint = form.terms_accepted && ccRead && form.cc_read_answer === ""
+        ? "Responda à pergunta sobre a leitura do seu Cartão de Cidadão para continuar."
+        : "Marque a autorização obrigatória acima para continuar.";
+    // LF-1925 — «Aceito» covers the automatic CC reading; after a wizard reading it would be a new one.
+    const ccReadingNotice = `Para preencher a proposta, podemos ${ccRead ? "voltar a " : ""}ler automaticamente o nome e a data de nascimento do seu Cartão de Cidadão, sempre revistos por uma pessoa.`;
+    const ccReadingContested = "Como não autorizou a leitura, não faremos leituras automáticas do seu Cartão de Cidadão.";
 
     // «19/11/2026, 11:54», as on the proposal detail (no seconds).
     const formatDate = displayDateTime;
 
     const accept = (e) => {
         e.preventDefault();
+        // LF-101105 — a refusal's wrong NIF is no longer the answer: never left on the withdrawal field.
+        clearErrors("nif");
         // LF-1923: the unchanged contact choices shown count as the client's answer too.
         withContact((contactAnswers) => postRgpd("public.insurance-rgpd.accept", {
             terms_accepted: form.terms_accepted,
-            // LF-1773 (D): after a wizard reading, the required confirm/contest answer replaces the optional box.
+            // LF-1773 (D): after a wizard reading, the person confirms or contests it (required).
             ...(ccRead ? { cc_read_answer: form.cc_read_answer } : {}),
-            cc_reading: ccRead && form.cc_read_answer !== "confirm" ? false : form.cc_reading,
             ...(contactAnswers ? { contact: contactAnswers } : {}),
         }), { recordUnchanged: true });
     };
@@ -83,7 +107,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     const canRefuseCancelled = proposalCancelled && !erased && state === "pending";
 
     // MED-1 (20/11) — the refusal cancels and erases: like the withdrawal, the person's NIF confirms it.
-    const reject = async () => {
+    const reject = async (e) => {
+        const button = e?.currentTarget;
         const nif = await ask({
             title: canRefuseCancelled ? "Recusar e apagar os seus dados?" : "Tem a certeza de que não aceita?",
             message: `${refusalErases || canRefuseCancelled ? erasesOn("não aceitar") : hasPolicy ? policyKept : noMoreReads} Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.`,
@@ -94,7 +119,10 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         });
         if (nif === null) return;
         clearErrors("nif");
-        withContact((contactAnswers) => postRgpd("public.insurance-rgpd.reject", { nif, ...(contactAnswers ? { contact: contactAnswers } : {}) }));
+        withContact((contactAnswers) => {
+            refuser.current = button;
+            postRgpd("public.insurance-rgpd.reject", { nif, ...(contactAnswers ? { contact: contactAnswers } : {}) });
+        });
     };
     // A missing or wrong NIF on the refusal: said below its button (the withdrawal
     // form, which shows its own `nif` error, is never on the same page).
@@ -111,6 +139,10 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         }))) return;
         setBusy(true);
         post(route("public.insurance-rgpd.withdraw", { token }), {
+            // LF-101105 — done: its result takes the focus, as after a refusal.
+            onSuccess: () => {
+                answering.current = true;
+            },
             onFinish: () => setBusy(false),
             // A wrong NIF: back to the field, so the error is read where it is.
             onError: () => document.getElementById("withdraw_nif")?.focus(),
@@ -164,8 +196,11 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                     <form onSubmit={accept} noValidate>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">A sua privacidade é importante para nós</h1>
                         <p className="mt-5 text-lg font-bold text-black sm:text-xl">{clientName ? `Exmo(a). Senhor(a) ${clientName},` : "Exmo(a). Senhor(a),"}</p>
+                        {/* LF-101106 — once the policy is issued (annulled too) the answer is about managing it. */}
                         <p className="mt-4 leading-relaxed text-neutral-700">
-                            Para analisarmos e emitirmos a sua <strong>{insuranceProposalLabel(insuranceType)}</strong>
+                            {hasPolicy
+                                ? <>Para gerirmos a sua <strong>{insurancePolicyLabel(insuranceType)}</strong> junto da seguradora</>
+                                : <>Para analisarmos e emitirmos a sua <strong>{insuranceProposalLabel(insuranceType)}</strong></>}
                             {entity ? <>, o <strong>{entity}</strong></> : ""} precisa da sua autorização para tratar os seus dados pessoais.
                         </p>
 
@@ -186,10 +221,23 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         )}
 
                         <h2 className="mt-8 text-base font-bold text-black">Para que usamos os seus dados</h2>
-                        {/* LF-1773 (B) — the required purpose; the CC reading is a separate, optional choice. */}
+                        {/* LF-1925 — the required purpose covers the automatic CC reading: said here (also after a
+                            wizard reading). While the person answers «Não autorizei» the same place says the reading
+                            is blocked; both texts share one grid cell, so the swap never moves the radios below.
+                            The reading only reads a CC: no notice for a passport, residence permit or other.
+                            LF-101106: none once a policy exists — the CC is no longer read (InsuranceRgpdController). */}
                         <p className="mt-2 text-sm text-neutral-700">
-                            Analisar e emitir a proposta de seguro junto da seguradora{healthData ? ", incluindo os seus dados de saúde (peso, altura e respostas às questões de saúde)" : ""}.
+                            {hasPolicy ? "Gerir a sua apólice de seguro junto da seguradora" : "Analisar e emitir a proposta de seguro junto da seguradora"}{healthData ? ", incluindo os seus dados de saúde (peso, altura e respostas às questões de saúde)" : ""}.
                         </p>
+                        {hasPolicy ? null : ccRead ? (
+                            <div className="mt-2 grid text-sm text-neutral-700" aria-live="polite">
+                                {[[ccReadingNotice, form.cc_read_answer !== "contest"], [ccReadingContested, form.cc_read_answer === "contest"]].map(([text, shown]) => (
+                                    <p key={text} className={`col-start-1 row-start-1 ${shown ? "" : "invisible"}`} aria-hidden={shown ? undefined : "true"} data-testid={shown ? "insurance-rgpd-cc-reading-notice" : undefined}>{text}</p>
+                                ))}
+                            </div>
+                        ) : ccReadable ? (
+                            <p className="mt-2 text-sm text-neutral-700" data-testid="insurance-rgpd-cc-reading-notice">{ccReadingNotice}</p>
+                        ) : null}
                         <label htmlFor="terms_accepted" className="mt-3 flex cursor-pointer items-start gap-3 text-sm text-neutral-700">
                             <input id="terms_accepted" type="checkbox" checked={form.terms_accepted} onChange={(e) => setData("terms_accepted", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-2 focus:ring-neutral-800 focus:ring-offset-2" />
                             <span>
@@ -201,7 +249,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
                         {ccRead ? (
                             <fieldset className="mt-5" data-testid="insurance-rgpd-cc-read-answer" aria-describedby={errors.cc_read_answer ? "cc_read_answer_error" : undefined}>
-                                <legend className="text-sm font-bold text-black">A leitura do seu Cartão de Cidadão a {ccRead.date}</legend>
+                                <legend className="text-sm font-bold text-black">Autorizou a leitura do seu Cartão de Cidadão feita a {ccRead.date}?</legend>
                                 {[["confirm", "Confirmo que autorizei essa leitura"], ["contest", "Não autorizei a leitura do meu Cartão de Cidadão"]].map(([value, label]) => (
                                     <label key={value} htmlFor={`cc_read_answer_${value}`} className="mt-2 flex cursor-pointer items-start gap-3 text-sm text-neutral-700">
                                         <input id={`cc_read_answer_${value}`} type="radio" name="cc_read_answer" value={value} checked={form.cc_read_answer === value} onChange={() => setData("cc_read_answer", value)} className="mt-0.5 h-4 w-4 flex-shrink-0 border-neutral-400 text-accent-ink focus:ring-2 focus:ring-neutral-800 focus:ring-offset-2" />
@@ -211,24 +259,17 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                                 {errors.cc_read_answer && <p id="cc_read_answer_error" role="alert" className="mt-2 text-xs font-bold text-red-600">{errors.cc_read_answer}</p>}
                             </fieldset>
                         ) : null}
-                        {(!ccRead || form.cc_read_answer === "confirm") && (<>
-                        <h3 className="mt-5 text-sm font-bold text-black">Opcional</h3>
-                        <label htmlFor="cc_reading" className="mt-2 flex cursor-pointer items-start gap-3 text-sm text-neutral-700" data-testid="insurance-rgpd-cc-reading">
-                            <input id="cc_reading" type="checkbox" checked={form.cc_reading} onChange={(e) => setData("cc_reading", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-2 focus:ring-neutral-800 focus:ring-offset-2" />
-                            <span>Ler automaticamente o seu Cartão de Cidadão para preencher o nome e a data de nascimento, sempre revistos por uma pessoa.</span>
-                        </label>
-                        {!form.cc_reading && <p className="mt-1 pl-7 text-xs text-neutral-600">{ccRead ? "Não faremos mais leituras automáticas dos seus documentos." : "Não faremos a leitura automática dos seus documentos."}</p>}
-                        </>)}
 
                         {contactConfirm && <p id="insurance_rgpd_accept_contact" className="mt-8 text-sm text-neutral-700" data-testid="insurance-rgpd-accept-contact">{contactConfirm}</p>}
                         {/* Side by side from sm, stacked on a phone: refusing stays as visible as accepting. */}
                         <div className={`${contactConfirm ? "mt-3" : "mt-8"} flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center`}>
                             <Button variant="primary" size="lg" type="submit" disabled={processing || busy || acceptBlocked} aria-describedby={[contactConfirm && "insurance_rgpd_accept_contact", acceptBlocked && "insurance_rgpd_accept_hint"].filter(Boolean).join(" ") || undefined}>{processing || busy ? "A registar…" : "Aceito"}</Button>
-                            <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy} aria-describedby={errors.nif ? "reject_nif_error" : undefined}>Não aceito</Button>
+                            <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy} aria-describedby={[policyKeptHint, errors.nif && "reject_nif_error"].filter(Boolean).join(" ") || undefined}>Não aceito</Button>
                         </div>
+                        {policyKeptHint && <p id={policyKeptHint} className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-policy-kept">Se não aceitar, a sua apólice mantém-se em vigor.</p>}
                         {rejectNifError}
                         {acceptBlocked && (
-                            <p id="insurance_rgpd_accept_hint" className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-accept-hint">Marque a autorização obrigatória acima para continuar.</p>
+                            <p id="insurance_rgpd_accept_hint" className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-accept-hint">{acceptHint}</p>
                         )}
                         <p className="mt-4 text-xs text-neutral-600">Pode retirar o consentimento a qualquer momento neste mesmo link.</p>
                     </form>
@@ -243,12 +284,11 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black" data-testid="insurance-rgpd-proposal-cancelled">
                                 {refusalErases ? "A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode retirar o consentimento aqui:" : "A sua proposta de seguro foi cancelada."}
                             </p>
-                        ) : <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>}
+                        ) : hasPolicy ? null : <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>}
                         {ccReadContested && <p role="status" className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm text-neutral-800" data-testid="insurance-rgpd-cc-read-contested">
                             Registámos que não autorizou a leitura do seu Cartão de Cidadão.{" "}
                             {{ deleted: "A cópia foi apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação.", pending: "A cópia vai ser apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação." }[ccReadContested] ?? "A sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação."}
                         </p>}
-                        {ccReadingDeclined && !ccReadContested && <p className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-cc-reading-declined">{ccRead ? `Confirmou a leitura feita a ${ccRead.date}. Não faremos mais leituras automáticas dos seus documentos.` : "Não autorizou a leitura automática do seu Cartão de Cidadão: não faremos a leitura automática dos seus documentos."}</p>}
                         {!(proposalCancelled && refusalErases) && <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>}
                         <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">
                             <label htmlFor="withdraw_nif" className="mt-2 block text-sm font-semibold text-neutral-900">O seu NIF, para confirmar</label>

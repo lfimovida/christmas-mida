@@ -799,6 +799,10 @@ return [
             // (docs/features/whatsapp-meta-access.md); until then the type's
             // channel stays «Email».
             'insurance_proposal_received_client' => env('WHATSAPP_TEMPLATE_INSURANCE_PROPOSAL_RECEIVED', 'insurance_proposal_received_client'),
+            // LF-101106 — its policy variant, sent by «Reenviar pedido» once the
+            // policy is issued. Same path: approved on Meta, then its own row's
+            // channel goes to «both».
+            'insurance_policy_issued_client' => env('WHATSAPP_TEMPLATE_INSURANCE_POLICY_ISSUED', 'insurance_policy_issued_client'),
         ],
     ],
 
