@@ -35,12 +35,22 @@ const LOOKS = {
 };
 
 // Server tone (WhatsAppMessage::STATUS_LABELS, TeamWhatsApp::statusTone) → the platform's status tokens.
-const STATUS_TONE = { ok: "success", info: "info", danger: "danger", neutral: "neutral", warning: "warning" };
+// A simulation, and any item without a tone (emails, meetings, real estate),
+// keeps the phase-1 look (UX review U5): not a warning, never near «Falhou».
+const STATUS_TONE = { ok: "success", info: "info", danger: "danger", neutral: "neutral", warning: "warning", simulated: "simulation" };
 
 export const statusChipClass = (tone) => {
-    const t = TONES[STATUS_TONE[tone] ?? "warning"];
+    const t = TONES[STATUS_TONE[tone] ?? "simulation"];
     return `${t.bg} ${t.text}`;
 };
+
+// U4/U7: to whom an automatic send went, and why it did not go (credit's wording, from the server).
+const sendDetails = (item) => (
+    <>
+        {item.recipient && <p className="text-[11px] text-neutral-600" data-testid="team-whatsapp-recipient">{item.recipient}</p>}
+        {item.failure && <p className="text-xs font-medium text-danger break-words" data-testid="team-whatsapp-failure">{item.failure}</p>}
+    </>
+);
 
 export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", look = "policy" }) {
     const messages = panel?.messages ?? [];
@@ -77,6 +87,8 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
 
     const styles = LOOKS[look] ?? LOOKS.policy;
     const hasTemplates = messages.some((m) => m.template);
+    // U1: the window is closed and no template is true yet (e.g. no policy): nothing can be sent.
+    const nothingToSend = !windowOpen && templates.length === 0;
 
     const toggle = () => {
         const next = !collapsed;
@@ -121,19 +133,26 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
                         {" · "}<span className="whitespace-nowrap">{panel.client_phone || "sem número de telemóvel válido"}</span>
                     </p>
                 </div>
-                <button type="button" onClick={toggle} className="min-h-[36px] rounded-full px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100" aria-expanded={!collapsed}>
+                <button type="button" onClick={toggle} className="min-h-[44px] rounded-full px-3 text-xs font-bold text-success hover:bg-success-light" aria-expanded={!collapsed}>
                     {collapsed ? `${timeline ? "Mostrar comunicações" : "Mostrar conversa"} (${itemCount})` : "Recolher"}
                 </button>
             </div>
 
+            {/* U2/U3: whoever cannot write reads why first — the final blocker, or that this viewer only reads. */}
+            {!panel.can_write && panel.write_blocked_label && (
+                <p role="status" className="mb-3 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm font-bold text-neutral-800" data-testid="team-whatsapp-read-only">
+                    {panel.write_blocked_label}
+                </p>
+            )}
+
             {panel.simulation && (
                 <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="team-whatsapp-simulation-note">
-                    <strong>Modo de simulação.</strong> O que a equipa escreve aqui não é enviado ao cliente: fica registado como «Simulação — não enviado».
+                    <strong>Modo de simulação.</strong> As mensagens da equipa não são enviadas ao cliente: ficam registadas como «Simulação — não enviado».
                     {hasTemplates && " Os envios automáticos (modelos) mostram o estado real do envio."}
                 </p>
             )}
 
-            <p className={`mb-3 text-xs ${panel.consent?.ok ? "text-emerald-700" : "text-neutral-600"}`}>{panel.consent?.label}</p>
+            {panel.consent && <p className={`mb-3 text-xs ${panel.consent.ok ? "text-emerald-700" : "text-neutral-600"}`}>{panel.consent.label}</p>}
             {!panel.phone_usable && (
                 <p className="mb-3 text-xs text-neutral-600" data-testid="team-whatsapp-no-phone">
                     Sem número de telemóvel válido registado: com o envio real ligado não seria possível escrever a este cliente.
@@ -156,10 +175,11 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
                                 <div className={`max-w-[85%] rounded-2xl border px-3 py-2 ${out ? "border-emerald-200 bg-emerald-50" : "border-neutral-200 bg-white"}`} data-direction={m.direction}>
                                     <p className="text-[11px] font-bold text-neutral-600">{m.author}</p>
                                     {m.template && <p className="text-xs font-bold text-neutral-800" data-testid="team-whatsapp-template-name">{m.template}</p>}
+                                    {sendDetails(m)}
                                     <p className="whitespace-pre-wrap break-words text-sm text-neutral-900">{m.body}</p>
                                     <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500">
                                         <span>{m.at_formatted}</span>
-                                        <span className={`rounded-full px-2 py-0.5 font-bold ${statusChipClass(m.status_tone)}`} data-testid="team-whatsapp-status" data-tone={m.status_tone ?? "warning"}>{m.status_label}</span>
+                                        <span className={`rounded-full px-2 py-0.5 font-bold ${statusChipClass(m.status_tone)}`} data-testid="team-whatsapp-status" data-tone={m.status_tone ?? "simulated"}>{m.status_label}</span>
                                     </p>
                                 </div>
                             </div>
@@ -186,11 +206,11 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
                 </div>
             )}
 
-            {panel.can_write && panel.window && composer !== "meeting" && <WindowBanner window={panel.window} />}
+            {panel.can_write && panel.window && composer !== "meeting" && <WindowBanner window={panel.window} nothingToSend={nothingToSend} />}
 
             {panel.can_write && panel.meeting && composer === "meeting" ? (
                 <MeetingForm meeting={panel.meeting} team={panel.team} />
-            ) : panel.can_write ? (
+            ) : panel.can_write && !nothingToSend ? (
                 <form onSubmit={(e) => { e.preventDefault(); post(panel.routes.send, body, setBody, template); }} className="flex flex-col gap-2">
                     {templates.length > 0 && (
                         <div>
@@ -201,7 +221,7 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
                                 id={`team-wa-template-${panel.team}`}
                                 value={template}
                                 onChange={(e) => setTemplate(e.target.value)}
-                                className="mt-1 min-h-[44px] w-full rounded-lg border border-neutral-300 px-3 text-sm"
+                                className="mt-1 min-h-[44px] w-full rounded-lg border border-neutral-300 px-3 text-base sm:text-sm"
                                 data-testid="team-whatsapp-template"
                             >
                                 <option value="" disabled={!windowOpen}>
@@ -237,21 +257,19 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
                                     maxLength={panel.max_body}
                                     rows={2}
                                     placeholder="Escrever ao cliente (simulação — não é enviado)"
-                                    className="min-h-[44px] flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-emerald-500"
+                                    className="min-h-[44px] flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-base focus:border-success focus:ring-success sm:text-sm"
                                 />
                             </>
                         )}
-                        <button type="submit" disabled={busy || (!template && !body.trim())} className="min-h-[44px] rounded-full bg-emerald-600 px-5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 sm:self-start">
-                            {busy ? "A registar…" : "Enviar"}
-                        </button>
+                        {/* U8: clear of the floating Mida button on a phone. */}
+                        <div className="mr-14 grid sm:mr-0 sm:block sm:self-start">
+                            <button type="submit" disabled={busy || (!template && !body.trim())} className="min-h-[44px] rounded-full bg-emerald-600 px-5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 sm:self-start">
+                                {busy ? "A registar…" : "Enviar"}
+                            </button>
+                        </div>
                     </div>
                 </form>
-            ) : (
-                <p className="text-xs text-neutral-500" data-testid="team-whatsapp-read-only">
-                    {/* LF-1773: closed because the client said «Não», not for lack of permission. */}
-                    {panel.write_blocked_label ?? "Pode ler a conversa, mas não escrever ao cliente."}
-                </p>
-            )}
+            ) : null}
 
             {panel.can_simulate_inbound && (
                 <details className="mt-3 mr-16 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2 sm:mr-0" data-testid="team-whatsapp-dev-inbound">
@@ -264,7 +282,7 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", l
                             onChange={(e) => setInbound(e.target.value)}
                             maxLength={panel.max_body}
                             placeholder="O que o cliente responde"
-                            className="min-h-[44px] flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm"
+                            className="min-h-[44px] flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-base sm:text-sm"
                         />
                         <button type="submit" disabled={busy || !inbound.trim()} className="min-h-[44px] rounded-full border border-neutral-300 bg-white px-4 text-sm font-bold text-neutral-700 disabled:opacity-50">
                             Simular recebida
@@ -304,7 +322,7 @@ function Timeline({ items, channel, setChannel }) {
                         type="button"
                         onClick={() => setChannel(c.key)}
                         aria-pressed={channel === c.key}
-                        className={`min-h-[36px] rounded-full border px-4 text-xs font-bold ${channel === c.key ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-700"}`}
+                        className={`min-h-[44px] rounded-full border px-4 text-xs font-bold ${channel === c.key ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-700"}`}
                     >
                         {c.label}
                     </button>
@@ -317,19 +335,22 @@ function Timeline({ items, channel, setChannel }) {
                 {shown.map((i) => {
                     const out = i.direction === "outbound";
                     return (
-                        <li key={i.key} className="flex items-start gap-2" data-channel={i.channel} data-direction={i.direction}>
-                            <span className={`mt-1 w-20 shrink-0 rounded-full px-2 py-0.5 text-center text-[11px] font-bold ${(CHIP[i.channel] ?? CHIP.whatsapp).cls}`}>
+                        // U8: on a narrow screen the channel chip sits above the card, so the card keeps the width.
+                        <li key={i.key} className="flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-2" data-channel={i.channel} data-direction={i.direction}>
+                            <span className={`shrink-0 self-start rounded-full px-2 py-0.5 text-center text-[11px] font-bold sm:mt-1 sm:w-20 ${(CHIP[i.channel] ?? CHIP.whatsapp).cls}`}>
                                 {(CHIP[i.channel] ?? CHIP.whatsapp).label}
                             </span>
                             <div className={`min-w-0 flex-1 rounded-2xl border px-3 py-2 ${out ? "border-amber-100 bg-amber-50/60" : "border-neutral-200 bg-white"}`}>
-                                <p className="flex flex-wrap justify-between gap-2 text-[11px] font-bold text-neutral-600">
-                                    <span>{i.author}</span>
-                                    <span className="font-normal text-neutral-500">{i.at_formatted}</span>
+                                {/* U6: the date always on the author's line, at the right, at every width. */}
+                                <p className="flex items-start justify-between gap-2 text-[11px] font-bold text-neutral-600">
+                                    <span className="min-w-0 break-words">{i.author}</span>
+                                    <span className="shrink-0 whitespace-nowrap font-normal text-neutral-500">{i.at_formatted}</span>
                                 </p>
                                 {i.template && <p className="text-xs font-bold text-neutral-800" data-testid="team-whatsapp-template-name">{i.template}</p>}
+                                {sendDetails(i)}
                                 <p className="whitespace-pre-wrap break-words text-sm text-neutral-900">{i.body}</p>
                                 <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
-                                    <span className={`rounded-full px-2 py-0.5 font-bold ${statusChipClass(i.status_tone)}`} data-testid="team-whatsapp-status" data-tone={i.status_tone ?? "warning"}>{i.status_label}</span>
+                                    <span className={`rounded-full px-2 py-0.5 font-bold ${statusChipClass(i.status_tone)}`} data-testid="team-whatsapp-status" data-tone={i.status_tone ?? "simulated"}>{i.status_label}</span>
                                     {i.join_url && (
                                         <a href={i.join_url} target="_blank" rel="noopener noreferrer" className="font-bold text-neutral-700 underline">Abrir ligação</a>
                                     )}
@@ -344,14 +365,16 @@ function Timeline({ items, channel, setChannel }) {
 }
 
 // LF-1772 — a janela de 24 h da Meta.
-function WindowBanner({ window: w }) {
+function WindowBanner({ window: w, nothingToSend = false }) {
     return w.open ? (
         <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800" data-testid="team-whatsapp-window" data-open="true">
             Janela aberta até {w.until_formatted}: pode escrever livremente.
         </p>
     ) : (
         <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="team-whatsapp-window" data-open="false">
-            Janela de 24 h fechada: o cliente não escreveu nas últimas 24 h, por isso só pode enviar um modelo.
+            {nothingToSend
+                ? "Janela de 24 h fechada e ainda não há modelo para esta fase: só será possível escrever quando o cliente enviar uma mensagem."
+                : "Janela de 24 h fechada: o cliente não escreveu nas últimas 24 h, por isso só pode enviar um modelo."}
         </p>
     );
 }
@@ -403,13 +426,13 @@ export function MeetingForm({ meeting, team }) {
                 <div>
                     <label htmlFor={id("url")} className="text-xs font-bold text-neutral-700">Ligação da reunião</label>
                     <input id={id("url")} type="url" inputMode="url" value={joinUrl} onChange={(e) => setJoinUrl(e.target.value)} placeholder="https://…" required
-                        className="mt-1 min-h-[44px] w-full rounded-lg border border-neutral-300 px-3 text-sm" />
+                        className="mt-1 min-h-[44px] w-full rounded-lg border border-neutral-300 px-3 text-base sm:text-sm" />
                     {errors.join_url && <p role="alert" className="mt-1 text-xs text-danger">{errors.join_url}</p>}
                 </div>
                 <div>
                     <label htmlFor={id("when")} className="text-xs font-bold text-neutral-700">Quando <span className="font-normal text-neutral-500">(hora de Lisboa)</span></label>
                     <input id={id("when")} type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required
-                        className="mt-1 min-h-[44px] w-full rounded-lg border border-neutral-300 px-3 text-sm" />
+                        className="mt-1 min-h-[44px] w-full rounded-lg border border-neutral-300 px-3 text-base sm:text-sm" />
                     {errors.starts_at && <p role="alert" className="mt-1 text-xs text-danger">{errors.starts_at}</p>}
                 </div>
             </div>
