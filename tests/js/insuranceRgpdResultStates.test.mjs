@@ -5,6 +5,11 @@
 //   - ACCEPTED on a CANCELLED proposal: heading «Proposta cancelada» (no «Obrigado»),
 //     the cancellation notice first, then the consent record as a plain neutral line
 //     (no green box). Accepted on a live proposal is unchanged («Obrigado», green box).
+//   - Review fixes (23/11/2026): with refusalErases the notice is just «A proposta de seguro
+//     foi cancelada.» and «Se não quiser que guardemos…, pode retirar o consentimento aqui:» sits
+//     right above the form; with the erasure pending the result ends with «Se tiver dúvidas…»;
+//     on a cancelled proposal the CC-contested notice no longer says the document will be asked
+//     again; the withdrawal dialog promises erasure only when refusalErases.
 //   - In every one of these states the result (#insurance-rgpd-result: role=status,
 //     tabIndex -1, described by the contact result) is still there for the focus.
 //
@@ -20,7 +25,7 @@ import { realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bundleDir } from './bundleDir.mjs';
-import { render } from './reactHarness.mjs';
+import { act, render } from './reactHarness.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const jsRoot = join(root, 'resources/js');
@@ -54,7 +59,8 @@ import React from 'react';
 export default function RefuseAllWarning(props) { return React.createElement('warning', props); }
 `;
 const SEO_STUB = `export default function SeoHead() { return null; }`;
-const ASK_STUB = `export function useAskDialog() { return [async () => null, null]; }`;
+// Records each question and answers «Voltar» (null): nothing is posted.
+const ASK_STUB = `export function useAskDialog() { return [async (q) => { (globalThis.__asked ??= []).push(q); return null; }, null]; }`;
 
 async function loadPage() {
     const dir = realpathSync(bundleDir('rgpd-result-'));
@@ -114,6 +120,12 @@ const classes = (tree) => {
     return all(tree).filter((n) => !outside.has(n)).map((n) => n.props?.className ?? '').join(' ');
 };
 const position = (tree, node) => all(tree).indexOf(node);
+// The element right after `node` among its parent's children (text nodes skipped).
+const nextElement = (tree, node) => {
+    const parent = [tree, ...all(tree)].find((n) => (n.children ?? []).includes(node));
+    const siblings = (parent?.children ?? []).filter((n) => n.type);
+    return siblings[siblings.indexOf(node) + 1] ?? null;
+};
 
 const contact = {
     answers: { email: true, whatsapp: false },
@@ -175,7 +187,11 @@ test('refused: unchanged — «Resposta registada» and the red box with the dat
 
 // ---- accepted on a cancelled proposal vs a live one ----
 
-const CANCELLED_ERASES = 'A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode retirar o consentimento aqui:';
+const CANCELLED_ERASES = 'A proposta de seguro foi cancelada.';
+const KEEP_NOT = 'Se não quiser que guardemos os seus dados, pode retirar o consentimento aqui:';
+const CHANGE_MIND = 'Se mudar de ideias, pode retirar o consentimento aqui:';
+const CONTESTED = 'Registámos que não autorizou a leitura do seu Cartão de Cidadão.';
+const DOUBTS = 'Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.';
 const CANCELLED_PLAIN = 'A sua proposta de seguro foi cancelada.';
 const RECORDED = 'Consentimento registado a 23/11/2026, 10:00.';
 
@@ -199,9 +215,14 @@ for (const [label, refusalErases, notice] of [['refusalErases', true, CANCELLED_
         const form = byTestId(tree, 'insurance-rgpd-withdraw');
         assert.ok(form, 'withdrawing stays possible');
         assert.ok(position(tree, recorded) < position(tree, contested) && position(tree, contested) < position(tree, form), 'contested notice, then the withdrawal form');
-        const changeMind = paragraph(tree, 'Se mudar de ideias, pode retirar o consentimento aqui:');
-        if (refusalErases) assert.equal(changeMind, null, '«retirar» said once');
-        else assert.ok(changeMind && position(tree, contested) < position(tree, changeMind) && position(tree, changeMind) < position(tree, form));
+        // The «… aqui:» line of the variant sits right above the form; the other one is not shown.
+        const [here, other] = refusalErases ? [KEEP_NOT, CHANGE_MIND] : [CHANGE_MIND, KEEP_NOT];
+        const hereLine = paragraph(tree, here);
+        assert.ok(hereLine && position(tree, contested) < position(tree, hereLine), `«${here}» shown, after the contested notice`);
+        assert.equal(nextElement(tree, hereLine), form, '«aqui:» is immediately followed by the form');
+        assert.ok(!textOf(tree).includes(other), '«retirar» said once');
+        // A cancelled proposal: no «vai pedir-lhe de novo o documento».
+        assert.equal(squash(textOf(contested)), `${CONTESTED} A cópia foi apagada.`);
         // A screen reader focused on the result hears both: cancelled, and the consent on record.
         const result = assertResult(tree, `accepted + cancelled (${label})`);
         assert.ok(findAll(result, (n) => n === cancelled || n === recorded).length === 2, 'the result holds the notice and the consent record');
@@ -232,8 +253,12 @@ test('accepted, cancelled proposal with the erasure pending: says the data will 
     assert.equal(findAll(tree, (n) => n.type === 'button' && textOf(n) === 'Retirar o consentimento').length, 0, 'no «Retirar o consentimento»');
     const contested = byTestId(tree, 'insurance-rgpd-cc-read-contested');
     assert.ok(contested && position(tree, recorded) < position(tree, contested), 'the CC-contested notice stays, after the record');
+    assert.equal(squash(textOf(contested)), `${CONTESTED} A cópia foi apagada.`);
+    // A next step, inside the result, as the refused and withdrawn states say it.
     const result = assertResult(tree, 'accepted + cancelled (erasure pending)');
-    assert.equal(squash(textOf(result)), `${ERASURE_PENDING}${RECORDED}`);
+    const doubts = paragraph(tree, DOUBTS);
+    assert.ok(doubts && findAll(result, (n) => n === doubts).length === 1 && position(tree, recorded) < position(tree, doubts), '«Se tiver dúvidas…» after the record, in the result');
+    assert.equal(squash(textOf(result)), `${ERASURE_PENDING}${RECORDED}${DOUBTS}`);
     tree.unmount();
 });
 
@@ -246,4 +271,55 @@ test('accepted, live proposal: unchanged — «Obrigado, Ana» and the green box
     assert.match(result.props.className, /\bbg-emerald-100\b/);
     assert.equal(byTestId(tree, 'insurance-rgpd-proposal-cancelled'), null);
     tree.unmount();
+});
+
+// ---- the CC-contested notice: no «vai pedir-lhe de novo» on a cancelled proposal ----
+
+const ASK_AGAIN = 'a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação.';
+
+test('CC-contested on a cancelled proposal: only what was recorded and what happens to the copy', () => {
+    for (const [copy, after] of [['deleted', ' A cópia foi apagada.'], ['pending', ' A cópia vai ser apagada.'], ['none', '']]) {
+        for (const extra of [{ refusalErases: true }, { refusalErases: false }, { refusalErases: false, erasurePending: true }]) {
+            const tree = render(React.createElement(InsuranceRgpdConsent, props({ state: 'accepted', signedAt: AT, proposalCancelled: true, ccReadContested: copy, ...extra })));
+            assert.equal(squash(textOf(byTestId(tree, 'insurance-rgpd-cc-read-contested'))), `${CONTESTED}${after}`, JSON.stringify({ copy, ...extra }));
+            tree.unmount();
+        }
+    }
+});
+
+test('CC-contested on a live proposal: unchanged', () => {
+    for (const [copy, after] of [['deleted', `A cópia foi apagada e ${ASK_AGAIN}`], ['pending', `A cópia vai ser apagada e ${ASK_AGAIN}`], ['none', `A sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação.`]]) {
+        const tree = render(React.createElement(InsuranceRgpdConsent, props({ state: 'accepted', signedAt: AT, ccReadContested: copy })));
+        assert.equal(squash(textOf(byTestId(tree, 'insurance-rgpd-cc-read-contested'))), `${CONTESTED} ${after}`, copy);
+        tree.unmount();
+    }
+});
+
+// ---- the withdrawal dialog: erasure promised only when the withdrawal erases ----
+
+async function withdrawalAsked(extra) {
+    globalThis.__asked = [];
+    const tree = render(React.createElement(InsuranceRgpdConsent, props({ state: 'accepted', signedAt: AT, ...extra })));
+    const form = byTestId(tree, 'insurance-rgpd-withdraw');
+    await act(async () => { await form.props.onSubmit({ preventDefault: () => {} }); });
+    tree.unmount();
+    assert.equal(globalThis.__asked.length, 1, 'one question');
+    return globalThis.__asked[0];
+}
+const KEPT_BEFORE = 'A sua apólice mantém-se em vigor e a equipa será avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.';
+
+test('withdrawal dialog, cancelled proposal with a policy (refusalErases false): no erasure promised', async () => {
+    const active = await withdrawalAsked({ proposalCancelled: true, refusalErases: false, hasPolicy: true, policyActive: true });
+    assert.equal(active.message, KEPT_BEFORE);
+    assert.equal(active.title, 'Retirar o consentimento?');
+    const annulled = await withdrawalAsked({ proposalCancelled: true, refusalErases: false, hasPolicy: true, policyActive: false });
+    assert.equal(annulled.message, 'A equipa será avisada.');
+});
+
+test('withdrawal dialog when the withdrawal erases: unchanged', async () => {
+    const cancelled = await withdrawalAsked({ proposalCancelled: true, refusalErases: true });
+    assert.equal(cancelled.message, 'Ao retirar, os seus dados e documentos são apagados.');
+    assert.equal(cancelled.title, 'Retirar o consentimento e apagar os seus dados?');
+    const live = await withdrawalAsked({ refusalErases: true });
+    assert.equal(live.message, 'Ao retirar, a proposta de seguro é cancelada e os seus dados e documentos são apagados.');
 });
