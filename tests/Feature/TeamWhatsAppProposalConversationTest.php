@@ -321,6 +321,32 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertSame([$proposal->id, null], [WhatsAppMessage::sole()->proposal_id, WhatsAppMessage::sole()->subject_type]);
     }
 
+    /** A message belongs to a proposal OR to a subject, never both nor half a subject. */
+    public function test_a_message_tied_to_both_a_proposal_and_a_subject_or_half_a_subject_is_refused(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $legacy = $this->policy($creator, null);
+        $base = ['sector' => 'seguros', 'direction' => 'outbound', 'body' => 'x', 'status' => 'simulated'];
+
+        foreach ([
+            'proposal and subject' => ['proposal_id' => $proposal->id, 'subject_type' => 'policy', 'subject_id' => $legacy->id],
+            'type without id' => ['subject_type' => 'policy'],
+            'id without type' => ['subject_id' => $legacy->id],
+        ] as $case => $attributes) {
+            try {
+                WhatsAppMessage::create($base + $attributes);
+                $this->fail("{$case}: stored");
+            } catch (\LogicException $e) {
+                $this->assertStringContainsString('LF-100389', $e->getMessage(), $case);
+            }
+        }
+        // An update that breaks the rule is refused too.
+        $row = WhatsAppMessage::create($base + ['proposal_id' => $proposal->id]);
+        $this->expectException(\LogicException::class);
+        $row->forceFill(['subject_type' => 'policy', 'subject_id' => $legacy->id])->save();
+    }
+
     // ------------------------------------------------------------ migration
 
     /**

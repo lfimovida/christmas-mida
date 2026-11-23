@@ -77,6 +77,20 @@ class WhatsAppMessage extends Model
                 $m->sector = self::sectorFor($m->proposal_id, $m->subject_type);
             }
         });
+
+        // A message belongs to its proposal OR to its subject (Conversation::
+        // messageAttributes), never both, and a subject is a type AND an id.
+        // In code, not a DB CHECK: the production database version is unknown.
+        static::saving(function (WhatsAppMessage $m) {
+            $hasType = $m->subject_type !== null;
+            $hasId = $m->subject_id !== null;
+            if ($hasType !== $hasId) {
+                throw new \LogicException('LF-100389: a WhatsApp message subject needs both subject_type and subject_id.');
+            }
+            if ($hasType && $m->proposal_id !== null) {
+                throw new \LogicException('LF-100389: a WhatsApp message belongs to a proposal or to a subject, not both.');
+            }
+        });
     }
 
     public static function sectorFor(?int $proposalId, ?string $subjectType = null): string
