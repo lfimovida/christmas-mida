@@ -72,7 +72,38 @@ class WhatsAppCreditSectorScopeTest extends TestCase
         ]);
 
         $this->assertNull(WhatsAppService::lastInboundFor($proposal));
-        $this->assertSame(0, WhatsAppMessage::credit()->where('proposal_id', $proposal->id)->count());
+        $this->assertSame(0, WhatsAppMessage::ofSector(WhatsAppMessage::SECTOR_CREDIT)->where('proposal_id', $proposal->id)->count());
+    }
+
+    /** Safe by default: a query that names no sector reads credit; other sectors are asked for. */
+    public function test_by_default_the_ledger_reads_credit_only(): void
+    {
+        [$credit] = $this->makeWaProcess();
+        $insurance = $this->insuranceProposal($credit);
+        WhatsAppMessage::create(['direction' => 'outbound', 'phone' => self::E164, 'body' => 'crédito', 'status' => 'sent', 'proposal_id' => $credit->id]);
+        WhatsAppMessage::create(['direction' => 'outbound', 'phone' => self::E164, 'body' => 'seguro', 'status' => 'sent', 'proposal_id' => $insurance->id, 'type_key' => 'insurance_proposal_received_client']);
+
+        $this->assertSame(['crédito'], WhatsAppMessage::pluck('body')->all());
+        $this->assertSame(['crédito'], WhatsAppMessage::where('phone', self::E164)->pluck('body')->all());
+        $this->assertSame(2, WhatsAppMessage::allSectors()->count());
+        $this->assertSame(['seguro'], WhatsAppMessage::ofSector(WhatsAppMessage::SECTOR_INSURANCE)->pluck('body')->all());
+    }
+
+    /** Meta's status callbacks still reach every sector's sends (the insurance templates). */
+    public function test_a_status_update_reaches_an_insurance_template_row(): void
+    {
+        [$credit] = $this->makeWaProcess();
+        $insurance = $this->insuranceProposal($credit);
+        $row = WhatsAppMessage::create(['direction' => 'outbound', 'wa_message_id' => 'wamid.TPL', 'phone' => self::E164, 'body' => 'Olá',
+            'status' => 'sent', 'proposal_id' => $insurance->id, 'type_key' => 'insurance_proposal_received_client']);
+
+        $payload = json_encode(['entry' => [['changes' => [['value' => ['statuses' => [['id' => 'wamid.TPL', 'status' => 'delivered']]]]]]]]);
+        $this->call('POST', '/webhooks/whatsapp', [], [], [], [
+            'HTTP_X-Hub-Signature-256' => 'sha256=' . hash_hmac('sha256', $payload, self::WA_SECRET),
+            'CONTENT_TYPE' => 'application/json',
+        ], $payload)->assertOk();
+
+        $this->assertSame('delivered', $row->fresh()->status);
     }
 
     private function insuranceProposal(Proposal $like): Proposal

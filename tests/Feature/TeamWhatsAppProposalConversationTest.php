@@ -98,8 +98,8 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         // Another consultant may not open the proposal: the route answers as if it did not exist.
         $send($this->insuranceUser('Consultant'))->assertNotFound();
 
-        $this->assertSame(3, WhatsAppMessage::where('proposal_id', $proposal->id)->where('direction', 'outbound')->count());
-        $this->assertSame(0, WhatsAppMessage::credit()->count());
+        $this->assertSame(3, WhatsAppMessage::allSectors()->where('proposal_id', $proposal->id)->where('direction', 'outbound')->count());
+        $this->assertSame(0, WhatsAppMessage::ofSector(WhatsAppMessage::SECTOR_CREDIT)->count());
         Http::assertNothingSent();
     }
 
@@ -112,7 +112,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertNull($this->proposalPanel($creator, $proposal));
         $this->actingAs($creator)->post($this->route('send', $proposal), ['body' => 'Olá'])->assertNotFound();
         $this->actingAs($creator)->post($this->route('simulate-inbound', $proposal), ['body' => 'Olá'])->assertNotFound();
-        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->count());
     }
 
     public function test_a_client_who_said_no_to_whatsapp_closes_the_proposal_composer_on_the_server_too(): void
@@ -125,7 +125,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertFalse($panel['can_write']);
         $this->assertSame('Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.', $panel['write_blocked_label']);
         $this->actingAs($creator)->post($this->route('send', $proposal), ['template' => 'apolice_emitida'])->assertForbidden();
-        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->count());
     }
 
     public function test_while_the_rgpd_erasure_waits_nobody_writes_on_the_proposal(): void
@@ -139,7 +139,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertFalse($panel['can_write']);
         $this->assertStringContainsString('apagados (RGPD)', $panel['write_blocked_label']);
         $this->actingAs($creator)->post($this->route('send', $proposal), ['template' => 'apolice_emitida'])->assertForbidden();
-        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->count());
     }
 
     /**
@@ -156,7 +156,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $policy = $this->issue($proposal, $creator);
         TeamWhatsApp::recordSimulatedInbound(Conversation::forProposal($proposal), null, 'Olá');
         DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->update(['rgpd_erasure_requested_at' => now()]);
-        $before = WhatsAppMessage::count();
+        $before = WhatsAppMessage::allSectors()->count();
 
         $panel = $this->policyPanel($creator, $policy);
         $this->assertFalse($panel['can_write']);
@@ -166,7 +166,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $door('send', ['body' => 'Ainda aqui?'])->assertForbidden();
         $door('simulate-inbound', ['body' => 'x'])->assertForbidden();
         $door('meeting', ['platform' => 'meet', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'starts_at' => '2026-07-03T15:30'])->assertForbidden();
-        $this->assertSame($before, WhatsAppMessage::count());
+        $this->assertSame($before, WhatsAppMessage::allSectors()->count());
         $this->assertSame(0, TeamMeeting::count());
         \Illuminate\Support\Carbon::setTestNow();
     }
@@ -205,7 +205,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         [$proposal] = $this->proposalWithHolder($creator);
         $this->actingAs($creator)->post($this->route('simulate-inbound', $proposal), ['body' => 'Tenho uma dúvida sobre a proposta.'])->assertSessionHasNoErrors();
         $this->actingAs($creator)->post($this->route('send', $proposal), ['body' => 'Respondo já.'])->assertSessionHasNoErrors();
-        $row = WhatsAppMessage::where('direction', 'outbound')->sole();
+        $row = WhatsAppMessage::allSectors()->where('direction', 'outbound')->sole();
         $this->assertSame(['seguros', $proposal->id, null, null, '+351912345678', 'simulated'],
             [$row->sector, $row->proposal_id, $row->subject_type, $row->subject_id, $row->phone, $row->status]);
 
@@ -215,7 +215,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertTrue($panel['window']['open'], 'the client message of the proposal phase opens the window on the policy');
 
         $this->actingAs($creator)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'Já está emitida.'])->assertSessionHasNoErrors();
-        $this->assertSame($proposal->id, WhatsAppMessage::latest('id')->first()->proposal_id, 'written on the policy, kept with the proposal');
+        $this->assertSame($proposal->id, WhatsAppMessage::allSectors()->latest('id')->first()->proposal_id, 'written on the policy, kept with the proposal');
         $this->assertSame(['Tenho uma dúvida sobre a proposta.', 'Respondo já.', 'Já está emitida.'],
             array_column($this->proposalPanel($creator, $proposal)['messages'], 'body'));
     }
@@ -229,7 +229,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
 
         $this->actingAs($owner)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $legacy->id]), ['body' => 'Bom dia'])->assertSessionHasNoErrors();
 
-        $row = WhatsAppMessage::where('direction', 'outbound')->sole();
+        $row = WhatsAppMessage::allSectors()->where('direction', 'outbound')->sole();
         $this->assertSame(['seguros', null, 'policy', $legacy->id], [$row->sector, $row->proposal_id, $row->subject_type, $row->subject_id]);
         $this->assertSame(['Olá', 'Bom dia'], array_column($this->policyPanel($owner, $legacy)['messages'], 'body'));
         $this->assertSame([], $this->proposalPanel($owner, $proposal)['messages']);
@@ -246,7 +246,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         $meeting = TeamMeeting::sole();
-        $invite = WhatsAppMessage::sole();
+        $invite = WhatsAppMessage::allSectors()->sole();
         $this->assertSame(['seguros', Conversation::SUBJECT_PROPOSAL, $proposal->id, $invite->id],
             [$meeting->team, $meeting->subject_type, $meeting->subject_id, $meeting->invite_whatsapp_message_id]);
         $this->assertSame($proposal->id, $invite->proposal_id);
@@ -273,7 +273,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->actingAs($ceo)->delete(route('proposal.delete-insurance', ['id' => $proposal->id]))->assertSessionHasNoErrors();
 
         $this->assertNull(Proposal::find($proposal->id));
-        $this->assertSame([$kept->id], WhatsAppMessage::pluck('id')->all(), 'only the other proposal\'s message is left');
+        $this->assertSame([$kept->id], WhatsAppMessage::allSectors()->pluck('id')->all(), 'only the other proposal\'s message is left');
     }
 
     public function test_deleting_only_the_policy_keeps_the_conversation_with_its_proposal(): void
@@ -290,7 +290,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertSame(['Emitida.'], array_column($this->proposalPanel($creator, $proposal)['messages'], 'body'));
 
         $this->actingAs($ceo)->delete(route('policy.delete', ['id' => $legacy->id]))->assertSessionHasNoErrors();
-        $this->assertSame(['Emitida.'], WhatsAppMessage::pluck('body')->all(), 'a policy without a proposal takes its conversation with it');
+        $this->assertSame(['Emitida.'], WhatsAppMessage::allSectors()->pluck('body')->all(), 'a policy without a proposal takes its conversation with it');
     }
 
     /**
@@ -318,7 +318,7 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertSame('given', $panel['meeting']['consent']['state'], 'the client is not asked again');
         $this->assertSame(['meeting', 'whatsapp'], collect($panel['timeline'])->pluck('channel')->sort()->values()->all());
         $this->assertSame(['proposal', $proposal->id], [$meeting->fresh()->subject_type, $meeting->fresh()->subject_id]);
-        $this->assertSame([$proposal->id, null], [WhatsAppMessage::sole()->proposal_id, WhatsAppMessage::sole()->subject_type]);
+        $this->assertSame([$proposal->id, null], [WhatsAppMessage::allSectors()->sole()->proposal_id, WhatsAppMessage::allSectors()->sole()->subject_type]);
     }
 
     /** A message belongs to a proposal OR to a subject, never both nor half a subject. */

@@ -114,8 +114,7 @@ final class Conversation
     /** Every message of this conversation: panel rows and, on insurance, the template sends. */
     public function messages(): Builder
     {
-        return WhatsAppMessage::query()
-            ->where('whatsapp_messages.sector', $this->sector)
+        return WhatsAppMessage::ofSector($this->sector)
             ->where(function (Builder $q) {
                 if ($this->proposalId !== null) {
                     $q->where('whatsapp_messages.proposal_id', $this->proposalId);

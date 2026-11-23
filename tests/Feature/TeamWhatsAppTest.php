@@ -93,7 +93,7 @@ class TeamWhatsAppTest extends TestCase
     /** The team's own messages (the window-opening inbound row is not one). */
     private function outbound()
     {
-        return WhatsAppMessage::where('direction', 'outbound');
+        return WhatsAppMessage::allSectors()->where('direction', 'outbound');
     }
 
     private function propsOf($response): array
@@ -104,7 +104,7 @@ class TeamWhatsAppTest extends TestCase
     private function assertNothingLeft(): void
     {
         Http::assertNothingSent();
-        $this->assertSame(0, WhatsAppMessage::credit()->count(), 'the credit conversation is never touched');
+        $this->assertSame(0, WhatsAppMessage::ofSector(WhatsAppMessage::SECTOR_CREDIT)->count(), 'the credit conversation is never touched');
     }
 
     // ------------------------------------------------------------ flag off
@@ -127,7 +127,7 @@ class TeamWhatsAppTest extends TestCase
         $this->assertNull($this->propsOf($this->actingAs($ceo)->get(route('admin.email-settings.index')))['whatsappTeams']);
         $this->actingAs($ceo)->put(route('admin.email-settings.whatsapp-teams'), ['teams' => ['seguros' => ['phone' => '912345678', 'active' => true]]])->assertNotFound();
 
-        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->count());
         $this->assertNothingLeft();
     }
 
@@ -175,7 +175,7 @@ class TeamWhatsAppTest extends TestCase
         $owner->forceFill(['can_access_insurance' => false])->save();
         $send($owner->fresh())->assertNotFound();
 
-        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->count());
     }
 
     public function test_a_coordinator_who_does_not_see_the_client_does_not_see_the_conversation(): void
@@ -223,7 +223,7 @@ class TeamWhatsAppTest extends TestCase
         $this->actingAs($fd)->post($url, ['body' => 'não'])->assertForbidden();
         $this->actingAs($fd)->post(route('team-whatsapp.simulate-inbound', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'não'])->assertForbidden();
 
-        $this->assertSame(0, WhatsAppMessage::where('body', 'não')->count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->where('body', 'não')->count());
     }
 
     public function test_the_panel_shows_the_policyholder_phone_masked_never_whole(): void
@@ -317,7 +317,7 @@ class TeamWhatsAppTest extends TestCase
 
         $this->actingAs($consultant)->post($url, ['body' => '   '])->assertSessionHasErrors('body');
         $this->actingAs($consultant)->post($url, ['body' => str_repeat('a', TeamWhatsApp::MAX_BODY + 1)])->assertSessionHasErrors('body');
-        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->count());
     }
 
     // ------------------------------------------------------------ DEV inbound
@@ -330,7 +330,7 @@ class TeamWhatsAppTest extends TestCase
         $url = route('team-whatsapp.simulate-inbound', ['subject' => 'imobiliario', 'id' => $process->id]);
 
         $this->actingAs($consultant)->post($url, ['body' => 'Quinta está ótimo.'])->assertRedirect()->assertSessionHasNoErrors();
-        $row = WhatsAppMessage::sole();
+        $row = WhatsAppMessage::allSectors()->sole();
         $this->assertSame(['inbound', 'simulated', null], [$row->direction, $row->status, $row->user_id]);
 
         $panel = $this->propsOf($this->actingAs($consultant)->get(route('real-estate.process.detail', ['id' => $process->id])))['teamWhatsApp'];
@@ -341,7 +341,7 @@ class TeamWhatsAppTest extends TestCase
         $this->app['env'] = 'production';
         $this->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class);
         $this->actingAs($consultant)->post($url, ['body' => 'outra'])->assertNotFound();
-        $this->assertSame(1, WhatsAppMessage::count());
+        $this->assertSame(1, WhatsAppMessage::allSectors()->count());
         $this->assertNothingLeft();
     }
 
@@ -429,11 +429,11 @@ class TeamWhatsAppTest extends TestCase
             'subject_id' => $policy->id === $process->id ? $process->id + 1 : $policy->id, 'direction' => 'outbound', 'body' => 'c', 'status' => 'simulated']);
 
         $policy->delete();
-        $this->assertSame(0, WhatsAppMessage::where('subject_type', 'policy')->count());
-        $this->assertSame(2, WhatsAppMessage::where('subject_type', 'real_estate_process')->count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->where('subject_type', 'policy')->count());
+        $this->assertSame(2, WhatsAppMessage::allSectors()->where('subject_type', 'real_estate_process')->count());
 
         $process->delete();
-        $this->assertSame(['c'], WhatsAppMessage::pluck('body')->all());
+        $this->assertSame(['c'], WhatsAppMessage::allSectors()->pluck('body')->all());
     }
 
     public function test_the_demo_seeder_makes_fictitious_records_and_refuses_production(): void
@@ -453,8 +453,8 @@ class TeamWhatsAppTest extends TestCase
         $this->assertSame(\App\Console\Commands\WhatsAppTeamsDemoSeed::CLIENT, $process->owner_name);
         // The demo policy has a proposal: its conversation is the proposal's (phase 2).
         $this->assertNotNull($policy->proposal_id);
-        $this->assertSame(['outbound', 'inbound'], WhatsAppMessage::where('sector', 'seguros')->where('proposal_id', $policy->proposal_id)->orderBy('id')->pluck('direction')->all());
-        $this->assertSame(['outbound', 'inbound'], WhatsAppMessage::where('subject_type', 'real_estate_process')->where('subject_id', $process->id)->orderBy('id')->pluck('direction')->all());
+        $this->assertSame(['outbound', 'inbound'], WhatsAppMessage::allSectors()->where('sector', 'seguros')->where('proposal_id', $policy->proposal_id)->orderBy('id')->pluck('direction')->all());
+        $this->assertSame(['outbound', 'inbound'], WhatsAppMessage::allSectors()->where('subject_type', 'real_estate_process')->where('subject_id', $process->id)->orderBy('id')->pluck('direction')->all());
         $this->assertNothingLeft();
 
         // The demo policy has a mobile, shown masked (t42's demo snag 3).
@@ -463,9 +463,9 @@ class TeamWhatsAppTest extends TestCase
         $this->assertSame('+351 9•• ••• 001', $panel['client_phone']);
         // Clearly fictitious numbers (900 000 00x), and a policy that moves no figures.
         $this->assertSame('0.00', number_format((float) $policy->base_api, 2, '.', ''));
-        $this->assertSame(\App\Console\Commands\WhatsAppTeamsDemoSeed::POLICY_PHONE, WhatsAppMessage::where('proposal_id', $policy->proposal_id)->value('phone'));
+        $this->assertSame(\App\Console\Commands\WhatsAppTeamsDemoSeed::POLICY_PHONE, WhatsAppMessage::allSectors()->where('proposal_id', $policy->proposal_id)->value('phone'));
         $this->assertSame('+351900000002', $process->owner_phone);
-        $this->assertSame('+351900000002', WhatsAppMessage::where('subject_type', 'real_estate_process')->where('subject_id', $process->id)->value('phone'));
+        $this->assertSame('+351900000002', WhatsAppMessage::allSectors()->where('subject_type', 'real_estate_process')->where('subject_id', $process->id)->value('phone'));
         $this->assertSame(0, DB::table('policyholders')->where('phone_number', 'like', '%912%')->count());
         $this->assertSame(['Simulação — não enviado', 'Simulação — recebida'], array_column($panel['messages'], 'status_label'));
 

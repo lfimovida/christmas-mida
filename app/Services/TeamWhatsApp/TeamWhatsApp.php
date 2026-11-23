@@ -642,7 +642,7 @@ final class TeamWhatsApp
     {
         TeamMeetings::forgetSubject($subjectType, $subjectId);
 
-        return WhatsAppMessage::where('subject_type', $subjectType)->where('subject_id', $subjectId)->delete();
+        return WhatsAppMessage::allSectors()->where('subject_type', $subjectType)->where('subject_id', $subjectId)->delete();
     }
 
     /**
@@ -663,7 +663,7 @@ final class TeamWhatsApp
             return;
         }
 
-        WhatsAppMessage::where('subject_type', self::SUBJECT_POLICY)->where('subject_id', $policy->id)
+        WhatsAppMessage::allSectors()->where('subject_type', self::SUBJECT_POLICY)->where('subject_id', $policy->id)
             ->update(['proposal_id' => $proposal->id, 'subject_type' => null, 'subject_id' => null]);
         TeamMeetings::handOver(self::SUBJECT_POLICY, (int) $policy->id, self::SUBJECT_PROPOSAL, (int) $proposal->id);
     }
@@ -678,7 +678,7 @@ final class TeamWhatsApp
     {
         TeamMeetings::forgetSubject(self::SUBJECT_PROPOSAL, $proposalId);
 
-        return WhatsAppMessage::where('proposal_id', $proposalId)->delete();
+        return WhatsAppMessage::allSectors()->where('proposal_id', $proposalId)->delete();
     }
 
     /** +351 912 345 678 → +351 9•• ••• 678 */

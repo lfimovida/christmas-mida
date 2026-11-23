@@ -3598,7 +3598,7 @@ class ProcessManagementController extends Controller
             // uma nota nova, uma mensagem do cliente ou um estado de entrega
             // (entregue/lido) mexem a assinatura e trazem-na sem F5.
             $agg(\App\Models\ProcessNote::where('proposal_id', $proposal->id)),
-            $agg(\App\Models\WhatsAppMessage::credit()->where('proposal_id', $proposal->id)),
+            $agg(\App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)),
             // LF-1628: the portal robot's entry/exit rows reach the timeline without an F5
             $agg(ProposalStatusHistory::where('proposal_id', $proposal->id)),
             // LF-100372: an email read from a mailbox (or saved as a document)
@@ -4001,7 +4001,7 @@ class ProcessManagementController extends Controller
             // Documents the credit team filed from the WhatsApp conversation
             // (LF-100371): the provenance badge says they came from the client
             // through WhatsApp, not only who filed them.
-            $whatsappDocIds = \App\Models\WhatsAppMessage::credit()->where('proposal_id', $proposal->id)
+            $whatsappDocIds = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
                 ->whereIn('media_document_id', $slotUploads->flatten()->pluck('id'))
                 ->pluck('media_document_id')
                 ->flip();
@@ -5213,7 +5213,7 @@ class ProcessManagementController extends Controller
             'whatsappLogs' => (function () use ($proposal, $isCoordinator, $canViewDocuments, $holderLabelMap) {
                 // LF-1494: on a company process a shared phone belongs to managing partners.
                 $isCompanyProcess = \App\Support\FinancingType::isCompany(\App\Models\FundingProposal::where('proposal_id', $proposal->id)->value('financing_type'));
-                $messages = \App\Models\WhatsAppMessage::credit()->where('proposal_id', $proposal->id)
+                $messages = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
                     ->orderByDesc('created_at')
                     ->orderByDesc('id')
                     ->limit(200)
@@ -8254,7 +8254,7 @@ class ProcessManagementController extends Controller
                         // punha duas mensagens iguais no telemóvel do cliente —
                         // o envio é um efeito no mundo real, por isso o guarda
                         // fica no servidor e não no estado do botão.
-                        $duplicate = \App\Models\WhatsAppMessage::credit()->where('proposal_id', $proposal->id)
+                        $duplicate = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
                             ->where('direction', 'outbound')
                             ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
                             ->where('body', $processNote->note)
@@ -8291,7 +8291,7 @@ class ProcessManagementController extends Controller
                         // duplicados do texto, pelo conteúdo do ficheiro.
                         if ($whatsappAttachment !== null && $whatsappWentOut) {
                             $attachmentSha = hash_file('sha256', $whatsappAttachment->getRealPath());
-                            $attachmentDuplicate = \App\Models\WhatsAppMessage::credit()->where('proposal_id', $proposal->id)
+                            $attachmentDuplicate = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
                                 ->where('direction', 'outbound')
                                 ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
                                 ->where('media_sha256', $attachmentSha)
@@ -10270,7 +10270,7 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tem permissão para ver os ficheiros deste processo.');
         }
 
-        $message = \App\Models\WhatsAppMessage::credit()->where('proposal_id', $proposal->id)->findOrFail($messageId);
+        $message = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->findOrFail($messageId);
         $path = \App\Services\WhatsAppMediaService::safePathFor($message);
         $disk = Storage::disk(DocumentStorageService::DISK);
         if ($message->media_status !== \App\Services\WhatsAppMediaService::STATUS_STORED || $path === null || ! $disk->exists($path)) {
@@ -10338,7 +10338,7 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tem permissão para guardar documentos neste processo.');
         }
 
-        $message = \App\Models\WhatsAppMessage::credit()->where('proposal_id', $proposal->id)
+        $message = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
             ->where('direction', 'inbound')
             ->findOrFail($messageId);
 
@@ -15092,7 +15092,7 @@ class ProcessManagementController extends Controller
                 // holding the client's phone number and a body snapshot carrying
                 // their name and a live tokenised signing/upload URL. This method
                 // exists to erase the process's data; the table was simply missed.
-                \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+                \App\Models\WhatsAppMessage::allSectors()->where('proposal_id', $proposal->id)->delete();
 
                 // The process emails (LF-100372): same reason, no foreign key.
                 \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);

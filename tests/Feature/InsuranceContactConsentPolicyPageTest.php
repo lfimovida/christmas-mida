@@ -298,7 +298,7 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
                 'platform' => 'zoom', 'join_url' => 'https://zoom.us/j/123', 'starts_at' => now()->addDay()->format('Y-m-d\TH:i'),
             ])
             ->assertForbidden();
-        $this->assertSame(0, WhatsAppMessage::where('direction', 'outbound')->count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->where('direction', 'outbound')->count());
     }
 
     public function test_whatsapp_yes_or_not_asked_keeps_the_composer(): void

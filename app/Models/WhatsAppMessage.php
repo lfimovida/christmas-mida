@@ -23,7 +23,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * has one — a credit process, or an insurance proposal (one conversation per
  * proposal, shown whole on its policy too); otherwise to its subject
  * (`subject_type` + `subject_id`): a policy without a proposal or a
- * real-estate process. Credit screens read only `credit()` rows.
+ * real-estate process. A query reads credit rows only unless it asks for
+ * allSectors() or ofSector() (global scope).
  */
 class WhatsAppMessage extends Model
 {
@@ -68,6 +69,12 @@ class WhatsAppMessage extends Model
 
     protected static function booted(): void
     {
+        // LF-100389: safe by default. The table holds three sectors and the
+        // credit code (screens, matching, window, dedupe) predates that: a
+        // query that names no sector reads credit only. Anything else asks
+        // for it: allSectors() or ofSector().
+        static::addGlobalScope(self::SECTOR_SCOPE, fn (Builder $q) => $q->where($q->qualifyColumn('sector'), self::SECTOR_CREDIT));
+
         // The sector is required. A writer that does not say it (the credit
         // senders, the webhook, the template sends) gets it from what the
         // message belongs to: the subject, else the proposal's business sector.
@@ -105,10 +112,21 @@ class WhatsAppMessage extends Model
             : self::SECTOR_CREDIT;
     }
 
-    /** Only the credit conversation: what every credit screen and the credit matching read. */
-    public function scopeCredit(Builder $query): Builder
+    public const SECTOR_SCOPE = 'sector';
+
+    /**
+     * Every sector: for what is about the message itself whatever its sector —
+     * Meta's status callbacks and wamid dedupe, media by id, RGPD and deletes.
+     */
+    public function scopeAllSectors(Builder $query): Builder
     {
-        return $query->where($this->qualifyColumn('sector'), self::SECTOR_CREDIT);
+        return $query->withoutGlobalScope(self::SECTOR_SCOPE);
+    }
+
+    /** One sector, named (the insurance and real-estate conversations). */
+    public function scopeOfSector(Builder $query, string $sector): Builder
+    {
+        return $query->withoutGlobalScope(self::SECTOR_SCOPE)->where($this->qualifyColumn('sector'), $sector);
     }
 
     protected $casts = [

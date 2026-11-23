@@ -35,9 +35,9 @@ final class WhatsAppSource extends TimelineSource
 
     protected function base(TimelineContext $c): Builder
     {
-        // LF-100389: only the credit conversation (the insurance/real-estate
-        // team messages share the table).
-        return WhatsAppMessage::query()->credit()->where('whatsapp_messages.proposal_id', $c->proposal->id);
+        // LF-100389: only the credit conversation (the model's default scope;
+        // the insurance/real-estate team messages share the table).
+        return WhatsAppMessage::query()->where('whatsapp_messages.proposal_id', $c->proposal->id);
     }
 
     protected function applyFilters(Builder $q, TimelineQuery $f): void

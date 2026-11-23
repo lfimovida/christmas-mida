@@ -2403,7 +2403,7 @@ class ProposalsController extends Controller
                 // a FK é nullOnDelete, e sem isto as linhas ficavam sem processo,
                 // com o telefone, o texto e — desde o LF-100371 — o caminho de um
                 // ficheiro do cliente que nenhum ecrã nem retirada voltaria a alcançar.
-                \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+                \App\Models\WhatsAppMessage::allSectors()->where('proposal_id', $proposal->id)->delete();
 
                 // The process emails (LF-100372): no foreign key either.
                 \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);

@@ -59,7 +59,7 @@ class TeamCommunicationsTest extends TestCase
         $this->assertSame(['open' => false, 'until' => null, 'until_formatted' => null], $this->panel($consultant, $process->id)['window']);
 
         $this->actingAs($consultant)->post($url, ['body' => 'Olá, tudo bem?'])->assertSessionHasErrors('body');
-        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->count());
     }
 
     public function test_a_template_goes_out_with_the_window_closed_and_its_text_is_the_servers(): void
@@ -72,7 +72,7 @@ class TeamCommunicationsTest extends TestCase
             'body' => 'texto inventado no browser',
         ])->assertRedirect()->assertSessionHasNoErrors();
 
-        $row = WhatsAppMessage::sole();
+        $row = WhatsAppMessage::allSectors()->sole();
         $this->assertSame(['outbound', 'simulated', $consultant->id], [$row->direction, $row->status, $row->user_id]);
         $this->assertStringStartsWith('Olá Maria! Para avançarmos com o negócio falta-nos o contrato-promessa (CPCV) assinado.', $row->body);
         $this->assertStringEndsWith($consultant->name . ', Grupo L&F', $row->body);
@@ -90,7 +90,7 @@ class TeamCommunicationsTest extends TestCase
         $this->assertArrayHasKey('apolice_emitida', TeamWhatsAppTemplates::TEMPLATES['seguros'], 'fixture: a seguros-only key');
         $this->actingAs($consultant)->post($url, ['template' => 'apolice_emitida'])->assertSessionHasErrors('template');
         $this->actingAs($consultant)->post($url, ['template' => 'nao_existe'])->assertSessionHasErrors('template');
-        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->count());
     }
 
     public function test_the_window_opens_for_24_hours_after_the_clients_last_message(): void
@@ -115,7 +115,7 @@ class TeamCommunicationsTest extends TestCase
         $this->assertFalse($this->panel($consultant, $process->id)['window']['open']);
         $this->actingAs($consultant)->post($url, ['body' => 'Tarde demais.'])->assertSessionHasErrors('body');
 
-        $this->assertSame(['Ainda a tempo.'], WhatsAppMessage::where('body', 'like', '%tempo%')->orWhere('body', 'like', '%Tarde%')->pluck('body')->all());
+        $this->assertSame(['Ainda a tempo.'], WhatsAppMessage::allSectors()->where('body', 'like', '%tempo%')->orWhere('body', 'like', '%Tarde%')->pluck('body')->all());
 
         // A new client message re-opens it.
         $this->inbound($process->id, 'Voltei.');
@@ -202,8 +202,8 @@ class TeamCommunicationsTest extends TestCase
 
         $this->actingAs($owner)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['template' => 'apolice_emitida'])
             ->assertSessionHasNoErrors();
-        $this->assertStringStartsWith('Olá Joana! A sua apólice foi emitida.', WhatsAppMessage::where('direction', 'outbound')->sole()->body);
-        $this->assertSame(0, WhatsAppMessage::credit()->count(), 'nothing reaches the credit conversation');
+        $this->assertStringStartsWith('Olá Joana! A sua apólice foi emitida.', WhatsAppMessage::allSectors()->where('direction', 'outbound')->sole()->body);
+        $this->assertSame(0, WhatsAppMessage::ofSector(WhatsAppMessage::SECTOR_CREDIT)->count(), 'nothing reaches the credit conversation');
     }
 
     public function test_an_all_caps_holder_name_is_greeted_in_normal_case(): void
@@ -246,6 +246,6 @@ class TeamCommunicationsTest extends TestCase
 
         $this->actingAs($owner)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['template' => 'apolice_emitida'])
             ->assertSessionHasNoErrors();
-        $this->assertSame($preview, WhatsAppMessage::where('direction', 'outbound')->sole()->body);
+        $this->assertSame($preview, WhatsAppMessage::allSectors()->where('direction', 'outbound')->sole()->body);
     }
 }
