@@ -134,3 +134,36 @@ test('a half-configured fallback (no model) stays off', async () => {
         assert.equal(second.calls.length, 0);
     });
 });
+
+// The real egress policy (not the loopback shortcut the tests above use): without this the
+// fallback is refused in production with «destination not allowed».
+test('egress: the fallback origin is allowed only when the fallback is fully configured, and nothing else', async () => {
+    const { destinationAllowed } = await import('../lib/http.js');
+    const saved = { ...config.chatFallback }; const allowHttp = config.allowHttp;
+    try {
+        config.allowHttp = false;
+        Object.assign(config.chatFallback, { baseUrl: 'https://api.mistral.ai/v1', key: 'k', model: 'mistral-medium-latest' });
+        assert.equal(destinationAllowed('https://api.mistral.ai/v1/chat/completions'), true);
+        for (const other of ['https://api.mistral.ai.evil.test/v1/chat/completions', 'https://evil.api.mistral.ai/v1/chat/completions',
+            'http://api.mistral.ai/v1/chat/completions', 'https://api.mistral.ai:8443/v1/chat/completions', 'https://user:p@api.mistral.ai/v1']) {
+            assert.equal(destinationAllowed(other), false, other);
+        }
+        config.chatFallback.model = '';
+        assert.equal(destinationAllowed('https://api.mistral.ai/v1/chat/completions'), false);
+        Object.assign(config.chatFallback, { baseUrl: '', key: '', model: '' });
+        assert.equal(destinationAllowed('https://api.mistral.ai/v1/chat/completions'), false);
+    } finally { Object.assign(config.chatFallback, saved); config.allowHttp = allowHttp; }
+});
+
+test('an Azure URL our own egress policy refuses is a configuration error: no fallback', async () => {
+    const saved = { azure: { ...config.azure }, chatFallback: { ...config.chatFallback } }; const allowHttp = config.allowHttp;
+    const warn = console.warn; const warned = [];
+    try {
+        console.warn = (line) => warned.push(String(line));
+        config.allowHttp = false;
+        Object.assign(config.azure, { endpoint: 'http://127.0.0.1:9', key: 'k', deployment: 'd' }); // plain http with MIDA_MEET_ALLOW_HTTP off
+        Object.assign(config.chatFallback, { baseUrl: 'https://fallback.synthetic.test/v1', key: 'k', model: 'm' });
+        await assert.rejects(chat(messages), { message: 'destination not allowed' });
+        assert.deepEqual(warned.filter((l) => l.includes('falling back')), []);
+    } finally { console.warn = warn; Object.assign(config.azure, saved.azure); Object.assign(config.chatFallback, saved.chatFallback); config.allowHttp = allowHttp; }
+});

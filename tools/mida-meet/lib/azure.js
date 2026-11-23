@@ -9,6 +9,8 @@ import { configureRecognition, addRecognitionPhrases } from './speech-profile.js
 // request) or an unreadable answer is not: the second provider would not fix it.
 export function isProviderFailure(error) {
     if (error instanceof SyntaxError) return false;
+    // Our own egress policy refused the Azure URL: a configuration error, not a provider failure.
+    if (error?.message === 'destination not allowed') return false;
     const status = error?.status;
     if (typeof status !== 'number') return true;
     return status === 408 || status === 429 || status >= 500;
