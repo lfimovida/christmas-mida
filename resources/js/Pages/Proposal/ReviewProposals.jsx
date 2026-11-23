@@ -17,6 +17,7 @@ import ReviewTabs from "@/Components/Proposals/ReviewTabs";
 const PENDING_OPTION = "pending";
 import { IoGrid, IoList } from "react-icons/io5";
 import { Button } from "@/Components/ui/button";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 /** "A, B e C" — and a tail count once the list would run long. */
 function formatNameList(names, max = 6) {
@@ -122,10 +123,8 @@ export default function ReviewProposals({
         try { return new Date(dateStr).toLocaleDateString('pt-PT'); } catch { return dateStr; }
     };
 
-    const formatCurrency = (val) => {
-        if (val === null || val === undefined) return '—';
-        return `${parseFloat(val).toFixed(2)}€`;
-    };
+    // LF-1934 (4): «250000.00€» → «250 000,00 €», o formato pt-PT do resto da plataforma.
+    const formatCurrency = (val) => formatEuros(val, '—');
 
     const isAdministrative = ["AdministrativeCoordinator", "CreditManager"].includes(userRole);
     const isTeamRole = ["TeamDirector", "JuniorDistrictDirector"].includes(userRole);
@@ -709,7 +708,7 @@ export default function ReviewProposals({
                     Propostas tab read zero for a consultant whose proposals were
                     all converted, with nothing saying where they went. */}
                 {viewMode === "proposals" && search && searchProposalsInPoliciesCount > 0 && (
-                    <div className="mt-6 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between">
+                    <div className="mt-6 bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-center justify-between">
                         <p className="text-sm text-blue-800">
                             <span className="font-semibold">{searchProposalsInPoliciesCount}</span>{" "}
                             {searchProposalsInPoliciesCount === 1

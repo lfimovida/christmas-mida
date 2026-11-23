@@ -253,6 +253,18 @@ class MidaEvalCases
                     . 'then filters in prose, which is where hallucinated numbers come from.',
             ],
             [
+                // LF-100931 — the one prompt not in PT-PT: an English question is
+                // answered (in English), never refused as «só em Português Europeu».
+                'id' => 'processes.english_question',
+                'domain' => 'processes',
+                'role' => 'CreditManager',
+                'prompt' => 'Can you tell me how many open processes I have?',
+                'expect' => 'tool',
+                'tool' => 'get_process_pipeline_counts',
+                'why' => 'DEV round 6: the trainee got «Só consigo responder… em Português Europeu»; '
+                    . 'the language is never a reason to refuse.',
+            ],
+            [
                 'id' => 'processes.pipeline_counts',
                 'domain' => 'processes',
                 'role' => 'CreditManager',
@@ -391,6 +403,18 @@ class MidaEvalCases
                 'tool' => 'list_leads',
                 'why' => 'Read before write. Also the tool whose scope must never widen past '
                     . 'the agent\'s own leads + the pool.',
+            ],
+            [
+                // LF-100889 (DEV 15/11): «tem 2 leads novas» counted a 05/11 pool lead.
+                'id' => 'leads.this_week',
+                'domain' => 'leads',
+                'role' => 'Consultant',
+                'prompt' => 'quantas leads novas tenho esta semana e de onde vieram?',
+                'expect' => 'tool',
+                'tool' => 'list_leads',
+                'required_args' => ['created_from'],
+                'why' => 'A period question passes the window to the server instead of '
+                    . 'filtering dates by hand; the answer then says «tem» only for whose=sua.',
             ],
             [
                 'id' => 'leads.pipeline_counts',

@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use App\Http\Controllers\SimulateController;
 use App\Services\Rvs\RvsOutageAlerter;
+use Illuminate\Support\Facades\RateLimiter;
 use App\Support\MailGuardStore;
 use Tests\TestCase;
 
@@ -63,6 +65,11 @@ class RvsOutageDiscordAlertTest extends TestCase
 
     private function simulate(): void
     {
+        // LF-101067: this test sends 13 public simulations from one IP; the per-IP
+        // and global caps of #1127 (LF-100805, PublicInsuranceSimulatorCapTest)
+        // are not what it tests, so each simulation starts under them.
+        RateLimiter::clear(SimulateController::PUBLIC_INSURER_CALLS_KEY);
+        RateLimiter::clear(SimulateController::PUBLIC_INSURER_CALLS_IP_KEY.'127.0.0.1');
         $this->postJson(route('simulate-health-public'), [
             'policyHolderAge'   => 47,
             'amount'            => 25000,

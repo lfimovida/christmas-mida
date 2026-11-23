@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
+use App\Support\NoStore;
 
 /**
  * LF-1656 — «Contabilidade»: o pacote mensal que a Direção Financeira envia à
@@ -339,8 +340,8 @@ class AccountingController extends Controller
         $this->pack->syncReceipts($year, $month);
         $path = $export->zip($year, $month);
 
-        return response()->download($path, AccountingExport::baseName($year, $month).'.zip', ['Content-Type' => 'application/zip'])
-            ->deleteFileAfterSend(true);
+        return NoStore::apply(response()->download($path, AccountingExport::baseName($year, $month).'.zip', ['Content-Type' => 'application/zip'])
+            ->deleteFileAfterSend(true));
     }
 
     public function exportSpreadsheet(AccountingExport $export, int $year, int $month)
@@ -349,9 +350,9 @@ class AccountingController extends Controller
         $this->pack->syncReceipts($year, $month);
         $path = $export->spreadsheet($year, $month);
 
-        return response()->download($path, AccountingExport::baseName($year, $month).'.xlsx', [
+        return NoStore::apply(response()->download($path, AccountingExport::baseName($year, $month).'.xlsx', [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        ])->deleteFileAfterSend(true);
+        ])->deleteFileAfterSend(true));
     }
 
     /**

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Calendar } from "react-date-range";
+import { pt } from "date-fns/locale";
 import "react-date-range/dist/styles.css"; // Main style file
 import "react-date-range/dist/theme/default.css"; // Theme CSS
 import dayjs from "dayjs"; // Import dayjs for date formatting
@@ -47,6 +48,7 @@ const MonthlyCalendar = ({ onDateSelected, ...props }) => {
 
     return (
         <Calendar
+            locale={pt}
             date={currentDate}
             onChange={(date) => {
                 setCurrentDate(date);

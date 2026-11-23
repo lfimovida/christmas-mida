@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use App\Support\NoStore;
 
 class LeadController extends Controller
 {
@@ -552,6 +553,10 @@ class LeadController extends Controller
             'person',
             'simulations:id,lead_id,user_id,is_public,assigned_id,simulation_type,premium_total,capital,wants_contact,created_at',
         ]);
+        // LF-1806 — Simulation::viewableBy reads $simulation->lead; with two or
+        // more simulations that is a lazy load (LazyLoadingViolationException
+        // outside production, a query per row in it). It is this lead.
+        $lead->simulations->each(fn ($s) => $s->setRelation('lead', $lead));
 
         $scopeIds = $this->scopeIds($user);
         $marketingState = $lead->isFromCreditSimulator()
@@ -1459,15 +1464,18 @@ class LeadController extends Controller
             });
         }
 
-        return response()->streamDownload(function () use ($query, $columns, $withSimulation) {
+        return NoStore::apply(response()->streamDownload(function () use ($query, $columns, $withSimulation, $user) {
             $handle = fopen('php://output', 'w');
             // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
             fwrite($handle, "\xEF\xBB\xBF");
             fputcsv($handle, CsvValue::row($columns), ';');
 
-            $query->orderByDesc('created_at')->orderByDesc('id')->chunk(500, function ($leads) use ($handle, $withSimulation) {
+            $query->orderByDesc('created_at')->orderByDesc('id')->chunk(500, function ($leads) use ($handle, $withSimulation, $user) {
                 // LF-100569: the deciding consent rows of the chunk in one query, not one per lead.
-                $consents = $withSimulation ? MarketingConsent::decidingForEmails($leads->pluck('email')) : collect();
+                // LF-100890: the SAME rule as the list's «Marketing» column (marketingStates): only the
+                // register roles read by email; everyone else only the rows linked to the lead, or a
+                // planted email would reveal another form (recruitment, another consultant's process).
+                $states = $withSimulation ? LeadConsentController::marketingStates($user, $leads) : [];
                 foreach ($leads as $lead) {
                     $row = [
                         $lead->id,
@@ -1488,7 +1496,7 @@ class LeadController extends Controller
                             $sim?->birth_date_2?->format('Y-m-d'),
                             $sim?->data_consent ? 'Sim' : 'Não',
                             $sim?->privacy_consent ? 'Sim' : 'Não',
-                            Lead::marketingStateLabel($lead->marketingStateUsing($consents)),
+                            Lead::marketingStateLabel($states[$lead->id]),
                             $sim?->requestLabel() ?? '',
                         ]);
                     } else {
@@ -1508,7 +1516,7 @@ class LeadController extends Controller
             });
 
             fclose($handle);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']));
     }
 
     /** Números no CSV com vírgula decimal (convenção PT do Excel). */

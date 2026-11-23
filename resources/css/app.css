@@ -2,6 +2,43 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * LF-1681 (Plataforma 2.0, A2) — Geist (SIL OFL, public/fonts/geist/OFL.txt),
+ * servida pela app. Só entra com PLATFORM_V2_TYPE_ENABLED: o servidor põe
+ * data-type="v2" no <html> (app.blade.php), sem flash. Desligada, nada usa a
+ * família Geist e o browser nem a descarrega. O 2.0 só tem 400/500/600: o
+ * ficheiro SemiBold cobre 600–900, para que o font-bold/font-black de hoje
+ * fique 600 a sério e não um negrito sintetizado.
+ */
+@font-face {
+    font-family: 'Geist';
+    src: url('/fonts/geist/Geist-Regular.woff2') format('woff2');
+    font-weight: 100 400;
+    font-style: normal;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Geist';
+    src: url('/fonts/geist/Geist-Medium.woff2') format('woff2');
+    font-weight: 500;
+    font-style: normal;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Geist';
+    src: url('/fonts/geist/Geist-SemiBold.woff2') format('woff2');
+    font-weight: 600 900;
+    font-style: normal;
+    font-display: swap;
+}
+
+html[data-type="v2"],
+html[data-type="v2"] .font-sans {
+    font-family: 'Geist', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+}
+
 /* BwModelica Font Family */
 @font-face {
     font-family: 'BwModelica';
@@ -491,4 +528,47 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
     }
+}
+
+/* LF-101088 — controlos do visualizador 360° (Pannellum 2.5.x).
+   Foco visível em qualquer visualizador: anel branco + escuro, legível sobre
+   qualquer panorama. */
+.pnlm-container .pnlm-control:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 0;
+    box-shadow: 0 0 0 4px #111;
+    z-index: 3;
+}
+
+/* Só a página pública (`largeControls`): 44×44 px por controlo, incluindo cada
+   botão do grupo do zoom. O sprite do Pannellum é uma coluna de ícones de
+   26 px (26×208); escala-se para 44 px de largura e as posições passam a
+   múltiplos de 44 — o ícone cresce em vez de ficar cortado. Duas classes na
+   regra para ganhar ao pannellum.css, que é carregado depois desta folha. */
+.lf-pano-large-controls .pnlm-zoom-controls {
+    width: 44px;
+    height: 88px;
+}
+.lf-pano-large-controls .pnlm-zoom-in,
+.lf-pano-large-controls .pnlm-zoom-out,
+.lf-pano-large-controls .pnlm-fullscreen-toggle-button {
+    width: 44px;
+    height: 44px;
+    background-size: 44px 352px;
+}
+.lf-pano-large-controls .pnlm-zoom-in {
+    background-position: 0 0;
+}
+/* O «Afastar» tem um border-top de 1 px e o pannellum.css força content-box:
+   ficaria com 45 px e sobreporia 1 px ao «Aproximar». Em border-box ocupa
+   exatamente 44 px, de 44 a 88 dentro do grupo. */
+.lf-pano-large-controls .pnlm-zoom-out {
+    box-sizing: border-box;
+    background-position: 0 -44px;
+}
+.lf-pano-large-controls .pnlm-fullscreen-toggle-button-inactive {
+    background-position: 0 -88px;
+}
+.lf-pano-large-controls .pnlm-fullscreen-toggle-button-active {
+    background-position: 0 -132px;
 }

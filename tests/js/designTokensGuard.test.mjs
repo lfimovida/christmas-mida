@@ -57,6 +57,17 @@ export const RULES = [
         re: new RegExp(`${B}(?:[a-z0-9-]+:)*dark:[a-z]`),
     },
     {
+        // LF-101048 — vermelho/âmbar/verde/azul… do Tailwind ao lado dos
+        // tokens de estado: o mesmo «erro» ou «pago» em vários tons, e um tom
+        // que desce abaixo de 4,5:1 sem ninguém ver. Cor de estado por
+        // significado (DESIGN.md §1.3); a baseline só encolhe.
+        id: 'cor-do-tailwind-fora-dos-tokens',
+        why: 'cor de estado por significado (DESIGN.md §1.3): `fg-negative`/`danger`, `fg-caution`/`warning`, `fg-positive`/`success`, `fg-info`/`info`, `accent`; nunca red/amber/green/blue/… do Tailwind',
+        re: new RegExp(`${B}${V}-?(?:bg|text|border(?:-[trblxyse])?|ring|ring-offset|divide|outline|from|via|to|placeholder|fill|stroke|decoration|caret|accent|shadow)-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\\d{2,3}`),
+        // Os primitivos e o mapa de estados são onde a tradução vive.
+        allow: ['resources/js/Components/ui/', 'resources/js/lib/statusStyles.js'],
+    },
+    {
         id: 'overlay-feito-a-mao',
         why: 'overlays pelo `Components/Modal` ou `ui/dialog`/`ui/sheet` (diálogo, Tab preso, Esc, foco devolvido)',
         re: /(?:^|[\s"'`])fixed(?=\s)(?=.*(?:^|\s)inset-0(?:\s|$|["'`]))|(?:^|[\s"'`])inset-0\s+(?:[^"'`]*\s)?fixed(?:\s|$|["'`])/,
@@ -92,7 +103,7 @@ export function violations(src, file = '') {
     const check = (node) => {
         const text = src.slice(node.start, node.end);
         for (const r of RULES) {
-            if (r.allow?.includes(file)) continue;
+            if (r.allow?.some((a) => (a.endsWith('/') ? file.startsWith(a) : a === file))) continue;
             if (r.re.test(text)) out.push({ rule: r.id, line: node.loc.start.line, text: text.slice(0, 120) });
         }
     };
@@ -117,6 +128,7 @@ const BAD = {
     'raio-fora-dos-4': ['<div className="rounded p-2" />', '<div className="rounded-3xl" />', '<i className="sm:rounded-t-xl" />', '<i className="rounded-md" />'],
     'sombra-fora-das-2': ['<div className="shadow-xl" />', '<div className="hover:shadow-md p-2" />', '<div className="shadow" />'],
     'modo-escuro': ['<div className="bg-white dark:bg-neutral-900" />'],
+    'cor-do-tailwind-fora-dos-tokens': ['<p className="text-red-700 font-bold" />', '<div className={`p-2 hover:bg-emerald-50`} />', '<i className="sm:border-l-amber-300" />', '<b className="bg-blue-600/20" />', '<s className="from-purple-500 to-white" />'],
     'overlay-feito-a-mao': ['<div className="fixed inset-0 z-50 bg-black/50" />', '<div className="z-40 inset-0 fixed" />'],
 };
 const GOOD = [
@@ -127,6 +139,9 @@ const GOOD = [
     '<div className="fixed bottom-0 inset-x-0" />',
     '// text-gray-500 rounded-3xl num comentário não conta',
     'const cor = "#E6E6E6"; // estilo inline, não é classe',
+    '<p className="text-fg-negative bg-surface-positive-subtle border-status-caution text-danger bg-success-light ring-info" />',
+    '<p className="text-red bg-green-text" />',
+    '// text-red-700 num comentário não conta',
 ];
 
 test('âncora: o detector apanha cada defeito, um a um', () => {
