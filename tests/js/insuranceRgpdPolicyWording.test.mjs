@@ -2,11 +2,13 @@
 //   - the intro and the required purpose speak of the policy, not of the proposal;
 //   - the CC-reading notice and the accepted-state line «… já pode avançar com a
 //     proposta de seguro.» are gone;
-//   - an ANNULLED policy (hasPolicy, not policyActive): the refusal / withdrawal
-//     dialogs and the result no longer say «A sua apólice mantém-se em vigor» nor
-//     «Se quiser anular o seguro…»; they keep «Deixámos de fazer leituras
-//     automáticas dos seus documentos e a equipa foi avisada.» (and its future
-//     twin before the click). Behaviour is unchanged.
+//   - with a policy the refusal / withdrawal dialogs and the result no longer
+//     speak of automatic reads (none happen once a policy exists): an ACTIVE
+//     policy «mantém-se em vigor e a equipa será/foi avisada», an ANNULLED one
+//     (hasPolicy, not policyActive) only «A equipa será/foi avisada.».
+//     Behaviour is unchanged;
+//   - an ACTIVE policy only: below «Aceito» / «Não aceito», «Se não aceitar, a sua
+//     apólice mantém-se em vigor.», read with «Não aceito».
 // Without a policy the page reads as before.
 //
 // The page renders in the react-reconciler harness, with Inertia, the button and
@@ -115,10 +117,14 @@ const ACCEPTED_LINE = 'A sua consultora ou o seu consultor já pode avançar com
 const READ_NOTICE = 'Para preencher a proposta, podemos';
 const WIZARD_READ = { date: '19/11/2026', consultant: null, copyKept: false };
 
-const KEPT_BEFORE = 'A sua apólice mantém-se em vigor. Deixaremos de fazer leituras automáticas dos seus documentos e a equipa será avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.';
-const KEPT_AFTER = 'A sua apólice mantém-se em vigor. Deixámos de fazer leituras automáticas dos seus documentos e a equipa foi avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.';
-const ANNULLED_BEFORE = 'Deixaremos de fazer leituras automáticas dos seus documentos e a equipa será avisada.';
-const ANNULLED_AFTER = 'Deixámos de fazer leituras automáticas dos seus documentos e a equipa foi avisada.';
+const KEPT_BEFORE = 'A sua apólice mantém-se em vigor e a equipa será avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.';
+const KEPT_AFTER = 'A sua apólice mantém-se em vigor e a equipa foi avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.';
+const ANNULLED_BEFORE = 'A equipa será avisada.';
+const ANNULLED_AFTER = 'A equipa foi avisada.';
+const KEPT_HINT = 'Se não aceitar, a sua apólice mantém-se em vigor.';
+// Without a policy: the reading sentences, as before.
+const NO_READ_BEFORE = 'Não faremos a leitura automática dos seus documentos.';
+const NO_READ_AFTER_WIZARD = 'Não faremos mais leituras automáticas dos seus documentos. A leitura feita a 19/11/2026 serviu apenas para preencher a proposta.';
 const ASK_MORE = ' Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.';
 const DOUBTS = ' Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.';
 
@@ -207,22 +213,29 @@ async function askedOn(extra, label) {
     return globalThis.__asked[0].message;
 }
 
-test('«Não aceito» with an active policy: the policy is kept (unchanged)', async () => {
+test('«Não aceito» without a policy: the reading sentence, as before', async () => {
+    assert.equal(await askedOn(NO_POLICY, 'Não aceito'), NO_READ_BEFORE + ASK_MORE);
+});
+
+test('«Não aceito» with an active policy: kept in force, the team told, no word on reads', async () => {
     assert.equal(await askedOn(ACTIVE, 'Não aceito'), KEPT_BEFORE + ASK_MORE);
 });
 
-test('«Não aceito» with an annulled policy: no «mantém-se em vigor», no «anular o seguro»', async () => {
+test('«Não aceito» with an annulled policy: only the team is told', async () => {
     assert.equal(await askedOn(ANNULLED, 'Não aceito'), ANNULLED_BEFORE + ASK_MORE);
 });
 
-test('withdrawing with an active policy says it is kept; with an annulled one only the reads stop', async () => {
+test('withdrawing with an active policy says it is kept; with an annulled one only the team is told', async () => {
     const accepted = { state: 'accepted', signedAt: '2026-11-20T10:00:00Z' };
     assert.equal(await askedOn({ ...ACTIVE, ...accepted }, null), KEPT_BEFORE);
     assert.equal(await askedOn({ ...ANNULLED, ...accepted }, null), ANNULLED_BEFORE);
 });
 
-test('the result after refusing or withdrawing: kept for an active policy, only the reads for an annulled one', () => {
+test('the result after refusing or withdrawing: kept for an active policy, the team for an annulled one, the reads without a policy', () => {
     for (const state of ['rejected', 'withdrawn']) {
+        const none = render(React.createElement(InsuranceRgpdConsent, props({ ...NO_POLICY, state, ccRead: WIZARD_READ })));
+        assert.ok(paragraphs(none).includes(NO_READ_AFTER_WIZARD + DOUBTS), paragraphs(none).join('\n'));
+        none.unmount();
         const active = render(React.createElement(InsuranceRgpdConsent, props({ ...ACTIVE, state })));
         assert.ok(paragraphs(active).includes(KEPT_AFTER + DOUBTS), paragraphs(active).join('\n'));
         active.unmount();
@@ -230,6 +243,31 @@ test('the result after refusing or withdrawing: kept for an active policy, only 
         assert.ok(paragraphs(annulled).includes(ANNULLED_AFTER + DOUBTS), paragraphs(annulled).join('\n'));
         assert.ok(!textOf(annulled).includes('mantém-se em vigor'));
         assert.ok(!textOf(annulled).includes('anular o seguro'));
+        assert.ok(!textOf(annulled).includes('leitura'));
         annulled.unmount();
+    }
+});
+
+// ---- below the buttons, an active policy only ----
+
+test('active policy: «Se não aceitar, a sua apólice mantém-se em vigor.» below the buttons, read with «Não aceito»', () => {
+    const tree = render(React.createElement(InsuranceRgpdConsent, props(ACTIVE)));
+    const hint = byTestId(tree, 'insurance-rgpd-policy-kept');
+    assert.ok(hint, 'shown');
+    assert.equal(squash(textOf(hint)), KEPT_HINT);
+    assert.equal(hint.type, 'p');
+    assert.match(hint.props.className, /\btext-sm\b/);
+    assert.equal(button(tree, 'Não aceito').props['aria-describedby'], hint.props.id);
+    tree.unmount();
+});
+
+test('no such line without a policy, with an annulled one, nor once answered', () => {
+    for (const extra of [NO_POLICY, ANNULLED, { ...ACTIVE, state: 'accepted', signedAt: '2026-11-20T10:00:00Z' }, { ...ACTIVE, state: 'rejected' }, { ...ACTIVE, proposalCancelled: true }]) {
+        const tree = render(React.createElement(InsuranceRgpdConsent, props(extra)));
+        assert.equal(byTestId(tree, 'insurance-rgpd-policy-kept'), null, JSON.stringify(extra));
+        assert.ok(!textOf(tree).includes(KEPT_HINT), JSON.stringify(extra));
+        const reject = button(tree, 'Não aceito');
+        if (reject) assert.equal(reject.props['aria-describedby'], undefined, JSON.stringify(extra));
+        tree.unmount();
     }
 });

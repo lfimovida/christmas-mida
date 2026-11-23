@@ -36,16 +36,21 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         onFinish: () => setBusy(false),
     });
 
-    // LF-101106 — an annulled policy (hasPolicy, not policyActive) is not «em vigor»: only the reads stop.
-    const policyInForce = (text) => (policyActive ? `A sua apólice mantém-se em vigor. ${text} Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.` : text);
+    // LF-101106 — with a policy no reads happen, so none are mentioned; an annulled policy
+    // (hasPolicy, not policyActive) is not «em vigor»: only the team is told. `verb`: «será» / «foi».
+    const policyInForce = (verb) => (policyActive
+        ? `A sua apólice mantém-se em vigor e a equipa ${verb} avisada. Se quiser anular o seguro, fale com a sua consultora ou o seu consultor.`
+        : `A equipa ${verb} avisada.`);
     // LF-1773 — the emission wizard already read the CC: say so, never «we will not read it».
     const noMoreReads = hasPolicy
-        ? policyInForce("Deixámos de fazer leituras automáticas dos seus documentos e a equipa foi avisada.")
+        ? policyInForce("foi")
         : ccRead
         ? `Não faremos mais leituras automáticas dos seus documentos. A leitura feita a ${ccRead.date} serviu apenas para preencher a proposta.`
         : "Não faremos a leitura automática dos seus documentos.";
     // U6 — before the click, with a policy.
-    const policyKept = policyInForce("Deixaremos de fazer leituras automáticas dos seus documentos e a equipa será avisada.");
+    const policyKept = policyInForce("será");
+    // LF-101106 — an active policy: said below the buttons and read with «Não aceito».
+    const policyKeptHint = policyActive ? "insurance_rgpd_policy_kept" : undefined;
 
     const answerFormShown = state === "pending" && !proposalCancelled;
     // LF-1923 — once answered the form is gone: its result takes the focus (never
@@ -259,8 +264,9 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         {/* Side by side from sm, stacked on a phone: refusing stays as visible as accepting. */}
                         <div className={`${contactConfirm ? "mt-3" : "mt-8"} flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center`}>
                             <Button variant="primary" size="lg" type="submit" disabled={processing || busy || acceptBlocked} aria-describedby={[contactConfirm && "insurance_rgpd_accept_contact", acceptBlocked && "insurance_rgpd_accept_hint"].filter(Boolean).join(" ") || undefined}>{processing || busy ? "A registar…" : "Aceito"}</Button>
-                            <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy} aria-describedby={errors.nif ? "reject_nif_error" : undefined}>Não aceito</Button>
+                            <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy} aria-describedby={[policyKeptHint, errors.nif && "reject_nif_error"].filter(Boolean).join(" ") || undefined}>Não aceito</Button>
                         </div>
+                        {policyKeptHint && <p id={policyKeptHint} className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-policy-kept">Se não aceitar, a sua apólice mantém-se em vigor.</p>}
                         {rejectNifError}
                         {acceptBlocked && (
                             <p id="insurance_rgpd_accept_hint" className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-accept-hint">{acceptHint}</p>
