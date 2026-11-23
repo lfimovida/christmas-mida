@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionReferences, lastShownAnswerId } from '../../resources/js/Components/Mida/confirmation.js';
+import { actionReferences, confirmableAt, lastShownAnswerId } from '../../resources/js/Components/Mida/confirmation.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const widget = readFileSync(join(root, 'resources/js/Components/Mida/MidaWidget.jsx'), 'utf8');
@@ -58,4 +58,25 @@ test('the voice flag belongs to its turn', () => {
 
 test('a tap confirms by reference, as a typed message', () => {
     assert.match(widget, /onClick=\{\(\) => send\(`confirmo \$\{ref\}`\)\}/);
+});
+
+// LF-1953 part 3 — by voice, Mida's spoken reply lands after the preview block.
+test('«Confirmar» stays on a preview until the person speaks or types again', () => {
+    const block = { id: 7, role: 'assistant', content: '**Ação por confirmar (M-AB12): x**' };
+    assert.equal(confirmableAt([block], 0), true);
+    assert.equal(confirmableAt([block, { id: 'rt-a', role: 'assistant', content: 'Toque em Confirmar.' }], 0), true);
+    assert.equal(confirmableAt([block, { id: 'rt-u', role: 'user', content: 'e agora?' }], 0), false);
+    assert.equal(confirmableAt([block, { id: 'rt-a', role: 'assistant' }, { id: 'u', role: 'user' }], 0), false);
+    assert.equal(confirmableAt([{ id: 'u', role: 'user' }], 0), false);
+    assert.equal(confirmableAt([], 0), false);
+    assert.match(widget, /\{confirmableAt\(messages, i\) && !loading && actionReferences\(m\.content\)\.map/);
+});
+
+test('a voice tool call carries the conversation and shows the returned block', () => {
+    const hook = readFileSync(join(root, 'resources/js/Components/Mida/useMidaRealtimeVoice.js'), 'utf8');
+    assert.match(hook, /if \(Number\.isInteger\(conversation_id\)\) body\.conversation_id = conversation_id;/);
+    assert.match(hook, /if \(res\.data\?\.action && sessionRef\.current === session\) onActionRef\.current\?\.\(res\.data\.action\);/);
+    assert.match(widget, /conversationId: \(\) => ensureConversationRef\.current\(\),/);
+    // The tap is the same typed send as the chat's (never voice): see «a tap confirms by reference».
+    assert.match(widget, /onAction: \(\{ message_id: id, content \}\) => \{/);
 });

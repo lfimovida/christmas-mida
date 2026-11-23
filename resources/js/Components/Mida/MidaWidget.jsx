@@ -8,7 +8,7 @@ import { MIDA_OPEN_EVENT } from "./openEvent.js";
 import { runBrowserTask, browserTaskSummary, sendToExtension } from "./browserTask.js";
 import BrowserOpenConfirm from "./BrowserOpenConfirm.jsx";
 import { getLivePage } from "@/lib/livePageProps";
-import { actionReferences, lastShownAnswerId } from "./confirmation.js";
+import { actionReferences, confirmableAt, lastShownAnswerId } from "./confirmation.js";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress, FaHistory, FaPen, FaTrash } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
@@ -578,6 +578,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // LF-1919 option 1 (MIDA_VOICE_ENGINE=hybrid, MIDA_REALTIME_SPEECH=azure): the
         // chain's Azure pt-PT voice speaks the realtime model's text.
         speaker: speech ? azureVoice : null,
+        // LF-1953 part 3: a spoken write preview is saved in this conversation by the
+        // server; its block arrives here and is shown with «Confirmar M-XXXX».
+        conversationId: () => ensureConversationRef.current(),
+        onAction: ({ message_id: id, content }) => {
+            if (!Number.isInteger(id) || typeof content !== "string") return;
+            setMessages((m) => (m.some((x) => x.id === id) ? m : [...m, { id, role: "assistant", content }]));
+        },
         onRealtimeMessage: (message) => {
             const { id, role, content } = message;
             setMessages((m) => (m.some((x) => x.id === id)
@@ -1273,7 +1280,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                             <Fragment key={m.id}>
                                 <MidaMessage role={m.role} content={m.content} />
                                 {/* Um toque confirma pela referência: é o caminho por voz e entre separadores. */}
-                                {i === messages.length - 1 && m.role === "assistant" && !loading && actionReferences(m.content).map((ref) => (
+                                {confirmableAt(messages, i) && !loading && actionReferences(m.content).map((ref) => (
                                     <div key={ref} className="flex justify-start">
                                         <button
                                             type="button"

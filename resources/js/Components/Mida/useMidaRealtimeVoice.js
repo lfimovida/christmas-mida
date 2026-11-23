@@ -61,7 +61,7 @@ import {
  *   continuous?: boolean,
  * }} opts
  */
-export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage, onFallback, continuous = false, speaker = null } = {}) {
+export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage, onFallback, continuous = false, speaker = null, conversationId = null, onAction = null } = {}) {
     const [listening, setListening] = useState(false);
     const [speaking, setSpeaking] = useState(false);
     const [error, setError] = useState(null);
@@ -74,6 +74,12 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
     onMessageRef.current = onRealtimeMessage;
     const onFallbackRef = useRef(onFallback);
     onFallbackRef.current = onFallback;
+    // LF-1953 part 3: the person's conversation (async getter) and where a write preview's
+    // server-rendered block goes, so the chat shows «Confirmar M-XXXX» for it.
+    const conversationIdRef = useRef(conversationId);
+    conversationIdRef.current = conversationId;
+    const onActionRef = useRef(onAction);
+    onActionRef.current = onAction;
     const continuousRef = useRef(continuous);
     continuousRef.current = continuous;
     // LF-1919 option 1 (hybrid, session `speech: azure`): the chain's Azure voice
@@ -207,8 +213,17 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         session.turn.callStarted();
         let output;
         try {
-            const res = await window.axios.post(apiUrl(TOOL_URL), { name, arguments: args, call_id: callId, session_id: session.id }, { timeout: session.toolTimeoutMs });
+            let conversation_id = null;
+            try {
+                conversation_id = (await conversationIdRef.current?.()) ?? null;
+            } catch {
+                conversation_id = null;   // no conversation: the preview is only spoken («peça por escrito»)
+            }
+            const body = { name, arguments: args, call_id: callId, session_id: session.id };
+            if (Number.isInteger(conversation_id)) body.conversation_id = conversation_id;
+            const res = await window.axios.post(apiUrl(TOOL_URL), body, { timeout: session.toolTimeoutMs });
             output = res.data?.output ?? JSON.stringify({ error: "Sem resposta." });
+            if (res.data?.action && sessionRef.current === session) onActionRef.current?.(res.data.action);
         } catch (e) {
             output = JSON.stringify({ error: e?.response?.data?.message || "Não foi possível consultar esta informação." });
         }
