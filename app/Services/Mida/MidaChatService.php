@@ -56,6 +56,9 @@ class MidaChatService
      */
     private bool $meetingTurn = false;
 
+    /** LF-1953 — the widget's spoken turn (hands-free voice): the answer will be read aloud. */
+    private bool $voiceTurn = false;
+
     /** Tools a meeting turn never offers. */
     // LF-101055 — no browser in a meeting either: open_page and the Mida browser tools (policy portal,
     // third-party sites, which can type a search) could carry what was said in the meeting outside.
@@ -75,6 +78,11 @@ class MidaChatService
     public const CHANNEL_READ_ONLY = 'Por este canal a Mida só consulta; faça a ação na plataforma.';
 
     /** LF-100390: extra note for a phone-call turn (the answer is spoken by the calls worker). */
+    /** LF-1953 — a spoken widget turn: the reply is read aloud, so even shorter than typed. */
+    public const VOICE_TURN_NOTE = 'Esta mensagem foi DITA e a resposta vai ser lida em voz alta: responda em no máximo 2 frases curtas, primeiro o número ou o dado pedido. '
+        .'Se houver uma lista, diga o total e os 2 ou 3 primeiros e pergunte se quer o resto. Sem introduções nem resumos. '
+        .'Exceção: o campo «atenção» ou «efeitos» de uma pré-visualização lê-se sempre por inteiro, antes de pedir a confirmação, mesmo que passe das 2 frases.';
+
     public const PHONE_CHANNEL_NOTE = 'Está numa chamada telefónica: a sua resposta vai ser DITA em voz alta. '
         .'Responda em no máximo 3 frases curtas, sem listas, sem markdown, sem URLs e sem tabelas. '
         .'O pedido chega por transcrição automática de voz: se um nome ou número parecer mal ouvido, pergunte.';
@@ -315,6 +323,7 @@ class MidaChatService
         }
 
         $this->meetingTurn = ! empty($client['meeting']);
+        $this->voiceTurn = ! empty($client['voice']);
         $this->channelTurn = ! empty($client['channel']);
         $this->channelName = $this->channelTurn ? (string) $client['channel'] : null;
 
@@ -1113,6 +1122,10 @@ class MidaChatService
                     .'Os pedidos chegam por transcrição automática de voz: se um nome ou dado parecer mal ouvido, pergunte. '
                     .'Para executar uma ação faça primeiro a pré-visualização (dry_run=true); quem pede a confirmação em voz alta é o servidor.',
             ];
+        }
+        // LF-1953 (André 23/11: «she sounds verbose») — the widget reads this answer aloud.
+        if ($this->voiceTurn && ! $this->meetingTurn) {
+            $messages[] = ['role' => 'system', 'content' => self::VOICE_TURN_NOTE];
         }
         if ($this->channelTurn) {
             $messages[] = [

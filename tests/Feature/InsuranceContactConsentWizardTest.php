@@ -565,7 +565,10 @@ class InsuranceContactConsentWizardTest extends TestCase
         Notification::assertSentOnDemandTimes(self::POLICY_NOTIFICATION, 2);
     }
 
-    /** LF-101106 — the policy row switched off: the resend says the request did not go out, recorded with its own reason. */
+    /**
+     * LF-101106 — the policy row switched off: the resend says the request did not go out, recorded with its own reason.
+     * LF-101093: the answer and the row name the type switched off (not «confirme as Configurações»), marked type_off.
+     */
     public function test_the_policy_type_switched_off_fails_the_resend_with_its_reason(): void
     {
         $this->rgpdOn();
@@ -578,12 +581,14 @@ class InsuranceContactConsentWizardTest extends TestCase
 
         $this->actingAs($this->consultant)
             ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
-            ->assertStatus(422)->assertJsonFragment(['message' => 'O pedido não saiu: confirme as Configurações de Email.']);
+            ->assertStatus(422)->assertJsonFragment(['message' => 'O pedido não saiu: o tipo de email «Seguros — Apólice Emitida: Falta um Passo (Cliente)» está desligado em Admin → Definições de Email.']);
 
         $rows = \App\Models\ProposalEmailLog::where('email_type_key', \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->get()
             ->filter(fn ($r) => ($r->context['attempted_type_key'] ?? null) === self::POLICY_TYPE);
         $this->assertCount(1, $rows);
-        $this->assertSame('O email «apólice emitida» não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.', $rows->first()->context['error']);
+        $this->assertSame('O tipo de email «Seguros — Apólice Emitida: Falta um Passo (Cliente)» está desligado em Admin → Definições de Email.', $rows->first()->context['error']);
+        $this->assertSame(\App\Models\ProposalEmailLog::REASON_TYPE_OFF, $rows->first()->context['reason']);
+        $this->assertSame('type_off', $consent->fresh()->state());
     }
 
     // ---- «Carregar CC» block (§2) -------------------------------------------

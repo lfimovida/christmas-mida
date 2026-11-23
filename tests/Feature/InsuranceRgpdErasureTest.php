@@ -524,6 +524,88 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertNotNull(DB::table('mida_messages')->where('id', $namesake->id)->value('tool_calls'));
     }
 
+    /** LF-1953: the real tool's answer and its receipt, as the chat stores them. */
+    private function midaInsuranceList(): array
+    {
+        $args = ['period' => 'tudo', 'status' => 'todas'];
+        $result = app(\App\Services\Mida\MidaToolRegistry::class)->execute('list_insurance_proposals', $args, $this->consultant);
+        $this->assertTrue($result['ok'] ?? false, json_encode($result));
+        $receipt = app(\App\Services\Mida\MidaToolEvidence::class)->capture('list_insurance_proposals', $args, $result, $this->consultant);
+        $this->assertNotNull($receipt, 'the list leaves a source receipt');
+
+        return [$result, $receipt];
+    }
+
+    /**
+     * LF-1953 (Francisco on #1643, HIGH): «as propostas que estamos a emitir»
+     * names each policyholder, but no tool argument names them, so the erasure
+     * never found the conversation and the name survived in mida_messages.
+     */
+    public function test_a_mida_insurance_list_that_named_the_holder_is_erased(): void
+    {
+        $proposal = $this->threePeople();
+        [$result, $receipt] = $this->midaInsuranceList();
+        $this->assertStringContainsString('Tiago Tomador', $result['content']);
+        $this->assertSame([(int) $proposal->id], $result['insurance_proposal_ids']);
+        $this->assertStringNotContainsString('insurance_proposal_ids', $result['content'], 'server metadata, never sent to the model');
+
+        $chat = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Propostas a emitir']);
+        $listed = $chat->messages()->create(['role' => 'assistant', 'content' => 'Tem 1 proposta: Tiago Tomador, pendente de validação.', 'tool_calls' => ['tool_evidence' => [$receipt]]]);
+        $elsewhere = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Outra conversa'])
+            ->messages()->create(['role' => 'user', 'content' => 'Um Tiago Tomador homónimo noutro assunto.']);
+
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
+        $this->erase($proposal)->assertOk();
+
+        $this->assertSame('Removido', DB::table('mida_messages')->where('id', $listed->id)->value('content'));
+        $this->assertSame('Um Tiago Tomador homónimo noutro assunto.', DB::table('mida_messages')->where('id', $elsewhere->id)->value('content'), 'outside the scoped conversations');
+    }
+
+    /**
+     * LF-1953: the list's receipt survives status churn (no LF-1954 history
+     * loss) but not a renamed/anonymised holder or a proposal the user no
+     * longer sees.
+     */
+    public function test_a_mida_insurance_list_receipt_follows_visibility_and_holder_not_status(): void
+    {
+        $proposal = $this->threePeople();
+        [, $receipt] = $this->midaInsuranceList();
+        $evidence = app(\App\Services\Mida\MidaToolEvidence::class);
+        $this->assertTrue($evidence->valid([$receipt], $this->consultant));
+
+        DB::table('proposals')->where('id', $proposal->id)->update(['proposal_status_id' => $this->cancelledStatusId, 'updated_at' => now()->addMinute()]);
+        $this->assertTrue($evidence->valid([$receipt], $this->consultant), 'a status change keeps the answer');
+
+        $insuranceId = DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->value('id');
+        DB::table('policyholders')->where('insurance_proposal_id', $insuranceId)->update(['name' => 'Removido']);
+        $this->assertFalse($evidence->valid([$receipt], $this->consultant), 'an anonymised holder removes it');
+        DB::table('policyholders')->where('insurance_proposal_id', $insuranceId)->update(['name' => 'Tiago Tomador']);
+        $this->assertTrue($evidence->valid([$receipt], $this->consultant));
+
+        DB::table('proposals')->where('id', $proposal->id)->update(['creator_id' => User::factory()->create()->id]);
+        $this->assertFalse($evidence->valid([$receipt], $this->consultant), 'a proposal the user no longer sees removes it');
+    }
+
+    /** LF-1953: a search by policy number names the holder too; its receipt carries the proposal behind the policy. */
+    public function test_a_mida_policy_holder_search_receipt_names_the_proposal_behind_the_policy(): void
+    {
+        $proposal = $this->threePeople();
+        $this->makePolicyFor($proposal);
+        DB::table('rvs_snapshot_receipts')->insert(['report' => 'overdue', 'policy_number' => 'LF1773-TEST', 'owner_user_id' => $this->consultant->id,
+            'holder_name' => 'Tiago Tomador', 'taxpayer_number' => '200000001', 'premium_total' => 10, 'days_overdue' => 40, 'created_at' => now(), 'updated_at' => now()]);
+
+        $args = ['query' => 'LF1773-TEST'];
+        $result = app(\App\Services\Mida\MidaToolRegistry::class)->execute('search_policy_holder', $args, $this->consultant);
+        $this->assertTrue($result['ok'] ?? false, json_encode($result));
+        $this->assertStringContainsString('Tiago Tomador', $result['content']);
+        $this->assertSame([(int) $proposal->id], $result['insurance_proposal_ids']);
+        $receipt = app(\App\Services\Mida\MidaToolEvidence::class)->capture('search_policy_holder', $args, $result, $this->consultant);
+        $message = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Pesquisa'])
+            ->messages()->create(['role' => 'assistant', 'content' => 'É do Tiago Tomador.', 'tool_calls' => ['tool_evidence' => [$receipt]]]);
+
+        $this->assertSame([(int) $message->id], app(\App\Services\Mida\MidaToolEvidence::class)->messageIdsForInsuranceProposal((int) $proposal->id));
+    }
+
     private function makePolicyFor(Proposal $proposal): void
     {
         \App\Models\Policy::unguard();
