@@ -216,7 +216,7 @@ export default function Display({
     return (
         <GenericResponsibilityLayout
             auth={auth}
-            headerTitle="Staff"
+            headerTitle="Equipa"
             title={isCreditTeamManager ? "A tua equipa" : "A nossa rede"}
         >
             <div className="mt-10 flex flex-col gap-4 lg:flex-row lg:justify-between">
@@ -259,7 +259,7 @@ export default function Display({
                     {/* LF-100308 — só a quem a rota /equipa/criar deixa passar. */}
                     {canRegisterStaff && (
                         <Button variant="dark" className="uppercase" asChild>
-                            <Link href={route("staff.create")}>Criar user</Link>
+                            <Link href={route("staff.create")}>Criar utilizador</Link>
                         </Button>
                     )}
                 </div>

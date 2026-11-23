@@ -14,6 +14,9 @@ use Inertia\Inertia;
 
 class DocumentUploadController extends Controller
 {
+    /** LF-1934 (1): o ficheiro que não é PDF nem fotografia, na língua do cliente. */
+    public const FILE_TYPE_MESSAGE = 'O documento tem de ser um PDF ou uma fotografia (JPG ou PNG).';
+
     /**
      * O tamanho máximo de um ficheiro carregado pela página do cliente (KB).
      * LF-1792: o formulário que a gestora anexa a um pedido «Outros
@@ -641,6 +644,8 @@ class DocumentUploadController extends Controller
             'file'                 => 'required|file|mimes:pdf,jpg,jpeg,png|max:' . self::UPLOAD_MAX_KB, // 16MB
         ], [
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            // LF-1934 (1): a frase da página do proprietário, não a regra técnica.
+            'file.mimes' => self::FILE_TYPE_MESSAGE,
             'account_holder_id.in' => 'Titular inválido para este processo.',
         ]);
 
@@ -738,6 +743,7 @@ class DocumentUploadController extends Controller
             'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:' . self::UPLOAD_MAX_KB, // 16MB
         ], [
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.mimes' => self::FILE_TYPE_MESSAGE,
         ]);
 
         return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $slot) {
