@@ -81,6 +81,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
     const accept = (e) => {
         e.preventDefault();
+        // LF-101105 — a refusal's wrong NIF is no longer the answer: never left on the withdrawal field.
+        clearErrors("nif");
         // LF-1923: the unchanged contact choices shown count as the client's answer too.
         withContact((contactAnswers) => postRgpd("public.insurance-rgpd.accept", {
             terms_accepted: form.terms_accepted,

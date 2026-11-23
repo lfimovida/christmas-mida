@@ -536,3 +536,36 @@ test('the dialog\'s focus rings (buttons by keyboard, the field) reach 3:1 on wh
     assert.deepEqual(seen, ['ask-dialog-field', 'Cancelar', 'Recusar'], 'premise: field, then both buttons');
     await page.close();
 });
+
+test('insurance page: a wrong NIF on «Não aceito», then «Aceito»: the withdrawal field starts clean', async () => {
+    const page = await insurance('pending');
+    await page.getByRole('button', { name: 'Não aceito' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]');
+    await page.keyboard.type('999999990');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+    await page.waitForTimeout(150);
+    await page.evaluate(() => window.__finish({ errors: { nif: 'O NIF não confere com o da pessoa deste consentimento.' } }));
+    await page.waitForSelector('#reject_nif_error');
+    // Changes their mind: «Aceito» goes through and the page stays mounted (preserveState).
+    await page.check('#terms_accepted');
+    await page.getByRole('button', { name: 'Aceito', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.__visits.at(-1).url), '/__route__/public.insurance-rgpd.accept', 'premise: «Aceito» was posted');
+    await page.evaluate(() => window.__setPageProps({ state: 'accepted', signedAt: '2026-11-23T10:00:00+00:00' }));
+    await page.waitForSelector('#withdraw_nif');
+    await page.evaluate(() => window.__finish());
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('#withdraw_nif_error').count(), 0, 'no old NIF error under the withdrawal field');
+    assert.equal(await page.getAttribute('#withdraw_nif', 'aria-invalid'), null, 'the withdrawal field is not marked invalid');
+
+    // A real withdrawal error still shows, as before.
+    await page.fill('#withdraw_nif', '999999990');
+    await page.getByRole('button', { name: 'Retirar o consentimento' }).click();
+    await page.locator('[role="dialog"]').getByRole('button', { name: 'Retirar o consentimento' }).click();
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+    await page.evaluate(() => window.__finish({ errors: { nif: 'O NIF não confere com o da pessoa deste consentimento.' } }));
+    await page.waitForSelector('#withdraw_nif_error');
+    assert.equal(await page.getAttribute('#withdraw_nif', 'aria-invalid'), 'true');
+    await page.close();
+});
