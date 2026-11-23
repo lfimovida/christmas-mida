@@ -562,6 +562,8 @@ class MidaToolRegistry
         $pageAllowed = match (true) {
             in_array($name, ['list_processes', 'get_process', 'get_process_pipeline_counts', 'get_process_documents_status', 'get_fine_summary', ...array_keys(self::PROCESS_ARGUMENT), 'create_credit_process'], true) => ProcessManagementAccess::allows($user),
             in_array($name, ['list_policies', 'get_policy', 'cancel_policy', 'reactivate_policy'], true) => \App\Support\ReviewProposalsAccess::allows($user),
+            // LF-1953 — quem abre «Rever Propostas» (o Formando só tem dados de demonstração lá).
+            $name === 'list_insurance_proposals' => \App\Support\ReviewProposalsAccess::allows($user) && ! $user->hasRole('Trainee'),
             in_array($name, ['get_policy_risk_counts', 'list_at_risk_policies', 'search_policy_holder'], true) => MidaNavigation::offersAtRisk($user),
             in_array($name, ['get_commission_summary', 'list_commission_months', 'list_commission_policies', 'get_debt_and_retention'], true) => MidaNavigation::commissionsRoute($user) !== null,
             $name === 'get_wallet_status' => MidaNavigation::commissionsRoute($user) !== null,

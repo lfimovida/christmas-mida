@@ -49,6 +49,28 @@ class MidaInsuranceProposalsParityTest extends NeedsYouTestCase
         return collect($this->tool($viewer)['propostas'])->pluck('numero')->map(fn ($id) => (int) $id)->sort()->values()->all();
     }
 
+    /**
+     * A row with only the columns the test cares about; every other NOT NULL
+     * column without a default gets a neutral filler of its type (FK checks off).
+     */
+    private function insertWithRequired(string $table, array $values): int
+    {
+        foreach (DB::select('SELECT COLUMN_NAME c, DATA_TYPE t, IS_NULLABLE n, COLUMN_DEFAULT d, EXTRA e FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [$table]) as $col) {
+            if (array_key_exists($col->c, $values) || $col->n === 'YES' || $col->d !== null || str_contains((string) $col->e, 'auto_increment')) {
+                continue;
+            }
+            $values[$col->c] = match (true) {
+                in_array($col->t, ['int', 'bigint', 'smallint', 'tinyint', 'decimal', 'double', 'float'], true) => $col->c === 'id' ? null : 999999,
+                in_array($col->t, ['date'], true) => now()->toDateString(),
+                in_array($col->t, ['datetime', 'timestamp'], true) => now(),
+                default => 'x',
+            };
+        }
+        $values += ['created_at' => now(), 'updated_at' => now()];
+
+        return (int) DB::table($table)->insertGetId(array_filter($values, fn ($v) => $v !== null));
+    }
+
     /** A network with a director, a sub-director under him, consultants under both and one outside. */
     private function network(): array
     {
@@ -113,8 +135,13 @@ class MidaInsuranceProposalsParityTest extends NeedsYouTestCase
     {
         $consultant = $this->user('Consultant');
         $id = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id])->id;
-        $ipId = DB::table('insurance_proposals')->insertGetId(['proposal_id' => $id, 'created_at' => now(), 'updated_at' => now()]);
-        DB::table('policy_holders')->insert(['insurance_proposal_id' => $ipId, 'name' => 'Maria Sintética Teste', 'created_at' => now(), 'updated_at' => now()]);
+        DB::statement('SET FOREIGN_KEY_CHECKS=0');
+        try {
+            $ipId = $this->insertWithRequired('insurance_proposals', ['proposal_id' => $id]);
+            $this->insertWithRequired('policyholders', ['insurance_proposal_id' => $ipId, 'name' => 'Maria Sintética Teste']);
+        } finally {
+            DB::statement('SET FOREIGN_KEY_CHECKS=1');
+        }
 
         $ceoRows = $this->tool($this->user('CEO'))['propostas'];
         $this->assertSame('Maria Sintética Teste', $ceoRows[0]['cliente'], 'premissa: o CEO vê o nome');
@@ -128,6 +155,8 @@ class MidaInsuranceProposalsParityTest extends NeedsYouTestCase
     public function test_pending_is_the_default_and_counts_by_status_cover_all_rows(): void
     {
         $consultant = $this->user('Consultant');
+        Proposal::factory()->make(['business_sector_id' => 1])->getAttributes(); // the factory's pending status first (it takes the sector's first status)
+        $pending = ProposalStatus::where('slug', 'insurance-pending-validation')->firstOrFail();
         $approved = new ProposalStatus();
         $approved->forceFill(['slug' => 'insurance-approved', 'name' => 'Aprovada', 'business_sector_id' => 1])->save();
         $pendingIds = [];
@@ -157,8 +186,7 @@ class MidaInsuranceProposalsParityTest extends NeedsYouTestCase
         $open = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id])->id;
         DB::statement('SET FOREIGN_KEY_CHECKS=0');
         try {
-            DB::table('policies')->insert(['number' => 'SYN-1953', 'start_date' => now()->toDateString(), 'base_api' => 0, 'complementary_api' => 0,
-                'insurance_type_id' => 999999, 'policy_status_id' => 999999, 'user_id' => $consultant->id, 'proposal_id' => $emitted, 'created_at' => now(), 'updated_at' => now()]);
+            $this->insertWithRequired('policies', ['number' => 'SYN-1953', 'user_id' => $consultant->id, 'proposal_id' => $emitted]);
         } finally {
             DB::statement('SET FOREIGN_KEY_CHECKS=1');
         }
@@ -170,6 +198,8 @@ class MidaInsuranceProposalsParityTest extends NeedsYouTestCase
     public function test_the_default_period_is_the_screen_default(): void
     {
         $consultant = $this->user('Consultant');
+        Proposal::factory()->make(['business_sector_id' => 1])->getAttributes(); // the factory's pending status first (it takes the sector's first status)
+        $pending = ProposalStatus::where('slug', 'insurance-pending-validation')->firstOrFail();
         $approved = new ProposalStatus();
         $approved->forceFill(['slug' => 'insurance-approved', 'name' => 'Aprovada', 'business_sector_id' => 1])->save();
         $oldPending = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id, 'created_at' => now()->subMonths(3)])->id;

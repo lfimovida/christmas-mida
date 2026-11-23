@@ -31,7 +31,7 @@ class MidaDataFirstShortAnswersTest extends TestCase
     /** What the provider receives on the turn's first call. */
     private function firstCallMessages(string $text, array $client = []): array
     {
-        $user = $this->staff('CEO', 'datafirst@synthetic.test');
+        $user = $this->staff('CEO', 'datafirst'.uniqid().'@synthetic.test');
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
         $provider = new class implements MidaProvider
         {

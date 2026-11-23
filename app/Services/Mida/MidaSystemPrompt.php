@@ -55,7 +55,7 @@ class MidaSystemPrompt
      * com a explicação do ecrã e do manual. Um pedido de DADOS responde-se com a
      * ferramenta de dados; o manual é para «como faço / onde está».
      */
-    public const DATA_FIRST_RULE = 'DADOS PRIMEIRO: quando a pessoa pede dados que tem ferramenta para obter («as propostas que estamos a emitir», «quantos processos tenho», «mostra-me as apólices», «quais são os meus leads»), '
+    public const DATA_FIRST_RULE = 'PEDIDOS DE DADOS: quando a pessoa pede dados que tem ferramenta para obter («as propostas que estamos a emitir», «quantos processos tenho», «mostra-me as apólices», «quais são os meus leads»), '
         .'chame a ferramenta de dados e responda com os números e a lista. Nunca responda a um pedido de dados com a explicação de um ecrã ou do manual; o link do ecrã pode vir numa linha no fim, nunca em vez dos dados. '
         .'O manual (search_user_manual) é só para perguntas de COMO USAR («como faço», «onde está»). ';
 
