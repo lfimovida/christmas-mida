@@ -14,6 +14,53 @@ class MidaGlbTest extends TestCase
         $this->assertSame([], MidaGlb::validate(__DIR__.'/../../../public/mida/avatar/mida-full.glb', 'full'));
     }
 
+    private const MESHOPT = __DIR__.'/../../Fixtures/mida/mida-meshopt.glb';
+
+    /**
+     * The current bust through gltf-transform meshopt (3.6 → 1.6 MB): BIN + a meshopt
+     * fallback buffer. The viewer (drei useGLTF) decodes it; the contract is unchanged.
+     */
+    public function test_a_meshopt_compressed_model_passes_like_the_original(): void
+    {
+        $this->assertSame(MidaGlb::validate(__DIR__.'/../../../public/mida/avatar/mida.glb', 'bust'), MidaGlb::validate(self::MESHOPT, 'bust'));
+        MidaGlb::validateEnvironment(self::MESHOPT);
+        $this->addToAssertionCount(1);
+    }
+
+    public function test_broken_meshopt_structures_are_refused(): void
+    {
+        $firstMeshopt = function (array $json): int {
+            foreach ($json['bufferViews'] as $i => $view) {
+                if (isset($view['extensions']['EXT_meshopt_compression'])) {
+                    return $i;
+                }
+            }
+            $this->fail('fixture sem bufferView meshopt');
+        };
+        $cases = [
+            'segundo buffer sem ser fallback meshopt' => fn (&$json) => $json['buffers'][1] = ['byteLength' => 16],
+            'fallback sem a extensão em extensionsUsed' => fn (&$json) => $json['extensionsUsed'] = array_values(array_diff($json['extensionsUsed'], ['EXT_meshopt_compression'])),
+            'fallback que pede GBs ao browser' => fn (&$json) => $json['buffers'][1]['byteLength'] = MidaGlb::MAX_MESHOPT_DECODED_BYTES + 1,
+            'bufferView no fallback sem dados meshopt' => function (&$json) use ($firstMeshopt) { unset($json['bufferViews'][$firstMeshopt($json)]['extensions']); },
+            'dados comprimidos fora do BIN' => function (&$json) use ($firstMeshopt) { $json['bufferViews'][$firstMeshopt($json)]['extensions']['EXT_meshopt_compression']['byteOffset'] = $json['buffers'][0]['byteLength']; },
+            'dados comprimidos apontados ao fallback' => function (&$json) use ($firstMeshopt) { $json['bufferViews'][$firstMeshopt($json)]['extensions']['EXT_meshopt_compression']['buffer'] = 1; },
+            'stride × count diferente do bufferView' => function (&$json) use ($firstMeshopt) { $json['bufferViews'][$firstMeshopt($json)]['extensions']['EXT_meshopt_compression']['count'] += 1; },
+            'modo desconhecido' => function (&$json) use ($firstMeshopt) { $json['bufferViews'][$firstMeshopt($json)]['extensions']['EXT_meshopt_compression']['mode'] = 'DRACO'; },
+            'filtro desconhecido' => function (&$json) use ($firstMeshopt) { $json['bufferViews'][$firstMeshopt($json)]['extensions']['EXT_meshopt_compression']['filter'] = 'ZIP'; },
+        ];
+        foreach ($cases as $label => $change) {
+            $path = $this->mutate($change, self::MESHOPT);
+            try {
+                MidaGlb::validate($path, 'bust');
+                $this->fail("Aceite: {$label}");
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            } finally {
+                unlink($path);
+            }
+        }
+    }
+
     public function test_external_resources_are_rejected(): void
     {
         $path = $this->mutate(fn (&$json) => $json['images'][0]['uri'] = 'https://example.com/texture.webp');
@@ -504,9 +551,9 @@ class MidaGlbTest extends TestCase
         }
     }
 
-    private function mutate(callable $change): string
+    private function mutate(callable $change, string $source = __DIR__.'/../../../public/mida/avatar/mida.glb'): string
     {
-        $bytes = file_get_contents(__DIR__.'/../../../public/mida/avatar/mida.glb');
+        $bytes = file_get_contents($source);
         $oldLength = unpack('V', substr($bytes, 12, 4))[1];
         $json = json_decode(substr($bytes, 20, $oldLength), true);
         $change($json);

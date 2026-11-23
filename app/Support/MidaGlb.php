@@ -9,6 +9,12 @@ class MidaGlb
     /** Teto do chunk JSON (os GLB atuais da Mida têm 146 KB e 279 KB). */
     public const MAX_JSON_BYTES = 4 * 1024 * 1024;
 
+    /**
+     * Teto do que a geometria meshopt ocupa depois de descomprimida no browser
+     * (a Mida_v02 da Ingruyd: ~29 MB). Sem teto, um GLB pequeno podia pedir GBs.
+     */
+    public const MAX_MESHOPT_DECODED_BYTES = 128 * 1024 * 1024;
+
     public const WARNING_NO_ANIMATIONS = 'Sem animações: a Mida fica parada.';
 
     public const WARNING_NO_SKIN = 'Sem esqueleto (skin): o corpo não se pode animar.';
@@ -227,13 +233,13 @@ class MidaGlb
             }
             $binLength = unpack('V', substr($binHeader, 0, 4))[1];
             if ($binLength % 4 !== 0 || 28 + $jsonLength + $binLength !== $size
-                || count($json['buffers']) !== 1
-                || ! is_array($json['buffers'][0])
+                || ! is_array($json['buffers'][0] ?? null)
                 || ! is_int($json['buffers'][0]['byteLength'] ?? null)
                 || $json['buffers'][0]['byteLength'] < 0
                 || $json['buffers'][0]['byteLength'] > $binLength) {
                 throw new InvalidArgumentException('O comprimento dos dados GLB é inválido.');
             }
+            self::validateExtraBuffers($json);
         } finally {
             fclose($stream);
         }
@@ -274,6 +280,9 @@ class MidaGlb
             if (! self::nonNegativeInt($offset) || ! self::positiveInt($length)
                 || $offset + $length > $buffers[$view['buffer']]['byteLength']) {
                 throw new InvalidArgumentException('Os limites de um bufferView são inválidos.');
+            }
+            if (self::isMeshoptFallback($buffers[$view['buffer']]) || isset($view['extensions']['EXT_meshopt_compression'])) {
+                self::validateMeshoptView($view, $buffers);
             }
         }
         foreach ($accessors as $index => $accessor) {
@@ -523,6 +532,62 @@ class MidaGlb
                     $stack[] = [$child, false];
                 }
             }
+        }
+    }
+
+    /**
+     * Buffer 0 is the GLB's BIN chunk. Any other buffer is accepted only as an
+     * EXT_meshopt_compression fallback: it has no bytes in the file, the viewer
+     * (drei useGLTF, MeshoptDecoder) decodes the compressed views into it. Its
+     * byteLength is what the browser allocates, hence the cap.
+     */
+    private static function validateExtraBuffers(array $json): void
+    {
+        $decoded = 0;
+        foreach (array_slice($json['buffers'], 1) as $buffer) {
+            if (! is_array($buffer) || ! self::isMeshoptFallback($buffer) || ! self::nonNegativeInt($buffer['byteLength'] ?? null)
+                || ! in_array('EXT_meshopt_compression', is_array($json['extensionsUsed'] ?? null) ? $json['extensionsUsed'] : [], true)) {
+                throw new InvalidArgumentException('O GLB só pode ter os seus próprios dados binários ou geometria comprimida com meshopt.');
+            }
+            $decoded += $buffer['byteLength'];
+        }
+        if ($decoded > self::MAX_MESHOPT_DECODED_BYTES) {
+            throw new InvalidArgumentException('A geometria comprimida do GLB é demasiado grande depois de descomprimida.');
+        }
+    }
+
+    private static function isMeshoptFallback(mixed $buffer): bool
+    {
+        return is_array($buffer) && ($buffer['extensions']['EXT_meshopt_compression']['fallback'] ?? false) === true;
+    }
+
+    /**
+     * An EXT_meshopt_compression bufferView: its compressed bytes lie inside a real
+     * buffer, and they decode to exactly byteStride × count = the view's byteLength.
+     * A view on a fallback buffer without the extension would have no data at all.
+     */
+    private static function validateMeshoptView(array $view, array $buffers): void
+    {
+        $m = $view['extensions']['EXT_meshopt_compression'] ?? null;
+        $fail = fn () => throw new InvalidArgumentException('O GLB contém geometria meshopt inválida.');
+        if (! is_array($m) || ! self::validIndex($m['buffer'] ?? null, count($buffers)) || self::isMeshoptFallback($buffers[$m['buffer']])) {
+            $fail();
+        }
+        $offset = $m['byteOffset'] ?? 0;
+        $stride = $m['byteStride'] ?? null;
+        $count = $m['count'] ?? null;
+        $mode = $m['mode'] ?? null;
+        if (! self::nonNegativeInt($offset) || ! self::positiveInt($m['byteLength'] ?? null)
+            || $offset + $m['byteLength'] > $buffers[$m['buffer']]['byteLength']
+            || ! self::positiveInt($stride) || ! self::positiveInt($count) || $stride * $count !== $view['byteLength']
+            || ! in_array($m['filter'] ?? 'NONE', ['NONE', 'OCTAHEDRAL', 'QUATERNION', 'EXPONENTIAL'], true)
+            || match ($mode) {
+                'ATTRIBUTES' => $stride % 4 !== 0 || $stride > 256,
+                'TRIANGLES' => $count % 3 !== 0 || ! in_array($stride, [2, 4], true),
+                'INDICES' => ! in_array($stride, [2, 4], true),
+                default => true,
+            }) {
+            $fail();
         }
     }
 
