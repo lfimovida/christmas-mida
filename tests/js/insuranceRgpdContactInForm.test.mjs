@@ -251,11 +251,5 @@ test('pending, both «Não» + «Aceito»: while the warning is open «Aceito» 
     tree.unmount();
 });
 
-test('«Confira os seus dados»: values wrap whole words (no mid-word break at 320 px)', () => {
-    const tree = render(React.createElement(InsuranceRgpdConsent, props({ data: { name: 'Ana Silva', birth_date: '10/03/1985', email: 'ana@exemplo.pt', documents: 'Cartão de Cidadão' } })));
-    const value = findAll(tree, (n) => n.type === 'span' && textOf(n) === 'Cartão de Cidadão')[0];
-    assert.ok(value, 'premise: the value is shown');
-    assert.doesNotMatch(value.props.className, /\bbreak-all\b/, 'break-all splits «Ci|dadão», «19|85»');
-    assert.match(value.props.className, /\bbreak-words\b/, 'whole words wrap; only an unbreakable long email may break');
-    tree.unmount();
-});
+// «Confira os seus dados» wrapping at 320 px is measured in a real layout engine:
+// askDialogReturnFocus.test.mjs, «insurance page, 320 px: …» (a class check could not see it).
