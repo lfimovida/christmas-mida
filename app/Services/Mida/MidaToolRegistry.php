@@ -325,6 +325,26 @@ class MidaToolRegistry
      * Um teste (MidaProcessLinkTest) obriga qualquer ferramenta com um parâmetro
      * `process_id` a estar aqui, para uma ferramenta nova não escapar calada.
      */
+    /**
+     * LF-1927 — o próximo passo de cada etapa do processo de crédito, pelo lado
+     * de Proposal::STAGE_TO_PENDING_SIDE e por quem move a etapa no código
+     * (RGPD aceite → documentos pedidos; submissão → validação; aprovação da GC;
+     * escolha do banco na página pública). Etapas fechadas: nenhum.
+     */
+    public const NEXT_STEP_BY_STAGE = [
+        'Novo' => 'Enviar ao cliente o pedido de consentimento RGPD.',
+        'RGPD enviado' => 'Todos os titulares aceitarem o consentimento RGPD (o pedido de documentos segue depois automaticamente).',
+        'RGPD Submetido' => 'A gestão de crédito pedir os documentos ao cliente.',
+        'Documentos requisitados' => 'O cliente submeter os documentos em falta.',
+        'Documentos em validação' => 'A gestão de crédito validar (aprovar ou rejeitar) os documentos submetidos.',
+        'Documentos Aprovados' => 'A gestão de crédito enviar o processo aos bancos para simulação.',
+        'Simulação banco' => 'Os bancos responderem à simulação; depois enviar ao cliente o mapa de simulação.',
+        'Simulação de Bancos Enviada' => 'O cliente escolher e confirmar o banco na página que lhe foi enviada.',
+        'Banco Selecionado' => 'O banco aprovar o crédito.',
+        'Crédito Aprovado' => 'A gestão de crédito agendar a escritura.',
+        'Escrituras Agendada' => 'Realizar a escritura na data agendada.',
+    ];
+
     /** Etapas em que um processo já não está «em curso» (contagens e «mais antigo aberto»). */
     public const CLOSED_PROCESS_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
 
@@ -1523,8 +1543,10 @@ class MidaToolRegistry
             // every viewer sees); null = «Por atribuir». Never the responsible person.
             'credit_manager' => null,
             'created_at' => optional($proposal->created_at)->toDateTimeString(),
+            // LF-1927: o próximo passo da etapa, e os documentos em falta.
+            'next_step' => self::NEXT_STEP_BY_STAGE[$proposal->stage] ?? null,
             'recent_notes' => $notes,
-        ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
+        ] + $this->processDocumentsDigest($proposal, $user)) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
     }
 
     private function listPolicies(array $args, User $user): array
@@ -2419,16 +2441,8 @@ class MidaToolRegistry
         if ((int) ($versions[$proposal->id] ?? 0) < 1) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
-        $proposal->loadProposalDetails();
-        // Detail.jsx only renders the checklist inside this documentary window.
-        $documentsAvailable = $proposal->showsOtherDocuments() || $proposal->docs_submitted_at
-            || (! $proposal->docs_approved_at && $proposal->docs_last_rejection_at)
-            || ($proposal->proposalDetails?->accountHolders ?? collect())->contains(fn ($holder) => ! empty($holder->identity_document_type));
-        $review = $documentsAvailable ? $proposal->fundingDocumentReview() : ['checklist' => [], 'other_documents_count' => 0];
+        [$documentsAvailable, $review, $required, $missing] = $this->processDocumentReview($proposal);
         $checklist = collect($review['checklist']);
-        $required = $checklist->where('is_required', true);
-        $missing = $required->where('category_status', 'nao_submetido')->map(fn ($row) => $row['title']
-            .($row['holder_name'] ? ' — '.$row['holder_name'] : ''))->values();
         $files = $checklist->flatMap(fn ($row) => array_map(fn ($file) => $file + [
             'holder_name' => $row['holder_name'], 'required_document_id' => $row['required_document_id'],
         ], $row['files']))->unique('id');
@@ -2463,6 +2477,54 @@ class MidaToolRegistry
                 .'Uma FINE válida refere-se à associação atual ao banco/cenário, não à validação do seu conteúdo. '
                 .'Secções indisponíveis nesta etapa não foram consultadas.',
         ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
+    }
+
+    /**
+     * A checklist documental como o Detail.jsx a mostra (só dentro da janela
+     * documental): [disponível, revisão, obrigatórios, em falta]. Uma fonte
+     * para get_process_documents_status e para o resumo do get_process (LF-1927).
+     */
+    private function processDocumentReview(Proposal $proposal): array
+    {
+        $proposal->loadProposalDetails();
+        $documentsAvailable = $proposal->showsOtherDocuments() || $proposal->docs_submitted_at
+            || (! $proposal->docs_approved_at && $proposal->docs_last_rejection_at)
+            || ($proposal->proposalDetails?->accountHolders ?? collect())->contains(fn ($holder) => ! empty($holder->identity_document_type));
+        $review = $documentsAvailable ? $proposal->fundingDocumentReview() : ['checklist' => [], 'other_documents_count' => 0];
+        $required = collect($review['checklist'])->where('is_required', true);
+        $missing = $required->where('category_status', 'nao_submetido')->map(fn ($row) => $row['title']
+            .($row['holder_name'] ? ' — '.$row['holder_name'] : ''))->values();
+
+        return [(bool) $documentsAvailable, $review, $required, $missing];
+    }
+
+    /**
+     * LF-1927 — os documentos em falta no detalhe do processo, com as MESMAS
+     * portas do get_process_documents_status (perfil, âmbito documental, RGPD):
+     * quem não tem a revisão documental recebe só a razão, nunca a lista.
+     */
+    private function processDocumentsDigest(Proposal $proposal, User $user): array
+    {
+        if (! ProcessManagementAccess::offersDocumentReview($user)
+            || ! $this->withoutWithdrawnProcesses(ProcessManagementAccess::proposalsQuery($user))->whereKey($proposal->id)->exists()
+            || ! ProcessManagementAccess::canViewDocuments($user, $proposal)) {
+            return ['missing_documents' => null, 'documents_note' => 'A revisão documental deste processo não está disponível ao seu perfil.'];
+        }
+        if ($proposal->rgpdWithdrawn()) {
+            return ['missing_documents' => null, 'documents_note' => 'A revisão documental não está disponível após retirada do consentimento RGPD.'];
+        }
+        [$available, $review, $required, $missing] = $this->processDocumentReview($proposal);
+        if (! $available) {
+            return ['missing_documents' => null, 'documents_note' => 'Os documentos ainda não foram pedidos ao cliente nesta etapa.'];
+        }
+        $pending = collect($review['checklist'])->flatMap(fn ($row) => $row['files'])->unique('id')->where('status', 'pending');
+
+        return [
+            'missing_documents' => $missing->all(),
+            'slots_filled' => $required->count() - $missing->count(),
+            'slots_total' => $required->count(),
+            'documents_pending_review' => $pending->count(),
+        ];
     }
 
     /** O processo pedido por uma ferramenta: `process_number` (o que se diz) ou o campo do id. */
@@ -6297,7 +6359,7 @@ class MidaToolRegistry
                 'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process',
-                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, gestor(a) de crédito, notas recentes) pelo número, pelo ID ou pela posição. Para «o meu processo mais recente» ou «o mais antigo ainda aberto» usa which em vez de list_processes; depois usa o id devolvido nas outras ferramentas do processo (documentos, nota). '
+                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, gestor(a) de crédito, próximo passo, documentos em falta, notas recentes) pelo número, pelo ID ou pela posição. Para «o meu processo mais recente» ou «o mais antigo ainda aberto» usa which em vez de list_processes. Ao apresentar o processo diga sempre o próximo passo (next_step), os documentos em falta (missing_documents; se vier null, diga a razão de documents_note; lista vazia = nenhum em falta) e as notas recentes (ou que não há notas). Para a checklist completa use get_process_documents_status com o id devolvido. '
                         .'assigned_to é o responsável do processo, NÃO o gestor de crédito; credit_manager é o gestor(a) de crédito (null = «Por atribuir»: diga isso, nunca o responsável nem o criador).',
                     'parameters' => [
                         'type' => 'object',
