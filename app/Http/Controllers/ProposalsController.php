@@ -1629,6 +1629,11 @@ class ProposalsController extends Controller
                         && \App\Models\ClientContactConsent::currentFor($policyholder)[\App\Models\ClientContactConsent::CHANNEL_EMAIL] !== false;
                     \App\Services\EmailNotificationService::send('policy_created_client', array_filter([
                         'policy_number' => $policyNumber,
+                        // LF-101130: the start date chosen on the proposal; a
+                        // later one turns «já está ativo» into «começa a …».
+                        'insurance_start_date' => $proposal->proposalDetails?->start_date
+                            ? \Carbon\Carbon::parse($proposal->proposalDetails->start_date)->toDateString()
+                            : null,
                         'client_name' => $policyholder->name ?? null,
                         'proposal_id' => $proposal->id,
                         'contact_preferences_url' => $emailAuthorised
@@ -1674,6 +1679,9 @@ class ProposalsController extends Controller
                     'status' => $newStatus->name,
                     'notes' => $validatedData['notes'] ?? null,
                     'agent_name' => $agentName,
+                    // LF-101130: the policy is issued in this same click, so
+                    // the email names it instead of announcing the issue.
+                    'policy_number' => $policy?->number,
                 ], $proposal);
             } elseif (str_contains($newStatus->slug, 'rejected')) {
                 \App\Services\EmailNotificationService::send('proposal_rejected', [
