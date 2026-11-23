@@ -122,10 +122,12 @@ export default function ManualForm({ article = null, categories = [], roles = []
                 description: "A imagem foi inserida no corpo do artigo.",
             });
         } catch (error) {
+            const imageError = error.response?.data?.errors?.image?.[0];
+
             handleToast({
                 message: "Erro ao carregar imagem",
                 type: "error",
-                description: "Verifique que o ficheiro é uma imagem válida (máx. 16MB).",
+                description: imageError || "Não foi possível carregar a imagem. Tente novamente.",
             });
         } finally {
             setUploadingImage(false);
@@ -298,7 +300,7 @@ export default function ManualForm({ article = null, categories = [], roles = []
                             {roles.map((role) => (
                                 <label
                                     key={role.id}
-                                    className="inline-flex items-center gap-2 bg-neutral-50 border border-neutral-100 rounded-lg px-3 py-2 cursor-pointer"
+                                    className="inline-flex min-h-11 sm:min-h-0 items-center gap-2 bg-neutral-50 border border-neutral-100 rounded-lg px-3 py-2 cursor-pointer"
                                 >
                                     <input
                                         type="checkbox"

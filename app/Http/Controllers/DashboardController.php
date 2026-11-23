@@ -168,6 +168,32 @@ class DashboardController extends Controller
         return now()->startOfDay()->subYearNoOverflow()->addDay();
     }
 
+    /**
+     * [Ponto 118] O pódio dos seguros: as $limit pessoas destes papéis com mais
+     * API (base + complementar) em apólices ativas iniciadas na janela. A MESMA
+     * consulta do separador Pessoal (index) e do «Top 3» da página inicial 2.0
+     * do CEO (LF-1687), para os dois ecrãs nunca discordarem.
+     *
+     * @param  list<string>  $roles
+     * @return list<array{name: string, value: float, avatar: mixed}>
+     */
+    public static function topSellersByApi(array $roles, Carbon $from, Carbon $to, ?int $activeStatusId, int $limit = 3): array
+    {
+        return User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
+            ->whereHas('roles', fn ($q) => $q->whereIn('name', $roles))
+            ->join('policies', 'users.id', '=', 'policies.user_id')
+            ->where('policies.policy_status_id', $activeStatusId ?? 0)
+            ->whereNull('policies.cancel_date')
+            ->whereBetween('policies.start_date', [$from, $to])
+            ->groupBy('users.id', 'users.name', 'users.photo')
+            ->orderByDesc('total_api')
+            ->limit($limit)
+            ->get()
+            ->map(fn ($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
+            ->values()
+            ->toArray();
+    }
+
     public function index()
     {
         $user = Auth::user();
@@ -400,20 +426,7 @@ class DashboardController extends Controller
         );
 
         // Get top workers for Seguros (Insurance) - by API value (mês anterior)
-        $topWorkersSeguros = $salesOnly(
-            User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
-                ->join('policies', 'users.id', '=', 'policies.user_id')
-                ->where('policies.policy_status_id', $activeStatus->id ?? 0)
-                ->whereNull('policies.cancel_date')
-                ->whereBetween('policies.start_date', [$prevMonthStart, $prevMonthEnd])
-        )
-            ->groupBy('users.id', 'users.name', 'users.photo')
-            ->orderByDesc('total_api')
-            ->limit(3)
-            ->get()
-            ->map(fn($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
-            ->values()
-            ->toArray();
+        $topWorkersSeguros = self::topSellersByApi($topRoles, $prevMonthStart, $prevMonthEnd, $activeStatus->id ?? null);
 
         // Get top workers for Financiamentos (Funding) - by deed_amount (mês anterior)
         $topWorkersFinanciamentos = $salesOnly(
@@ -968,6 +981,8 @@ class DashboardController extends Controller
 
         $scopeLabel = match (true) {
             $scopeIds === null       => 'Todas as leads da L&F',
+            // LF-100640 — the trainee's scope is empty (training mode, no real lead).
+            $scopeIds === []         => 'Sem leads reais (modo de treino)',
             count($scopeIds) === 1   => 'Apenas as tuas leads',
             default                  => 'Tu e a tua equipa (' . count($scopeIds) . ' pessoas)',
         };
@@ -1560,6 +1575,16 @@ class DashboardController extends Controller
     private const SCOPE_GOVERNED_NETWORK_ROLES = ['OperationsDirector'];
 
     /**
+     * The company-number scope of this dashboard request: companyScopeIdsFor().
+     *
+     * @return int[]|null
+     */
+    private function structureScopeIds(User $user): ?array
+    {
+        return self::companyScopeIdsFor($user);
+    }
+
+    /**
      * LF-1380 — os ids a que os números «de empresa» deste utilizador ficam
      * limitados, ou null quando não há limite a aplicar AQUI.
      *
@@ -1572,9 +1597,12 @@ class DashboardController extends Controller
      * e com menos de 10 níveis, que é a conta de subtreeMembers() nos
      * separadores de estrutura e de scopeFor() nas Cobranças.
      *
+     * LF-1861 — public and static so Mida's company production reads exactly
+     * the ids this screen reads (structureScopeIds() calls it).
+     *
      * @return int[]|null
      */
-    private function structureScopeIds(User $user): ?array
+    public static function companyScopeIdsFor(User $user): ?array
     {
         // LF-100503 — qualquer papel governado conta, não só o primeiro: um
         // [Consultor + Diretor de Operações em `propria_estrutura`] ficava sem
@@ -1589,7 +1617,7 @@ class DashboardController extends Controller
         // (revisão do LF-1380). A raiz vem incluída. memberIds() e não
         // subtreeByRoot([$user->id]): este reduz o ramo do próprio observador a
         // [ele] (LF-100342, #422) — ver subtreeMembers().
-        return array_values(array_map('intval', $this->structure()->memberIds($user->id)));
+        return array_values(array_map('intval', ProductionStructure::forRequest()->memberIds($user->id)));
     }
 
     /**

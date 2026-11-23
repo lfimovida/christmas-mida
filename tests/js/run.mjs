@@ -101,6 +101,8 @@ const HELPERS = new Set([
     // LF-1629 — a mesma página, com um serviço de sessões a fingir (portalAutoFetchBackground)
     'fixtures/portalAutoFetchBackgroundPage.jsx',
     'fixtures/portalDocumentsNotificationPage.jsx',
+    // LF-101105 — the shared confirmation opened from buttons; run by askDialogReturnFocus.
+    'fixtures/askDialogFocusPage.jsx',
 ]);
 
 const SUFFIX = '.test.mjs';

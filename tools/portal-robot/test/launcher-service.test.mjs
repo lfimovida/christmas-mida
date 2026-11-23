@@ -369,11 +369,14 @@ describe('LF-100699: the stream side (RemoteDockerLauncher)', () => {
         }
     });
 
-    test('LF-100614: the stream /healthz reports the version it runs, when it has one', async () => {
+    test('LF-100614/LF-100726: the stream /healthz reports a fingerprint of the version it runs, never the tag', async () => {
         const launcher = { launch: async () => { throw new Error('no'); } };
         const s = await startStreamServer({ secret: SECRET, callbackBase: 'http://127.0.0.1:9', launcher, version: 'prod-abc', log: () => {} });
         try {
-            assert.deepEqual(await (await fetch(`${s.url}/healthz`)).json(), { ok: true, sessions: 0, version: 'prod-abc' });
+            const body = await (await fetch(`${s.url}/healthz`)).json();
+            // the same test vector as deploy/tests/test_wait_portal_idle.py
+            assert.deepEqual(body, { ok: true, sessions: 0, version: 'b-5b63b4260349e916' });
+            assert.ok(!JSON.stringify(body).includes('prod-abc'));
         } finally {
             await s.close();
         }

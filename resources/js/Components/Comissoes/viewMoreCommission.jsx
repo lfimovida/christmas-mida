@@ -6,6 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTrigger } from "@/Components/ui/
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/Components/ui/tabs";
 import { formatarCurrency } from "@/lib/format-currency";
 import { formatDatePt } from "@/lib/formatPtDate";
+import { serverErrorMessage } from '@/lib/serverErrorMessage';
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, User, Wallet, FileCheck, FileText, Download, Plus, Pencil, Trash2, X, RotateCcw } from "lucide-react";
 import { FaSpinner } from "react-icons/fa";
@@ -79,8 +80,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         throw new Error(result.message || 'Erro ao carregar o recibo.');
       }
     } catch (error) {
-      const serverMessage = error.response?.data?.message || Object.values(error.response?.data?.errors || {}).flat()[0];
-      handleToast({ message: serverMessage || error.message || 'Erro ao carregar o recibo.', type: 'error' });
+      handleToast({ message: serverErrorMessage(error, 'Erro ao carregar o recibo.'), type: 'error' });
     } finally {
       setIsUploading(false);
     }
@@ -729,7 +729,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                 throw new Error(response.data.message);
                               }
                             } catch (error) {
-                              handleToast({ message: error.message || 'Erro ao eliminar recibo', type: 'error' });
+                              // LF-100724: a refused delete answers 500 with a pt-PT message; show it, not axios's text
+                              handleToast({ message: serverErrorMessage(error, 'Erro ao eliminar recibo.'), type: 'error' });
                             }
                           }}
                         >

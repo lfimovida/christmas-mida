@@ -6,6 +6,8 @@ use App\Models\GeneralSetting;
 use App\Services\Reminders\BirthdayReminderService;
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactResolver;
+use App\Services\Home\CeoHomeData;
+use App\Support\Features;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -23,7 +25,18 @@ class HomepageController extends Controller
         // (grupo web) desliga-o antes, com a mesma frase do login.
 
         $user_role = self::homepageRole((string) Auth::user()->roles->first()?->name);
-        
+
+        // LF-1687 — Plataforma 2.0, C1: a página inicial 2.0 do CEO (e do
+        // SuperAdmin, que usa a página do CEO), só com as duas flags ligadas:
+        // a dela e a da banda 2.0, que é quem dá o «Bom dia» (decisão Q3 a).
+        // O payload nasce SÓ neste ramo: nenhum outro papel o recebe.
+        if ($user_role === self::V2_HOME_ROLE && Features::homeV2Ceo() && Features::platformV2Shell()) {
+            return Inertia::render('Home2/Ceo', [
+                'userRole' => $user_role,
+                'ceoHome' => app(CeoHomeData::class)->for(Auth::user()),
+            ]);
+        }
+
         // Get homepage welcome section settings
         $homepageWelcomeSection = [
             'tags' => GeneralSetting::getValue('homepage_welcome_tags', ''),
@@ -56,6 +69,9 @@ class HomepageController extends Controller
             'devPopupSim' => $this->devSimProps($sim),
         ]);
     }
+
+    /** LF-1687 — o homepageRole() cuja página inicial 2.0 já existe (Home2/Ceo). */
+    public const V2_HOME_ROLE = 'CEO';
 
     /** A mesma frase que LoginRequest::authenticate() mostra a quem tem Inactive. */
     public const INACTIVE_MESSAGE = \App\Http\Middleware\EnsureUserIsActive::MESSAGE;
@@ -253,7 +269,9 @@ class HomepageController extends Controller
      */
     private function devSim(): ?array
     {
-        if (app()->environment('production')) {
+        // LF-101038 — the same gate as the routes: a session key planted before
+        // a role change (or by any other means) never impersonates anyone.
+        if (! \App\Http\Controllers\DevPopupSimulatorController::allows(auth()->user())) {
             return null;
         }
 
@@ -273,7 +291,7 @@ class HomepageController extends Controller
     /** Props do cartão DEV: existe fora de produção, ativo só quando simulado. */
     private function devSimProps(?array $sim): array
     {
-        if (app()->environment('production')) {
+        if (! \App\Http\Controllers\DevPopupSimulatorController::allows(auth()->user())) {
             return ['enabled' => false];
         }
 

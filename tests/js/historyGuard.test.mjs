@@ -19,7 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
     guardBackForwardLoad, installHistoryGuard, isRestoringFromHistory, fetchSessionUserId, sameUser,
-    readInitialPage, SESSION_USER_URL,
+    readInitialPage, SESSION_USER_URL, pushUrlKeepingPage,
 } from '../../resources/js/lib/historyGuard.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -177,13 +177,13 @@ test('popstate: página de visitante passa logo, sem pergunta', async () => {
     g.off();
 });
 
-test('popstate: âncora (state null) e estados que não são do Inertia passam sem guarda', async () => {
+test('popstate: âncora (state null) passa sem guarda; estado que não é do Inertia não chega a ele (LF-1800)', async () => {
     const win = fakeWindow();
     const g = guarded(win, async () => { throw new Error('não devia perguntar'); });
     popstate(win, null);
     popstate(win, {});
     await flush();
-    assert.deepEqual(win.rendered, [null, {}]);
+    assert.deepEqual(win.rendered, [null]);
     assert.equal(g.reloads, 0);
     g.off();
 });
@@ -373,4 +373,53 @@ test('app.jsx: guarda do back_forward antes do createInertiaApp, a do popstate d
     assert.ok(bf > 0 && pop > 0 && proposta > 0 && create > 0);
     assert.ok(bf < create, 'o createInertiaApp lê o history.state no arranque');
     assert.ok(proposta < pop, '/proposta/ continua a recarregar sempre');
+});
+
+// ── LF-1800: o `{}` que os simuladores públicos empurravam ───────────────────
+// «Page not found: ./Pages/undefined.jsx»: o Voltar/Avançar entregava ao
+// Inertia um `history.state` sem `component`.
+
+test('LF-1800 back_forward: state `{}` (não é do Inertia) → apaga, desenha a página do servidor', () => {
+    const win = fakeWindow({ state: {} });
+    assert.equal(guardBackForwardLoad({ win, initialPage: page(null, 'Errors/NotFound'), navigationType: 'back_forward' }), 'fresh');
+    assert.equal(win.history.state, null, 'o Inertia já não pede o componente undefined');
+});
+
+test('LF-1800 back_forward: sem state → não mexe', () => {
+    const win = fakeWindow({ state: null });
+    assert.equal(guardBackForwardLoad({ win, initialPage: page(null), navigationType: 'back_forward' }), 'none');
+});
+
+test('LF-1800 popstate: state `{}` não chega ao Inertia; âncora (null) chega', async () => {
+    const win = fakeWindow();
+    const g = guarded(win, async () => { throw new Error('não devia perguntar'); });
+    popstate(win, {});
+    popstate(win, null);
+    await flush();
+    assert.deepEqual(win.rendered, [null], 'só a âncora segue para o Inertia');
+    assert.equal(g.reloads, 0);
+    g.off();
+});
+
+test('LF-1800 pushUrlKeepingPage: a entrada nova leva a página Inertia (url original), nunca `{}`', () => {
+    const win = fakeWindow({ state: page(null, 'Public/Simulate'), href: 'https://lf.test/publico/simular/vida-habitacao' });
+    const pushed = [];
+    win.history.pushState = (s, _t, url) => { pushed.push({ s, url }); win.history.state = s; };
+    pushUrlKeepingPage('/simulacao-concluida-vida-habitacao', win);
+    assert.equal(pushed[0].url, '/simulacao-concluida-vida-habitacao');
+    assert.equal(pushed[0].s.component, 'Public/Simulate');
+    assert.equal(pushed[0].s.url, '/proposta/tomador', 'o URL do Inertia fica o da página verdadeira (a rota concluída não existe)');
+
+    const bare = fakeWindow({ state: {} });
+    bare.history.pushState = (s) => { pushed.push({ s }); };
+    pushUrlKeepingPage('/x', bare);
+    assert.equal(pushed[1].s, null, 'sem página Inertia empurra null, que o Inertia sabe tratar');
+});
+
+test('LF-1800: nenhum simulador volta a empurrar `{}` para o histórico', () => {
+    for (const f of ['SimulatorVH', 'SimulatorVP', 'SimulatorHealth', 'SimulatorPersonalAccidents']) {
+        const src = readFileSync(join(root, 'resources/js/Components/Simulator', `${f}.jsx`), 'utf8');
+        assert.doesNotMatch(src, /history\.pushState\(\s*\{\s*\}/, f);
+        assert.match(src, /pushUrlKeepingPage\(/, f);
+    }
 });

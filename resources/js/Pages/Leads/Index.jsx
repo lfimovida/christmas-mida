@@ -93,6 +93,8 @@ export default function Index({
     // preenchido para a pessoa rever e gravar ela própria. Uma escolha que este
     // ecrã não oferece fica com o valor de origem.
     useEffect(() => {
+        // LF-100640 — no create form where creating is refused (training mode).
+        if (!can?.create) return;
         const values = takePrefill("lead_create", ["name", "phone", "email", "interest", "source", "notes"]);
         if (!values) return;
         const offered = (options, value) => (options || []).some((o) => String(o?.value ?? o?.id ?? o) === value);
@@ -175,7 +177,7 @@ export default function Index({
                             {can?.seeAll ? "Todas as leads da L&F" : "As tuas leads e as da tua estrutura"}
                         </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <Link
                             href={route("leads.report")}
                             className="inline-flex items-center rounded-full border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
@@ -211,7 +213,9 @@ export default function Index({
                                 Exportar leads do simulador (CSV)
                             </a>
                         )}
-                        <PrimaryButton onClick={() => setShowCreate(true)}>+ Nova lead</PrimaryButton>
+                        {can?.create && (
+                            <PrimaryButton onClick={() => setShowCreate(true)}>+ Nova lead</PrimaryButton>
+                        )}
                     </div>
                 </div>
 

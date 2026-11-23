@@ -39,11 +39,13 @@ class MidaProviderConsumersTest extends TestCase
         EmailAiSummarizer::class => 'services.mida.email_summary_provider',
         ProcessEmailSummarizer::class => 'services.mida.email_summary_provider',
         MidaTicketSuggestionService::class => 'services.mida.ticket_drafts_provider',
-        \App\Services\ProcessEmail\EmailTriageSuggester::class => null,
-        RealEstateCpcvClauseWriter::class => null,
-        RealEstateListingTextWriter::class => null,
+        \App\Services\ProcessEmail\EmailTriageSuggester::class => 'services.mida.triage_provider',
+        RealEstateCpcvClauseWriter::class => 'services.mida.real_estate_text_provider',
+        RealEstateListingTextWriter::class => 'services.mida.real_estate_text_provider',
         FineExtractionService::class => 'services.mida.fine_provider',
-        FineReportWriter::class => null,
+        FineReportWriter::class => 'services.mida.fine_report_provider',
+        // LF-1656 — documentos da contabilidade (LF-1846: Azure por omissão).
+        \App\Services\Accounting\AccountingDocumentReader::class => 'services.mida.vision_accounting_provider',
     ];
 
     private const SWITCHES = [
@@ -51,6 +53,10 @@ class MidaProviderConsumersTest extends TestCase
         'services.mida.email_summary_provider',
         'services.mida.ticket_drafts_provider',
         'services.mida.fine_provider',
+        'services.mida.triage_provider',
+        'services.mida.real_estate_text_provider',
+        'services.mida.fine_report_provider',
+        'services.mida.vision_accounting_provider',
     ];
 
     protected function setUp(): void
@@ -85,6 +91,10 @@ class MidaProviderConsumersTest extends TestCase
             'only email summaries on fireworks' => [['services.mida.email_summary_provider']],
             'only ticket drafts on fireworks' => [['services.mida.ticket_drafts_provider']],
             'only the FINE on fireworks' => [['services.mida.fine_provider']],
+            'only the triage on fireworks' => [['services.mida.triage_provider']],
+            'only the real-estate writers on fireworks' => [['services.mida.real_estate_text_provider']],
+            'only the FINE report on fireworks' => [['services.mida.fine_report_provider']],
+            'only accounting documents on fireworks' => [['services.mida.vision_accounting_provider']],
             'every switch on fireworks' => [self::SWITCHES],
         ];
     }

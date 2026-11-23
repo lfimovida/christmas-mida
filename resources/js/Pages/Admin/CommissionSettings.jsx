@@ -291,14 +291,12 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
     const [saving, setSaving] = useState(false);
     const [newGcException, setNewGcException] = useState({ user_id: "", percentage: "" });
 
+    // The toast itself comes from the global server-flash owner (LF-1622);
+    // a successful save only resets the pending edits here.
     useEffect(() => {
         if (flash?.success) {
-            handleToast({ message: flash.success, type: "success" });
             setChanges({});
             setChangeReason("");
-        }
-        if (flash?.error) {
-            handleToast({ message: flash.error, type: "error" });
         }
     }, [flash]);
 
@@ -653,7 +651,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                 ) : (
                                     <div className="space-y-3 mb-6">
                                         {gcExceptions.map((exception) => (
-                                            <div key={exception.id} className="flex items-end gap-4">
+                                            <div key={exception.id} className="flex flex-wrap items-end gap-4">
                                                 <span className="font-medium text-sm w-48 pb-2">{exception.user_name}</span>
                                                 <RateInput
                                                     label="Comissão por processo atribuído (%)"
@@ -672,7 +670,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                     </div>
                                 )}
 
-                                <div className="flex items-end gap-4">
+                                <div className="flex flex-wrap items-end gap-4">
                                     <div className="flex flex-col gap-1">
                                         <label className="text-xs text-neutral-600 font-medium">Gestora de crédito</label>
                                         <select

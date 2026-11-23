@@ -117,6 +117,8 @@ import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/Proces
 import { creditRoute } from "@/lib/creditListScope";
 import { BANK_STAGE_LOCKED_TITLE, canSelectStage, isBankStageLocked } from "@/lib/processStageRights";
 import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
+import { rgpdRejectionHeadline } from "@/lib/rgpdConsentLabels";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
@@ -1965,7 +1967,7 @@ function HolderCard({ holderNumber, title = null, isCompany = false, holderName,
                 preserveScroll: true,
                 onSuccess: () => {
                     setIsEditing(false);
-                    handleToast({ message: `${nouns.One} guardado`, type: 'success' });
+                    handleToast({ message: `${nouns.One} guardado`, type: 'success', overridesFlash: true });
                 },
                 onError: (errors) => {
                     handleToast({
@@ -4745,7 +4747,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         clientName,
         financingType,
         loanAmount: defaultLoanCapital
-            ? `${Number(defaultLoanCapital).toLocaleString('pt-PT', { minimumFractionDigits: 2 })} €`
+            ? formatEuros(defaultLoanCapital)
             : "",
         // TODOS os cenários preenchidos, cada um com as suas vistas — não só o que
         // estava aberto no ecrã. Uma GC que monta três cenários de taxa enviava
@@ -5722,7 +5724,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
 // ProcessManagementController::updateFundingDetails: the card re-submits the
 // stored type on every save, so a type missing there blocks the whole card.
 
-function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null, typeLockedReason = null }) {
+export function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null, typeLockedReason = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [collapsed, setCollapsed] = useCollapseMemory('details');
@@ -5737,9 +5739,9 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
     const [formData, setFormData] = useState({
         financingType: details.financingType || "",
         notes: details.notes || "",
-        downPayment: details.downPayment ? details.downPayment.replace('€', '').trim() : "",
-        loanCapital: details.loanCapital ? details.loanCapital.replace('€', '').trim() : "",
-        acquisitionValue: details.acquisitionValue ? details.acquisitionValue.replace('€', '').trim() : "",
+        downPayment: details.downPayment || "",
+        loanCapital: details.loanCapital || "",
+        acquisitionValue: details.acquisitionValue || "",
         companyName: details.companyName || "",
         companyNif: details.companyNif || "",
         companyEmail: details.companyEmail || "",
@@ -6040,7 +6042,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                         />
                     ) : (
                         <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
-                            {details.acquisitionValue || ' '}
+                            {formatEuros(details.acquisitionValue, '\u00A0')}
                         </div>
                     )}
                     {isEditing && !canEditAcquisition && (
@@ -6048,7 +6050,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                     )}
                     {details.acquisitionValueSubmitted && (
                         <p className="text-xs text-neutral-600 mt-1">
-                            Submetido pelo consultor: {details.acquisitionValueSubmitted}
+                            Submetido pelo consultor: {formatEuros(details.acquisitionValueSubmitted)}
                         </p>
                     )}
                 </div>
@@ -6079,7 +6081,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             />
                         ) : (
                         <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
-                            {details.downPayment || '\u00A0'}
+                            {formatEuros(details.downPayment, '\u00A0')}
                         </div>
                         )}
                     </div>
@@ -6109,7 +6111,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             />
                         ) : (
                             <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
-                                {details.loanCapital || '\u00A0'}
+                                {formatEuros(details.loanCapital, '\u00A0')}
                             </div>
                         )}
                     </div>
@@ -7199,6 +7201,11 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         </tr>
                     </thead>
                     <tbody>
+                        {/* LF-1755: o número da L&F em cada banco (Bancos Mutuantes), só leitura. */}
+                        <tr>
+                            <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">Nº interno L&amp;F</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top text-sm font-semibold text-neutral-900">{b.lf_internal_number || <span className="font-normal text-neutral-500">—</span>}</td>))}
+                        </tr>
                         <tr>
                             <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">Nome</td>
                             {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="gestor_nome" placeholder="Nome Apelido" canManage={canManage} /></td>))}
@@ -8342,13 +8349,17 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const fineActionsRef = useRef(null);
     const [fineAnalyzing, setFineAnalyzing] = useState(false);
     const [fineAnalyzeError, setFineAnalyzeError] = useState(null);
+    // LF-100855 — os valores seguem CRUS («150000.00»): o input de edição usa-os
+    // tal e qual e o cartão só de leitura formata-os com o formatEuros, o mesmo
+    // do imobiliário («150 000,00 €»). Antes iam como «150000.00€».
+    const fundingAmount = (v) => (v ? parseFloat(v).toFixed(2) : "");
     const detailsData = {
         financingType: fundingProposal.financing_type || "",
         notes: fundingProposal.notes || "",
-        downPayment: fundingProposal.down_payment ? `${parseFloat(fundingProposal.down_payment).toFixed(2)}€` : "",
-        loanCapital: fundingProposal.loan_capital ? `${parseFloat(fundingProposal.loan_capital).toFixed(2)}€` : "",
-        acquisitionValue: fundingProposal.acquisition_value ? `${parseFloat(fundingProposal.acquisition_value).toFixed(2)}€` : "",
-        acquisitionValueSubmitted: fundingProposal.acquisition_value_submitted ? `${parseFloat(fundingProposal.acquisition_value_submitted).toFixed(2)}€` : "",
+        downPayment: fundingAmount(fundingProposal.down_payment),
+        loanCapital: fundingAmount(fundingProposal.loan_capital),
+        acquisitionValue: fundingAmount(fundingProposal.acquisition_value),
+        acquisitionValueSubmitted: fundingAmount(fundingProposal.acquisition_value_submitted),
         companyName: fundingProposal.company_name || "",
         companyNif: fundingProposal.company_nif || "",
         companyEmail: fundingProposal.company_email || "",
@@ -8958,7 +8969,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             onSuccess: (page) => {
                 const warning = page?.props?.flash?.warning;
                 if (warning) {
-                    handleToast({ message: 'Processo guardado, mas o email ao cliente não saiu', description: warning, type: 'warning' });
+                    handleToast({ message: 'Processo guardado, mas o email ao cliente não saiu', description: warning, type: 'warning', overridesFlash: true });
                 } else {
                     handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
                 }
@@ -9302,7 +9313,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         </div>
                                         <div className="flex-1">
                                             <h3 className="text-base font-bold mb-1 text-danger">
-                                                Proposta recusada — RGPD não aceite
+                                                {rgpdRejectionHeadline(rgpdRejectionKind)}
                                             </h3>
                                             <p className="text-danger text-sm sm:text-base">
                                                 {rgpdRejectionReason}

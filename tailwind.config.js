@@ -1,5 +1,24 @@
 import defaultTheme from "tailwindcss/defaultTheme";
 import forms from "@tailwindcss/forms";
+import plugin from "tailwindcss/plugin";
+import { legacy, semantic, typeScale } from "./design-tokens.js";
+
+// LF-1681 — `type-<estilo>` a partir de typeScale (design-tokens.js).
+const typeUtilities = plugin(({ addUtilities, theme }) => {
+    const rule = (size, line) => ({ fontSize: `${size}px`, lineHeight: `${line}px` });
+    const out = {};
+    for (const [name, t] of Object.entries(typeScale)) {
+        const r = { ...rule(t.size, t.line), fontWeight: String(t.weight) };
+        if (t.tracking) r.letterSpacing = `${t.tracking}em`;
+        if (t.uppercase) r.textTransform = "uppercase";
+        if (t.tabular) r.fontVariantNumeric = "tabular-nums";
+        for (const [bp, [size, line]] of Object.entries(t.responsive ?? {})) {
+            r[`@media (min-width: ${theme(`screens.${bp}`)})`] = rule(size, line);
+        }
+        out[`.type-${name}`] = r;
+    }
+    addUtilities(out);
+});
 
 /** @type {import('tailwindcss').Config} */
 export default {
@@ -27,51 +46,13 @@ export default {
                 ]
     		},
     		colors: {
-    			// Design Tokens - Cores Semânticas (use estas para novo código)
-                primary: {
-                    DEFAULT: '#333333',
-                    hover: '#404040',
-                    light: '#F5F5F5',
-                },
-                secondary: {
-                    DEFAULT: '#E6E6E6',
-                    hover: '#D4D4D4',
-                    light: '#F0F0F0',
-                },
-    			// `accent` é só para FUNDOS. Texto sobre o dourado usa
-    			// `accent-foreground` (#212121, 8,8:1); branco sobre o dourado dá
-    			// 1,8:1 e falha a WCAG. Texto ou ligação dourada sobre fundo claro
-    			// usa `accent-ink` (6,3:1 no branco, 5,1:1 no #E6E6E6): o próprio
-    			// #EAB849 como texto só se lê sobre #212121/#333 (LF-100369).
-    			accent: {
-    				DEFAULT: '#EAB849',
-    				hover: '#D4A43F',
-    				light: '#F8E9B8',
-    				ink: '#7A5B00',
-    				foreground: '#212121',
-    			},
-    			neutral: {
-    				900: '#212121',
-    				800: '#333333',
-    				700: '#4A4A4A',
-    				600: '#616161',
-    				500: '#787878',
-    				400: '#9E9E9E',
-    				300: '#BDBDBD',
-    				200: '#D4D4D4',
-    				100: '#E6E6E6',
-    				50: '#F5F5F5',
-    			},
-    			white: '#FFFFFF',
-    			// Semânticas sóbrias: os valores antigos eram neon (#00FF00 dava
-    			// 1,37:1 sobre branco). Todos passam 4,5:1 sobre branco (LF-100369).
-    			// `light` = fundo suave do mesmo estado (badges, avisos); o texto
-    			// por cima usa o DEFAULT. Mapa de estados: `lib/statusStyles.js`.
-    			success: { DEFAULT: '#15803D', light: '#DCFCE7' },
-    			warning: { DEFAULT: '#C2410C', light: '#FFEDD5' },
-    			error: { DEFAULT: '#B91C1C', light: '#FEE2E2' },
-    			danger: { DEFAULT: '#B91C1C', hover: '#991B1B', light: '#FEE2E2' },
-    			info: { DEFAULT: '#1D4ED8', light: '#DBEAFE' },
+    			// LF-100710 (Plataforma 2.0, A1): os valores vivem em design-tokens.js.
+    			// `legacy` = os nomes de antes (primary, accent, neutral, success…),
+    			// mantidos como aliases; `semantic` = os tokens 2.0 do Figma
+    			// (surface-*, fg-*, line-*, action-*, status-*, chart-*, icon-*).
+    			// Código novo usa os 2.0. Regras: DESIGN.md.
+    			...legacy,
+    			...semantic,
     			// Cores de marcas de terceiros (logótipos, botões de partilha) e do
     			// folheto impresso: únicas cores fora da paleta, com nome, para a
     			// guarda de `[#…]` não ter excepções (LF-100369 F7).
@@ -99,5 +80,5 @@ export default {
     	}
     },
 
-    plugins: [forms, require("tailwindcss-animate")],
+    plugins: [forms, require("tailwindcss-animate"), typeUtilities],
 };

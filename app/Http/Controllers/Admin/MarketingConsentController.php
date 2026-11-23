@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use App\Support\NoStore;
 
 /**
  * Admin view over marketing_consents — the "alguém tem de conseguir ver e honrar
@@ -159,13 +160,13 @@ class MarketingConsentController extends Controller
 
         $filename = 'registo-consentimentos-marketing-' . now()->format('Y-m-d-His') . '.csv';
 
-        return response()->streamDownload(function () use ($query, $user) {
+        return NoStore::apply(response()->streamDownload(function () use ($query, $user) {
             $handle = fopen('php://output', 'w');
             // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
             fwrite($handle, "\xEF\xBB\xBF");
             fputcsv($handle, CsvValue::row([
                 'Nome', 'Email', 'Telefone', 'Origem', 'Data', 'Estado', 'Retirado em',
-                'Confirmado em (double opt-in)', 'IP da confirmação',
+                'Confirmado em (double opt-in)', 'IP da confirmação', 'Nota',
             ]), ';');
 
             $query->chunk(500, function ($consents) use ($handle, $user) {
@@ -191,14 +192,16 @@ class MarketingConsentController extends Controller
                         ($c->consented_at ?? $c->created_at)?->format('Y-m-d H:i:s'),
                         self::STATUS_LABELS[$this->statusFor($c, $deciding)],
                         $c->withdrawn_at?->format('Y-m-d H:i:s'),
-                        ($c->confirmed_at ?? $this->inheritedFrom($c, $deciding)?->confirmed_at)?->format('Y-m-d H:i:s'),
+                        ($c->confirmed_at ?? $heir?->confirmed_at)?->format('Y-m-d H:i:s'),
                         $c->confirmed_at ? $c->confirmed_ip : null,
+                        // LF-1819 — a mesma nota do ecrã (pedido novo de um endereço já confirmado).
+                        $heir ? 'Confirmado anteriormente' : null,
                     ]), ';');
                 }
             });
 
             fclose($handle);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']));
     }
 
     public static function canExport(?User $user): bool

@@ -14,6 +14,14 @@ Schedule::command('mida:retry-withdrawal-purges --limit=25')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA withdrawal cleanup remains pending; retry required.'));
 
+// LF-1773 (A): one reminder 7 days after an insurance RGPD refusal the team has not erased.
+Schedule::command('insurance:remind-rgpd-erasures')
+    ->dailyAt('09:00')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->onFailure(fn () => Log::error('Insurance RGPD erasure reminders failed; retry required.'));
+
 // Write-confirmation rows: expired previews and orphans (hashes and ids only).
 Schedule::command('mida:prune-write-actions')
     ->dailyAt('03:15')
@@ -22,6 +30,15 @@ Schedule::command('mida:prune-write-actions')
     ->withoutOverlapping(10)
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA write-confirmation cleanup failed; retry required.'));
+
+// LF-101089 — as chamadas da Mida ao telefone (conversa cifrada) ficam 90 dias.
+Schedule::command('mida-phone:prune')
+    ->dailyAt('03:20')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('Mida phone-call retention prune failed; retry required.'));
 
 // Activation requires approved scope, a first dry-run and a runtime opt-in.
 Schedule::command('mida:prune-private-history')
@@ -40,6 +57,17 @@ Schedule::command('portal-robot:sweep')
     ->everyMinute()
     ->onOneServer()
     ->withoutOverlapping(5);
+
+// LF-100706: portal robot alerts (lf-alerts) every 5 min and the daily digest;
+// silent while PORTAL_ROBOT_ENABLED is off or DISCORD_ALERTS_WEBHOOK is empty.
+Schedule::command('portal-robot:monitor')
+    ->everyFiveMinutes()
+    ->onOneServer()
+    ->withoutOverlapping(10);
+Schedule::command('portal-robot:monitor --digest')
+    ->dailyAt('08:00')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer();
 
 // #691 F5: crash leftovers of the OCR/FINE temp dirs (client document pages),
 // swept even when no later OCR run would do it. Per server: the dirs are local.
@@ -63,6 +91,15 @@ Artisan::command('inspire', function () {
 // the app's own Coolify scheduler container (`php artisan schedule:work`, same
 // image as the app, proc_open enabled — checked on production 29/09/2026). No
 // host cron is needed; adding one would run each task twice.
+
+// LF-100912 (LOW-1): failed_jobs is never emptied otherwise. The mida_tickets
+// and accounting queues (database driver) keep each failure forever, with the
+// whole exception text and trace. 30 days is enough to look into a failure.
+Schedule::command('queue:prune-failed --hours=720')
+    ->dailyAt('04:25')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
 
 // LF-100521: expired rows of the mail login guard's own store (MailGuardStore).
 Schedule::command('mail-guard:prune')
@@ -433,6 +470,15 @@ Schedule::command('mida-meetings:purge')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Estúdio de Marketing (LF-1558): retenção do inventário RGPD — os pedidos e as
+// imagens saem ao fim de MARKETING_STUDIO_RETENTION_DAYS (365). Corre sempre,
+// com o Estúdio ligado ou não. Ver PurgeMarketingStudio e RgpdRetentionInventoryTest.
+Schedule::command('marketing-studio:purge')
+    ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // LF-100445 — vídeos de formação gerados pela Mida: volta a entregar ao worker
 // os pedidos em espera e fecha os perdidos. Sem worker configurado só fecha.
 // NOTE (prod): como o academy:auto-send-tests, onde o schedule:run não dispara
@@ -488,3 +534,22 @@ Schedule::command('queue:work mida_tickets --queue=mida-tickets --stop-when-empt
     ->withoutOverlapping(10)
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA ticket queue worker failed; queued tickets wait for the next run.'));
+
+// LF-1656 — a leitura por IA dos documentos da «Contabilidade» corre na fila
+// `accounting` (ReadAccountingDocument). O dispatch-reads põe-nos na fila com
+// ritmo (quota do Azure partilhada) e arruma os parados; o worker, como o dos
+// tickets, drena a cada minuto e sai — um documento pode levar até 280 s (OCR
+// + modelo), daí o background e o bloqueio de 10 min. Só com ACCOUNTING_PACK_ENABLED.
+// LF-1657: o dispatch-reads corre sempre — com a flag desligada só descarta os
+// anexos do email ainda escondidos (bytes que nenhuma leitura vai classificar).
+Schedule::command('accounting:dispatch-reads')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(5);
+Schedule::command('queue:work accounting --queue=accounting --stop-when-empty --max-time=50 --sleep=1 --tries=1 --timeout=290')
+    ->everyMinute()
+    ->when(fn () => \App\Support\Features::accounting())
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('Accounting queue worker failed; documents stay «por ler» until the next run.'));

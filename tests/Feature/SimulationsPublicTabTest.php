@@ -25,7 +25,7 @@ class SimulationsPublicTabTest extends TestCase
         $this->withoutVite();
     }
 
-    public function test_public_tab_returns_public_simulations_with_their_token(): void
+    public function test_public_tab_returns_public_simulations_without_their_token(): void
     {
         Role::findOrCreate('CEO', 'web');
         $ceo = User::factory()->create(['can_access_insurance' => true]);
@@ -48,7 +48,7 @@ class SimulationsPublicTabTest extends TestCase
                 ->where('activeTab', 'public')
                 ->has('simulations.data', 1)
                 ->where('simulations.data.0.id', $public->id)
-                ->where('simulations.data.0.public_token', $public->public_token)
+                ->missing('simulations.data.0.public_token')
             );
     }
 

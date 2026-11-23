@@ -6,6 +6,8 @@ use App\Models\GeneralSetting;
 use App\Models\MidaConversation;
 use App\Services\Mida\MidaChatService;
 use App\Services\Mida\MidaErrorReporter;
+use App\Services\Mida\MidaRealtimeBreaker;
+use App\Services\Mida\MidaRealtimeSession;
 use App\Support\MidaAccess;
 use App\Support\MidaDailyLimit;
 use Illuminate\Http\JsonResponse;
@@ -133,6 +135,16 @@ class MidaController extends Controller
             $rate = $meta['rate'] ?? '0%';
         }
 
+        // LF-1919 option 1: the hybrid engine speaks with its own Azure voice when one is
+        // set (MIDA_HYBRID_AZURE_VOICE); a raw voice name has no catalogue style or pitch.
+        $hybridVoice = MidaRealtimeSession::engine() === MidaRealtimeSession::ENGINE_HYBRID ? MidaRealtimeSession::hybridAzureVoice() : '';
+        if ($hybridVoice !== '') {
+            $voice = $hybridVoice;
+            $style = null;
+            $meta = ['pitch' => '0%'];
+            $rate = preg_match('/^[+-]?\d{1,2}%$/', (string) GeneralSetting::getValue('mida_speech_rate', '')) ? $rate : '0%';
+        }
+
         return response()->json([
             'token' => $token,
             // Absoluto, em segundos unix, e vindo do próprio token: é isto que
@@ -151,6 +163,213 @@ class MidaController extends Controller
             'rate' => $rate,
             'pitch' => $meta['pitch'] ?? '0%',
         ]);
+    }
+
+    /**
+     * LF-1919 — an ephemeral Azure OpenAI gpt-realtime session for the browser
+     * (MIDA_VOICE_ENGINE=realtime). Same gate as speechToken; 404 the same way
+     * when the engine is not `realtime` or not configured here. The response
+     * carries the ephemeral secret, its expiry, the WebRTC calls URL and the
+     * voice — never the resource key (MidaRealtimeSession::mint).
+     */
+    public function realtimeSession(Request $request, MidaRealtimeSession $realtime): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::configured()) {
+            return response()->json(['message' => 'Voz em tempo real não configurada neste ambiente.'], 404);
+        }
+        $unavailable = fn () => response()->json([
+            'message' => 'A voz em tempo real não está disponível de momento.',
+            // MIDA_REALTIME_FALLBACK: the browser falls back to today's speech chain, or not.
+            'fallback' => MidaRealtimeSession::fallback(),
+        ], 503);
+
+        // The breaker is open (Azure failing): answer at once, without calling it
+        // and without spending the person's daily limit.
+        $breaker = app(MidaRealtimeBreaker::class);
+        if (! $breaker->allowsAttempt()) {
+            return $unavailable();
+        }
+
+        // LF-100651 — uma sessão de voz gasta do limite diário como uma mensagem.
+        if (! MidaDailyLimit::consume($request->user())) {
+            return response()->json(['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true], 429);
+        }
+
+        try {
+            $session = $realtime->mint($request->user());
+        } catch (RuntimeException|\Illuminate\Http\Client\ConnectionException) {
+            $breaker->recordFailure();
+
+            return $unavailable();
+        }
+        $breaker->recordSuccess();
+        $sid = MidaRealtimeSession::markSession($request->user());
+
+        $now = now()->getTimestamp();
+
+        return response()->json([
+            'client_secret' => $session['client_secret'],
+            'expires_at' => $session['expires_at'],
+            // Relative too, for the same reason as speechToken: a browser clock must
+            // never be able to extend the secret's life, only shorten it.
+            'expires_in' => max(0, $session['expires_at'] - $now),
+            'calls_url' => $session['calls_url'],
+            'voice' => $session['voice'],
+            // LF-101111: this session's id; its tool calls and saved turns carry it.
+            'session_id' => $sid,
+            // The non-secret knobs the browser needs (MIDA_REALTIME_*): turn detection,
+            // timeouts, fallback and lip-sync thresholds. Nothing else reaches it.
+        ] + MidaRealtimeSession::clientConfig());
+    }
+
+    /**
+     * LF-1919 — the usage of one realtime response, as the browser saw it in its
+     * `response.done` (the audio goes browser → Azure, so the server never sees
+     * the call). Clamped and recorded as client-reported (MidaRealtimeSession::
+     * recordUsage). Only after this person minted a session; throttled per user.
+     */
+    public function realtimeUsage(Request $request, MidaRealtimeSession $realtime): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
+            return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
+        }
+        $validated = $request->validate(['usage' => 'required|array', 'kind' => 'sometimes|in:response,transcription']);
+
+        return response()->json(['recorded' => $realtime->recordUsage($validated['usage'], $validated['kind'] ?? 'response')]);
+    }
+
+    /**
+     * LF-1919 — the browser says WebRTC never came up after a successful mint.
+     * Counts toward the breaker at most once per person per cooldown, only after
+     * this person minted a session, and can never reset or close it.
+     */
+    public function realtimeReport(Request $request): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
+            return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
+        }
+        $validated = $request->validate([
+            'kind' => 'required|string|in:webrtc_failed,transcription_failed',
+            'code' => 'nullable|string|max:100',
+            'message' => 'nullable|string|max:300',
+        ]);
+
+        // LF-1919 (t34 23/11): the person's words were not transcribed. Azure's code and
+        // message say why (a missing deployment on DEV); they carry no audio and no words
+        // of the person. Logged only: a transcription failure is not a broken session, so
+        // it never counts toward the breaker that switches the realtime voice off.
+        if ($validated['kind'] === 'transcription_failed') {
+            Log::warning('Mida realtime transcription failed', [
+                'code' => $validated['code'] ?? null,
+                'message' => $validated['message'] ?? null,
+            ]);
+
+            return response()->json(['counted' => false]);
+        }
+
+        $counted = app(MidaRealtimeBreaker::class)->reportClientFailure((int) $request->user()->id);
+        Log::info('Mida realtime client failure', ['kind' => 'webrtc_failed', 'counted' => $counted]);
+
+        return response()->json(['counted' => $counted]);
+    }
+
+    /**
+     * LF-1919 — one function call of a realtime voice session. Runs through the
+     * chat's registry path with the same role scoping; a write tool only ever
+     * returns its preview (MidaRealtimeSession::runTool). The output goes back to
+     * the model as the function_call_output.
+     */
+    public function realtimeTool(Request $request, MidaRealtimeSession $realtime): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled()) {
+            return response()->json(['message' => 'Voz em tempo real não configurada neste ambiente.'], 404);
+        }
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:100',
+            // The model's JSON string, as the realtime event carries it (or already an object).
+            'arguments' => 'nullable',
+            'call_id' => 'required|string|max:200',
+            // LF-101111: the minted session this call belongs to (its sources are recorded there).
+            'session_id' => 'required|string|max:64',
+        ]);
+        if (! MidaRealtimeSession::knownSession($request->user(), $validated['session_id'])) {
+            return response()->json(['message' => 'Sessão de voz desconhecida ou expirada.'], 404);
+        }
+        $arguments = $validated['arguments'] ?? [];
+        if (is_string($arguments)) {
+            $arguments = trim($arguments) === '' ? [] : json_decode($arguments, true);
+        }
+        if (! is_array($arguments)) {
+            return response()->json(['call_id' => $validated['call_id'], 'ok' => false,
+                'output' => json_encode(['error' => 'Argumentos inválidos.'], JSON_UNESCAPED_UNICODE), 'write_preview' => false]);
+        }
+
+        if (! MidaDailyLimit::consume($request->user())) {
+            return response()->json(['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true], 429);
+        }
+
+        $name = $validated['name'];
+        $startedAt = microtime(true);
+        try {
+            $result = $realtime->runTool($name, $arguments, $request->user(), $validated['session_id']);
+        } catch (\Throwable $e) {
+            app(MidaErrorReporter::class)->captureTurnFailure($e, $request->user(), null, 'realtime_tool');
+            $result = ['ok' => false, 'output' => json_encode(['error' => 'Não foi possível consultar esta informação.'], JSON_UNESCAPED_UNICODE), 'write_preview' => false];
+        }
+
+        // The shape of the chat's turn telemetry for one tool call: never arguments nor results.
+        Log::info('Mida realtime tool', [
+            'name' => \App\Services\Mida\MidaToolRegistry::isKnownTool($name) ? $name : 'unknown',
+            'duration_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+            'result_bytes' => strlen($result['output']),
+            'ok' => $result['ok'],
+            'write_preview' => $result['write_preview'],
+        ]);
+
+        return response()->json(['call_id' => $validated['call_id']] + $result);
+    }
+
+    /**
+     * LF-101111 — one finished utterance of a realtime voice session (the
+     * person's transcript or Mida's spoken reply), saved in the person's own
+     * conversation like a typed turn. Same voice gate, only after this person
+     * minted a session; no model call, so no daily limit. `saved: false` when a
+     * source the session read is no longer valid (MidaRealtimeSession::saveTurn).
+     */
+    public function realtimeTurn(Request $request, int $id, MidaRealtimeSession $realtime): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
+            return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
+        }
+        $validated = $request->validate([
+            'role' => 'required|string|in:user,assistant',
+            'content' => 'required|string|max:8000',
+            'session_id' => 'required|string|max:64',
+        ]);
+        $conversation = $this->ownedConversation($id);
+        // t41 a2: a turn is linked to the sources of the session it was spoken in, never another's.
+        if (! MidaRealtimeSession::knownSession($request->user(), $validated['session_id'])) {
+            return response()->json(['message' => 'Sessão de voz desconhecida ou expirada.', 'saved' => false], 404);
+        }
+        $message = $realtime->saveTurn($conversation, $request->user(), $validated['session_id'], $validated['role'], $validated['content']);
+
+        return response()->json(['saved' => $message !== null, 'id' => $message?->id]);
     }
 
     /** Pede um token novo ao STS do Azure. Lança quando o Azure recusa. */

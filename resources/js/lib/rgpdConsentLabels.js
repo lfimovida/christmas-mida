@@ -35,3 +35,13 @@ export function rgpdConsentMessage(type, data) {
     }
     return `Consentimento RGPD não recebido a tempo na proposta ${ref}${who}. Proposta marcada como recusada.`;
 }
+
+/**
+ * LF-1731 — título do aviso no detalhe de um processo «Recusado RGPD». Numa
+ * retirada depois de aceitar não é uma recusa (validação do cliente de 10/11);
+ * a recusa, a expiração e os dados antigos sem motivo mantêm o título.
+ */
+export function rgpdRejectionHeadline(kind) {
+    if (kind === 'withdrawn_post_acceptance') return 'Consentimento RGPD retirado — proposta encerrada';
+    return 'Proposta recusada — RGPD não aceite';
+}

@@ -48,20 +48,14 @@ export function sectionFor(routeName) {
     return SECTIONS.find((s) => s.route !== routeName && s.match.some((p) => routeMatches(p, routeName))) ?? null;
 }
 
-/**
- * O nome da página a partir do document.title: tira o «<app> - » que o
- * createInertiaApp acrescenta (app.jsx). Só o nome da aplicação → ''.
- */
-export function pageTitleFrom(documentTitle, appName = 'Grupo L&F') {
-    const t = String(documentTitle ?? '').trim();
-    if (!t || t === appName) return '';
-    const prefix = `${appName} - `;
-    return (t.startsWith(prefix) ? t.slice(prefix.length) : t).trim();
-}
+// LF-1728 — o formato do título vive em lib/pageTitle.js (nome primeiro, marca no fim).
+export { pageTitleFrom } from './pageTitle';
 
 /** A página inicial não leva breadcrumbs (mesma regra do carrossel no layout). */
 export function isHomepageComponent(component) {
-    return component === 'Homepage' || String(component ?? '').startsWith('Homepage/');
+    const name = String(component ?? '');
+    // LF-1687: Home2/<Papel> são as páginas iniciais 2.0 (a banda dá-lhes o «Bom dia»).
+    return component === 'Homepage' || name.startsWith('Homepage/') || name.startsWith('Home2/');
 }
 
 /**

@@ -3,6 +3,7 @@ import * as Sentry from "@sentry/react";
 import { apiUrl } from "@/Utils/apiUrl";
 import { stripMarkdownForSpeech } from "./speechText";
 import { createSpeechQueue } from "./speechQueue";
+import { guardSpeaker, retireSpeaker } from "./speakerGuard";
 import { onSpeechSettingsChanged, resolveTokenExpiry } from "./speechToken";
 import {
     decideSpeechFailure,
@@ -180,10 +181,9 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     const restartTimerRef = useRef(null);
     const speakOneRef = useRef(null);
 
-    /** @param {boolean} force ignora o que está em cache (repetição depois de uma falha) */
-    const getToken = useCallback(async (force = false) => {
-        const t = tokenRef.current;
-        if (!force && t && t.expiresAt > Date.now()) return t;
+    const tokenGenRef = useRef(0);
+    const fetchToken = async () => {
+        const gen = tokenGenRef.current;
         // `window.axios` não define timeout nenhum (resources/js/bootstrap.js só põe
         // cabeçalhos), por isso um POST que nunca resolvesse pendurava a locução para
         // sempre. O vigia já cobre isto, mas falhar depressa é melhor do que falhar ao
@@ -192,14 +192,33 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
             timeout: TOKEN_REQUEST_TIMEOUT_MS,
         });
         const fresh = { ...res.data, expiresAt: resolveTokenExpiry(res.data) };
-        tokenRef.current = fresh;
+        if (gen === tokenGenRef.current) tokenRef.current = fresh;   // a voz mudou entretanto: não se guarda
         return fresh;
+    };
+
+    // LF-1919: one token request in flight at a time, so the warm-up at the start of a
+    // hybrid voice session and the first sentence that follows share it.
+    const tokenInflightRef = useRef(null);
+    /** @param {boolean} force ignora o que está em cache (repetição depois de uma falha) */
+    const getToken = useCallback(async (force = false) => {
+        const t = tokenRef.current;
+        if (!force && t && t.expiresAt > Date.now()) return t;
+        if (!force && tokenInflightRef.current) return tokenInflightRef.current;
+        const request = fetchToken();
+        if (!force) tokenInflightRef.current = request;
+        try {
+            return await request;
+        } finally {
+            if (tokenInflightRef.current === request) tokenInflightRef.current = null;
+        }
     }, []);
 
     // LF-100579: a voz vem com o token; mudá-la em Definições Gerais deita fora o
     // token em cache, para a locução seguinte já sair com a voz nova.
     useEffect(() => onSpeechSettingsChanged(() => {
         tokenRef.current = null;
+        tokenInflightRef.current = null;   // um pedido já em curso traz a voz antiga
+        tokenGenRef.current += 1;
     }), []);
 
     const makeConfig = useCallback(async (freshToken = false) => {
@@ -211,6 +230,16 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         return { sdk, cfg, voice: t.voice, style: t.style || null, rate: t.rate || '0%', pitch: t.pitch || '0%' };
     }, [getToken]);
 
+    /**
+     * LF-1919 (t34 23/11): warm the voice up before the first sentence — load the SDK and
+     * fetch the token while the person is still speaking, so the hybrid engine's first
+     * sentence does not wait for them. Best effort and silent: a failure here is the first
+     * sentence's to report, exactly as before.
+     */
+    const prewarm = useCallback(() => {
+        makeConfig(false).catch(() => {});
+    }, [makeConfig]);
+
     const stopVisemeClock = () => {
         if (visemeRafRef.current !== null) cancelAnimationFrame(visemeRafRef.current);
         visemeRafRef.current = null;
@@ -221,6 +250,8 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         queueRef.current.reset();
         speakGenRef.current += 1;      // anything in flight is now stale
         stopVisemeClock();
+        // LF-1660: um `sourceopen` ainda na fila deste leitor passa a não fazer nada.
+        retireSpeaker(playerRef.current);
         try {
             playerRef.current?.pause();
             playerRef.current?.close?.();
@@ -488,6 +519,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                         // quem fala durante o intervalo da repetição.
                         player.onAudioStart = null;
                         player.onAudioEnd = null;
+                        retireSpeaker(player);   // LF-1660
                         try {
                             player.pause();
                             player.close?.();
@@ -550,6 +582,13 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                     }
                     if (watchdog === null) return;   // o vigia já desistiu desta tentativa
                     player = new sdk.SpeakerAudioDestination();
+                    // LF-1660: o `onsourceopen` do SDK faz `mediaSource.duration = …`, que o
+                    // Safari recusa (InvalidStateError por tratar) se o MediaSource já não
+                    // estiver aberto. Num leitor ainda em uso só se deixa rasto: o áudio
+                    // não vai começar e é o vigia que repete ou desiste. Ver speakerGuard.js.
+                    guardSpeaker(player, (kind, detail) =>
+                        reportSpeechFailure("leitor de áudio", { kind, attempt: number, ...detail }, "breadcrumb")
+                    );
                     playerRef.current = player;
                     // Agora que as locuções se encadeiam, o sintetizador anterior pode ainda estar
                     // pendurado num callback que nunca chegou (websocket meio aberto): fecha-se antes
@@ -649,6 +688,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                     // Falha sem áudio: o onAudioEnd nunca vai chegar, por isso a fila
                     // tem de ser libertada aqui — era este o caminho que a deixava presa.
                     const failed = () => {
+                        retireSpeaker(player);   // LF-1660
                         try {
                             player.pause();
                         } catch {
@@ -724,8 +764,10 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         // O `splitSpeakable` do widget corta em `\n`, por isso o separador de uma tabela
         // markdown (`|---|---|`) chega como fragmento próprio, passa a guarda de comprimento
         // e depois de limpo não sobra nada para falar. Filtra-se antes de entrar na fila.
-        if (!stripMarkdownForSpeech(text)) return;
+        // Devolve se ficou na fila: a voz híbrida (LF-1919) só espera pelo fim do que vai ser dito.
+        if (!stripMarkdownForSpeech(text)) return false;
         queueRef.current.push(text);
+        return true;
     }, []);
 
     // Unmount: release mic and speaker.
@@ -750,5 +792,6 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         speak,
         speakNext,
         cancelSpeech,
+        prewarm,
     };
 }

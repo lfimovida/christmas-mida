@@ -495,4 +495,59 @@ class AcademyQuizAutoGradeTest extends TestCase
         $this->assertSame($first->score, $again->score);
         $this->assertEquals($first->completed_at, $again->completed_at);
     }
+
+    /**
+     * LF-100399 — um pedido feito à mão com o mesmo `question_id` duas vezes
+     * batia no índice único (attempt_id, question_id) e devolvia 500. A
+     * transação já desfazia tudo, por isso a tentativa não ficava presa; mas a
+     * resposta tem de ser um erro de validação, não um 500.
+     */
+    public function test_a_repeated_question_id_is_a_validation_error_not_a_500(): void
+    {
+        config(['app.debug' => false]);
+        $quiz = $this->quiz();
+        [$q1, $right1, $wrong1] = $this->mcq($quiz, 7, 0);
+        $attempt = $this->attempt($quiz);
+
+        $this->actingAs($this->trainee->user)
+            ->from(route('academy.trainee.quiz-attempts.show', $attempt->id))
+            ->post(route('academy.trainee.quiz-attempts.submit', $attempt->id), ['answers' => [
+                ['question_id' => $q1->id, 'selected_option_id' => $right1->id],
+                ['question_id' => $q1->id, 'selected_option_id' => $wrong1->id],
+            ]])
+            ->assertRedirect(route('academy.trainee.quiz-attempts.show', $attempt->id))
+            ->assertSessionHasErrors('answers.1.question_id');
+
+        $attempt->refresh();
+        $this->assertSame('in_progress', $attempt->status);
+        $this->assertNull($attempt->score);
+        $this->assertSame(0, DB::table('academy_quiz_attempt_answers')->where('attempt_id', $attempt->id)->count());
+    }
+
+    /** LF-100399 — depois do pedido recusado, a entrega normal da mesma tentativa corre: o formando não fica preso. */
+    public function test_after_a_rejected_repeated_question_id_the_attempt_can_still_be_submitted(): void
+    {
+        config(['app.debug' => false]);
+        $quiz = $this->quiz();
+        [$q1, $right1, $wrong1] = $this->mcq($quiz, 7, 0);
+        [$q2, , $wrong2] = $this->mcq($quiz, 3, 1);
+        $attempt = $this->attempt($quiz);
+
+        $this->actingAs($this->trainee->user)
+            ->post(route('academy.trainee.quiz-attempts.submit', $attempt->id), ['answers' => [
+                ['question_id' => $q1->id, 'selected_option_id' => $right1->id],
+                ['question_id' => $q1->id, 'selected_option_id' => $wrong1->id],
+            ]])
+            ->assertSessionHasErrors('answers.1.question_id');
+
+        $this->submit($attempt, [
+            ['question_id' => $q1->id, 'selected_option_id' => $right1->id],
+            ['question_id' => $q2->id, 'selected_option_id' => $wrong2->id],
+        ]);
+
+        $attempt->refresh();
+        $this->assertSame('graded', $attempt->status);
+        $this->assertEquals(7, (float) $attempt->score);
+        $this->assertSame(2, DB::table('academy_quiz_attempt_answers')->where('attempt_id', $attempt->id)->count());
+    }
 }

@@ -99,13 +99,91 @@ class MidaMeetingPdfTest extends TestCase
         self::assertSame('ação', $rows[1]['text']);
     }
 
+    /** Recall's final transcript is provider data: an untrustworthy time reads as unknown, never absurd or a plausible 00:00. */
+    private function finalTranscriptTimes(array $segments, ?float $maxSeconds = null): array
+    {
+        $method = new \ReflectionMethod(\App\Services\MidaMeet\MeetingPdf::class, 'transcript');
+        // Raw JSON text on purpose: 1e400 must reach json_decode as written (it decodes to INF).
+        $source = '['.implode(',', array_map(fn ($s) => '{"participant":{"name":"Ana"},"words":[{"text":"'.$s[1].'","start_timestamp":{"relative":'.$s[0].'}}]}', $segments)).']';
+        $times = [];
+        $args = $maxSeconds === null ? [$source] : [$source, $maxSeconds];
+        foreach ($method->invoke(new \App\Services\MidaMeet\MeetingPdf, ...$args) as $row) {
+            $times[$row['text']] = $row['time'];
+        }
+
+        return $times;
+    }
+
+    public function test_final_transcript_negative_infinite_and_unrepresentable_times_read_as_unknown(): void
+    {
+        $times = $this->finalTranscriptTimes([['5', 'valido'], ['-5', 'negativo'], ['1e400', 'infinito'], ['1e300', 'enorme']]);
+
+        self::assertSame('00:05', $times['valido']);
+        foreach (['negativo', 'infinito', 'enorme'] as $word) {
+            self::assertSame('--:--', $times[$word], $word);
+        }
+    }
+
+    public function test_final_transcript_keeps_real_times_after_24_hours(): void
+    {
+        $owner = $this->user('CEO');
+        $long = $this->meeting($owner, ['started_at' => now()->subHours(26), 'ended_at' => now()]);
+        $max = \App\Services\MidaMeet\MeetingPdf::maxSeconds($long);
+
+        self::assertSame('1500:00', $this->finalTranscriptTimes([['90000', 'depois-de-25h']], $max)['depois-de-25h']);
+    }
+
+    /** LF-100703 — the observed duration (+5 min) bounds a provider time; no dates = one day. */
+    public function test_final_transcript_time_beyond_the_observed_meeting_duration_reads_as_unknown(): void
+    {
+        $owner = $this->user('CEO');
+        $hour = $this->meeting($owner, ['started_at' => now()->setTime(8, 0), 'ended_at' => now()->setTime(9, 0)]);
+        $max = \App\Services\MidaMeet\MeetingPdf::maxSeconds($hour);
+        self::assertSame(3900.0, $max);
+
+        $times = $this->finalTranscriptTimes([['5', 'inicio'], ['3700', 'fecho'], ['72000', 'impossivel-20h'], ['1e12', 'impossivel-1e12']], $max);
+        self::assertSame(['inicio' => '00:05', 'fecho' => '61:40', 'impossivel-20h' => '--:--', 'impossivel-1e12' => '--:--'], $times);
+
+        $noDates = $this->meeting($owner, ['started_at' => null, 'ended_at' => null]);
+        self::assertSame(86400.0, \App\Services\MidaMeet\MeetingPdf::maxSeconds($noDates));
+        self::assertSame(['um-dia' => '1440:00', 'depois' => '--:--'], $this->finalTranscriptTimes([['86400', 'um-dia'], ['86401', 'depois']]));
+    }
+
+    /** LF-100703 (t44 P1) — the PDF path applies the meeting's own bound, not the one-day default. */
+    public function test_the_transcript_pdf_rows_use_this_meetings_duration(): void
+    {
+        $meeting = $this->meeting($this->user('CEO'), ['started_at' => now()->setTime(8, 0), 'ended_at' => now()->setTime(9, 0)]);
+        $source = '[{"participant":{"name":"Ana"},"words":[{"text":"dentro","start_timestamp":{"relative":60}}]},'
+            .'{"participant":{"name":"Ana"},"words":[{"text":"duas-horas","start_timestamp":{"relative":7200}}]}]';
+
+        $rows = (new \App\Services\MidaMeet\MeetingPdf)->transcriptRows($meeting, $source);
+
+        // 7200 s is under one day but over this 1-hour meeting (+5 min): unknown, last.
+        self::assertSame([['01:00', 'dentro'], ['--:--', 'duas-horas']], array_map(fn ($r) => [$r['time'], $r['text']], $rows));
+    }
+
+    /** LF-100703 — same rule as the worker: a JSON string "5" is anomalous, not 00:05; and it sorts last. */
+    public function test_final_transcript_numeric_string_time_reads_as_unknown(): void
+    {
+        $rows = (new \ReflectionMethod(\App\Services\MidaMeet\MeetingPdf::class, 'transcript'))->invoke(new \App\Services\MidaMeet\MeetingPdf,
+            '[{"participant":{"name":"Ana"},"words":[{"text":"texto","start_timestamp":{"relative":"5"}}]},{"participant":{"name":"Rui"},"words":[{"text":"depois","start_timestamp":{"relative":9}}]}]');
+
+        self::assertSame([['00:09', 'depois'], ['--:--', 'texto']], array_map(fn ($r) => [$r['time'], $r['text']], $rows));
+    }
+
+    public function test_final_transcript_times_between_2_pow_53_and_2_pow_63_read_as_unknown(): void
+    {
+        self::assertSame(['a' => '--:--', 'b' => '--:--', 'c' => '--:--'],
+            $this->finalTranscriptTimes([['9007199254740993', 'a'], ['9.0e15', 'b'], ['9.2e18', 'c']]));
+    }
+
     public function test_pdf_reports_content_quality_without_changing_the_received_minutes(): void
     {
         $method = new \ReflectionMethod(\App\Services\MidaMeet\MeetingPdf::class, 'warnings');
         $source = "## Participantes\n- (nenhuma)\n\n## Resumo\n[00:00] Ana: ação. [00:01] Mida: resposta.\n\n## Decisões\n- [00:01] Mida: resposta.";
         $warnings = $method->invoke(new \App\Services\MidaMeet\MeetingPdf, $source, ['Ana']);
         self::assertCount(3, $warnings);
-        self::assertStringContainsString('conteúdo foi preservado', $warnings[0]);
+        self::assertStringContainsString('cita falas da transcrição em vez de as resumir', $warnings[0]);
         self::assertSame([], $method->invoke(new \App\Services\MidaMeet\MeetingPdf, "## Resumo\nTemas organizados.", []));
     }
 }

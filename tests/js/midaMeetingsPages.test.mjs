@@ -41,7 +41,9 @@ test('Show: polling ao /estado enquanto a reunião não terminou, e os artefacto
     assert.ok(show.includes('meeting.artifacts?.[kind] ?'), 'o link só aparece quando o ficheiro existe');
     assert.ok(show.includes('Mostrar mais') && show.includes('hasMore && meeting.is_finished'));
     assert.ok(show.includes('maxLength={sayMax}'));
-    assert.ok(show.includes('Decisões e intervenções relevantes') && show.includes('Diagnóstico técnico'));
+    assert.ok(show.includes('Diagnóstico técnico') && !show.includes('Decisões e intervenções relevantes'), 'decisões técnicas só em diagnóstico');
+    for (const tab of ['"ata", "Ata"', '"transcricao", "Transcrição"', '"consumos", "Consumos"']) assert.ok(show.includes(tab), `falta o separador ${tab}`);
+    assert.ok(show.includes('Iniciar captação') && !show.includes('Repetir captura') && !show.includes('Pedir verificação'), 'o início manual só existe onde o worker o aceita (a aguardar autorização)');
     assert.ok(show.includes('estimado') && show.includes('medido localmente'), 'o consumo distingue estimativas de medições locais');
 });
 
@@ -89,4 +91,15 @@ test('lib: eventos sem repetidos e por ordem; polling só antes do fim; consumo 
     assert.strictEqual(incomplete[0].incomplete, true);
     assert.strictEqual(lib.usageRows({ unknown: ['stt_seconds'], incomplete: true })[0].value, 'Desconhecido');
     assert.deepStrictEqual(lib.usageRows(null), []);
+});
+
+// LF-100853: no detalhe da reunião, os links (voltar e descarregar) eram dourado
+// claro sobre branco (~1.9:1) e tinham 17 px de altura no telemóvel.
+test('LF-100853: links do detalhe legíveis (accent-ink) e com 44 px no telemóvel', () => {
+    const src = read('resources/js/Pages/Mida/Reunioes/Show.jsx');
+    assert.doesNotMatch(src, /\btext-accent(?!-)/, 'texto dourado claro sobre branco: usar text-accent-ink');
+    const back = src.match(/className="([^"]*)">\s*← Reuniões da Mida/);
+    assert.ok(back && /\bmin-h-11\b/.test(back[1]), 'link «← Reuniões da Mida» sem min-h-11');
+    const dl = src.match(/<a className="([^"]*)" href=\{route\("mida-meetings\.artifact"/);
+    assert.ok(dl && /\bmin-h-11\b/.test(dl[1]) && /\btext-accent-ink\b/.test(dl[1]), 'links de descarga sem min-h-11 / text-accent-ink');
 });

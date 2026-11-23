@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use ZipArchive;
+use App\Support\ReceiptZip;
 
 class CommissionReceiptController extends Controller
 {
@@ -332,6 +332,14 @@ class CommissionReceiptController extends Controller
             abort(403, 'Não tem permissão para aceder a esta comissão.');
         }
 
+        // LF-100679 — apagar tem a regra do upload(): o próprio, a Direção
+        // Financeira ou o CEO. As chefias veem o recibo da equipa
+        // (canAccessCommission) mas não o apagam.
+        $user = Auth::guard('web')->user();
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO']) && (int)$commission->user_id !== (int)$user->id) {
+            abort(403, 'Só pode apagar recibos das suas próprias comissões.');
+        }
+
         // LF-100421 — o recibo de uma comissão paga não se apaga: apagar
         // repunha «Pendente de Recibo» e, tirado o último recibo pago, o mês
         // deixava de estar fechado e podia ser regenerado. Mesma regra do
@@ -356,8 +364,11 @@ class CommissionReceiptController extends Controller
             DB::beginTransaction();
 
             // Delete document and file
-            if ($receipt->document_id) {
-                DocumentStorageService::deleteDocument($receipt->document);
+            // LF-100724 — um ficheiro que o disco recusa apagar desfaz tudo (o
+            // estado da comissão não volta atrás com o recibo ainda lá).
+            if ($receipt->document_id && $receipt->document
+                && ! DocumentStorageService::deleteDocument($receipt->document)) {
+                throw new \RuntimeException('Não foi possível apagar o ficheiro. Tente novamente; se voltar a acontecer, contacte o suporte.');
             }
 
             // Update commission status back to pending-receipt
@@ -660,9 +671,11 @@ class CommissionReceiptController extends Controller
             }
 
             // Filter by receipt status
-            if ($validated['receipt_status'] === 'with_receipt') {
+            // LF-100891 — optional: the screen sends it only for «com recibo» (it was a 500 without it).
+            $receiptStatus = $validated['receipt_status'] ?? null;
+            if ($receiptStatus === 'with_receipt') {
                 $query->has('receipt');
-            } elseif ($validated['receipt_status'] === 'without_receipt') {
+            } elseif ($receiptStatus === 'without_receipt') {
                 $query->doesntHave('receipt');
             }
 
@@ -677,17 +690,7 @@ class CommissionReceiptController extends Controller
 
             $commissions = $query->get();
 
-            // Create ZIP file
-            $zipPath = storage_path('app/temp/receipts_' . now()->format('YmdHis') . '.zip');
-            $zipDir = dirname($zipPath);
-            if (!is_dir($zipDir)) {
-                mkdir($zipDir, 0755, true);
-            }
-
-            $zip = new ZipArchive();
-            if ($zip->open($zipPath, ZipArchive::CREATE) !== TRUE) {
-                throw new \Exception('Cannot create ZIP file');
-            }
+            $zip = new ReceiptZip('receipts');
 
             foreach ($commissions as $commission) {
                 if (!$commission->receipt || !$commission->receipt->document_id || !$commission->receipt->document) {
@@ -711,24 +714,24 @@ class CommissionReceiptController extends Controller
                         }
                     }
                     
-                    $fileName = sprintf(
-                        '%s_%02d_%d_receipt.%s',
-                        str_replace(' ', '_', $commission->user->name ?? 'unknown'),
-                        $commission->month,
-                        $commission->year,
-                        $extension
-                    );
-                    $zip->addFromString($fileName, $fileData['contents']);
+                    $zip->add(ReceiptZip::entryName($commission->user->name ?? null, (int) $commission->user_id, (int) $commission->month, (int) $commission->year, (int) $commission->id, $extension), $fileData['contents']);
                 } catch (\Exception $e) {
                     Log::warning("Skipping receipt for commission {$commission->id}: " . $e->getMessage());
                     continue;
                 }
             }
 
-            $zip->close();
+            if ($zip->count() === 0) {
+                $zip->discard();
 
-            return response()->download($zipPath)->deleteFileAfterSend(true);
+                return response('Não há recibos para exportar com estes filtros.', 404, ['Content-Type' => 'text/plain; charset=UTF-8']);
+            }
+
+            return $zip->download('recibos-comissoes-'.now()->format('Y-m-d').'.zip');
         } catch (\Exception $e) {
+            if (isset($zip)) {
+                $zip->discard();
+            }
             Log::error('Error exporting receipts: ' . $e->getMessage());
             abort(500, 'Error exporting receipts');
         }

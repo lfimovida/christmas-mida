@@ -541,6 +541,9 @@ class PortalRobotSessionTest extends TestCase
         $this->assertStringContainsString('A sessão foi cancelada a seu pedido', $email['html']);
 
         // the client got in, but the login time ran out before the robot started: the service logged out first
+        // LF-101121: the history line is stamped to the second; freeze the clock so a second tick between the
+        // callback and the assertion cannot make it differ (seen 18/11 on 34bcac4 and 22/11 on 7f8fe40)
+        $this->freezeSecond();
         $other = $this->process();
         $s2 = $this->openSession($other);
         $this->serviceCallback($s2->uuid, 'failed', ['reason' => 'login_timeout', 'phase' => 'login'])->assertOk();
@@ -923,6 +926,32 @@ class PortalRobotSessionTest extends TestCase
                 ->where('portalRobot.sessions.0.status', 'done'));
     }
 
+    public function test_lf100660_a_hand_upload_in_a_shared_slot_stops_offering_both_of_its_documents(): void
+    {
+        $proposal = $this->process();
+        $token = $proposal->docs_request_token;
+        $irsSlot = (int) \App\Models\FundingRequiredDocument::forType('Financiamento a 100%')->where('title', 'Declaração de IRS + Nota de Liquidação')->value('id');
+        // the client uploads one IRS file by hand: it does not say which of the two it is
+        $this->post(route('public.docs.upload', $token), [
+            'required_document_id' => $irsSlot,
+            'account_holder_id'    => $this->holder($proposal)->id,
+            'file'                 => \Illuminate\Http\UploadedFile::fake()->create('irs.pdf', 40, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+
+        $offered = [];
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertInertia(function (AssertableInertia $page) use (&$offered) {
+                $offered = collect($page->toArray()['props']['portalRobot']['offers'] ?? [])->where('portal', 'at')->flatMap(fn ($o) => array_column($o['docs'], 'doc'))->all();
+            });
+        $this->assertNotContains('at_irs', $offered);
+        $this->assertNotContains('at_liquidacao', $offered, 'the slot was submitted by hand: the other half is not offered either');
+        // the other portal documents are still on offer
+        $this->assertContains('at_domicilio', $offered);
+
+        $this->start($proposal, 'at', ['at_liquidacao'])->assertStatus(422);
+        $this->start($proposal, 'at', ['at_domicilio'])->assertCreated();
+    }
+
     /** The same vector is checked on the Node side (tools/portal-robot/test/stream-unit.test.mjs). */
     public function test_the_signature_matches_the_stream_service_byte_for_byte(): void
     {
@@ -1141,5 +1170,86 @@ class PortalRobotSessionTest extends TestCase
         $placeholder = \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
         $this->assertCount(1, array_filter($all, fn ($d) => str_starts_with((string) $d, "Robô dos portais: entrou no Portal das Finanças (titular {$placeholder}) às ")));
         $this->assertCount(1, array_filter($all, fn ($d) => str_contains((string) $d, "(titular {$first->name}) às ")), 'the 1st holder keeps hers');
+    }
+
+    // -- LF-100869: offer rules no test pinned (audit round 2, mutants on main a824dfb6b) --
+
+    /** Mutant P1 (`rgpdWithdrawn()` dropped from offer()): a holder who withdrew consent gets no portal session. */
+    public function test_lf100869_a_process_whose_consent_was_withdrawn_offers_no_portal_session(): void
+    {
+        $proposal = $this->process();
+        $holder = $this->holder($proposal);
+        $this->assertNotSame([], PortalRobotSessionService::offer($proposal->fresh()), 'live control: offered before the withdrawal');
+
+        // signed, then withdrawn; the stage has not moved yet
+        \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)->update(['rejected_at' => now()]);
+        $this->assertTrue($proposal->fresh()->rgpdWithdrawn());
+
+        $this->assertSame([], PortalRobotSessionService::offer($proposal->fresh()));
+        [$session, $message] = PortalRobotSessionService::start($proposal->fresh(), $holder, 'at', ['at_irs']);
+        $this->assertNull($session);
+        $this->assertNotNull($message);
+        $this->assertSame(0, PortalRobotSession::count());
+    }
+
+    /** Mutant P5 (per-holder filter dropped from slotFilled()): the 1st holder's certificate does not fill the 2nd holder's slot. */
+    public function test_lf100869_one_holders_upload_does_not_fill_the_other_holders_slot(): void
+    {
+        $proposal = $this->process();
+        $first = $this->holder($proposal);
+        $second = new AccountHolder();
+        $second->forceFill([
+            'funding_proposal_id' => $first->funding_proposal_id,
+            'name'                => 'Rui Ferreira',
+            'email'               => 'rui.ferreira@cliente.test',
+            'phone_number'        => '912345679',
+            'first_holder'        => false,
+            'nif'                 => '123456789',
+        ])->save();
+        (new \App\Models\ProposalRgpdConsent())->forceFill([
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $second->id,
+            'client_email'      => $second->email,
+            'client_name'       => $second->name,
+            'token'             => 'rgpd' . bin2hex(random_bytes(12)),
+            'sent_at'           => now()->subDays(30),
+            'signed_at'         => now()->subDays(29),
+        ])->save();
+
+        $slot = \App\Models\FundingRequiredDocument::forType('Financiamento a 100%')->where('title', 'Certidão de Domicílio Fiscal – AT')->firstOrFail();
+        (new Document())->forceFill(['proposal_id' => $proposal->id, 'funding_required_document_id' => $slot->id, 'account_holder_id' => $first->id, 'name' => 'domicilio.pdf', 'path' => 'x/domicilio.pdf'])->save();
+
+        $offer = PortalRobotSessionService::offer($proposal->fresh());
+        $this->assertNotContains('at_domicilio', $offer[$first->id]['at'] ?? []);
+        $this->assertContains('at_domicilio', $offer[$second->id]['at'] ?? [], 'the 2nd holder still owes his own certificate');
+    }
+
+    /** Mutant P6 (`purged_at` ignored by slotFilled()): a hand upload the platform purged no longer fills the slot. */
+    public function test_lf100869_a_purged_hand_upload_is_offered_again(): void
+    {
+        $proposal = $this->process();
+        $holder = $this->holder($proposal);
+        $slot = \App\Models\FundingRequiredDocument::forType('Financiamento a 100%')->where('title', 'Certidão de Domicílio Fiscal – AT')->firstOrFail();
+        $doc = new Document();
+        $doc->forceFill(['proposal_id' => $proposal->id, 'funding_required_document_id' => $slot->id, 'account_holder_id' => $holder->id, 'name' => 'domicilio.pdf', 'path' => 'x/domicilio.pdf'])->save();
+        $this->assertNotContains('at_domicilio', PortalRobotSessionService::offer($proposal->fresh())[$holder->id]['at'] ?? []);
+
+        Document::whereKey($doc->id)->update(['purged_at' => now()]);
+
+        $this->assertContains('at_domicilio', PortalRobotSessionService::offer($proposal->fresh())[$holder->id]['at'] ?? []);
+    }
+
+    /** Mutant P17 (daily limit counts every session ever): sessions from two days ago do not use up today's tries. */
+    public function test_lf100869_the_daily_limit_counts_only_the_last_24_hours(): void
+    {
+        config(['portal_robot.stream.daily_limit' => 1]);
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->postJson(route('public.docs.portal.cancel', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]), [], $this->tab())->assertOk();
+        $this->start($proposal)->assertStatus(422);
+
+        PortalRobotSession::whereKey($session->id)->update(['created_at' => now()->subDays(2)]);
+
+        $this->start($proposal)->assertCreated();
     }
 }

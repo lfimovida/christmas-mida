@@ -75,6 +75,9 @@ export const REFUSAL_SHAPE: Record<string, RefusalShape> = {
   '/equipa/criar': '403',
   // ProcessManagementAccess (404 para quem não tem o módulo)
   '/processos': '404',
+  // OrganogramaAccess (LF-100694, #965): Consultor/Formando sem equipa → 404
+  // (medido na corrida nocturna de 11/11, f8e4ce519; LF-100727)
+  '/organograma': '404',
   // StaffManagementAccess → painel
   '/equipa': '/painel',
 };
@@ -90,6 +93,38 @@ export const IGNORED_HOME_LINKS: { pattern: RegExp; why: string }[] = [
   },
   { pattern: /^\/consultor\//, why: 'microsite público do próprio consultor (regression/rede/microsite-lead)' },
 ];
+
+/**
+ * Links-acção da página inicial: não são páginas, fazem uma coisa e
+ * redireccionam. Ao contrário de IGNORED_HOME_LINKS, só contam como «na
+ * matriz» para um papel que ABRE o destino (`allowed`; uma chave de
+ * `redirects` não chega: o papel é mandado para outro lado). Um papel que mostre o cartão sem poder abrir o destino fica
+ * vermelho, em vez de passar calado (nota do Ricardo no #1051).
+ */
+export const HOME_ACTION_LINKS: { pattern: RegExp; target: string; why: string }[] = [
+  {
+    // LF-100707 (#1040): o cartão «Emitir Propostas» limpa a proposta em
+    // sessão e redirecciona para o sector de negócio.
+    pattern: /^\/proposta\/resetar-e-redirecionar$/,
+    target: '/proposta/sector-de-negocio',
+    why: 'acção (limpa a proposta em sessão e redirecciona)',
+  },
+];
+
+/** Links da página inicial que a matriz do papel não explica (vazio = coerente). */
+export function homeLinksOutsideMatrix(
+  links: string[],
+  access: { allowed: string[]; redirects?: Record<string, string> },
+  knownWrong: string[] = [],
+): string[] {
+  const inMatrix = (p: string) => access.allowed.includes(p) || p in (access.redirects ?? {});
+  return links.filter((l) => {
+    if (inMatrix(l) || knownWrong.includes(l)) return false;
+    if (IGNORED_HOME_LINKS.some((i) => i.pattern.test(l))) return false;
+    const action = HOME_ACTION_LINKS.find((a) => a.pattern.test(l));
+    return !(action && access.allowed.includes(action.target));
+  });
+}
 
 // Rotas com guarda de papel explícita — a base das recusas.
 const GUARDED = [
@@ -408,7 +443,10 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/lembretes/aniversarios',
       '/lembretes/apolices-em-risco',
     ],
-    refused: GUARDED,
+    // LF-100727: desde o #965 (LF-100694) o Consultor sem ninguém ativo abaixo
+    // não lê o organograma (OrganogramaAccess::TEAM_ONLY_ROLES); a conta de
+    // teste não tem equipa. Um Consultor com equipa continua a vê-lo.
+    refused: [...GUARDED, '/organograma'],
   },
   trainee: {
     measured: true,
@@ -428,7 +466,8 @@ export const ACCESS: Record<RoleKey, Access> = {
       '/analise-performance/pessoal',
       '/comissoes',
     ],
-    refused: [...GUARDED, '/imobiliario/processos'],
+    // LF-100727: o Formando sem equipa deixou de ler o organograma (#965, LF-100694).
+    refused: [...GUARDED, '/imobiliario/processos', '/organograma'],
   },
   academyDirector: {
     measured: true,
@@ -489,6 +528,67 @@ export const ACCESS: Record<RoleKey, Access> = {
   inactive: { measured: true, allowed: [], refused: [] },
   deactivationTarget: { measured: true, allowed: [], refused: [] },
 };
+
+/**
+ * Ecrãs de morada fixa corrigidos nos fins-de-semana de 14-15/11/2026 que o
+ * smoke não abria (LF-100898, parte A). MEDIDOS na staging `lf-staging-authz`
+ * a 15/11/2026 (main `a824dfb6b`), um GET por papel e por caminho: `abre` =
+ * 200, mesma morada, componente Inertia, zero erros de consola/rede; os
+ * restantes papéis com sessão foram mandados para a página inicial (200 em
+ * /pagina-inicial), e entram em `refused` quando `refuse` é verdadeiro.
+ *   - `refuse: false` em /equipa/criar: a forma da recusa varia com o papel
+ *     (403 para Gestor de Equipa de Crédito/DE/DDJ — já em `refused` —, redirect
+ *     para /painel nos outros) e REFUSAL_SHAPE é por caminho; não se mede aqui.
+ *   - `refuse: false` em /pagamentos/meus-recibos e /tickets: abrem a todos.
+ * Fora desta lista, medido e deixado de fora: /proposta/rascunhos (redirecciona
+ * para /proposta/sector-de-negocio em todos os papéis).
+ */
+const ALL_ROLES = (Object.keys(ACCESS) as RoleKey[]).filter((r) => r !== 'inactive' && r !== 'deactivationTarget');
+const WEEKEND_PAGES: { path: string; opens: RoleKey[]; refuse: boolean }[] = [
+  ...['turmas', 'documentos', 'quizzes', 'rascunhos', 'calendario'].map((a) => ({
+    path: `/academia/${a}/criar`,
+    opens: ['ceo', 'superAdmin', 'academyDirector'] as RoleKey[],
+    refuse: true,
+  })),
+  ...['turmas', 'documentos', 'calendario'].map((a) => ({
+    path: `/academia/formador/${a}/criar`,
+    opens: ['academyDirector', 'trainer'] as RoleKey[],
+    refuse: true,
+  })),
+  ...['quizzes', 'rascunhos'].map((a) => ({
+    path: `/academia/formador/${a}/criar`,
+    opens: ['ceo', 'superAdmin', 'academyDirector', 'trainer'] as RoleKey[],
+    refuse: true,
+  })),
+  { path: '/admin/manual/criar', opens: ['ceo', 'superAdmin', 'operationsDirector', 'marketingDirector'], refuse: true },
+  { path: '/admin/noticias/criar', opens: ['ceo', 'superAdmin', 'operationsDirector', 'marketingDirector'], refuse: true },
+  { path: '/admin/tickets', opens: ['ceo', 'superAdmin'], refuse: true },
+  { path: '/comissoes/a-guardar', opens: ['ceo', 'financialDirector'], refuse: true },
+  {
+    path: '/comissoes/painel',
+    opens: ['ceo', 'nationalCoordinator', 'coordinator', 'northCoordinator', 'southCoordinator', 'financialDirector'],
+    refuse: true,
+  },
+  { path: '/whatsapp/por-associar', opens: ['ceo', 'creditManager'], refuse: true },
+  {
+    path: '/equipa/criar',
+    opens: ['ceo', 'operationsDirector', 'nationalCoordinator', 'financialDirector', 'adminCoordinator'],
+    refuse: false,
+  },
+  { path: '/pagamentos/meus-recibos', opens: ALL_ROLES, refuse: false },
+  { path: '/tickets', opens: ALL_ROLES, refuse: false },
+];
+for (const { path, opens, refuse } of WEEKEND_PAGES) {
+  if (refuse) REFUSAL_SHAPE[path] = '/pagina-inicial';
+  for (const role of ALL_ROLES) {
+    const access = ACCESS[role];
+    if (opens.includes(role)) {
+      if (!access.allowed.includes(path)) access.allowed.push(path);
+    } else if (refuse && !access.refused.includes(path)) {
+      access.refused.push(path);
+    }
+  }
+}
 
 /**
  * Área de administração / definições: cada papel abre só as suas. Só se
@@ -611,9 +711,10 @@ export const SETTINGS_OPEN: Record<Exclude<RoleKey, 'inactive' | 'deactivationTa
  *     Crédito, DE, DDJ): cartão do LF-1404; a rota só pede sessão (SimulationHistoryController).
  *   - /admin/mida/fontes (SuperAdmin): grupo `role:SuperAdmin`.
  *   - /organograma (Diretora Financeira, Coordenadora Administrativa): OrganogramaAccess::STAFF_ROLES
- *     (lista do André, 21/10); (Consultor): VisibilityScope::ROLES (LF-100323, André 24/09).
+ *     (lista do André, 21/10).
  *   - /bancos-mutuantes (Coordenadora Administrativa): cartão da área de administração.
- *   O /organograma do Formando NÃO entra: é o defeito LF-100694 (KNOWN_WRONG_HOME_LINKS).
+ * 11/11/2026 (LF-100727): o /organograma do Consultor saiu daqui — desde o #965
+ * (LF-100694) o Consultor e o Formando sem equipa já não o veem (estão em `refused`).
  */
 export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
   ceo: [
@@ -771,7 +872,6 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
   districtDirector: ['/simulacoes/historico'],
   financialDirector: ['/organograma'],
   adminCoordinator: ['/organograma', '/bancos-mutuantes'],
-  consultant: ['/organograma'],
 };
 
 /**
@@ -781,6 +881,5 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
  * e de e2e/KNOWN-BUGS.md.
  */
 export const KNOWN_WRONG_HOME_LINKS: Partial<Record<RoleKey, { path: string; id: string }[]>> = {
-  // André 09/11: o Formando não devia ver o organograma (entra por VisibilityScope::ROLES).
-  trainee: [{ path: '/organograma', id: 'LF-100694' }],
+  // Vazio desde 11/11/2026: o LF-100694 (organograma do Formando) foi corrigido no #965.
 };

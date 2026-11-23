@@ -70,7 +70,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                                     ? "Enviámos a simulação para o seu email."
                                     : "Registámos o seu pedido para receber a simulação por email."
                                 : null,
-                            requestCall ? "Um gestor de crédito vai contactá-lo em breve." : null,
+                            requestCall ? "Registámos o seu pedido de contacto." : null,
                         ]
                             .filter(Boolean)
                             .join(" ")}
@@ -136,7 +136,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                     </div>
 
                     <div className="space-y-2">
-                        <label className="flex items-start gap-3 cursor-pointer">
+                        <label className="flex min-h-11 sm:min-h-0 items-start gap-3 cursor-pointer">
                             <input
                                 type="checkbox"
                                 checked={data.request_email}
@@ -145,7 +145,7 @@ export default function ContactRequestCard({ contactRequest = {}, marketingConse
                             />
                             <span className="text-sm text-neutral-800">Enviar-me esta simulação por email</span>
                         </label>
-                        <label className="flex items-start gap-3 cursor-pointer">
+                        <label className="flex min-h-11 sm:min-h-0 items-start gap-3 cursor-pointer">
                             <input
                                 type="checkbox"
                                 checked={data.request_call}

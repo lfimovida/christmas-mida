@@ -51,10 +51,14 @@ class SecondHolderTest extends TestCase
         $this->seed(FundingRequiredDocumentsSeeder::class);
         $this->seed(EmailNotificationTypesSeeder::class);
 
-        $this->creditManager = User::factory()->create();
+        // Fixed names (LF-101109): several tests assert that «Maria» (the added
+        // 2.º titular) is gone from every log row and history line of the
+        // process. A random faker name such as «Mariana …» for a staff user
+        // tripped those assertions on rows that rightly keep that user's name.
+        $this->creditManager = User::factory()->create(['name' => 'Gestora Crédito Teste', 'email' => 'gestora.credito@teste.pt']);
         $this->creditManager->assignRole('CreditManager');
 
-        $this->consultant = User::factory()->create();
+        $this->consultant = User::factory()->create(['name' => 'Consultor Teste', 'email' => 'consultor@teste.pt']);
         $this->consultant->assignRole('Consultant');
     }
 
@@ -590,6 +594,38 @@ class SecondHolderTest extends TestCase
 
         $this->assertSame(0, Document::where('account_holder_id', $holder->id)->count());
         $this->assertSame(0, ProposalRgpdConsent::where('account_holder_id', $holder->id)->count());
+    }
+
+    /**
+     * LF-100724 — um disco que recusa apagar o ficheiro do titular: o titular
+     * NÃO é removido (antes era, e a linha do documento ficava sem processo nem
+     * titular, fora do alcance de qualquer purge), e diz-se porquê.
+     */
+    public function test_a_disk_that_refuses_the_holders_file_keeps_the_holder_and_says_so(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $this->addHolder($this->creditManager, $proposal);
+
+        $fresh = Proposal::find($proposal->id);
+        $fresh->loadProposalDetails();
+        $holder = $fresh->proposalDetails->accountHolders()->where('first_holder', false)->first();
+        $document = Document::create([
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'name'              => 'dele.pdf',
+            'path'              => 'documents/dele-recusado.pdf',
+        ]);
+
+        $refuses = \Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class)->shouldIgnoreMissing();
+        $refuses->shouldReceive('exists')->with('documents/dele-recusado.pdf')->andReturn(true);
+        $refuses->shouldReceive('delete')->with('documents/dele-recusado.pdf')->andReturn(false);
+        \Illuminate\Support\Facades\Storage::set('private', $refuses);
+
+        $this->removeAddedHolder($this->creditManager, $proposal)
+            ->assertSessionHasErrors('titular');
+
+        $this->assertNotNull(\App\Models\AccountHolder::find($holder->id), 'o titular foi removido com o ficheiro dele ainda no disco');
+        $this->assertSame($holder->id, $document->fresh()?->account_holder_id);
     }
 
     /** Uma linha de `notifications` com a forma que o BaseNotification::toArray() grava. */

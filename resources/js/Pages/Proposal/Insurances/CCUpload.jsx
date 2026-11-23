@@ -5,15 +5,20 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
 import { useEffect, useState } from "react";
-import { router, usePage } from "@inertiajs/react";
+import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession } from "@/Utils/draftStorage";
-import { afterIssueRouteName } from "@/Utils/afterIssue";
 import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
+import { isHolderLine, rgpdRequestCount } from "@/lib/insuranceRgpd";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
-    const routeAccess = usePage().props?.routeAccess;
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false, rgpdConsent = null, contactPreferencesNotice = false }) {
     const [uploadedFiles, setUploadedFiles] = useState({});
+    // LF-1113 fase 1b — o pedido de consentimento RGPD de cada pessoa sai sempre ao
+    // submeter (LF-1773, 19/11: o bloco é só informação, sem visto nem motivo).
+    const rgpdPeople = rgpdConsent?.people ?? [];
+    // Training mode (Trainee) never sends anything: no count.
+    const rgpdMock = Boolean(rgpdConsent?.mock);
+    const rgpdRequests = rgpdRequestCount(rgpdPeople, rgpdMock);
     const [isSubmitting, setIsSubmitting] = useState(false);
     // LF-100561 — the «Ação interrompida» notice belongs to this page.
     useEffect(() => dismissDroppedAction, []);
@@ -91,12 +96,9 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                     message: 'Proposta emitida com sucesso!',
                     type: 'success',
                 });
-                // «Rever Propostas» quando a rota deixa entrar; senão a página
-                // inicial — nunca um 404 a seguir a emitir (LF-1503).
-                router.visit(route(afterIssueRouteName(routeAccess)), {
-                    preserveState: false,
-                    preserveScroll: false,
-                });
+                // LF-1756 — o servidor já redireciona para «Rever Propostas» ou
+                // para a página inicial (LF-1503, ReviewProposalsAccess); uma
+                // segunda visita aqui só repetia o pedido.
             },
             onError: (errors) => {
                 setIsSubmitting(false);
@@ -177,6 +179,58 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
 
                     {/* LF-249 — secção exclusiva para anexar um documento importante. */}
                     <ImportantDocumentUploader existingDocument={importantDocument} />
+
+                    {/* LF-1113 fase 1b — o pedido de consentimento RGPD de cada pessoa sai ao submeter. */}
+                    {rgpdConsent && rgpdPeople.length > 0 && (
+                        <section className="rounded-2xl border border-neutral-200 bg-white p-5" aria-labelledby="rgpd-consent-heading">
+                            <h2 id="rgpd-consent-heading" className="text-base font-bold text-black">Consentimento RGPD</h2>
+                            <p className="mt-1 text-sm text-neutral-600">
+                                {rgpdMock
+                                    ? "Em modo de treino nenhum pedido é enviado. Numa proposta real, cada pessoa recebe um pedido no seu email quando a proposta é submetida."
+                                    : "Depois de submeter, cada pessoa recebe por email um pedido de consentimento RGPD. Se o CC dessa pessoa já foi lido neste assistente, o pedido indica quando e por quem, e pede-lhe que confirme a autorização que deu. Se alguém recusar, a proposta é cancelada e os documentos e dados pessoais são apagados."}
+                            </p>
+                            <ul className="mt-3 divide-y divide-neutral-200">
+                                {rgpdPeople.map((person) => {
+                                    const canSend = person.email_valid !== false;
+                                    return (
+                                        <li key={person.index} className="min-w-0 py-3">
+                                            <div className="font-bold text-black">{person.name || 'Pessoa sem nome'}</div>
+                                            <div className="text-xs text-neutral-600">{person.role}{person.role.startsWith('Tomador e') ? ' · um só pedido' : ''}</div>
+                                            <div className="break-all text-sm text-neutral-600">{person.email || 'Sem email'}</div>
+                                            {/* LF-1773 — the holder's request also asks how they prefer to be contacted. */}
+                                            {rgpdConsent.contact && isHolderLine(person) && (
+                                                <div className="mt-1 text-xs text-neutral-700">Também escolhe como prefere ser contactado.</div>
+                                            )}
+                                            {!canSend && (
+                                                <div role="alert" className="mt-1 text-xs font-bold text-warning">
+                                                    {person.email
+                                                        ? 'Email inválido — o pedido não sai. Corrija o email no passo da pessoa.'
+                                                        : 'Sem email — o pedido não sai. Indique o email no passo da pessoa.'}
+                                                </div>
+                                            )}
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                            <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
+                                {rgpdMock
+                                    ? 'Modo de treino: nenhum pedido sai ao submeter.'
+                                    : rgpdRequests === 0
+                                        ? 'Nenhum pedido sai ao submeter.'
+                                        : rgpdConsent.contact
+                                            // LF-1773: the holder's request goes by «proposta recebida», the others by the RGPD request.
+                                            ? `${rgpdRequests} ${rgpdRequests === 1 ? 'pedido sai' : 'pedidos saem'} ao submeter.`
+                                            : `${rgpdRequests} ${rgpdRequests === 1 ? 'pedido sai' : 'pedidos saem'} ao submeter, pelo modelo «Seguros — Pedido de Consentimento RGPD à Pessoa» das Configurações de Email.`}
+                            </p>
+                        </section>
+                    )}
+
+                    {/* LF-1773 — a holder without an RGPD request of their own (company, or the RGPD flag off). */}
+                    {contactPreferencesNotice && (
+                        <p className="rounded-lg bg-neutral-100 px-3 py-2 text-sm text-neutral-700" data-testid="contact-preferences-notice">
+                            Ao submeter, o tomador recebe um email para escolher como prefere ser contactado.
+                        </p>
+                    )}
                 </div>
 
                 <div className="flex flex-wrap mt-8 gap-2">

@@ -52,6 +52,14 @@ parameters:
   - name: robotRegistry
     type: string
     default: ''
+  # Security follow-up of #976 (PROD): the digests of those images (sha256:...);
+  # the robot deploy refuses to run them by tag alone
+  - name: robotDigest
+    type: string
+    default: ''
+  - name: sessionDigest
+    type: string
+    default: ''
   # LF-100614 (PROD): only the portal robot's Service (Deploy_Prod_Robot stage)
   - name: robotOnly
     type: boolean
@@ -150,6 +158,7 @@ steps:
         PROXY=""; [[ "$VIA_TAILNET" == True ]] && PROXY="socks5://localhost:1055"
         env -u ALL_PROXY ROBOT_SVC="${{ parameters.robotSvcUuid }}" ROBOT_HOST="$ROBOT_HOST" \
           APP_NETWORK="${{ parameters.appNetwork }}" REGISTRY="${{ parameters.robotRegistry }}" TAG="$TAG" \
+          ROBOT_DIGEST="${{ parameters.robotDigest }}" SESSION_DIGEST="${{ parameters.sessionDigest }}" \
           COOLIFY_BASE="$BASE" COOLIFY_PROXY="$PROXY" SETTLE_SECONDS="${{ parameters.settleSeconds }}" \
           bash deploy/deploy-portal-robot.sh deploy
         exit 0

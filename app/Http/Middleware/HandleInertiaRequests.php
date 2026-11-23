@@ -8,7 +8,11 @@ use App\Support\MidaVisualAssets;
 use App\Support\RouteRoleGate;
 use App\Support\VisualDesignerAccess;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Inertia\Middleware;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class HandleInertiaRequests extends Middleware
 {
@@ -107,9 +111,13 @@ class HandleInertiaRequests extends Middleware
                 // painel/consulta-contratos): o cartão da página inicial e o
                 // atalho no separador Contratos da Diretora Financeira.
                 'consultantContracts' => RouteRoleGate::allows($user, 'consultant-contracts.index'),
+                // LF-1656 — «Contabilidade» (flag + CEO/DF, a guarda das rotas).
+                'accounting' => \App\Support\AccountingAccess::allows($user),
                 // LF-100372 — o envelope do topo (caixa inteligente): a mesma
                 // guarda da rota process-email.inbox.
                 'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
+                // LF-1558 — Marketing → Estúdio (flag + Configurações Gerais).
+                'marketingStudio' => \App\Support\MarketingStudioAccess::allows($user),
                 // LF-100512 — «Reuniões da Mida» no menu: a mesma regra da
                 // MidaMeetingPolicy::viewAny (Definições Gerais, só CEO por omissão).
                 'midaMeetings' => \App\Support\MidaMeetingAccess::allows($user),
@@ -189,6 +197,10 @@ class HandleInertiaRequests extends Middleware
             // Azure Speech tier available (key configured) → the voice, where the role has one,
             // uses the neural pt-PT voice + lip-sync instead of the browser APIs.
             'midaSpeech' => $midaVoice && (bool) config('services.mida.speech.key'),
+            // LF-1919 — MIDA_VOICE_ENGINE=realtime with endpoint+key configured: the voice
+            // is Azure OpenAI gpt-realtime (speech-to-speech) instead of the chain above.
+            'midaRealtime' => $midaVoice && \App\Services\Mida\MidaRealtimeSession::enabled()
+                && \App\Services\Mida\MidaRealtimeSession::configured(),
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
@@ -224,13 +236,15 @@ class HandleInertiaRequests extends Middleware
             // read from DashboardAccess's own route→roles map so a homepage
             // card and the gate can never disagree. DashboardCard and
             // ContractsCard render nothing for a denied target instead of
-            // leading to "Acesso Negado". Homepage only — the only page that
-            // draws those cards; null everywhere else.
+            // leading to "Acesso Negado". Homepage and the /painel routes
+            // (CEODashboard hides denied tabs, LF-1795); null everywhere else.
             // Route::has(): o mapa pode classificar uma rota antes de ela
             // existir (uma rota que chega noutro PR em voo — ver o comentário
             // de 'dashboard.close'). Nomear ao cliente uma rota que não existe
             // não esconde cartão nenhum e rebenta em quem tente route($nome).
-            'deniedDashboardPanels' => $user && $request->routeIs('homepage')
+            // LF-1795: também nas rotas do painel, onde o CEODashboard (que serve
+            // o CEO e o SuperAdmin) esconde os separadores recusados.
+            'deniedDashboardPanels' => $user && $request->routeIs('homepage', 'dashboard*')
                 ? array_keys(array_filter(
                     DashboardAccess::ROUTE_ROLES,
                     fn (array $roles, string $name) => \Illuminate\Support\Facades\Route::has($name)
@@ -260,7 +274,35 @@ class HandleInertiaRequests extends Middleware
             // resposta nos dois lados, por construção.
             'features' => [
                 'experimental' => Features::experimental(),
+                // LF-1683 — banda escura da Plataforma 2.0 (desligada por omissão).
+                'platformV2Shell' => Features::platformV2Shell(),
+                // LF-1710 — motor «Precisa de ti» (desligado por omissão).
+                'needsYou' => Features::needsYou(),
+                // LF-1687 — página inicial 2.0 do CEO (desligada por omissão).
+                'homeV2Ceo' => Features::homeV2Ceo(),
+                // LF-1681 — letra Geist da Plataforma 2.0 (desligada por omissão).
+                'platformV2Type' => Features::platformV2Type(),
+                // LF-1814 — línguas do seletor das páginas do cliente ([] = sem seletor).
+                'clientPageLanguages' => Features::clientPageLanguages(),
             ],
         ];
+    }
+
+    /**
+     * LF-1835 — uma visita Inertia que acaba num ficheiro (PDF/imagem servido
+     * em stream ou como download) tem `getContent()` vazio, e o Inertia
+     * responde-lhe com `back()`. Quando o «anterior» da sessão é esse mesmo
+     * ficheiro (aberto noutro separador; o site não manda Referer), o 302
+     * aponta para si próprio e o browser desiste ao fim de 20 voltas com
+     * status 0 — o «Pedido sem resposta (Network Error)». Um ficheiro não é
+     * uma página Inertia: abre-se com uma visita normal do browser.
+     */
+    public function onEmptyResponse(Request $request, Response $response): Response
+    {
+        if ($response instanceof StreamedResponse || $response instanceof BinaryFileResponse) {
+            return Inertia::location($request->fullUrl());
+        }
+
+        return parent::onEmptyResponse($request, $response);
     }
 }

@@ -15,16 +15,32 @@ class EnsureProposalSessionExists
      */
     public function handle(Request $request, Closure $next)
     {
-        // Entry points that create the session themselves: the sector chooser and
-        // the funding shortcut that skips it (LF-148).
-        if (in_array($request->route()->getName(), ['proposal.business-sector', 'proposal.start-funding'], true)) {
+        // Entry points that start the wizard without an existing proposal.
+        //
+        // LF-1909 — the account drafts (LF-324) live in proposal_drafts, not in
+        // the wizard session: listing, restoring (it writes the whole session),
+        // importing an old localStorage draft and deleting one never read
+        // `proposal`. Behind this guard the first visit of a new session to
+        // «Rascunhos de Propostas» bounced to «Emitir Proposta» with «A sessão
+        // da proposta expirou», and only worked once the sector page had
+        // created the session. Saving a draft (proposal.drafts.store) reads the
+        // wizard session, so it stays guarded.
+        if (in_array($request->route()->getName(), [
+            'proposal.business-sector',
+            'proposal.reset-and-redirect',
+            'proposal.start-funding',
+            'proposal.drafts',
+            'proposal.restore-draft',
+            'proposal.drafts.import',
+            'proposal.drafts.destroy',
+        ], true)) {
             return $next($request);
         }
 
         // Check if the proposal session exists
         if (!$request->session()->has('proposal')) {
             return redirect()->route('proposal.business-sector')
-                             ->with('error', 'Your session has expired. Please start again.');
+                             ->with('error', 'A sessão da proposta expirou. Por favor, recomece.');
         }
 
         return $next($request);
