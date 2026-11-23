@@ -22,5 +22,6 @@
     "Ainda não te pedimos os documentos do imóvel.": "We have not asked you for the property documents yet.",
     "Ainda falta a assinatura do RGPD de um dos titulares. Assim que estiver assinada, podes voltar a carregar documentos.": "The GDPR consent of one of the holders has not been signed yet. Once it is signed, you can upload documents again.",
     "Este ficheiro foi adicionado pela tua gestora e não pode ser removido aqui. Se não estiver certo, fala com ela.": "This file was added by your credit manager and cannot be removed here. If it is not right, please contact her.",
-    "Este ficheiro já seguiu para o banco e não pode ser removido. Se houver um engano, fala com a tua gestora.": "This file has already been sent to the bank and cannot be removed. If there is a mistake, please contact your credit manager."
+    "Este ficheiro já seguiu para o banco e não pode ser removido. Se houver um engano, fala com a tua gestora.": "This file has already been sent to the bank and cannot be removed. If there is a mistake, please contact your credit manager.",
+    "O documento tem de ser um PDF ou uma fotografia (JPG ou PNG).": "The document must be a PDF or a photo (JPG or PNG)."
 }

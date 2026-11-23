@@ -842,7 +842,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
                 }
                 $current = Document::whereKey($propertyDoc->id)->lockForUpdate()->first();
                 if (! $current || ($refusal = PropertyDocumentRequestService::clientDeleteRefusal($current)) !== null) {
-                    return self::backToRequest()->withErrors(['file' => $refusal ?? 'Documento não encontrado.']);
+                    return self::backToRequest()->withErrors(['file' => $refusal ?? __('Documento não encontrado.')]);
                 }
                 // LF-100724 — o disco recusou: o ficheiro continua lá, não se diz que saiu.
                 if (! DocumentStorageService::deleteDocument($current)) {

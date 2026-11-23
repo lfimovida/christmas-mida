@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\MakesPropertyDocsProcesses;
@@ -102,6 +104,23 @@ class ClientPageLocaleTest extends TestCase
             ->from(route('public.docs.show', ['token' => $proposal->docs_request_token]))
             ->post(route('public.docs.upload', ['token' => $proposal->docs_request_token]), [])
             ->assertSessionHasErrors(['file' => 'The file field is required.']);
+    }
+
+    public function test_the_file_type_message_follows_the_language_too(): void
+    {
+        config()->set('features.client_page_languages', ['en']);
+        $proposal = $this->makeProcess(stage: 'Documentos requisitados', attributes: ['docs_approved_at' => null, 'docs_submitted_at' => null]);
+        $slot = FundingRequiredDocument::forType('Nova Aquisição')->where('is_per_holder', true)->firstOrFail();
+        $holderId = $proposal->proposalDetails()->first()->accountHolders()->value('id');
+
+        $this->withHeaders(['X-Client-Lang' => 'en'])
+            ->from(route('public.docs.show', ['token' => $proposal->docs_request_token]))
+            ->post(route('public.docs.upload', ['token' => $proposal->docs_request_token]), [
+                'required_document_id' => $slot->id,
+                'account_holder_id' => $holderId,
+                'file' => UploadedFile::fake()->create('notas.txt', 2, 'text/plain'),
+            ])
+            ->assertSessionHasErrors(['file' => 'The document must be a PDF or a photo (JPG or PNG).']);
     }
 
     private function inLocale(string $locale, \Closure $fn): string

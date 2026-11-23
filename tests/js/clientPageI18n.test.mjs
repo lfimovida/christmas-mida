@@ -238,12 +238,24 @@ test('o provider põe o cabeçalho no axios que o Inertia usa', () => {
 });
 
 const SERVER_FILES = ['app/Http/Controllers/DocumentUploadController.php', 'app/Services/PropertyDocumentRequestService.php'];
-const phpKeys = (src) => [...src.matchAll(/__\('((?:[^'\\]|\\.)*)'/g)].map((m) => m[1].replace(/\\'/g, "'"));
+const unquote = (s) => s.replace(/\\'/g, "'");
+// __(self::CONSTANTE) também é uma frase: resolve-se o texto da constante no
+// mesmo ficheiro (ex.: FILE_TYPE_MESSAGE, o erro de tipo de ficheiro).
+const phpKeys = (src) => {
+    const consts = Object.fromEntries([...src.matchAll(/const\s+(\w+)\s*=\s*'((?:[^'\\]|\\.)*)'\s*;/g)].map((m) => [m[1], unquote(m[2])]));
+    const literal = [...src.matchAll(/__\('((?:[^'\\]|\\.)*)'/g)].map((m) => unquote(m[1]));
+    const viaConst = [...src.matchAll(/__\(self::(\w+)\)/g)].map((m) => {
+        assert.ok(m[1] in consts, `__(self::${m[1]}): constante não encontrada`);
+        return consts[m[1]];
+    });
+    return [...literal, ...viaConst];
+};
 const colonVars = (s) => [...s.matchAll(/:(\w+)/g)].map((m) => m[1]).sort();
 test('lang/en.json: cada frase do servidor tem inglês, e nada sobra', () => {
     const en = JSON.parse(readFileSync(join(root, 'lang/en.json'), 'utf8'));
     const keys = new Set(SERVER_FILES.flatMap((f) => phpKeys(readFileSync(join(root, f), 'utf8'))));
     assert.ok(keys.size >= 20, `premissa: as frases foram encontradas (${keys.size})`);
+    assert.ok(keys.has('O documento tem de ser um PDF ou uma fotografia (JPG ou PNG).'), 'premissa: __(self::FILE_TYPE_MESSAGE) é lido');
     assert.deepEqual([...keys].filter((k) => !(k in en)), [], 'frase sem inglês (o cliente lia português)');
     assert.deepEqual(Object.keys(en).filter((k) => !keys.has(k)), [], 'inglês para uma frase que já não existe');
     for (const [k, v] of Object.entries(en)) assert.deepEqual(colonVars(v), colonVars(k), `variáveis diferentes: ${k}`);
