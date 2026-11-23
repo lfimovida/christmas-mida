@@ -9835,6 +9835,10 @@ class ProcessManagementController extends Controller
         $contacted = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
             ->get()
+            // LF-101139: toBase() — with no bank emailed yet, map() over an EMPTY
+            // Eloquent collection stays Eloquent, and diff() below then called getKey()
+            // on the bank-name strings: a 500 after the response was already saved.
+            ->toBase()
             ->map(fn ($l) => $bankIdentity->currentName($l->recipient_name, $l->bank_contact_id))
             ->filter()->unique()->values();
         $respondedNames = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
