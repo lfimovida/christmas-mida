@@ -19,7 +19,12 @@ const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "�
  * register as the credit RGPD page; starts from the answer in force.
  */
 export default function ContactPreferences({ token, firstName, insuranceName, email, phone, questions, answers, answeredByClient = false, savedAt, proposalCancelled = false, proposalState = null }) {
-    const { errors: pageErrors } = usePage().props;
+    const { errors: serverPageErrors } = usePage().props;
+    // LF-101108: Inertia's page errors can't be cleared from here; once the client closes the
+    // warning («Escolher…», a toggle) the errors of that response are no longer shown. The
+    // next response brings a new errors object, shown again.
+    const [dismissedPageErrors, setDismissedPageErrors] = useState(null);
+    const pageErrors = serverPageErrors === dismissedPageErrors ? {} : serverPageErrors;
     const { data, setData, post, processing: posting, errors, setError, clearErrors } = useForm({
         email: answers?.email ?? null,
         whatsapp: answers?.whatsapp ?? null,
@@ -104,17 +109,25 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
         save();
     };
 
-    const backToChoose = () => {
+    // LF-101108: closing the warning also drops a refused NIF (LF-101116) and the NIF typed:
+    // the warning is shown while that error is there, so it stayed open for good.
+    const closeWarning = () => {
         setWarnNone(false);
         clearErrors("contact");
+        clearErrors("contact_nif");
+        setNoneNif("");
+        setDismissedPageErrors(serverPageErrors);
+    };
+
+    const backToChoose = () => {
+        closeWarning();
         document.querySelector('[aria-labelledby="contact-q-email"] [role="radio"]')?.focus();
     };
 
     const choose = (field, value) => {
         setData(field, value);
         clearErrors(field);
-        setWarnNone(false);
-        clearErrors("contact");
+        closeWarning();
     };
 
     const rows = [

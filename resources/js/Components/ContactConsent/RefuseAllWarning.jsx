@@ -17,10 +17,17 @@ import { Button } from "@/Components/ui/button";
  */
 export default function RefuseAllWarning({ id, message, onBack, onConfirm, confirmLabel, busy = false, askNif = false, nif = "", onNifChange, nifLabel, nifError = null }) {
     const backRef = useRef(null);
+    const nifRef = useRef(null);
+    const mounted = useRef(false);
 
+    // Opened: the safe choice. LF-101108: a NIF the server refused (also after a repeated try,
+    // once the request is over) takes the focus to the field, so it can be corrected.
     useEffect(() => {
-        backRef.current?.focus();
-    }, []);
+        const first = !mounted.current;
+        mounted.current = true;
+        if (nifError && !busy) nifRef.current?.focus();
+        else if (first) backRef.current?.focus();
+    }, [nifError, busy]);
 
     return (
         <div
@@ -36,6 +43,7 @@ export default function RefuseAllWarning({ id, message, onBack, onConfirm, confi
                         {nifLabel}
                     </label>
                     <input
+                        ref={nifRef}
                         id={`${id}-nif`}
                         name="nif"
                         type="text"

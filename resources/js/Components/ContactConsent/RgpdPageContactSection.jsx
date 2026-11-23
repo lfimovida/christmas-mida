@@ -92,6 +92,8 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
             const action = pendingAction.current;
             pendingAction.current = null;
             setWarnNone(false);
+            // LF-101108: a new try; a refused NIF reopens the warning on its field.
+            clearErrors("contact_nif");
             action(answers);
             return;
         }
@@ -162,18 +164,24 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
         save();
     };
 
+    // LF-101108: closing the warning also drops a refused NIF (LF-101116) and the NIF typed:
+    // the warning is shown while that error is there, so it stayed open for good.
+    const closeWarning = () => {
+        setWarnNone(false);
+        pendingAction.current = null;
+        clearErrors("contact");
+        clearErrors("contact_nif");
+        setNoneNif("");
+    };
+
     const choose = (field, value) => {
         setData(field, value);
         clearErrors(field);
-        clearErrors("contact");
-        setWarnNone(false);
-        pendingAction.current = null;
+        closeWarning();
     };
 
     const backToChoose = () => {
-        setWarnNone(false);
-        pendingAction.current = null;
-        clearErrors("contact");
+        closeWarning();
         focusFirstQuestion();
     };
 
