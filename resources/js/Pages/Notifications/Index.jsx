@@ -58,6 +58,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'new_insurance_proposal': 'Nova Proposta de Seguro',
             'proposal_status_changed': 'Estado da Proposta Alterado',
             'proposal_assigned': 'Proposta de Seguro Atribuída',
+            // LF-101093 — the RGPD request to a person of an insurance proposal did not go out
+            'insurance_rgpd_request_failed': 'Pedido RGPD não enviado',
             'funding_stage_changed': 'Estado do Financiamento Alterado',
             'funding_cancelled': 'Processo Cancelado/Descontinuado',
             'funding_cancelled_client': 'Financiamento Terminado',
@@ -133,6 +135,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         const type = notification.data?.type || '';
 
         switch (type) {
+            // LF-101093 — the role, never the person (the bell outlives an RGPD erasure).
+            case 'insurance_rgpd_request_failed':
+                return `Proposta ${data.proposal_number || `#${data.proposal_id}`}: o pedido de consentimento RGPD (${data.role || 'uma pessoa'}) não saiu. Abra a proposta e use «Reenviar pedido».`;
             case 'dynamic_financial_setting': {
                 const variable = { 'rates.euribor_6m': 'Euribor 6 meses', 'rates.euribor_12m': 'Euribor 12 meses', vh_default_euribor: 'Euribor padrão — Vida Habitação', imt_hpp_continente: 'IMT', selo: 'Imposto do Selo' }[data.variable_key] || 'Variável';
                 const change = data.provider === 'dre' ? 'revisão legislativa necessária' : `${data.current_value ?? '—'}% → ${data.proposed_value ?? '—'}%`;
@@ -517,7 +522,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'proposal_status_changed':
             case 'proposal_assigned':
             case 'proposal_approved':
-            case 'proposal_rejected': {
+            case 'proposal_rejected':
+            case 'insurance_rgpd_request_failed': {
                 const proposalId = data.proposal_id || notification.data?.related_model_id;
                 if (proposalId) {
                     router.visit(route('proposal.review-insurance-specific', { id: proposalId }));

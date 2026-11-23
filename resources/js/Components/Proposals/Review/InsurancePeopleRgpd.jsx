@@ -79,6 +79,8 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
             router.reload({ preserveScroll: true });
         } catch (error) {
             handleToast({ message: error?.response?.data?.message || "Não foi possível reenviar o pedido.", type: "error" });
+            // LF-101093: a request that did not go out changed the person's state (and its reason).
+            if (error?.response?.status === 422) router.reload({ preserveScroll: true });
         } finally {
             setBusy(null);
         }
@@ -190,6 +192,10 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                                         Consentimento RGPD:
                                         <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${TONES[badge.tone]}`}>{badge.label}</span>
                                     </div>
+                                )}
+                                {/* LF-101093 — why the request did not go out (the relay's message); never to the coordinator. */}
+                                {consentOn && person.state === "send_failed" && person.send_failure && (
+                                    <p className="mt-1 break-words text-xs text-fg-negative" data-testid="insurance-rgpd-send-failure">Motivo: {person.send_failure}</p>
                                 )}
                                 {/* LF-1773 (D) — the person contested the emission reading: their CC copy is gone. */}
                                 {consentOn && person.cc_read_contested_alert && (
