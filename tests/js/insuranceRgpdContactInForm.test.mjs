@@ -223,3 +223,39 @@ test('a missing answer: «…para continuar.» in the answer form, «…para gua
     assert.deepEqual(alertText(answered), ['Responda às duas perguntas para guardar.'], 'answered: unchanged');
     answered.unmount();
 });
+
+// ---- UX review (23/11/2026) ----
+const hiddenAncestor = (tree, node) => {
+    const path = [];
+    const walk = (n) => {
+        if (n === node) return true;
+        for (const c of n.children ?? []) if (walk(c)) { path.push(n); return true; }
+        return false;
+    };
+    walk(tree);
+    return path.some((n) => /(^|\s)hidden(\s|$)/.test(n.props?.className ?? '') || n.props?.hidden);
+};
+
+test('pending, both «Não» + «Aceito»: while the warning is open «Aceito» / «Não aceito» and their hints are not shown; back, they are', () => {
+    const tree = render(React.createElement(InsuranceRgpdConsent, props({ contact: contact({ answers: { email: true, whatsapp: true } }) })));
+    act(() => toggles(tree)[0].props.onChange(false));
+    act(() => toggles(tree)[1].props.onChange(false));
+    act(() => answerForm(tree).props.onSubmit({ preventDefault: () => {} }));
+    const warning = findAll(tree, (n) => n.type === 'warning')[0];
+    assert.ok(warning, 'premise: the warning is open');
+    for (const label of ['Aceito', 'Não aceito']) assert.ok(hiddenAncestor(tree, button(tree, label)), `«${label}» not shown`);
+    assert.ok(hiddenAncestor(tree, byTestId(tree, 'insurance-rgpd-accept-hint')), 'the «Aceito» hint goes with it');
+    assert.ok(!hiddenAncestor(tree, findAll(tree, (n) => n.type === 'p' && textOf(n).startsWith('Pode retirar o consentimento'))[0]), '«Pode retirar…» stays');
+    act(() => warning.props.onBack());
+    for (const label of ['Aceito', 'Não aceito']) assert.ok(!hiddenAncestor(tree, button(tree, label)), `«${label}» back`);
+    tree.unmount();
+});
+
+test('«Confira os seus dados»: values wrap whole words (no mid-word break at 320 px)', () => {
+    const tree = render(React.createElement(InsuranceRgpdConsent, props({ data: { name: 'Ana Silva', birth_date: '10/03/1985', email: 'ana@exemplo.pt', documents: 'Cartão de Cidadão' } })));
+    const value = findAll(tree, (n) => n.type === 'span' && textOf(n) === 'Cartão de Cidadão')[0];
+    assert.ok(value, 'premise: the value is shown');
+    assert.doesNotMatch(value.props.className, /\bbreak-all\b/, 'break-all splits «Ci|dadão», «19|85»');
+    assert.match(value.props.className, /\bbreak-words\b/, 'whole words wrap; only an unbreakable long email may break');
+    tree.unmount();
+});

@@ -570,3 +570,39 @@ test('insurance page: a wrong NIF on «Não aceito», then «Aceito»: the withd
     assert.equal(await page.getAttribute('#withdraw_nif', 'aria-invalid'), 'true');
     await page.close();
 });
+
+// LF-101108 UX review (23/11/2026) — the both-«Não» warning now opens inside the answer form, right
+// above «Aceito» / «Não aceito»: while it is open its two buttons are the only way on, as the
+// section already did with «Guardar». The row comes back when it closes, with the focus as before.
+const answerRowVisible = async (page) => [
+    await page.getByRole('button', { name: 'Aceito', exact: true }).isVisible(),
+    await page.getByRole('button', { name: 'Não aceito' }).isVisible(),
+];
+
+test('insurance page: while the both-«Não» warning is open «Aceito» / «Não aceito» are not shown; back on «Escolher…», a wrong NIF after confirming returns to «Não aceito»', async () => {
+    const page = await insurance('pending', withContact({ email: true, whatsapp: false }));
+    // From «Aceito».
+    await page.locator('[aria-labelledby="rgpd-contact-q-email"]').getByRole('radio', { name: 'Não' }).click();
+    await page.check('#terms_accepted');
+    await page.getByRole('button', { name: 'Aceito', exact: true }).click();
+    await page.waitForSelector('[data-testid="contact-refuse-all-warning"]');
+    assert.deepEqual(await answerRowVisible(page), [false, false], '«Aceito»: the warning\'s buttons are the only way on');
+    await page.getByRole('button', { name: 'Escolher uma forma de contacto' }).click();
+    await page.waitForTimeout(100);
+    assert.deepEqual(await answerRowVisible(page), [true, true], 'back: the row is there again');
+    assert.ok(await isFocused(page, firstQuestion), 'focus on the first question, as before');
+
+    // From «Não aceito» (after the NIF dialog), then confirmed and refused by the server.
+    await refuseWithNif(page);
+    await page.waitForSelector('[data-testid="contact-refuse-all-warning"]');
+    assert.deepEqual(await answerRowVisible(page), [false, false], '«Não aceito»: the same');
+    await page.getByRole('button', { name: 'Não escolher nenhuma e cancelar a proposta' }).click();
+    await page.waitForSelector('[data-testid="contact-refuse-all-warning"]', { state: 'detached' });
+    assert.equal(await page.evaluate(() => window.__visits.at(-1).url), '/__route__/public.insurance-rgpd.reject', 'premise: the refusal was posted');
+    await page.waitForTimeout(150);
+    await page.evaluate(() => window.__finish({ errors: { nif: 'O NIF não confere com o da pessoa deste consentimento.' } }));
+    await page.waitForSelector('#reject_nif_error');
+    assert.deepEqual(await answerRowVisible(page), [true, true]);
+    assert.equal(await focusAfterClose(page), 'BUTTON «Não aceito»', 'focus back on «Não aceito», the same button as before the warning');
+    await page.close();
+});
