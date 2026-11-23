@@ -500,7 +500,7 @@ class WhatsAppService
     /** Latest inbound message of a process — the anchor of the 24h window. */
     public static function lastInboundFor(Proposal $proposal): ?WhatsAppMessage
     {
-        return WhatsAppMessage::where('proposal_id', $proposal->id)
+        return WhatsAppMessage::credit()->where('proposal_id', $proposal->id)
             ->where('direction', 'inbound')
             ->orderByDesc('created_at')
             ->orderByDesc('id')
@@ -530,7 +530,7 @@ class WhatsAppService
             return null;
         }
 
-        return WhatsAppMessage::where('proposal_id', $proposal->id)
+        return WhatsAppMessage::credit()->where('proposal_id', $proposal->id)
             ->where('direction', 'inbound')
             ->whereIn('account_holder_id', $firstHolderIds)
             ->orderByDesc('created_at')
@@ -582,7 +582,7 @@ class WhatsAppService
     {
         $phone = PhoneNumber::toE164($holder->phone_number);
 
-        return WhatsAppMessage::where('proposal_id', $proposal->id)
+        return WhatsAppMessage::credit()->where('proposal_id', $proposal->id)
             ->where('direction', 'inbound')
             ->where(function ($q) use ($holder, $phone) {
                 $q->where('account_holder_id', $holder->id);

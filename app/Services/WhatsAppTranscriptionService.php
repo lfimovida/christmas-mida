@@ -240,7 +240,7 @@ class WhatsAppTranscriptionService
         if (! $proposal || ! ProcessManagementAccess::canViewDocuments($user, $proposal)) {
             throw new TranscriptionRefused('Recurso indisponível.', 404);
         }
-        $m = WhatsAppMessage::where('proposal_id', $proposalId)->whereKey($messageId)->when($lockRows, fn ($q) => $q->lockForUpdate())->first();
+        $m = WhatsAppMessage::credit()->where('proposal_id', $proposalId)->whereKey($messageId)->when($lockRows, fn ($q) => $q->lockForUpdate())->first();
         if (! $m) {
             throw new TranscriptionRefused('Recurso indisponível.', 404);
         }

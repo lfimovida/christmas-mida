@@ -578,7 +578,8 @@ class WhatsAppWebhookController extends Controller
             return null;
         }
 
-        $quoted = WhatsAppMessage::where('wa_message_id', $quotedId)->first();
+        // LF-100389: a quoted insurance/real-estate message never routes to a credit holder.
+        $quoted = WhatsAppMessage::credit()->where('wa_message_id', $quotedId)->first();
         if (! $quoted?->proposal_id) {
             return null;
         }
@@ -625,7 +626,9 @@ class WhatsAppWebhookController extends Controller
         // replies into that process. A message a person tied to a process from
         // «WhatsApp por associar» (user_id set by the association) counts as
         // that conversation too, so the next messages follow it.
-        $last = WhatsAppMessage::where('phone', $phone)
+        // LF-100389: only credit conversations bind (the team panels of
+        // insurance and real estate share the table and may use the same phone).
+        $last = WhatsAppMessage::credit()->where('phone', $phone)
             ->whereNotNull('proposal_id')
             ->where(function ($q) {
                 $q->where(fn ($q) => $q->where('direction', 'outbound')

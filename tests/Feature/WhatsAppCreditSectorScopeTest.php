@@ -1,0 +1,88 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Proposal;
+use App\Models\WhatsAppMessage;
+use App\Models\WhatsAppUnmatchedMessage;
+use App\Services\WhatsAppService;
+use Database\Seeders\EmailNotificationTypesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\Concerns\MakesWhatsAppMediaProcesses;
+use Tests\TestCase;
+
+/**
+ * LF-100389 phase 2, PR 1 — the insurance and real-estate conversations share
+ * `whatsapp_messages` with credit. The credit readers that are not tied to one
+ * credit process (the reply routing by phone) and the credit screens read only
+ * credit rows: a team message to the same number never steers a credit reply
+ * nor shows on a credit process.
+ */
+class WhatsAppCreditSectorScopeTest extends TestCase
+{
+    use MakesWhatsAppMediaProcesses;
+    use RefreshDatabase;
+
+    private const FROM = '351912345678';
+
+    private const E164 = '+351912345678';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->setUpWhatsAppMedia();
+        $this->seed(EmailNotificationTypesSeeder::class);
+    }
+
+    public function test_an_insurance_conversation_on_the_same_number_never_steers_the_credit_reply(): void
+    {
+        [$a, $aHolder] = $this->makeWaProcess(number: '9001');
+        $this->makeWaProcess(number: '9002'); // same number on a second open process: by phone alone it is ambiguous
+        WhatsAppMessage::create([
+            'direction' => 'outbound', 'wa_message_id' => 'wamid.CREDIT', 'phone' => self::E164,
+            'type_key' => WhatsAppService::MANUAL_REPLY_TYPE, 'body' => 'Falta o recibo', 'status' => 'delivered',
+            'proposal_id' => $a->id, 'account_holder_id' => $aHolder->id, 'created_at' => now()->subDays(2),
+        ]);
+        // Later, the insurance team wrote to the same client (the shape a real
+        // team reply will have once sending is on): newer than the credit one.
+        $insurance = $this->insuranceProposal($a);
+        $team = WhatsAppMessage::create([
+            'direction' => 'outbound', 'wa_message_id' => 'wamid.INSURANCE', 'phone' => self::E164,
+            'type_key' => WhatsAppService::MANUAL_REPLY_TYPE, 'body' => 'Sobre o seu seguro', 'status' => 'delivered',
+            'proposal_id' => $insurance->id, 'user_id' => $a->creator_id, 'created_at' => now()->subHour(),
+        ]);
+        $this->assertSame(WhatsAppMessage::SECTOR_INSURANCE, $team->sector, 'fixture: the ledger tells the insurance row apart');
+
+        $this->deliverWa(['id' => 'wamid.REPLY', 'from' => self::FROM, 'timestamp' => (string) now()->timestamp,
+            'type' => 'text', 'text' => ['body' => 'Já enviei o recibo']]);
+
+        $reply = WhatsAppMessage::where('wa_message_id', 'wamid.REPLY')->first();
+        $this->assertNotNull($reply, 'the reply is not held as unmatched: ' . WhatsAppUnmatchedMessage::value('reason'));
+        $this->assertSame([$a->id, $aHolder->id, WhatsAppMessage::SECTOR_CREDIT], [$reply->proposal_id, $reply->account_holder_id, $reply->sector]);
+    }
+
+    public function test_a_non_credit_row_never_opens_the_credit_window(): void
+    {
+        [$proposal] = $this->makeWaProcess();
+        // Defence in depth: even a team row carrying a credit process id stays off the credit screens.
+        WhatsAppMessage::create([
+            'sector' => WhatsAppMessage::SECTOR_INSURANCE, 'direction' => 'inbound', 'phone' => self::E164,
+            'body' => 'Olá', 'status' => WhatsAppMessage::STATUS_SIMULATED, 'proposal_id' => $proposal->id,
+        ]);
+
+        $this->assertNull(WhatsAppService::lastInboundFor($proposal));
+        $this->assertSame(0, WhatsAppMessage::credit()->where('proposal_id', $proposal->id)->count());
+    }
+
+    private function insuranceProposal(Proposal $like): Proposal
+    {
+        $sector = DB::table('business_sectors')->where('slug', 'insurances')->value('id')
+            ?? DB::table('business_sectors')->insertGetId(['name' => 'Seguros', 'slug' => 'insurances']);
+
+        return Proposal::create([
+            'business_sector_id' => $sector, 'proposal_status_id' => $like->proposal_status_id,
+            'creator_id' => $like->creator_id, 'stage' => 'Novo', 'priority' => 'media',
+        ]);
+    }
+}
