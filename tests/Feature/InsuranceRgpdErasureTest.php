@@ -528,7 +528,7 @@ class InsuranceRgpdErasureTest extends TestCase
     public function test_a_named_call_is_erased_when_the_clients_nif_is_not_on_file(): void
     {
         $proposal = $this->threePeople();
-        \App\Models\Policyholder::where('name', 'Tiago Tomador')->update(['taxpayer_number' => null]);
+        \App\Models\Policyholder::where('name', 'Tiago Tomador')->update(['taxpayer_number' => '']);
         $chat = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Nova conversa']);
         $receipt = Crypt::encryptString(json_encode(['tool' => 'start_insurance_proposal', 'kind' => 'preview', 'owner' => $this->consultant->id,
             'args' => ['name' => 'Tiago Tomador', 'taxpayer_number' => '299999999'], 'process_ids' => [], 'lead_ids' => []]));
