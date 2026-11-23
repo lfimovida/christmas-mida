@@ -45,7 +45,9 @@ test('os dois sentidos, cada um com «Simulação — não enviado», e o aviso 
     assert.ok(html.includes('Simulação — recebida'), html);
     assert.ok((html.match(/Simulação — não enviado/g) || []).length >= 1, html);
     assert.ok(html.includes('Modo de simulação.'), html);
-    assert.ok(html.includes('Nada é enviado ao cliente'), html);
+    assert.ok(html.includes('O que a equipa escreve aqui não é enviado ao cliente'), html);
+    // Without automatic sends, no word about them.
+    assert.ok(!html.includes('Os envios automáticos'), html);
     assert.ok(html.includes('Visita quinta às 15h?') && html.includes('Quinta está ótimo.'), html);
 });
 
@@ -228,6 +230,46 @@ test('Linha do tempo: reuniões com selo próprio, filtro «Reuniões» e «Abri
     assert.ok(html.includes('rel="noopener noreferrer"'), html);
     // A WhatsApp row has no link.
     assert.strictEqual((html.match(/Abrir ligação/g) || []).length, 1, html);
+});
+
+// ------------------------------------------------- LF-100389 phase 2 (PR 1)
+
+const proposalPanel = {
+    ...panel,
+    team: 'seguros', team_label: 'Seguros', client_name: 'Joana Tomadora', client_role: 'Tomador', client_phone: '+351 9•• ••• 678',
+    messages: [
+        { id: 7, direction: 'outbound', template: 'Modelo «Proposta recebida»', body: 'Olá Joana, a sua proposta foi submetida.', status: 'delivered', status_label: 'Entregue', status_tone: 'ok', author: 'Envio automático', at_formatted: '20/11/2026 10:00' },
+        { id: 8, direction: 'outbound', body: 'Bom dia!', status: 'simulated', status_label: 'Simulação — não enviado', status_tone: 'warning', author: 'Ana Consultora', at_formatted: '21/11/2026 10:00' },
+        { id: 9, direction: 'outbound', template: 'Modelo «Apólice emitida»', body: 'Olá Joana, a sua apólice já está emitida.', status: 'failed', status_label: 'Falhou', status_tone: 'danger', author: 'Envio automático', at_formatted: '22/11/2026 10:00' },
+    ],
+};
+
+test('fase 2: os envios automáticos aparecem com o nome do modelo e o estado em pt-PT, com a cor do seu significado', () => {
+    const html = renderPage(Panel, { panel: proposalPanel, userId: 1 });
+    assert.ok(html.includes('Modelo «Proposta recebida»') && html.includes('Modelo «Apólice emitida»'), html);
+    assert.strictEqual((html.match(/data-testid="team-whatsapp-template-name"/g) || []).length, 2, 'only the template sends carry a name');
+    assert.ok(/class="rounded-full px-2 py-0\.5 font-bold bg-success-light text-success"[^>]*data-tone="ok"[^>]*>Entregue</.test(html), html);
+    assert.ok(/bg-danger-light text-danger"[^>]*data-tone="danger"[^>]*>Falhou</.test(html), html);
+    assert.ok(/bg-warning-light text-warning"[^>]*data-tone="warning"[^>]*>Simulação — não enviado</.test(html), html);
+    assert.ok(html.includes('Os envios automáticos (modelos) mostram o estado real do envio.'), html);
+    const chips = html.match(/<span class="[^"]*"[^>]*data-testid="team-whatsapp-status"/g) || [];
+    assert.strictEqual(chips.length, 3, html);
+    assert.ok(chips.every((c) => !/amber-|emerald-/.test(c)), 'status chips use the status tokens, not Tailwind colours');
+});
+
+test('fase 2: na timeline também — nome do modelo e estado', () => {
+    const timeline = proposalPanel.messages.map((m) => ({ key: `wa-${m.id}`, channel: 'whatsapp', ...m }));
+    const html = renderPage(Panel, { panel: { ...proposalPanel, timeline }, userId: 1 });
+    assert.ok(/data-testid="team-communications-timeline"[\s\S]*Modelo «Proposta recebida»[\s\S]*>Entregue</.test(html), html);
+});
+
+test('fase 2: na página da proposta o painel usa o cartão e o título da página', () => {
+    const html = renderPage(Panel, { panel: { ...proposalPanel, timeline: [] }, userId: 1, look: 'proposal', className: '' });
+    assert.ok(/<h2 class="mb-4 text-xl font-bold uppercase text-primary">Comunicações<\/h2>/.test(html), html);
+    assert.ok(/data-testid="team-whatsapp-panel"/.test(html) && html.includes('rounded-2xl bg-white p-4 sm:p-6 lg:p-8'), html);
+    // The policy keeps its own look.
+    const onPolicy = renderPage(Panel, { panel: { ...proposalPanel, timeline: [] }, userId: 1 });
+    assert.ok(onPolicy.includes('<h2 class="mb-3 text-lg font-bold text-neutral-900">Comunicações</h2>'), onPolicy);
 });
 
 console.log(`${passed} passed`);

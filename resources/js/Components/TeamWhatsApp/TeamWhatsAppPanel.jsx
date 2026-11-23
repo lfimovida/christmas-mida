@@ -16,12 +16,33 @@
 // LF-1772 (fatia 2): separador «Reunião» ao lado do WhatsApp — plataforma,
 // ligação, data e hora, «A Mida entra e faz a ata». O convite segue por email
 // e WhatsApp (simulação); as reuniões aparecem na linha do tempo.
+//
+// LF-100389 phase 2 (PR 1): the same panel on the insurance proposal page (one
+// conversation per proposal, shown whole on its policy). The proposal's
+// automatic template sends («proposta recebida», «apólice emitida») show in it,
+// named, with their real delivery status; each status chip is coloured by its
+// meaning (status_tone from the server).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaWhatsapp } from "react-icons/fa";
 import { defaultTemplateKey, loadCollapsed, saveCollapsed, unseenInbound } from "@/lib/whatsappPanel";
+import { TONES } from "@/lib/statusStyles";
 
-export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" }) {
+// The host page's card and heading, so the panel matches its neighbours (as ContactConsentSection).
+const LOOKS = {
+    policy: { card: "bg-white rounded-2xl shadow-sm p-4 sm:p-6", title: "mb-3 text-lg font-bold text-neutral-900" },
+    proposal: { card: "rounded-2xl bg-white p-4 sm:p-6 lg:p-8", title: "mb-4 text-xl font-bold uppercase text-primary" },
+};
+
+// Server tone (WhatsAppMessage::STATUS_LABELS, TeamWhatsApp::statusTone) → the platform's status tokens.
+const STATUS_TONE = { ok: "success", info: "info", danger: "danger", neutral: "neutral", warning: "warning" };
+
+export const statusChipClass = (tone) => {
+    const t = TONES[STATUS_TONE[tone] ?? "warning"];
+    return `${t.bg} ${t.text}`;
+};
+
+export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6", look = "policy" }) {
     const messages = panel?.messages ?? [];
     const timeline = panel?.timeline ?? null;
     const templates = panel?.templates ?? [];
@@ -54,6 +75,9 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
 
     if (!panel) return null;
 
+    const styles = LOOKS[look] ?? LOOKS.policy;
+    const hasTemplates = messages.some((m) => m.template);
+
     const toggle = () => {
         const next = !collapsed;
         setCollapsed(next);
@@ -74,8 +98,8 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
     };
 
     return (
-        <section className={`bg-white rounded-2xl shadow-sm p-4 sm:p-6 ${className}`} data-testid="team-whatsapp-panel" aria-label={`Comunicações ${panel.team_label}`}>
-            {timeline && <h2 className="mb-3 text-lg font-bold text-neutral-900">Comunicações</h2>}
+        <section className={`${styles.card} ${className}`} data-testid="team-whatsapp-panel" aria-label={`Comunicações ${panel.team_label}`}>
+            {timeline && <h2 className={styles.title}>Comunicações</h2>}
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-50 px-3 py-2">
                 <div className="min-w-0">
                     <p className="flex flex-wrap items-center gap-x-2 text-sm font-bold text-emerald-800">
@@ -104,7 +128,8 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
 
             {panel.simulation && (
                 <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="team-whatsapp-simulation-note">
-                    <strong>Modo de simulação.</strong> Nada é enviado ao cliente: as mensagens ficam registadas como «Simulação — não enviado».
+                    <strong>Modo de simulação.</strong> O que a equipa escreve aqui não é enviado ao cliente: fica registado como «Simulação — não enviado».
+                    {hasTemplates && " Os envios automáticos (modelos) mostram o estado real do envio."}
                 </p>
             )}
 
@@ -130,10 +155,11 @@ export default function TeamWhatsAppPanel({ panel, userId, className = "mb-6" })
                             <div key={m.id} className={`flex ${out ? "justify-end" : "justify-start"}`}>
                                 <div className={`max-w-[85%] rounded-2xl border px-3 py-2 ${out ? "border-emerald-200 bg-emerald-50" : "border-neutral-200 bg-white"}`} data-direction={m.direction}>
                                     <p className="text-[11px] font-bold text-neutral-600">{m.author}</p>
+                                    {m.template && <p className="text-xs font-bold text-neutral-800" data-testid="team-whatsapp-template-name">{m.template}</p>}
                                     <p className="whitespace-pre-wrap break-words text-sm text-neutral-900">{m.body}</p>
                                     <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-neutral-500">
                                         <span>{m.at_formatted}</span>
-                                        <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-900" data-testid="team-whatsapp-status">{m.status_label}</span>
+                                        <span className={`rounded-full px-2 py-0.5 font-bold ${statusChipClass(m.status_tone)}`} data-testid="team-whatsapp-status" data-tone={m.status_tone ?? "warning"}>{m.status_label}</span>
                                     </p>
                                 </div>
                             </div>
@@ -300,9 +326,10 @@ function Timeline({ items, channel, setChannel }) {
                                     <span>{i.author}</span>
                                     <span className="font-normal text-neutral-500">{i.at_formatted}</span>
                                 </p>
+                                {i.template && <p className="text-xs font-bold text-neutral-800" data-testid="team-whatsapp-template-name">{i.template}</p>}
                                 <p className="whitespace-pre-wrap break-words text-sm text-neutral-900">{i.body}</p>
                                 <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
-                                    <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-900" data-testid="team-whatsapp-status">{i.status_label}</span>
+                                    <span className={`rounded-full px-2 py-0.5 font-bold ${statusChipClass(i.status_tone)}`} data-testid="team-whatsapp-status" data-tone={i.status_tone ?? "warning"}>{i.status_label}</span>
                                     {i.join_url && (
                                         <a href={i.join_url} target="_blank" rel="noopener noreferrer" className="font-bold text-neutral-700 underline">Abrir ligação</a>
                                     )}

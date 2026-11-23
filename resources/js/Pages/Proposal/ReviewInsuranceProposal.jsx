@@ -27,6 +27,7 @@ import AssignmentCard from "@/Components/AssignmentCard";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
 import ContactConsentSection from "@/Components/ContactConsent/ContactConsentSection";
+import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
 import InsurancePeopleRgpd from "@/Components/Proposals/Review/InsurancePeopleRgpd";
 
 export default function ReviewInsuranceProposal({
@@ -50,6 +51,7 @@ export default function ReviewInsuranceProposal({
     canReassign = false,
     assignableUsers = [],
     contactConsent = null,
+    teamWhatsApp = null,
 }) {
     // Safety check - ensure proposal exists
     if (!proposal) {
@@ -1419,6 +1421,9 @@ export default function ReviewInsuranceProposal({
 
                     {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp), debaixo das notas. */}
                     <ContactConsentSection consent={contactConsent} look="proposal" />
+
+                    {/* LF-100389 fase 2 — a conversa WhatsApp da proposta (a mesma que a apólice mostra depois de emitida). */}
+                    <TeamWhatsAppPanel panel={teamWhatsApp} userId={auth?.user?.id} look="proposal" className="" />
                     </div>
                 </div>
             </div>
