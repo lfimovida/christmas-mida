@@ -1154,15 +1154,26 @@ class MidaChatService
     {
         $fragments = [];
         $content = (string) ($final['content'] ?? '');
+        $rows = array_filter($sources, fn ($source) => ! ($source['deterministic'] ?? false) && ($source['display'] ?? '') !== ''
+            && (count($dependencies) > 1 || ! empty($source['tool_evidence'])));
+        // LF-1863 / LF-100962: when the model's answer already lists the rows
+        // (a markdown table, or one list line per row) the row lines stay
+        // stored, each erasable on its own, but are not shown under it. The
+        // answer is linked to every row's process and receipt, so withdrawing
+        // any of them hides the answer and the remaining rows show again
+        // (MidaFragmentStore::prepareMessages).
+        $listed = $rows !== [] && preg_match_all('/^\s*(\||[-*•]\s|\d+[.)]\s)/mu', $content) >= count($rows);
         if ($content !== '') {
-            $fragments[] = ['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $content];
+            $fragments[] = ['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $content]
+                + ($listed ? ['kind' => 'answer'] : []);
         }
-        foreach ($sources as $source) {
+        foreach ($sources as $key => $source) {
             $display = ($source['deterministic'] ?? false) ? $source['content'] : ($source['display'] ?? '');
             // Receipt-backed rows can be independent even without a process.
             // Preserve them separately from the indivisible model synthesis.
             if ($display !== '' && (($source['deterministic'] ?? false) || count($dependencies) > 1 || ! empty($source['tool_evidence']))) {
-                $fragments[] = ['proposal_id' => $source['proposal_id'], 'tool_evidence' => $source['tool_evidence'] ?? [], 'content' => $display];
+                $fragments[] = ['proposal_id' => $source['proposal_id'], 'tool_evidence' => $source['tool_evidence'] ?? [], 'content' => $display]
+                    + ($listed && isset($rows[$key]) ? ['kind' => 'row'] : []);
             }
         }
 
