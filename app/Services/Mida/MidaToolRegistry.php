@@ -161,6 +161,7 @@ class MidaToolRegistry
         'list_escriturados' => 'A consultar os escriturados…',
         'get_process' => 'A abrir o processo…',
         'list_policies' => 'A consultar as apólices…',
+        'list_insurance_proposals' => 'A consultar as propostas de seguros…',
         'get_policy' => 'A abrir a apólice…',
         'list_notifications' => 'A ver as tuas notificações…',
         'search_product_docs' => 'A consultar as condições do produto…',
@@ -1160,6 +1161,7 @@ class MidaToolRegistry
                 'list_processes' => $this->listProcesses($args, $user),
                 'get_process' => $this->getProcess($args, $user),
                 'list_policies' => $this->listPolicies($args, $user),
+                'list_insurance_proposals' => $this->listInsuranceProposals($args, $user),
                 'get_policy' => $this->getPolicy($args, $user),
                 'list_notifications' => $this->listNotifications($args, $user),
                 'search_product_docs' => $this->searchProductDocs($args),
@@ -1637,6 +1639,70 @@ class MidaToolRegistry
         $data = $rows->map(fn ($p) => $this->policySummary($p))->values();
 
         return $this->ok(['returned' => $data->count(), 'total_matching' => $total, 'policies' => $data]);
+    }
+
+    /**
+     * LF-1953 — as propostas de seguros de «Rever Propostas», para responder
+     * com dados. Âmbito: ReviewProposalsAccess::visibleProposalsQuery (o do
+     * ecrã para o papel). Sem apólice (as com apólice já passaram a apólices,
+     * como no ecrã). Para os coordenadores o cliente vem anónimo e a pesquisa
+     * não procura pelo nome dele (o mesmo oráculo que o ecrã fecha, LF-1374).
+     */
+    private function listInsuranceProposals(array $args, User $user): array
+    {
+        if (! ReviewProposalsAccess::allows($user) || $user->getRoleNames()->first() === 'Trainee') {
+            return $this->fail('Não tem acesso às propostas de seguros.');
+        }
+        $anonymise = in_array($user->getRoleNames()->first(), \App\Services\Reminders\ClientContactVisibility::NEVER_ROLES, true);
+
+        $query = ReviewProposalsAccess::visibleProposalsQuery($user)
+            ->with(['status:id,name,slug', 'creator:id,name', 'insuranceProposal:id,proposal_id', 'insuranceProposal.policyHolder:id,insurance_proposal_id,name'])
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('policies')->whereColumn('policies.proposal_id', 'proposals.id'));
+
+        $search = trim((string) ($args['search'] ?? ''));
+        if ($search !== '') {
+            $query->where(function ($q) use ($search, $anonymise) {
+                $q->where('proposals.id', 'like', "%{$search}%")
+                    ->orWhereHas('creator', fn ($cq) => $cq->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('status', fn ($sq) => $sq->where('name', 'like', "%{$search}%"));
+                if (! $anonymise) {
+                    $q->orWhereHas('insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                }
+            });
+        } elseif (($args['period'] ?? 'mes_atual') !== 'tudo') {
+            $start = now()->startOfMonth()->toDateString();
+            $query->where(fn ($q) => $q->whereDate('proposals.created_at', '>=', $start)
+                ->orWhereHas('status', fn ($sq) => $sq->where('slug', 'like', \App\Models\ProposalStatus::PENDING_INSURANCE_SLUG_PREFIX.'%')));
+        }
+
+        $status = mb_strtolower(trim((string) ($args['status'] ?? 'pendentes')));
+        if (in_array($status, ['', 'pendentes', 'pendente', 'pending'], true)) {
+            $query->whereIn('proposals.proposal_status_id', \App\Models\ProposalStatus::insurancePendingIds());
+        } elseif (! in_array($status, ['todas', 'todos', 'all'], true)) {
+            $query->whereHas('status', fn ($sq) => $sq->whereRaw('LOWER(name) = ?', [$status]));
+        }
+
+        $total = (clone $query)->count();
+        $byStatus = (clone $query)->with([])->join('proposal_statuses', 'proposal_statuses.id', '=', 'proposals.proposal_status_id')
+            ->selectRaw('proposal_statuses.name as estado, COUNT(*) as n')->groupBy('proposal_statuses.name')->orderByDesc('n')
+            ->pluck('n', 'estado')->map(fn ($n) => (int) $n)->all();
+        $limit = min(max((int) ($args['limit'] ?? 10), 1), 50);
+        $rows = $query->orderByDesc('proposals.created_at')->limit($limit)->get();
+
+        return $this->ok([
+            'total' => $total,
+            'por_estado' => $byStatus,
+            'returned' => $rows->count(),
+            'propostas' => $rows->map(fn ($p) => [
+                'numero' => (int) $p->id,
+                'criada_em' => $p->created_at?->toDateString(),
+                'estado' => $p->status?->name,
+                'consultor' => $p->creator?->name,
+                'cliente' => $anonymise ? \App\Support\ClientIdentityScrubber::ANONYMOUS_CLIENT : $p->insuranceProposal?->policyHolder?->name,
+            ])->values()->all(),
+            'link' => route('proposal.review'),
+            'nota' => 'Responda com o total e as linhas mais relevantes; o link vai no fim, nunca em vez dos dados.',
+        ]);
     }
 
     /** LF-1676 fase 1 — a tarefa no browser da pessoa para uma apólice que ela vê. */
@@ -6455,6 +6521,28 @@ class MidaToolRegistry
                         'properties' => [
                             'search' => ['type' => 'string', 'description' => 'Procurar pelo número da apólice.'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de resultados (1-50, por omissão 20).'],
+                        ],
+                    ],
+                ],
+            ],
+            // LF-1953 (André 23/11) — «as propostas que estamos a emitir» ia ao
+            // manual: não havia nenhuma ferramenta com as propostas de seguros.
+            // Mesmo âmbito que «Rever Propostas» dá a cada papel
+            // (ReviewProposalsAccess::visibleProposalsQuery).
+            'list_insurance_proposals' => [
+                'roles' => array_values(array_diff(ReviewProposalsAccess::ROLES, ['Trainee'])),
+                'def' => [
+                    'name' => 'list_insurance_proposals',
+                    'description' => 'Lista as propostas de SEGUROS (emissão: ainda sem apólice) que o utilizador vê em «Rever Propostas», com o mesmo âmbito do ecrã para o seu papel. '
+                        .'Use-a para «as propostas que estamos a emitir», «propostas pendentes», «quantas propostas tenho», «propostas deste mês»: responda com os números e a lista, nunca com a explicação do ecrã. '
+                        .'Para apólices já emitidas use list_policies; para processos de crédito use list_processes.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'status' => ['type' => 'string', 'description' => '«pendentes» (por omissão: as que ainda esperam decisão), «todas», ou o nome de um estado tal como aparece no ecrã.'],
+                            'period' => ['type' => 'string', 'enum' => ['mes_atual', 'tudo'], 'description' => 'mes_atual (por omissão, como o ecrã: as deste mês e as pendentes de meses anteriores) ou tudo.'],
+                            'search' => ['type' => 'string', 'description' => 'Número da proposta, nome do consultor ou do cliente.'],
+                            'limit' => ['type' => 'integer', 'description' => 'Máx. de linhas (1-50, por omissão 10). O total e as contagens por estado vêm sempre completos.'],
                         ],
                     ],
                 ],

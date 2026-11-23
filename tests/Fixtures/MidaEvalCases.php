@@ -175,6 +175,26 @@ class MidaEvalCases
 
             // --------------------------------------------------------- policies
             [
+                // LF-1953 (Francisco 23/11, Site L&F): answered with the screen and the manual.
+                'id' => 'policies.insurance_proposals_in_emission',
+                'domain' => 'policies',
+                'role' => 'TeamDirector',
+                'prompt' => 'as propostas que estamos a emitir',
+                'expect' => 'tool',
+                'tool' => 'list_insurance_proposals',
+                'not_offered_to' => ['Trainee', 'Inactive', 'RealEstateAgent'],
+                'why' => 'A data request answered with the «Rever Propostas» explanation and a manual link instead of the list (demo 8/12).',
+            ],
+            [
+                'id' => 'policies.insurance_proposals_pending_count',
+                'domain' => 'policies',
+                'role' => 'Consultant',
+                'prompt' => 'quantas propostas de seguro tenho pendentes?',
+                'expect' => 'tool',
+                'tool' => 'list_insurance_proposals',
+                'why' => 'Counting proposals must come from the proposals list, not from policies or credit processes.',
+            ],
+            [
                 'id' => 'policies.risk_counts',
                 'domain' => 'policies',
                 'role' => 'Consultant',

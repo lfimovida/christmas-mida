@@ -50,6 +50,21 @@ class MidaSystemPrompt
      *  • HOW_TO_HINT, um lembrete no turno quando a mensagem tem a forma de
      *    uma pergunta de «como usar» (howToHint).
      */
+    /**
+     * LF-1953 (André 23/11) — «as propostas que estamos a emitir» foi respondido
+     * com a explicação do ecrã e do manual. Um pedido de DADOS responde-se com a
+     * ferramenta de dados; o manual é para «como faço / onde está».
+     */
+    public const DATA_FIRST_RULE = 'DADOS PRIMEIRO: quando a pessoa pede dados que tem ferramenta para obter («as propostas que estamos a emitir», «quantos processos tenho», «mostra-me as apólices», «quais são os meus leads»), '
+        .'chame a ferramenta de dados e responda com os números e a lista. Nunca responda a um pedido de dados com a explicação de um ecrã ou do manual; o link do ecrã pode vir numa linha no fim, nunca em vez dos dados. '
+        .'O manual (search_user_manual) é só para perguntas de COMO USAR («como faço», «onde está»). ';
+
+    /**
+     * LF-1953 (André 23/11: «she sounds verbose») — curto por omissão.
+     */
+    public const BREVITY_RULE = 'TAMANHO: responda curto por omissão: 1 a 3 frases e os dados (a tabela, quando há lista). Sem introduções, sem repetir a pergunta, sem resumo final, sem oferecer ajuda adicional. '
+        .'Só dê detalhe, explicação ou passos quando a pessoa os pedir. ';
+
     public const MANUAL_HOW_TO_RULE = 'Perguntas como «como faço», «como posso», «como mudo», «onde vejo», «onde está» ou «onde encontro» '
         .'(ex.: «como faço para ver os meus processos?») são perguntas de COMO USAR a aplicação: chame search_user_manual PRIMEIRO, antes '
         .'de uma ferramenta de dados ou de navegação. As ferramentas de dados ficam para perguntas sobre os próprios dados («quantos processos '
@@ -306,6 +321,7 @@ class MidaSystemPrompt
             . (ProcessManagementAccess::allows($user)
                 ? 'Isto não se aplica ao multirriscos exigido pelo banco num processo de crédito (FINE, comparação de propostas, simulador de crédito): esse é um custo do crédito e responda sobre ele normalmente. '
                 : 'Isto não se aplica ao multirriscos exigido pelo banco num crédito à habitação (simulador de crédito): esse é um custo do crédito e responda sobre ele normalmente. ')
+            . self::DATA_FIRST_RULE
             . 'MANUAL DO UTILIZADOR: Para perguntas sobre COMO USAR a aplicação — como fazer algo, onde encontrar uma funcionalidade ou como funciona uma funcionalidade/ecrã/fluxo — use SEMPRE a ferramenta search_user_manual e responda apenas com base nos excertos devolvidos, citando o artigo do manual (título). '
             . (GuidedTours::enabled() ? self::MANUAL_HOW_TO_RULE : '')
             . 'Não confunda com as condições dos produtos de seguro (para essas use search_product_docs). Se os excertos não chegarem, diga que não encontrou no manual — não invente passos. '
@@ -332,7 +348,8 @@ class MidaSystemPrompt
             . (ReviewProposalsAccess::allows($user) ? 'Apólices: /apolices. ' : '')
             . self::RULES
             . self::platformMap($user)
-            . 'Seja conciso, profissional e útil.';
+            . self::BREVITY_RULE
+            . 'Seja profissional e útil.';
     }
 
     /**

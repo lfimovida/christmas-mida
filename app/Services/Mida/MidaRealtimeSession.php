@@ -84,6 +84,9 @@ final class MidaRealtimeSession
     public const VOICE_WRITE_NOTICE = 'Pré-visualização apenas: nada foi alterado. Por voz a Mida nunca executa ações. '
         .'Diga à pessoa, numa frase curta, o que ficaria feito e que, para o executar, deve pedi-lo por escrito na conversa da Mida, onde poderá confirmar.';
 
+    /** LF-1953 (André 23/11: «she sounds verbose») — falado é ainda mais curto que escrito. */
+    public const VOICE_BREVITY_RULE = 'Fale no máximo 2 frases curtas por resposta: diga primeiro o número ou o dado pedido, sem introdução nem resumo; nunca leia listas inteiras em voz alta (diga o total e os 2 ou 3 primeiros, e pergunte se quer mais); nunca leia links. ';
+
     public const EUROPEAN_PORTUGUESE_RULE = 'REGRA CRÍTICA — FALA EM PORTUGUÊS EUROPEU: está a FALAR em voz alta, com sotaque e vocabulário de Portugal (PT-PT), nunca do Brasil. '
         .'Diga «telemóvel» (nunca «celular»), «ecrã» (nunca «tela»), «utilizador» (nunca «usuário»), «ficheiro» (nunca «arquivo»), «equipa» (nunca «time»), «autocarro», «pequeno-almoço». '
         .'Use «estou a fazer», «estou a consultar» (nunca o gerúndio brasileiro «estou fazendo», «estou consultando»). '
@@ -429,7 +432,7 @@ final class MidaRealtimeSession
 
         return self::EUROPEAN_PORTUGUESE_RULE
             .MidaSystemPrompt::build($user, $writes, '', false)
-            .' VOZ: esta conversa é falada, em tempo real. '.($writes === [] ? '' : 'As ferramentas de escrita, por voz, só fazem a pré-visualização (dry_run=true) e NUNCA executam: '
+            .' VOZ: esta conversa é falada, em tempo real. '.self::VOICE_BREVITY_RULE.($writes === [] ? '' : 'As ferramentas de escrita, por voz, só fazem a pré-visualização (dry_run=true) e NUNCA executam: '
                 .'depois da pré-visualização diga numa frase o que ficaria feito e que, para o executar, a pessoa deve pedi-lo por escrito na conversa da Mida. Não peça «confirmo M-XXXX» por voz. ')
             .self::EUROPEAN_PORTUGUESE_RULE
             .($extra === '' ? '' : ' '.$extra);

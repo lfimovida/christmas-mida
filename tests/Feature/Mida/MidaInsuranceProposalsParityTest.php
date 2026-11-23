@@ -1,0 +1,183 @@
+<?php
+
+namespace Tests\Feature\Mida;
+
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\Mida\MidaToolRegistry;
+use App\Support\ReviewProposalsAccess;
+use Illuminate\Support\Facades\DB;
+use Tests\Feature\NeedsYou\NeedsYouTestCase;
+
+/**
+ * LF-1953 (André 23/11) — «as propostas que estamos a emitir» ia ao manual: a
+ * Mida não tinha as propostas de seguros. list_insurance_proposals lista o
+ * MESMO que «Rever Propostas» mostra a cada papel. A tabela papel → ramo de
+ * ReviewProposalsAccess::visibleProposalsQuery é uma cópia do controlador:
+ * este teste compara-a com a rota para cada papel, para não derivar.
+ */
+class MidaInsuranceProposalsParityTest extends NeedsYouTestCase
+{
+    /** @return list<int> */
+    private function screenIds(User $viewer): array
+    {
+        $ids = null;
+        $this->actingAs($viewer)->get(route('proposal.review', [
+            'start_date' => now()->subYears(2)->toDateString(),
+            'end_date' => now()->addDay()->toDateString(),
+        ]))
+            ->assertOk()
+            ->assertInertia(function ($page) use (&$ids) {
+                $ids = collect($page->toArray()['props']['proposals'])->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+            });
+
+        return $ids;
+    }
+
+    private function tool(User $viewer, array $args = []): array
+    {
+        $result = app(MidaToolRegistry::class)->execute('list_insurance_proposals', $args + ['period' => 'tudo', 'status' => 'todas', 'limit' => 50], $viewer);
+        $this->assertTrue($result['ok'] ?? false, json_encode($result));
+
+        return json_decode($result['content'], true);
+    }
+
+    /** @return list<int> */
+    private function toolIds(User $viewer): array
+    {
+        return collect($this->tool($viewer)['propostas'])->pluck('numero')->map(fn ($id) => (int) $id)->sort()->values()->all();
+    }
+
+    /** A network with a director, a sub-director under him, consultants under both and one outside. */
+    private function network(): array
+    {
+        $director = $this->user('TeamDirector');
+        $junior = $this->user('JuniorDistrictDirector', ['supervisor_id' => $director->id]);
+        $mine = $this->user('Consultant', ['supervisor_id' => $junior->id]);
+        $outside = $this->user('Consultant');
+        $ceo = $this->user('CEO');
+
+        $p = fn (User $creator, array $extra = []) => Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $creator->id] + $extra)->id;
+
+        return [
+            'users' => compact('director', 'junior', 'mine', 'outside', 'ceo'),
+            'proposals' => [
+                'mine' => $p($mine),
+                'assignedToMine' => $p($outside, ['assigned_id' => $mine->id]),
+                'outside' => $p($outside),
+                'junior' => $p($junior),
+                'ceo' => $p($ceo),
+                'credit' => Proposal::factory()->credit()->create(['creator_id' => $mine->id])->id,
+            ],
+        ];
+    }
+
+    public function test_every_role_with_a_branch_gets_exactly_the_review_screen_list(): void
+    {
+        ['users' => $u, 'proposals' => $p] = $this->network();
+        $viewers = [
+            'CEO' => $u['ceo'], 'TeamDirector' => $u['director'], 'JuniorDistrictDirector' => $u['junior'], 'Consultant' => $u['mine'],
+            'Coordinator' => $this->user('Coordinator'), 'NationalCoordinator' => $this->user('NationalCoordinator'),
+            'FinancialDirector' => $this->user('FinancialDirector'), 'AdministrativeCoordinator' => $this->user('AdministrativeCoordinator'),
+            'CreditTeamManager' => $this->user('CreditTeamManager', ['supervisor_id' => $u['director']->id]),
+        ];
+        $this->assertEqualsCanonicalizing(array_values(array_diff(ReviewProposalsAccess::ROLES, ['Trainee'])), array_keys($viewers),
+            'premissa: todos os papéis de ReviewProposalsAccess::ROLES (menos o Formando) estão neste teste');
+
+        foreach ($viewers as $role => $viewer) {
+            $screen = $this->screenIds($viewer);
+            $this->assertSame($screen, $this->toolIds($viewer), "{$role}: a Mida e «Rever Propostas» têm de listar as mesmas propostas");
+            $this->assertNotContains($p['credit'], $this->toolIds($viewer), "{$role}: crédito não é proposta de seguros");
+        }
+
+        // Premissas: o teste distingue os ramos (senão passava com «tudo para todos»).
+        $this->assertSame(collect([$p['mine'], $p['assignedToMine']])->sort()->values()->all(), $this->toolIds($u['mine']));
+        $this->assertContains($p['mine'], $this->toolIds($u['director']));
+        $this->assertNotContains($p['outside'], $this->toolIds($u['director']));
+        $this->assertContains($p['outside'], $this->toolIds($u['ceo']));
+        $this->assertNotContains($p['ceo'], $this->toolIds($viewers['Coordinator']), 'ProductionScope: o coordenador não vê a produção pessoal do CEO');
+    }
+
+    public function test_trainee_and_credit_only_users_get_no_access(): void
+    {
+        $this->network();
+        foreach ([$this->user('Trainee'), $this->user('Consultant', ['can_access_insurance' => false])] as $viewer) {
+            $result = app(MidaToolRegistry::class)->execute('list_insurance_proposals', [], $viewer);
+            $this->assertFalse($result['ok'] ?? true);
+            $this->assertSame(0, ReviewProposalsAccess::visibleProposalsQuery($viewer)->count());
+        }
+    }
+
+    public function test_coordinators_get_the_client_anonymised_and_cannot_search_by_client_name(): void
+    {
+        $consultant = $this->user('Consultant');
+        $id = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id])->id;
+        $ipId = DB::table('insurance_proposals')->insertGetId(['proposal_id' => $id, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('policy_holders')->insert(['insurance_proposal_id' => $ipId, 'name' => 'Maria Sintética Teste', 'created_at' => now(), 'updated_at' => now()]);
+
+        $ceoRows = $this->tool($this->user('CEO'))['propostas'];
+        $this->assertSame('Maria Sintética Teste', $ceoRows[0]['cliente'], 'premissa: o CEO vê o nome');
+        $this->assertCount(1, $this->tool($this->user('CEO'), ['search' => 'Sintética'])['propostas']);
+
+        $coordinator = $this->user('Coordinator');
+        $this->assertSame(\App\Support\ClientIdentityScrubber::ANONYMOUS_CLIENT, $this->tool($coordinator)['propostas'][0]['cliente']);
+        $this->assertCount(0, $this->tool($coordinator, ['search' => 'Sintética'])['propostas'], 'a pesquisa não pode revelar clientes a um coordenador');
+    }
+
+    public function test_pending_is_the_default_and_counts_by_status_cover_all_rows(): void
+    {
+        $consultant = $this->user('Consultant');
+        $approved = new ProposalStatus();
+        $approved->forceFill(['slug' => 'insurance-approved', 'name' => 'Aprovada', 'business_sector_id' => 1])->save();
+        $pendingIds = [];
+        foreach (range(1, 12) as $_) {
+            $pendingIds[] = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id])->id;
+        }
+        $done = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id, 'proposal_status_id' => $approved->id])->id;
+
+        $out = json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', [], $consultant)['content'], true);
+        $this->assertSame(12, $out['total']);
+        $this->assertSame(10, $out['returned'], 'limite por omissão 10; o total continua completo');
+        $this->assertSame(['Pendente de Validação' => 12], $out['por_estado']);
+        $this->assertNotContains($done, collect($out['propostas'])->pluck('numero')->all());
+        $this->assertSame(route('proposal.review'), $out['link']);
+
+        $all = json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', ['status' => 'todas'], $consultant)['content'], true);
+        $this->assertSame(13, $all['total']);
+        $this->assertSame(1, $all['por_estado']['Aprovada']);
+        $byName = json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', ['status' => 'aprovada'], $consultant)['content'], true);
+        $this->assertSame([$done], collect($byName['propostas'])->pluck('numero')->all());
+    }
+
+    public function test_a_proposal_that_already_has_a_policy_is_not_in_emission(): void
+    {
+        $consultant = $this->user('Consultant');
+        $emitted = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id])->id;
+        $open = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id])->id;
+        DB::statement('SET FOREIGN_KEY_CHECKS=0');
+        try {
+            DB::table('policies')->insert(['number' => 'SYN-1953', 'start_date' => now()->toDateString(), 'base_api' => 0, 'complementary_api' => 0,
+                'insurance_type_id' => 999999, 'policy_status_id' => 999999, 'user_id' => $consultant->id, 'proposal_id' => $emitted, 'created_at' => now(), 'updated_at' => now()]);
+        } finally {
+            DB::statement('SET FOREIGN_KEY_CHECKS=1');
+        }
+
+        $ids = collect($this->tool($consultant)['propostas'])->pluck('numero')->all();
+        $this->assertSame([$open], $ids);
+    }
+
+    public function test_the_default_period_is_the_screen_default(): void
+    {
+        $consultant = $this->user('Consultant');
+        $approved = new ProposalStatus();
+        $approved->forceFill(['slug' => 'insurance-approved', 'name' => 'Aprovada', 'business_sector_id' => 1])->save();
+        $oldPending = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id, 'created_at' => now()->subMonths(3)])->id;
+        $oldDone = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id, 'proposal_status_id' => $approved->id, 'created_at' => now()->subMonths(3)])->id;
+        $thisMonthDone = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id, 'proposal_status_id' => $approved->id])->id;
+
+        $ids = collect(json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', ['status' => 'todas'], $consultant)['content'], true)['propostas'])->pluck('numero')->sort()->values()->all();
+        $this->assertSame(collect([$oldPending, $thisMonthDone])->sort()->values()->all(), $ids, 'mês atual + pendentes antigas, como o ecrã sem datas');
+        $this->assertNotContains($oldDone, $ids);
+    }
+}
