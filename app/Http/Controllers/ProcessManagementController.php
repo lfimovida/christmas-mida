@@ -2375,11 +2375,10 @@ class ProcessManagementController extends Controller
 
     private function canViewCreditManagerGrouping(): bool
     {
-        return in_array(
-            Auth::user()?->getRoleNames()->first(),
-            self::CREDIT_MANAGER_GROUPING_ROLES,
-            true
-        );
+        // LF-1710: a lista vive em ProcessManagementAccess, partilhada com o
+        // fornecedor «processos sem gestora» do motor «Precisa de ti»; os papéis
+        // são os de CREDIT_MANAGER_GROUPING_ROLES (LF-1862, também da Mida).
+        return ProcessManagementAccess::viewsCreditManagerGrouping(Auth::user());
     }
 
     /**
@@ -2409,9 +2408,9 @@ class ProcessManagementController extends Controller
      */
     private function unassignedQuery()
     {
-        return $this->getFilteredProposalsQuery()
-            ->whereNotIn('stage', self::COMPLETED_STAGES)
-            ->whereNull('credit_manager_id');
+        // LF-1710: a consulta vive em ProcessManagementAccess (a mesma que o
+        // motor «Precisa de ti» conta).
+        return ProcessManagementAccess::unassignedQuery(Auth::user());
     }
 
     /**
