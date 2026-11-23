@@ -144,7 +144,11 @@ class MidaLeadsParityTest extends TestCase
         $this->assertSame($data['total_matching'], $data['returned'], 'o total é o que se mostra');
         $this->assertContains($lead->id, array_column($data['leads'], 'id'));
         $this->assertNotContains($process->id, MidaToolRegistry::proposalsTouched('list_leads', [], $r), 'sem ligação a um processo que não abre');
-        $this->assertArrayHasKey((string) $lead->id, $r['row_evidence'], 'a linha tem recibo próprio (o apagamento encontra-a pelo id da lead)');
+        // The chat path: the row still gets its receipt, which erasure finds by lead id (tool_lead_ids).
+        $chat = app(MidaToolRegistry::class)->executeForChat('list_leads', ['limit' => 40], $this->consultant);
+        $this->assertTrue($chat['ok'], (string) $chat['content']);
+        $this->assertArrayHasKey((string) $lead->id, $chat['row_evidence']);
+        $this->assertSame([$lead->id], app(\App\Services\Mida\MidaToolEvidence::class)->leadIds([$chat['row_evidence'][(string) $lead->id]]));
     }
 
     /** LF-101075: «quantas leads do centro tenho ativas e qual é o meu máximo?» = o `pool` do ecrã de Leads. */
