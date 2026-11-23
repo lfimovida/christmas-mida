@@ -56,7 +56,8 @@ test('the insurance page drops the narrow column and the dark «L&F Seguros» ba
 });
 
 test('«Aceito» and «Não aceito» are two buttons, side by side from sm and stacked on a phone', () => {
-    const m = PAGES.insurance.match(/<div className=\{`[^`]*\bflex flex-col\b[^`]*\bsm:flex-row\b[^`]*`\}>([\s\S]*?)<\/div>/);
+    // A plain class string since LF-101108 (no conditional margin once the sentence above it went).
+    const m = PAGES.insurance.match(/<div className=(?:"|\{`)[^"`]*\bflex flex-col\b[^"`]*\bsm:flex-row\b[^"`]*(?:"|`\})>([\s\S]*?)<\/div>/);
     assert.ok(m, 'answer buttons row not found');
     const buttons = [...m[1].matchAll(/<Button\b[^>]*>([\s\S]*?)<\/Button>/g)].map((b) => b[1]);
     assert.equal(buttons.length, 2);
