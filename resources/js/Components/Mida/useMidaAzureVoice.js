@@ -736,8 +736,10 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         // O `splitSpeakable` do widget corta em `\n`, por isso o separador de uma tabela
         // markdown (`|---|---|`) chega como fragmento próprio, passa a guarda de comprimento
         // e depois de limpo não sobra nada para falar. Filtra-se antes de entrar na fila.
-        if (!stripMarkdownForSpeech(text)) return;
+        // Devolve se ficou na fila: a voz híbrida (LF-1919) só espera pelo fim do que vai ser dito.
+        if (!stripMarkdownForSpeech(text)) return false;
         queueRef.current.push(text);
+        return true;
     }, []);
 
     // Unmount: release mic and speaker.

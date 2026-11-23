@@ -333,6 +333,9 @@ const withContact = (answers) => ({
     },
 });
 const firstQuestion = '[aria-labelledby="rgpd-contact-q-email"] [role="radio"]';
+// LF-101108 (walk, 23/11/2026) — a missing answer takes the focus to the first UNANSWERED
+// question's tab stop, never to an answered one (Space there would flip that answer).
+const questionTabStop = (field) => `[aria-labelledby="rgpd-contact-q-${field}"] [role="radio"][tabindex="0"]`;
 const isFocused = (page, selector) => page.evaluate((sel) => document.activeElement === document.querySelector(sel), selector);
 // «Não aceito» by the keyboard, a NIF, Enter.
 async function refuseWithNif(page) {
@@ -410,14 +413,14 @@ test('insurance page: a wrong NIF on the withdrawal still focuses the NIF field 
     await page.close();
 });
 
-test('insurance page: «Não aceito» with a contact answer missing ends on the first question, with its error, as «Aceito» does', async () => {
+test('insurance page: «Não aceito» with a contact answer missing ends on the unanswered question, with its error, as «Aceito» does', async () => {
     // Email changed to «Não», WhatsApp still unanswered.
     const page = await insurance('pending', withContact({ email: true, whatsapp: null }));
     await page.locator('[aria-labelledby="rgpd-contact-q-email"]').getByRole('radio', { name: 'Não' }).click();
     await refuseWithNif(page);
     await focusAfterClose(page);
     assert.ok(await page.isVisible('#rgpd-contact-error'), 'the missing answer is said');
-    assert.ok(await isFocused(page, firstQuestion), `focus on the first question, not ${await page.evaluate(() => document.activeElement?.textContent || document.activeElement?.tagName)}`);
+    assert.ok(await isFocused(page, questionTabStop('whatsapp')), `focus on the unanswered WhatsApp question, not ${await page.evaluate(() => document.activeElement?.closest('[role="radiogroup"]')?.getAttribute('aria-labelledby') || document.activeElement?.tagName)}`);
     assert.deepEqual(await page.evaluate(() => window.__visits.map((v) => v.url)), [], 'nothing posted');
 
     // The same answer missing on «Aceito» (no dialog): the same place.
@@ -425,7 +428,7 @@ test('insurance page: «Não aceito» with a contact answer missing ends on the 
     await page.check('#terms_accepted');
     await page.getByRole('button', { name: 'Aceito', exact: true }).click();
     await page.waitForTimeout(150);
-    assert.ok(await isFocused(page, firstQuestion), 'premise: «Aceito» ends on the first question');
+    assert.ok(await isFocused(page, questionTabStop('whatsapp')), '«Aceito» ends on the unanswered WhatsApp question too');
     await page.close();
 });
 
@@ -568,5 +571,155 @@ test('insurance page: a wrong NIF on «Não aceito», then «Aceito»: the withd
     await page.evaluate(() => window.__finish({ errors: { nif: 'O NIF não confere com o da pessoa deste consentimento.' } }));
     await page.waitForSelector('#withdraw_nif_error');
     assert.equal(await page.getAttribute('#withdraw_nif', 'aria-invalid'), 'true');
+    await page.close();
+});
+
+// LF-101108 UX review (23/11/2026) — the both-«Não» warning now opens inside the answer form, right
+// above «Aceito» / «Não aceito»: while it is open its two buttons are the only way on, as the
+// section already did with «Guardar». The row comes back when it closes, with the focus as before.
+const answerRowVisible = async (page) => [
+    await page.getByRole('button', { name: 'Aceito', exact: true }).isVisible(),
+    await page.getByRole('button', { name: 'Não aceito' }).isVisible(),
+];
+
+test('insurance page: while the both-«Não» warning is open «Aceito» / «Não aceito» are not shown; back on «Escolher…», a wrong NIF after confirming returns to «Não aceito»', async () => {
+    const page = await insurance('pending', withContact({ email: true, whatsapp: false }));
+    // From «Aceito».
+    await page.locator('[aria-labelledby="rgpd-contact-q-email"]').getByRole('radio', { name: 'Não' }).click();
+    await page.check('#terms_accepted');
+    await page.getByRole('button', { name: 'Aceito', exact: true }).click();
+    await page.waitForSelector('[data-testid="contact-refuse-all-warning"]');
+    assert.deepEqual(await answerRowVisible(page), [false, false], '«Aceito»: the warning\'s buttons are the only way on');
+    await page.getByRole('button', { name: 'Escolher uma forma de contacto' }).click();
+    await page.waitForTimeout(100);
+    assert.deepEqual(await answerRowVisible(page), [true, true], 'back: the row is there again');
+    assert.ok(await isFocused(page, firstQuestion), 'focus on the first question, as before');
+
+    // From «Não aceito» (after the NIF dialog), then confirmed and refused by the server.
+    await refuseWithNif(page);
+    await page.waitForSelector('[data-testid="contact-refuse-all-warning"]');
+    assert.deepEqual(await answerRowVisible(page), [false, false], '«Não aceito»: the same');
+    await page.getByRole('button', { name: 'Não escolher nenhuma e cancelar a proposta' }).click();
+    await page.waitForSelector('[data-testid="contact-refuse-all-warning"]', { state: 'detached' });
+    assert.equal(await page.evaluate(() => window.__visits.at(-1).url), '/__route__/public.insurance-rgpd.reject', 'premise: the refusal was posted');
+    await page.waitForTimeout(150);
+    await page.evaluate(() => window.__finish({ errors: { nif: 'O NIF não confere com o da pessoa deste consentimento.' } }));
+    await page.waitForSelector('#reject_nif_error');
+    assert.deepEqual(await answerRowVisible(page), [true, true]);
+    assert.equal(await focusAfterClose(page), 'BUTTON «Não aceito»', 'focus back on «Não aceito», the same button as before the warning');
+    await page.close();
+});
+
+test('insurance page: a missing answer focuses the first unanswered question — email unanswered on «Aceito», WhatsApp unanswered on «Guardar preferências»', async () => {
+    // Pending, email unanswered, WhatsApp changed: «Aceito» ends on the email question's tab stop.
+    const pending = await insurance('pending', withContact({ email: null, whatsapp: true }));
+    await pending.locator('[aria-labelledby="rgpd-contact-q-whatsapp"]').getByRole('radio', { name: 'Não' }).click();
+    await pending.check('#terms_accepted');
+    await pending.getByRole('button', { name: 'Aceito', exact: true }).click();
+    await pending.waitForSelector('#rgpd-contact-error');
+    await pending.waitForTimeout(100);
+    assert.ok(await isFocused(pending, questionTabStop('email')), 'focus on the unanswered email question');
+    assert.deepEqual(await pending.evaluate(() => window.__visits.map((v) => v.url)), [], 'nothing posted');
+    await pending.close();
+
+    // Answered: email changed to «Não», WhatsApp unanswered, «Guardar preferências».
+    const answered = await insurance('accepted', withContact({ email: true, whatsapp: null }));
+    await answered.locator('[aria-labelledby="rgpd-contact-q-email"]').getByRole('radio', { name: 'Não' }).click();
+    await answered.getByRole('button', { name: 'Guardar preferências' }).click();
+    await answered.waitForSelector('#rgpd-contact-error');
+    await answered.waitForTimeout(100);
+    assert.equal((await answered.textContent('#rgpd-contact-error')).trim(), 'Responda às duas perguntas para guardar.');
+    assert.ok(await isFocused(answered, questionTabStop('whatsapp')), '«Guardar»: focus on the unanswered WhatsApp question');
+    await answered.close();
+});
+
+// LF-101108 (walk, 23/11/2026) — «Confira os seus dados» at 320 px: a value never breaks inside a
+// word that fits (the date «10/03/1985» split as «10/03/19 | 85»); only an email longer than the
+// row may break, and nothing scrolls sideways.
+test('insurance page, 320 px: «Confira os seus dados» keeps short values whole; a long email breaks inside the row', async () => {
+    const page = await insurance('pending', {
+        data: { name: 'Ana Maria Silva', birth_date: '10/03/1985', email: 'ana.maria.silva.albuquerque.longo@exemplo-dominio.pt', documents: 'Cartão de Cidadão' },
+    });
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.waitForTimeout(100);
+    const measured = await page.evaluate(() => {
+        const span = (text) => [...document.querySelectorAll('main span')].find((s) => s.textContent === text);
+        // Distinct line tops of a word inside a span: 1 = the word is not split.
+        const linesOf = (el, word) => {
+            const node = el.firstChild;
+            const start = node.textContent.indexOf(word);
+            const range = document.createRange();
+            range.setStart(node, start);
+            range.setEnd(node, start + word.length);
+            return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+        };
+        const date = span('10/03/1985');
+        const docs = span('Cartão de Cidadão');
+        const email = span('ana.maria.silva.albuquerque.longo@exemplo-dominio.pt');
+        const row = email.parentElement.getBoundingClientRect();
+        return {
+            found: !!(date && docs && email),
+            date: linesOf(date, '10/03/1985'),
+            words: ['Cartão', 'de', 'Cidadão'].map((w) => linesOf(docs, w)),
+            emailInside: email.getBoundingClientRect().right <= row.right + 0.5,
+            scroll: document.documentElement.scrollWidth - window.innerWidth,
+        };
+    });
+    assert.ok(measured.found, 'premise: the values are shown');
+    assert.equal(measured.date, 1, 'the date on one line, not «10/03/19 | 85»');
+    assert.deepEqual(measured.words, [1, 1, 1], 'words wrap whole');
+    assert.ok(measured.emailInside, 'the long email stays inside its row');
+    assert.ok(measured.scroll <= 0, `no horizontal scroll (${measured.scroll} px)`);
+    await page.close();
+});
+
+// LF-101108 × LF-101116 (23/11/2026) — while pending the both-«Não» warning sits inside the RGPD
+// answer form, and on a cancellable proposal it asks the holder's NIF in a text field. Enter in
+// that field is the warning's confirmation (as its button), never an implicit submission of the
+// answer form. A wrong NIF comes back in the warning, the answer row stays hidden, nothing is signed.
+async function bothNoAcceptWithNifField(page) {
+    await page.locator('[aria-labelledby="rgpd-contact-q-email"]').getByRole('radio', { name: 'Não' }).click();
+    await page.check('#terms_accepted');
+    await page.getByRole('button', { name: 'Aceito', exact: true }).click();
+    await page.waitForSelector('[data-testid="contact-refuse-all-nif"]');
+    assert.deepEqual(await page.evaluate(() => window.__visits.map((v) => v.url)), [], 'premise: nothing posted before the confirmation');
+}
+
+test('insurance page: Enter in the both-«Não» warning\'s NIF field confirms the warning, as its button', async () => {
+    const page = await insurance('pending', withContact({ email: true, whatsapp: false }));
+    await bothNoAcceptWithNifField(page);
+    await page.fill('[data-testid="contact-refuse-all-nif"]', '123456789');
+    await page.press('[data-testid="contact-refuse-all-nif"]', 'Enter');
+    await page.waitForTimeout(150);
+    const visits = await page.evaluate(() => window.__visits.map((v) => ({ url: v.url, body: v.body })));
+    assert.deepEqual(visits, [{
+        url: '/__route__/public.insurance-rgpd.accept',
+        body: { terms_accepted: true, contact: { email: false, whatsapp: false, confirm_none: true, nif: '123456789' } },
+    }], 'one post: «Aceito» continued with the NIF, exactly as the confirm button');
+    assert.equal(page.errors.length, 0, page.errors.join('\n'));
+    await page.close();
+});
+
+test('insurance page: both «Não» on a cancellable proposal — a wrong NIF stays in the warning (row hidden, nothing signed); the right one goes', async () => {
+    const page = await insurance('pending', withContact({ email: true, whatsapp: false }));
+    await bothNoAcceptWithNifField(page);
+    await page.fill('[data-testid="contact-refuse-all-nif"]', '999999990');
+    await page.getByRole('button', { name: 'Não escolher nenhuma e cancelar a proposta' }).click();
+    await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => window.__visits.at(-1).body.contact.nif), '999999990');
+    await page.evaluate(() => window.__finish({ errors: { contact_nif: 'O NIF não confere com o do tomador desta proposta.' } }));
+    await page.waitForSelector('#rgpd-contact-refuse-all-nif-error');
+    assert.equal((await page.textContent('#rgpd-contact-refuse-all-nif-error')).trim(), 'O NIF não confere com o do tomador desta proposta.');
+    assert.equal(await page.getAttribute('[data-testid="contact-refuse-all-nif"]', 'aria-invalid'), 'true');
+    assert.deepEqual(await answerRowVisible(page), [false, false], 'the row stays hidden while the warning is open');
+    assert.ok(await page.isVisible('#terms_accepted'), 'still the answer form: nothing signed');
+    assert.equal(await page.locator('#insurance-rgpd-result').count(), 0, 'no result');
+
+    // The right NIF: the cancellation goes (the server cancels the proposal — InsuranceContactConsentWizardTest).
+    await page.fill('[data-testid="contact-refuse-all-nif"]', '123456789');
+    await page.getByRole('button', { name: 'Não escolher nenhuma e cancelar a proposta' }).click();
+    await page.waitForTimeout(150);
+    const last = await page.evaluate(() => window.__visits.at(-1).body);
+    assert.deepEqual({ email: last.email, whatsapp: last.whatsapp, confirm_none: last.confirm_none, nif: last.nif }, { email: false, whatsapp: false, confirm_none: true, nif: '123456789' });
     await page.close();
 });

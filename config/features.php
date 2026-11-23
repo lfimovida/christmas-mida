@@ -119,6 +119,17 @@ return [
     )),
 
     /*
+    | LF-1712 — Plataforma 2.0, AG3: a agenda de trabalho (entradas ligadas a um
+    | registo). Desligado por omissão; liga-se com PLATFORM_V2_AGENDA_ENABLED=true.
+    | Desligado, /agenda/* responde 404 a todos e /calendario fica como hoje.
+    | Lê-se App\Support\Features::agenda().
+    */
+    'platform_v2_agenda' => filter_var(
+        EnvDefault::get('PLATFORM_V2_AGENDA_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
     | LF-1710 — Plataforma 2.0, AG1: o motor «Precisa de ti» (o que espera por
     | cada pessoa, com um botão). Desligado por omissão; liga-se com
     | NEEDS_YOU_ENABLED=true. Desligado, nenhum fornecedor corre, as páginas
