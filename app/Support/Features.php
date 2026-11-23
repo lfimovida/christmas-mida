@@ -58,6 +58,11 @@ final class Features
         return (bool) config('features.accounting', false);
     }
 
+    /** LF-1712 — Plataforma 2.0, agenda de trabalho (PLATFORM_V2_AGENDA_ENABLED). */
+    public static function agenda(): bool
+    {
+        return (bool) config('features.platform_v2_agenda', false);
+    }
     /** LF-1710 — motor «Precisa de ti» da Plataforma 2.0 (NEEDS_YOU_ENABLED). */
     public static function needsYou(): bool
     {
