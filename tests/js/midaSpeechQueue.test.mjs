@@ -292,8 +292,8 @@ test("speakNext e speak recusam o que fica vazio depois de limpar a markdown", (
     const src = read("resources/js/Components/Mida/useMidaAzureVoice.js");
     const speakNext = src.slice(src.indexOf("const speakNext = useCallback"));
     assert.ok(
-        /if \(!stripMarkdownForSpeech\(text\)\) return;/.test(speakNext),
-        "speakNext filtra antes de enfileirar"
+        /if \(!stripMarkdownForSpeech\(text\)\) return false;\s*queueRef\.current\.push\(text\);\s*return true;/.test(speakNext),
+        "speakNext filtra antes de enfileirar e diz se enfileirou (LF-1919: a voz híbrida não espera pelo que caiu)"
     );
     const speak = src.slice(src.indexOf("const speak = useCallback"), src.indexOf("const speakNext = useCallback"));
     assert.ok(/if \(!stripMarkdownForSpeech\(text\)\) return;/.test(speak), "speak filtra antes de enfileirar");

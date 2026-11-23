@@ -73,6 +73,20 @@ final class ContactPreferences
         ];
     }
 
+    /** LF-101116 — the NIF asked before both «Não» cancels the proposal. */
+    public const NIF_MESSAGES = [
+        'formal' => [
+            'missing' => 'Indique o seu NIF para confirmar que não quer ser contactado(a) e que a proposta é cancelada.',
+            'mismatch' => 'O NIF não confere com o do tomador desta proposta.',
+            'unknown' => 'Não temos o NIF do tomador nesta proposta, por isso não a podemos cancelar por aqui. Fale com o seu consultor.',
+        ],
+        'informal' => [
+            'missing' => 'Indica o teu NIF para confirmar que não queres ser contactado(a) e que a proposta é cancelada.',
+            'mismatch' => 'O NIF não confere com o do tomador desta proposta.',
+            'unknown' => 'Não temos o NIF do tomador nesta proposta, por isso não a podemos cancelar por aqui. Fala com o teu consultor.',
+        ],
+    ];
+
     /**
      * Saves the client's answers from a public page: `email`, `whatsapp` and
      * `confirm_none` in $input (the request itself, or the `contact` part of
@@ -102,6 +116,27 @@ final class ContactPreferences
         if ($none && ! filter_var($validated['confirm_none'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
             $outcome = self::proposalState($holder)['cancellable'] ? 'cancels' : 'keeps';
             throw ValidationException::withMessages(['contact' => self::NONE_MESSAGES[$register][$outcome]]);
+        }
+
+        // LF-101116: both «Não» cancels the proposal (no policy), so, as the
+        // RGPD refusal, the link alone is not enough: the holder's NIF too.
+        // Checked before anything is recorded; a missing or wrong NIF records
+        // nothing. Where nothing would be cancelled, no NIF is asked. The error
+        // key is `contact_nif`: the RGPD page's own refusal already uses `nif`.
+        if ($none && self::proposalState($holder)['cancellable']) {
+            $expected = preg_replace('/\D/', '', (string) $holder->taxpayer_number);
+            $supplied = preg_replace('/\D/', '', (string) ($input['nif'] ?? ''));
+            // No NIF on file: nothing can prove who answers, so no NIF cancels
+            // (a2 LOW, t40); the holder is told to talk to the consultant.
+            if ($expected === '') {
+                throw ValidationException::withMessages(['contact_nif' => self::NIF_MESSAGES[$register]['unknown']]);
+            }
+            if ($supplied === '') {
+                throw ValidationException::withMessages(['contact_nif' => self::NIF_MESSAGES[$register]['missing']]);
+            }
+            if (! hash_equals($expected, $supplied)) {
+                throw ValidationException::withMessages(['contact_nif' => self::NIF_MESSAGES[$register]['mismatch']]);
+            }
         }
 
         $record = fn () => ClientContactConsent::record(

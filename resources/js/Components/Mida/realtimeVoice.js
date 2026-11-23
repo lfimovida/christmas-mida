@@ -30,6 +30,24 @@ export function usagePayload(usage) {
 }
 
 /**
+ * The body POSTed to USAGE_URL for one finished transcription of what the person
+ * said (`conversation.item.input_audio_transcription.completed`), or null. The
+ * transcription model bills its own tokens apart from the response (Francisco's
+ * review 23/11: they were never counted). Token usage only: a `duration` usage
+ * (whisper-style, billed per second) carries no tokens to record.
+ */
+export function transcriptionUsagePayload(usage) {
+    if (!usage || typeof usage !== "object" || usage.type === "duration") return null;
+    const details = usage.input_token_details && typeof usage.input_token_details === "object" ? usage.input_token_details : null;
+    const input = details
+        ? { text_tokens: details.text_tokens ?? 0, audio_tokens: details.audio_tokens ?? 0 }
+        : { audio_tokens: usage.input_tokens ?? 0 };
+    const output = { text_tokens: usage.output_tokens ?? 0 };
+    if (!details && usage.input_tokens == null && usage.output_tokens == null) return null;
+    return { kind: "transcription", usage: { input_token_details: input, output_token_details: output } };
+}
+
+/**
  * The one wait that cannot come from the server: the session request itself
  * (every other timeout arrives IN its response, from MIDA_REALTIME_*).
  */
@@ -174,6 +192,197 @@ export function createToolTurn(send) {
     };
 }
 
+// ── The person's side of the chat ───────────────────────────────────────────
+// What the person says is transcribed by Azure AFTER her answer has often begun,
+// so a bubble created only on the transcript lands below her reply. The bubble
+// is opened when the audio is committed (before the response) and filled in
+// when the transcript arrives. With transcription off it says so instead of
+// waiting forever (LF-1919, André on DEV 20/11).
+
+export const USER_PENDING_TEXT = "…";
+export const USER_UNTRANSCRIBED_TEXT = "(mensagem de voz)";
+export const USER_FAILED_TEXT = "(não foi possível transcrever)";
+
+/**
+ * The chat message for one spoken turn of the person.
+ * @param {string} itemId the realtime conversation item
+ * @param {"committed"|"completed"|"failed"} stage
+ * @param {{ text?: string, transcription?: boolean }} [opts]
+ */
+export function userTurnMessage(itemId, stage, { text = "", transcription = true } = {}) {
+    const id = `rt-u-${itemId}`;
+    if (stage === "committed") {
+        return { id, role: "user", content: transcription ? USER_PENDING_TEXT : USER_UNTRANSCRIBED_TEXT, done: !transcription };
+    }
+    const clean = String(text ?? "").trim();
+    if (stage === "completed" && clean) return { id, role: "user", content: clean, done: true };
+    return { id, role: "user", content: USER_FAILED_TEXT, done: true };
+}
+
+// ── Hybrid speech (LF-1919 option 1) ────────────────────────────────────────
+
+/**
+ * Cuts the streamed text of an answer into sentences for the Azure voice, so she
+ * starts speaking after the first sentence instead of after the whole answer. A
+ * sentence ends at . ! ? … : ; or a newline FOLLOWED by a space (so «1.500 €» and
+ * «14:30» are not cut); `end()` speaks whatever is left. Empty pieces are dropped.
+ *
+ * @param {(sentence: string) => void} emit
+ */
+// A dot that does not end a sentence: a title or abbreviation («Sr. Silva», «Dra.»,
+// «n.º», «p.ex.») or a list number at the start of a line («1. Pedir a FINE»).
+// Francisco's review 23/11: the voice paused after «Sr.» and read «1.» alone.
+const NOT_A_SENTENCE_END = /(?:^|[\s(«"])(?:sr|sra|srs|sras|dr|dra|drs|dras|eng|enga|engª|prof|profa|profª|av|exmo|exma|sto|sta|n\.º|nº|art|arts|aprox|p\.ex|ex|cf|pág|págs|tel|telm)\.$|(?:^|\n)\s*\d{1,2}\.$/i;
+
+export function createSentenceStream(emit) {
+    let buffer = "";
+    const cut = /[.!?…:;\n](?=\s)/g;
+    return {
+        push(delta) {
+            buffer += String(delta ?? "");
+            let end = -1;
+            cut.lastIndex = 0;
+            for (let m = cut.exec(buffer); m; m = cut.exec(buffer)) {
+                if (m[0] === "." && NOT_A_SENTENCE_END.test(buffer.slice(0, m.index + 1))) continue;
+                end = m.index + 1;
+            }
+            if (end <= 0) return;
+            const sentence = buffer.slice(0, end).trim();
+            buffer = buffer.slice(end);
+            if (sentence) emit(sentence);
+        },
+        end() {
+            const rest = buffer.trim();
+            buffer = "";
+            if (rest) emit(rest);
+        },
+        reset() {
+            buffer = "";
+        },
+    };
+}
+
+/**
+ * LF-1919 hybrid: the model's text → the Azure voice, one response at a time.
+ * Francisco's review 23/11 (barge-in leak): there was one sentence stream per
+ * session with no response id, so after a barge-in the cancelled response's
+ * late deltas were still spoken, or glued onto the next answer. Here text is
+ * accepted only from the response that `started()` last and was not cancelled;
+ * a new response starts from an empty buffer.
+ *
+ * `speak(sentence)` returns false when the voice dropped it (nothing speakable
+ * after cleaning, e.g. a table rule): then nothing is awaited, so the turn can
+ * end (the stuck-mic LOW: speakerIdle never came for a dropped sentence).
+ */
+export function createHybridSpeech(speak) {
+    let active = null;
+    const cancelled = new Set();
+    let awaiting = false;
+    const stream = createSentenceStream((sentence) => {
+        if (speak(sentence) !== false) awaiting = true;
+    });
+    const live = (id) => id != null && id === active && !cancelled.has(id);
+    return {
+        /** response.created: from now on only this response's text is spoken. */
+        started(id) {
+            if (id !== active) stream.reset();
+            active = id ?? null;
+        },
+        /** @returns {boolean} whether the delta was taken */
+        delta(id, text) {
+            if (!live(id)) return false;
+            stream.push(text);
+            return true;
+        },
+        done(id) {
+            if (live(id)) stream.end();
+        },
+        /** Barge-in: the current response is dropped, late text of it included. */
+        cancel() {
+            if (active != null) cancelled.add(active);
+            active = null;
+            stream.reset();
+            awaiting = false;
+        },
+        /** The voice has nothing left to say. */
+        idle() {
+            awaiting = false;
+        },
+        get awaiting() {
+            return awaiting;
+        },
+    };
+}
+
+/** Barge-in when the Azure voice speaks: only the model's generation is cancelled (there is no WebRTC audio to clear). */
+export function hybridBargeInEvents({ responseActive }) {
+    return responseActive ? [{ type: "response.cancel" }] : [];
+}
+
+// ── History (LF-101111) ─────────────────────────────────────────────────────
+
+/** A bubble with no words of its own (pending, not transcribed, failed): shown, never saved. */
+export function isPlaceholderTurn(m) {
+    return m.role === "user" && [USER_PENDING_TEXT, USER_UNTRANSCRIBED_TEXT, USER_FAILED_TEXT].includes(m.content);
+}
+
+/**
+ * Saves the finished utterances of a voice session in the order the chat shows
+ * them: one per bubble, the person's first. Her transcript can arrive after
+ * Mida's answer, so an entry is saved only once every entry above it is done.
+ * A reply that never finishes because the person talked over it is saved as far
+ * as it got when her next turn opens. `close()` (session over) drops what is
+ * still waiting and saves what is done. `save(m)` runs one at a time, in order;
+ * its failures are swallowed (history is best effort, the chat already shows it).
+ *
+ * Each turn carries the id of the session it was spoken in (`sessionId` on the
+ * bubble → `session_id`), so the server links it to that session's sources.
+ *
+ * @param {(m: { role: "user"|"assistant", content: string, session_id: string }) => Promise<unknown>} save
+ */
+export function createTurnSaver(save) {
+    let queue = [];   // { id, role, content, done }, in first-seen order
+    const finished = new Set();   // ids already saved or dropped: a late event never reopens them
+    let chain = Promise.resolve();
+
+    const send = (entry) => {
+        finished.add(entry.id);
+        // No session id (never minted): nothing to link the turn to, so it is not saved.
+        if (!entry.content.trim() || isPlaceholderTurn(entry) || !entry.sessionId) return;
+        const turn = { role: entry.role, content: entry.content, session_id: entry.sessionId };
+        chain = chain.then(() => save(turn)).catch(() => {});
+    };
+    const flush = () => {
+        while (queue.length && queue[0].done) send(queue.shift());
+    };
+
+    return {
+        track(m) {
+            if (!m || !m.id || (m.role !== "user" && m.role !== "assistant") || finished.has(m.id)) return;
+            const known = queue.find((x) => x.id === m.id);
+            if (known) {
+                known.content = String(m.content ?? "");
+                known.done = known.done || Boolean(m.done);
+            } else {
+                if (m.role === "user") {
+                    // A new turn of hers: a reply still open above it was cut off.
+                    for (const x of queue) if (x.role === "assistant") x.done = true;
+                }
+                queue.push({ id: m.id, role: m.role, content: String(m.content ?? ""), done: Boolean(m.done), sessionId: m.sessionId ?? null });
+            }
+            flush();
+        },
+        close() {
+            for (const x of queue) if (!x.done) finished.add(x.id);
+            queue = queue.filter((x) => x.done);
+            flush();
+            queue = [];
+        },
+        /** Resolves once every save sent so far has settled (tests, unmount). */
+        idle: () => chain,
+    };
+}
+
 // ── Incoming events ─────────────────────────────────────────────────────────
 
 /**
@@ -181,7 +390,8 @@ export function createToolTurn(send) {
  * events are ignored (the API sends many more than we use).
  *
  * @param {object} h handlers: onResponseCreated, onResponseDone(id, usage), onAssistantDelta(id, delta),
- *   onAssistantDone(id, text), onUserTranscript(id, text), onSpeechStarted, onSpeechStopped,
+ *   onAssistantDone(id, text), onUserCommitted(id), onUserTranscript(id, text), onUserTranscriptFailed(id),
+ *   onSpeechStarted, onSpeechStopped,
  *   onAudioStarted, onAudioStopped, onFunctionCall({ callId, name, arguments }), onError(message)
  */
 export function createRealtimeDispatcher(h) {
@@ -196,13 +406,23 @@ export function createRealtimeDispatcher(h) {
                 call("onResponseDone", evt.response?.id ?? null, evt.response?.usage ?? null);
                 break;
             case "response.output_audio_transcript.delta":
+            case "response.output_text.delta":   // hybrid: text-only output (LF-1919 option 1)
                 call("onAssistantDelta", evt.response_id ?? evt.item_id ?? "rt", String(evt.delta ?? ""));
                 break;
             case "response.output_audio_transcript.done":
                 call("onAssistantDone", evt.response_id ?? evt.item_id ?? "rt", String(evt.transcript ?? ""));
                 break;
+            case "response.output_text.done":
+                call("onAssistantDone", evt.response_id ?? evt.item_id ?? "rt", String(evt.text ?? ""));
+                break;
+            case "input_audio_buffer.committed":
+                call("onUserCommitted", evt.item_id ?? "u");
+                break;
             case "conversation.item.input_audio_transcription.completed":
-                call("onUserTranscript", evt.item_id ?? "u", String(evt.transcript ?? "").trim());
+                call("onUserTranscript", evt.item_id ?? "u", String(evt.transcript ?? "").trim(), evt.usage ?? null);
+                break;
+            case "conversation.item.input_audio_transcription.failed":
+                call("onUserTranscriptFailed", evt.item_id ?? "u");
                 break;
             case "input_audio_buffer.speech_started":
                 call("onSpeechStarted");
