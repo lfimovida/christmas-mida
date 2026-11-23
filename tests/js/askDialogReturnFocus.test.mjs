@@ -1,0 +1,313 @@
+// LF-101105 — the shared confirmation (useAskDialog / DialogShell in
+// resources/js/Components/AskDialog.jsx) gives the keyboard focus back to the
+// element that opened it when it closes, measured in Playwright's Chromium.
+//
+// Before: Radix returns the focus to a Dialog.Trigger and these dialogs have
+// none, so after Esc, «Voltar»/«Cancelar», the backdrop or the confirmation the
+// focus fell to <body> and the next Tab started again at the top of the page
+// (WCAG 2.4.3), although the opener was still there, enabled, the same node.
+//
+// Decisions (Ricardo, 23/11/2026):
+//   1. Every screen that uses the shared dialog: the focus goes back to the
+//      element that had it when the dialog opened, if it is still on the page
+//      and enabled; otherwise nothing else gets it (as before).
+//   2. Chained questions (a second ask() right after the first) end on the
+//      original opener — never on an older dialog's opener.
+//   3. Insurance RGPD page: a wrong NIF on «Não aceito» → focus back on «Não
+//      aceito»; a successful withdrawal → focus on its result, as the refusal.
+//
+// Run: `node tests/js/askDialogReturnFocus.test.mjs`
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { bundleDir } from './bundleDir.mjs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..', '..');
+
+let chromium;
+try {
+    ({ chromium } = await import('playwright'));
+} catch {
+    console.error('ERRO: o pacote playwright não está instalado — `npm ci`. ESTE TESTE NÃO CORREU.');
+    process.exit(1);
+}
+
+const dir = bundleDir('ask-dialog-focus-');
+
+// Inertia for the insurance page, without a server: the posts wait for the
+// test to finish them (`__finish`), as the server would (errors or new props).
+const inertiaStub = join(dir, 'inertia.jsx');
+writeFileSync(inertiaStub, `
+import React from 'react';
+window.__visits = [];
+export const Head = () => null;
+export const Link = ({ children, ...props }) => React.createElement('a', props, children);
+export const usePage = () => ({ props: {} });
+export const router = {
+    post(url, body, options = {}) { window.__visits.push({ url, body, options }); options.onStart?.(); },
+    reload() {},
+    on() { return () => {}; },
+};
+export function useForm(initial) {
+    const [data, setAll] = React.useState(initial);
+    const [errors, setErrors] = React.useState({});
+    return {
+        data,
+        setData: (field, value) => setAll((d) => ({ ...d, [field]: value })),
+        post(url, options = {}) {
+            window.__visits.push({ url, options: { ...options, onError: (e) => { setErrors(e); options.onError?.(e); } } });
+            options.onStart?.();
+        },
+        processing: false,
+        errors,
+        setError: (e) => setErrors((x) => ({ ...x, ...e })),
+        clearErrors: (field) => setErrors((x) => { const n = { ...x }; delete n[field]; return n; }),
+    };
+}
+`);
+const insurancePage = join(dir, 'insurancePage.jsx');
+writeFileSync(insurancePage, `
+import { useState } from 'react';
+import InsuranceRgpdConsent from '@/Pages/Public/InsuranceRgpdConsent';
+export default function Page() {
+    const [props, setProps] = useState(window.__INITIAL_PROPS__);
+    window.__setPageProps = (next) => setProps((p) => ({ ...p, ...next }));
+    return <InsuranceRgpdConsent {...props} />;
+}
+// The server's answer to the last post: errors, or success (new props first).
+window.__finish = ({ errors } = {}) => {
+    const { options } = window.__visits.at(-1);
+    if (errors) options.onError?.(errors);
+    else options.onSuccess?.();
+    options.onFinish?.();
+};
+`);
+
+async function bundleOf(name, pagePath) {
+    const entry = join(dir, `${name}-entry.jsx`);
+    writeFileSync(
+        entry,
+        `import { createRoot } from 'react-dom/client';
+         import Page from '${pagePath}';
+         window.route = (routeName) => '/__route__/' + routeName;
+         createRoot(document.getElementById('app')).render(<Page />);`,
+    );
+    const out = join(dir, `${name}.js`);
+    await build({
+        entryPoints: [entry],
+        outfile: out,
+        bundle: true,
+        format: 'iife',
+        platform: 'browser',
+        jsx: 'automatic',
+        logLevel: 'silent',
+        define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' },
+        alias: { '@': join(root, 'resources/js'), '@inertiajs/react': inertiaStub },
+        loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl' },
+    });
+    return readFileSync(out, 'utf8');
+}
+const htmlOf = (js, before = '') => `<!doctype html><html><head><meta charset="utf-8"></head>
+<body><div id="app"></div><script>${before}</script><script>${js}</script></body></html>`;
+const fixtureJs = await bundleOf('fixture', join(root, 'tests/js/fixtures/askDialogFocusPage.jsx'));
+const insuranceJs = await bundleOf('insurance', insurancePage);
+
+let browser = null;
+for (const opcoes of [{}, { channel: 'chrome' }, { executablePath: '/usr/bin/google-chrome' }]) {
+    try { browser = await chromium.launch(opcoes); break; } catch { /* next */ }
+}
+if (!browser) {
+    console.error('ERRO: não há Chromium nem Chrome para correr o teste. ESTE TESTE NÃO CORREU.');
+    process.exit(1);
+}
+test.after(() => browser.close());
+
+async function open(html, ready) {
+    const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.setContent(html, { waitUntil: 'load' });
+    await page.waitForSelector(ready);
+    page.errors = errors;
+    return page;
+}
+const fixture = () => open(htmlOf(fixtureJs), '#confirmar');
+
+// Opened by the keyboard, as a user without a mouse: focus on the button, Enter.
+async function openFrom(page, selector) {
+    await page.focus(selector);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]');
+    await page.waitForTimeout(100); // Radix listens for Escape from an effect after the paint
+}
+const dialogTitle = (page) => page.locator('[role="dialog"] h2').textContent();
+
+// Where the focus is once the dialog is gone and Radix's return (a setTimeout) ran.
+async function focusAfterClose(page) {
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+    await page.waitForTimeout(150);
+    return page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return 'BODY';
+        return el.id ? `#${el.id}` : `${el.tagName} «${el.textContent.trim()}»`;
+    });
+}
+
+test('Esc returns the focus to the button that opened the dialog', async () => {
+    const page = await fixture();
+    await openFrom(page, '#confirmar');
+    await page.keyboard.press('Escape');
+    assert.equal(await focusAfterClose(page), '#confirmar');
+    assert.equal(await page.textContent('#respostas'), '[false]', 'premise: closed as a cancel');
+    await page.close();
+});
+
+test('«Cancelar» returns the focus to the opener', async () => {
+    const page = await fixture();
+    await openFrom(page, '#confirmar');
+    await page.getByRole('button', { name: 'Cancelar' }).click();
+    assert.equal(await focusAfterClose(page), '#confirmar');
+    await page.close();
+});
+
+test('the backdrop returns the focus to the opener', async () => {
+    const page = await fixture();
+    await openFrom(page, '#confirmar');
+    await page.mouse.click(5, 5);
+    assert.equal(await focusAfterClose(page), '#confirmar');
+    await page.close();
+});
+
+test('confirming returns the focus to the opener when it is still enabled', async () => {
+    const page = await fixture();
+    await openFrom(page, '#confirmar');
+    await page.getByRole('button', { name: 'Remover' }).last().click();
+    assert.equal(await focusAfterClose(page), '#confirmar');
+    assert.equal(await page.textContent('#respostas'), '[true]');
+    await page.close();
+});
+
+test('a dialog with a field (focus starts in the field): Esc and Enter return to the opener', async () => {
+    const page = await fixture();
+    await openFrom(page, '#com-campo');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'ask-dialog-field', 'premise: the field takes the focus');
+    await page.keyboard.press('Escape');
+    assert.equal(await focusAfterClose(page), '#com-campo');
+    await openFrom(page, '#com-campo');
+    await page.keyboard.type('123456789');
+    await page.keyboard.press('Enter');
+    assert.equal(await focusAfterClose(page), '#com-campo');
+    assert.equal(await page.textContent('#respostas'), '[null,"123456789"]');
+    await page.close();
+});
+
+test('the opener left the page: no error, and nothing else gets the focus', async () => {
+    const page = await fixture();
+    await openFrom(page, '#remove-se');
+    await page.getByRole('button', { name: 'Apagar' }).last().click();
+    assert.equal(await focusAfterClose(page), 'BODY');
+    assert.equal(await page.locator('#remove-se').count(), 0, 'premise: the opener is gone');
+    assert.deepEqual(page.errors, []);
+    await page.close();
+});
+
+test('the opener was disabled by what it confirmed: nothing else gets the focus', async () => {
+    const page = await fixture();
+    await openFrom(page, '#ocupado');
+    await page.getByRole('button', { name: 'Gravar' }).last().click();
+    assert.equal(await focusAfterClose(page), 'BODY');
+    assert.equal(await page.locator('#ocupado').isDisabled(), true, 'premise: the opener is disabled');
+    await page.close();
+});
+
+test('chained questions end on the original opener (all confirmed, and a cancel half-way)', async () => {
+    const page = await fixture();
+    await openFrom(page, '#encadeado');
+    const titles = [await dialogTitle(page)];
+    for (const label of ['Fechar processo', 'Continuar']) {
+        await page.locator('[role="dialog"]').getByRole('button', { name: label }).click();
+        await page.waitForFunction((t) => document.querySelector('[role="dialog"] h2')?.textContent !== t, titles.at(-1));
+        titles.push(await dialogTitle(page));
+    }
+    assert.deepEqual(titles, ['Fechar o processo?', 'Passar para a etapa?', 'Mudar para a etapa?'], 'premise: three questions');
+    await page.locator('[role="dialog"]').getByRole('button', { name: 'Continuar' }).click();
+    assert.equal(await focusAfterClose(page), '#encadeado');
+    assert.equal(await page.textContent('#respostas'), '["chain-done"]');
+
+    await openFrom(page, '#encadeado');
+    await page.locator('[role="dialog"]').getByRole('button', { name: 'Fechar processo' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="dialog"] h2')?.textContent === 'Passar para a etapa?');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Escape');
+    assert.equal(await focusAfterClose(page), '#encadeado');
+    assert.equal(await page.textContent('#respostas'), '["chain-done","chain-2"]');
+    await page.close();
+});
+
+test('chained questions with a step in between (the first dialog unmounts first) end on the original opener', async () => {
+    const page = await fixture();
+    for (const [answer, expected] of [['Sim', '["await-done"]'], ['Escape', '["await-done","await-2"]']]) {
+        await openFrom(page, '#encadeado-espera');
+        await page.locator('[role="dialog"]').getByRole('button', { name: 'Sim' }).click();
+        await page.waitForFunction(() => document.querySelector('[role="dialog"] h2')?.textContent === 'Segunda pergunta?');
+        await page.waitForTimeout(100);
+        if (answer === 'Escape') await page.keyboard.press('Escape');
+        else await page.locator('[role="dialog"]').getByRole('button', { name: 'Sim' }).click();
+        assert.equal(await focusAfterClose(page), '#encadeado-espera');
+        assert.equal(await page.textContent('#respostas'), expected);
+    }
+    await page.close();
+});
+
+test('a dialog opened with nothing focused does not send the focus to an older opener', async () => {
+    const page = await fixture();
+    await openFrom(page, '#confirmar');
+    await page.keyboard.press('Escape');
+    assert.equal(await focusAfterClose(page), '#confirmar', 'premise: the first dialog returned its focus');
+    await page.evaluate(() => document.activeElement.blur());
+    await page.evaluate(() => { window.__ask({ title: 'Sem origem?' }); });
+    await page.waitForSelector('[role="dialog"]');
+    await page.keyboard.press('Escape');
+    assert.equal(await focusAfterClose(page), 'BODY');
+    await page.close();
+});
+
+test('DialogShell used directly (e.g. «Registar oferta»): Esc and its own button return to the opener', async () => {
+    const page = await fixture();
+    await openFrom(page, '#shell');
+    await page.keyboard.press('Escape');
+    assert.equal(await focusAfterClose(page), '#shell');
+    await openFrom(page, '#shell');
+    await page.click('#shell-cancelar');
+    assert.equal(await focusAfterClose(page), '#shell');
+    await page.close();
+});
+
+// The public insurance RGPD page, with the real page and the real dialog.
+const insuranceProps = (state) => ({
+    state,
+    token: 'tok',
+    clientName: 'Ana Silva',
+    data: { name: 'Ana Silva', birth_date: '01/01/1990', email: 'ana@example.pt', documents: 'Cartão de Cidadão' },
+    insuranceType: 'Vida',
+    signedAt: state === 'accepted' ? '2026-11-20T10:00:00+00:00' : null,
+});
+const insurance = (state) => open(htmlOf(insuranceJs, `window.__INITIAL_PROPS__ = ${JSON.stringify(insuranceProps(state))};`), 'main');
+
+test('insurance page: «Voltar» and Esc on «Não aceito» return to «Não aceito»', async () => {
+    const page = await insurance('pending');
+    const refuse = page.getByRole('button', { name: 'Não aceito' });
+    for (const close of [() => page.getByRole('button', { name: 'Voltar' }).click(), () => page.keyboard.press('Escape')]) {
+        await refuse.focus();
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('[role="dialog"]');
+        await page.waitForTimeout(100);
+        await close();
+        assert.equal(await focusAfterClose(page), 'BUTTON «Não aceito»');
+    }
+    await page.close();
+});

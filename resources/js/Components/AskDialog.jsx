@@ -49,17 +49,57 @@ export const dialogButtonClass = {
     danger: `px-4 py-2 rounded-lg border border-transparent bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50 ${focusRing}`,
 };
 
+// LF-101105 — the opener of the dialog that has just closed, while its focus
+// return (Radix runs it in a setTimeout after the unmount) is still pending.
+// A chained question — a second ask() right after the first resolves — opens
+// in that gap with the focus on <body>: it takes this opener over, so the
+// focus ends where the first question started. Cleared by that return, so a
+// dialog opened later never inherits an older dialog's opener.
+let closingOpener = null;
+
+const canTakeFocus = (element) => !!element && element !== document.body && element.isConnected && !element.disabled;
+
 /**
  * The modal shell shared by the confirmation above and by dialogs that need
  * their own fields (e.g. registering an offer). Closing by the backdrop or
  * Escape counts as «Cancelar».
+ *
+ * On close the focus goes back to the element that had it when the dialog
+ * opened, if it is still on the page and enabled; otherwise nothing else gets
+ * it. Radix only returns it to a Dialog.Trigger, and these dialogs have none.
  */
 export function DialogShell({ title, description, onCancel, children, footer, wide = false }) {
+    // Read once, on the first render: by the first effect Radix has moved the focus inside.
+    const [opener] = useState(() => {
+        if (typeof document === "undefined") return null;
+        const active = document.activeElement;
+        return active && active !== document.body ? active : closingOpener?.element ?? null;
+    });
+    const handover = useRef(null);
+
+    useEffect(() => {
+        // A chained question took the closing dialog's opener: that dialog no longer returns it.
+        if (opener && closingOpener?.element === opener) closingOpener = null;
+        return () => {
+            handover.current = opener ? { element: opener } : null;
+            closingOpener = handover.current;
+        };
+    }, [opener]);
+
+    const returnFocus = (event) => {
+        event.preventDefault();
+        // Taken over by a chained question (or nothing to return): leave the focus alone.
+        if (!handover.current || closingOpener !== handover.current) return;
+        closingOpener = null;
+        if (canTakeFocus(opener)) opener.focus();
+    };
+
     return (
         <DialogPrimitive.Root open onOpenChange={(open) => { if (!open) onCancel(); }}>
             <DialogPrimitive.Portal>
                 <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
                 <DialogPrimitive.Content
+                    onCloseAutoFocus={returnFocus}
                     // Without a description the title says it all: no aria-describedby.
                     {...(description ? {} : { "aria-describedby": undefined })}
                     className={`fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] ${wide ? "max-w-2xl" : "max-w-lg"} max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white rounded-2xl p-6 sm:p-8 shadow-sm focus:outline-none`}
