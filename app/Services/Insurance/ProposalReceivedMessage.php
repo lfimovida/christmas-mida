@@ -4,6 +4,7 @@ namespace App\Services\Insurance;
 
 use App\Models\ClientContactConsent;
 use App\Models\InsuranceProposal;
+use App\Models\Policy;
 use App\Models\Policyholder;
 use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
@@ -158,7 +159,13 @@ final class ProposalReceivedMessage
     /** @return array<string, mixed> */
     private static function data(Proposal $proposal, Policyholder $holder, string $url, bool $withRgpd): array
     {
+        // LF-101106 — «Reenviar pedido» after issue (annulled included, as on the RGPD page): the
+        // policy variant. Only the RGPD variant can be resent; the contact-page one goes on submit.
+        $policy = $withRgpd ? Policy::where('proposal_id', $proposal->id)->orderByDesc('id')->first() : null;
+
         return [
+            'policy_issued' => $policy !== null,
+            'policy_number' => $policy?->number,
             'first_name' => $holder->greetingName(),
             'client_name' => $holder->name,
             'consultant_name' => self::consultantName($proposal),

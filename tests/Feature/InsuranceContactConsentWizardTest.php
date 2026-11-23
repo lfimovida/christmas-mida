@@ -389,6 +389,49 @@ class InsuranceContactConsentWizardTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    /** LF-101106 — «Reenviar pedido» after issue: the holder's email is about the policy, not the proposal. */
+    public function test_reenviar_pedido_after_issue_sends_the_policy_variant_of_the_holders_email(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+
+        // On submit (no policy): the proposal wording, as before.
+        Notification::assertSentOnDemand(InsuranceProposalReceivedClientNotification::class, function ($n, $c, $notifiable) {
+            $text = $this->mailText($n, $notifiable);
+
+            return $n->toMail($notifiable)->subject === 'A tua proposta de seguro foi recebida — falta um passo'
+                && str_contains($text, 'submeteu a tua proposta de Seguro de Vida Pleno')
+                && str_contains($text, 'Quando a apólice estiver ativa, avisamos-te.');
+        });
+
+        foreach (['active' => null, 'annulled' => '2026-11-20'] as $case => $cancelDate) {
+            DB::table('policies')->delete();
+            $this->makePolicyFor($consent->proposal_id, 'RV04/123456');
+            DB::table('policies')->update(['cancel_date' => $cancelDate]);
+            Notification::fake();
+
+            $this->actingAs($this->consultant)
+                ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
+                ->assertOk();
+
+            Notification::assertSentOnDemandTimes(InsuranceProposalReceivedClientNotification::class, 1);
+            Notification::assertSentOnDemand(InsuranceProposalReceivedClientNotification::class, function ($n, $c, $notifiable) use ($consent, $case) {
+                $mail = $n->toMail($notifiable);
+                $text = $this->mailText($n, $notifiable);
+                $this->assertSame('A tua apólice de seguro — falta um passo', $mail->subject, $case);
+                $this->assertStringContainsString('A tua apólice de Seguro de Vida Pleno (Nº RV04/123456) já está emitida. Para a gerirmos junto da seguradora, confirma os teus dados e diz-nos como preferes ser contactado.', $text, $case);
+                $this->assertStringNotContainsString('Quando a apólice estiver ativa, avisamos-te.', $text, $case);
+                $this->assertStringNotContainsString('proposta', $text, $case);
+                $this->assertStringContainsString(route('public.insurance-rgpd.show', ['token' => $consent->token]), $text, "{$case}: the same link");
+
+                return $notifiable->routes['mail'] === $consent->client_email;
+            });
+        }
+    }
+
     // ---- «Carregar CC» block (§2) -------------------------------------------
 
     public function test_the_cc_upload_block_announces_the_holder_choice_or_the_contact_email(): void
@@ -843,6 +886,25 @@ class InsuranceContactConsentWizardTest extends TestCase
     }
 
     // ---- helpers -----------------------------------------------------------
+
+    private function makePolicyFor(int $proposalId, string $number): void
+    {
+        DB::table('policy_statuses')->insertOrIgnore(['id' => 1, 'name' => 'Ativa', 'slug' => 'active-lf101106']);
+        DB::table('policies')->insert([
+            'proposal_id' => $proposalId, 'number' => $number, 'user_id' => $this->consultant->id,
+            'start_date' => now()->toDateString(), 'base_api' => 0, 'complementary_api' => 0,
+            'taxpayer_number' => '300000002', 'insurance_type_id' => 4, 'policy_status_id' => 1,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    /** The rendered email as one line of text (tags dropped, spaces collapsed). */
+    private function mailText($notification, $notifiable): string
+    {
+        $html = (string) $notification->toMail($notifiable)->render();
+
+        return trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    }
 
     private function person(string $name, string $nif): array
     {
