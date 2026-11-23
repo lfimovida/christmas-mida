@@ -415,6 +415,14 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->assertSame(2, $user->unreadNotifications()->count());
     }
 
+    /** DEV 23/11: «ajudar você» (pt-BR) and «ouvi-la» / «encaminhá-lo» in one conversation. */
+    public function test_the_pt_pt_rule_bans_the_brazilian_object_voce_and_gendered_pronouns_about_the_person(): void
+    {
+        $rule = MidaRealtimeSession::EUROPEAN_PORTUGUESE_RULE;
+        $this->assertStringContainsString('nunca «ajudar você», «para você»', $rule);
+        $this->assertStringContainsString('evite pronomes com género sobre ela («ouvi-la», «encaminhá-lo»', $rule);
+    }
+
     public function test_a_tool_call_needs_a_session_this_person_minted(): void
     {
         $user = $this->staff('CEO', 'rt-tool-sid@synthetic.test');
