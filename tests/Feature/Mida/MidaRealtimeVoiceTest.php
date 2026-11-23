@@ -430,6 +430,26 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->assertSame('closed', $breaker->state(), 'one person cannot open it alone');
     }
 
+    /** t34 23/11 (DEV FAIL 1): why a transcription failed reaches the log, and never opens the breaker. */
+    public function test_a_transcription_failure_is_logged_with_azures_reason_and_never_counted(): void
+    {
+        config()->set('services.mida.realtime.breaker_failures', 1);
+        $this->fakeAzure();
+        $user = $this->staff('CEO', 'rt-transcribe@synthetic.test');
+        $breaker = new \App\Services\Mida\MidaRealtimeBreaker;
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk();
+
+        \Illuminate\Support\Facades\Log::spy();
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/report', [
+            'kind' => 'transcription_failed', 'code' => 'DeploymentNotFound', 'message' => 'The API deployment for this resource does not exist.',
+        ])->assertOk()->assertJsonPath('counted', false);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->with('Mida realtime transcription failed', ['code' => 'DeploymentNotFound', 'message' => 'The API deployment for this resource does not exist.'])->once();
+        $this->assertSame(0, $breaker->failures(), 'a transcription failure is not a broken session');
+        $this->assertSame('closed', $breaker->state());
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/report', ['kind' => 'transcription_failed', 'message' => str_repeat('x', 301)])->assertStatus(422);
+    }
+
     public function test_reports_from_three_people_open_the_breaker(): void
     {
         config()->set('services.mida.realtime.breaker_failures', 3);

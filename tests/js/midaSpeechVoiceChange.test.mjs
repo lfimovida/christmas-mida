@@ -51,7 +51,8 @@ test("o widget de voz ouve o aviso e larga o token em cache", () => {
     assert.match(src, /import\s*\{[^}]*\bonSpeechSettingsChanged\b[^}]*\}\s*from\s*["']\.\/speechToken["']/);
     assert.match(
         src,
-        /useEffect\(\(\) => onSpeechSettingsChanged\(\(\) => \{\s*tokenRef\.current = null;\s*\}\), \[\]\);/,
+        // LF-1919: the same handler also drops a token request already in flight (it would bring the old voice back).
+        /useEffect\(\(\) => onSpeechSettingsChanged\(\(\) => \{\s*tokenRef\.current = null;\s*tokenInflightRef\.current = null;[^\n]*\s*tokenGenRef\.current \+= 1;\s*\}\), \[\]\);/,
         "a subscrição é devolvida ao useEffect (desliga-se ao desmontar) e limpa o tokenRef",
     );
 });

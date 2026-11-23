@@ -368,3 +368,35 @@ test("a transcrição do que a pessoa disse reporta o seu próprio uso", () => {
     assert.match(src, /onUserTranscript: \(id, text, usage\) => \{[\s\S]*?const body = transcriptionUsagePayload\(usage\);\s*if \(body\) window\.axios\.post\(apiUrl\(USAGE_URL\), body,/);
 });
 
+
+// t34 23/11 (DEV FAIL 1): a transcrição falhava e o widget deitava fora o porquê
+// (era um deployment em falta no recurso). O código e a mensagem do Azure seguem
+// agora para quem trata a falha — nunca o áudio nem palavras da pessoa.
+test("a falha de transcrição traz o código e a mensagem do Azure", () => {
+    const seen = [];
+    const dispatch = createRealtimeDispatcher({ onUserTranscriptFailed: (id, failure) => seen.push([id, failure]) });
+    dispatch({ type: "conversation.item.input_audio_transcription.failed", item_id: "i9", error: { type: "invalid_request_error", code: "DeploymentNotFound", message: "The API deployment for this resource does not exist." } });
+    dispatch({ type: "conversation.item.input_audio_transcription.failed", item_id: "i10" });
+    assert.deepEqual(seen, [
+        ["i9", { code: "DeploymentNotFound", message: "The API deployment for this resource does not exist." }],
+        ["i10", { code: null, message: null }],
+    ]);
+    const hook = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
+    assert.match(hook, /onUserTranscriptFailed: \(id, failure\) => \{[\s\S]*?reportTranscriptionFailure\(failure\);/);
+    assert.match(hook, /console\.warn\("\[Mida voz\] transcrição falhou"/);
+    assert.match(hook, /kind: "transcription_failed", code, message/);
+    assert.match(hook, /if \(session\.transcriptionReported\) return;/, "uma vez por sessão, não uma por frase");
+});
+
+// t34 23/11: na voz híbrida a primeira frase esperava pelo token e pelo SDK do Azure.
+test("a voz híbrida aquece o Azure ao abrir a sessão, e o token em curso é partilhado", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const hook = readFileSync(join(here, "../../resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
+    const azure = readFileSync(join(here, "../../resources/js/Components/Mida/useMidaAzureVoice.js"), "utf8");
+    assert.match(hook, /if \(session\.speech === "azure"\) speakerRef\.current\?\.prewarm\?\.\(\);/);
+    assert.match(azure, /const prewarm = useCallback\(\(\) => \{\s*makeConfig\(false\)\.catch\(\(\) => \{\}\);/);
+    assert.match(azure, /\n\s+prewarm,\n\s+\};\n\}/, "o hook expõe prewarm");
+    assert.match(azure, /if \(!force && tokenInflightRef\.current\) return tokenInflightRef\.current;/, "o aquecimento e a 1.ª frase partilham o pedido");
+    assert.match(azure, /if \(gen === tokenGenRef\.current\) tokenRef\.current = fresh;/, "um pedido anterior a uma mudança de voz não volta a pôr a voz antiga");
+    assert.match(azure, /tokenInflightRef\.current = null;[^\n]*\n\s+tokenGenRef\.current \+= 1;/);
+});
