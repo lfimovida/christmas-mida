@@ -672,3 +672,54 @@ test('insurance page, 320 px: «Confira os seus dados» keeps short values whole
     assert.ok(measured.scroll <= 0, `no horizontal scroll (${measured.scroll} px)`);
     await page.close();
 });
+
+// LF-101108 × LF-101116 (23/11/2026) — while pending the both-«Não» warning sits inside the RGPD
+// answer form, and on a cancellable proposal it asks the holder's NIF in a text field. Enter in
+// that field is the warning's confirmation (as its button), never an implicit submission of the
+// answer form. A wrong NIF comes back in the warning, the answer row stays hidden, nothing is signed.
+async function bothNoAcceptWithNifField(page) {
+    await page.locator('[aria-labelledby="rgpd-contact-q-email"]').getByRole('radio', { name: 'Não' }).click();
+    await page.check('#terms_accepted');
+    await page.getByRole('button', { name: 'Aceito', exact: true }).click();
+    await page.waitForSelector('[data-testid="contact-refuse-all-nif"]');
+    assert.deepEqual(await page.evaluate(() => window.__visits.map((v) => v.url)), [], 'premise: nothing posted before the confirmation');
+}
+
+test('insurance page: Enter in the both-«Não» warning\'s NIF field confirms the warning, as its button', async () => {
+    const page = await insurance('pending', withContact({ email: true, whatsapp: false }));
+    await bothNoAcceptWithNifField(page);
+    await page.fill('[data-testid="contact-refuse-all-nif"]', '123456789');
+    await page.press('[data-testid="contact-refuse-all-nif"]', 'Enter');
+    await page.waitForTimeout(150);
+    const visits = await page.evaluate(() => window.__visits.map((v) => ({ url: v.url, body: v.body })));
+    assert.deepEqual(visits, [{
+        url: '/__route__/public.insurance-rgpd.accept',
+        body: { terms_accepted: true, contact: { email: false, whatsapp: false, confirm_none: true, nif: '123456789' } },
+    }], 'one post: «Aceito» continued with the NIF, exactly as the confirm button');
+    assert.equal(page.errors.length, 0, page.errors.join('\n'));
+    await page.close();
+});
+
+test('insurance page: both «Não» on a cancellable proposal — a wrong NIF stays in the warning (row hidden, nothing signed); the right one goes', async () => {
+    const page = await insurance('pending', withContact({ email: true, whatsapp: false }));
+    await bothNoAcceptWithNifField(page);
+    await page.fill('[data-testid="contact-refuse-all-nif"]', '999999990');
+    await page.getByRole('button', { name: 'Não escolher nenhuma e cancelar a proposta' }).click();
+    await page.waitForTimeout(150);
+    assert.equal(await page.evaluate(() => window.__visits.at(-1).body.contact.nif), '999999990');
+    await page.evaluate(() => window.__finish({ errors: { contact_nif: 'O NIF não confere com o do tomador desta proposta.' } }));
+    await page.waitForSelector('#rgpd-contact-refuse-all-nif-error');
+    assert.equal((await page.textContent('#rgpd-contact-refuse-all-nif-error')).trim(), 'O NIF não confere com o do tomador desta proposta.');
+    assert.equal(await page.getAttribute('[data-testid="contact-refuse-all-nif"]', 'aria-invalid'), 'true');
+    assert.deepEqual(await answerRowVisible(page), [false, false], 'the row stays hidden while the warning is open');
+    assert.ok(await page.isVisible('#terms_accepted'), 'still the answer form: nothing signed');
+    assert.equal(await page.locator('#insurance-rgpd-result').count(), 0, 'no result');
+
+    // The right NIF: the cancellation goes (the server cancels the proposal — InsuranceContactConsentWizardTest).
+    await page.fill('[data-testid="contact-refuse-all-nif"]', '123456789');
+    await page.getByRole('button', { name: 'Não escolher nenhuma e cancelar a proposta' }).click();
+    await page.waitForTimeout(150);
+    const last = await page.evaluate(() => window.__visits.at(-1).body);
+    assert.deepEqual({ email: last.email, whatsapp: last.whatsapp, confirm_none: last.confirm_none, nif: last.nif }, { email: false, whatsapp: false, confirm_none: true, nif: '123456789' });
+    await page.close();
+});

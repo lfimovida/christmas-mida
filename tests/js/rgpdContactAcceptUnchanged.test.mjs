@@ -501,6 +501,9 @@ test('LF-101108 — box unticked while the both-«Não» warning is open: its co
     const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: true })));
     bothNoThenAccept(tree);
     act(() => input(tree, 'terms_accepted').props.onChange({ target: { checked: false } }));
+    // LF-101116: a cancellable proposal asks the holder's NIF in the warning — given, still nothing signed.
+    assert.equal(warning(tree).props.askNif, true, 'premise: the NIF field is shown');
+    act(() => warning(tree).props.onNifChange('123456789'));
     act(() => warning(tree).props.onConfirm());
     assert.deepEqual(globalThis.__rgpdPosts.map((p) => p.body), [], 'no consent posted with the box unticked on screen');
     assert.ok(byTestId(tree, 'insurance-rgpd-accept-hint'), 'the «Aceito» hint says what is missing');
@@ -513,11 +516,12 @@ test('LF-101108 — CC answer changed while the both-«Não» warning is open: t
     act(() => input(tree, 'cc_read_answer_confirm').props.onChange());
     bothNoThenAccept(tree);
     act(() => input(tree, 'cc_read_answer_contest').props.onChange());
+    act(() => warning(tree).props.onNifChange('123456789'));
     act(() => warning(tree).props.onConfirm());
     const [post] = globalThis.__rgpdPosts;
     assert.equal(post?.url, 'public.insurance-rgpd.accept');
     assert.equal(post.body.cc_read_answer, 'contest', 'the CC answer on screen, not the one at the press');
     assert.equal(post.body.terms_accepted, true);
-    assert.deepEqual(post.body.contact, { email: false, whatsapp: false, confirm_none: true });
+    assert.deepEqual(post.body.contact, { email: false, whatsapp: false, confirm_none: true, nif: '123456789' }, 'LF-101116: with the NIF');
     tree.unmount();
 });
