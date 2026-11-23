@@ -28,6 +28,13 @@ import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
 import ContactConsentSection from "@/Components/ContactConsent/ContactConsentSection";
 import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
+import { Tabs, TabsContent } from "@/Components/ui/tabs";
+import DetailTabsBar from "@/Components/DetailTabsBar";
+import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { PROPOSAL_TABS, availableProposalTabs, initialInsuranceTab, effectiveTab, urlWithTab, insuranceTabBadges } from "@/lib/insuranceDetailTabs";
+
+// «Comunicações»: the number is the client's messages awaiting a reply.
+const COMMUNICATIONS_BADGE_LABEL = (n, tab) => (tab === "comunicacoes" ? `${n} ${n === 1 ? "mensagem" : "mensagens"} do cliente por responder` : `${n} por tratar`);
 import InsurancePeopleRgpd from "@/Components/Proposals/Review/InsurancePeopleRgpd";
 
 export default function ReviewInsuranceProposal({
@@ -59,6 +66,30 @@ export default function ReviewInsuranceProposal({
     }
 
     const [isModalOpen, setIsModalOpen] = useState(false);
+
+    // LF-100389 fase 2 — separadores (lib/insuranceDetailTabs). Um separador sem
+    // conteúdo para este perfil não aparece.
+    const detailTabs = availableProposalTabs({
+        rgpd: !isMock && !!insuranceRgpd,
+        documents: !isCoordinator,
+        communications: !!(contactConsent || teamWhatsApp),
+    });
+    const detailTabsKey = detailTabs.join(",");
+    const [activeTabRaw, setActiveTabRaw] = useState(() => (
+        typeof window !== "undefined" ? initialInsuranceTab(window.location.search, window.location.hash, detailTabs) : detailTabs[0]
+    ));
+    const activeTab = effectiveTab(activeTabRaw, detailTabs);
+    const badges = insuranceTabBadges(teamWhatsApp);
+
+    // O separador vai para o URL (?tab=) sem visita Inertia: recarregar, o
+    // «voltar» e o regresso do formulário do estado mantêm-no.
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const next = urlWithTab(window.location.href, activeTab, detailTabs);
+        if (next === window.location.href) return;
+        replaceUrlKeepingInertia(next, router);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, detailTabsKey]);
     // LF-101110: «Carregar Cartão de Cidadão» opened for a person whose document is not a CC
     // (keyed `${type}_${id}`), and where keyboard focus goes after opening or cancelling it.
     const [addingCc, setAddingCc] = useState({});
@@ -229,7 +260,8 @@ export default function ReviewInsuranceProposal({
         // Check if this is an approval
         const isApproving = statusIsApproved();
 
-        post(route("proposal.review-insurance-specific-post", { id: proposal.id }), {
+        // LF-100389: the tab goes with the post, so the redirect lands on it again.
+        post(route("proposal.review-insurance-specific-post", { id: proposal.id, ...(activeTab && activeTab !== "resumo" ? { tab: activeTab } : {}) }), {
             onSuccess: (response) => {
                 if (isApproving) {
                     // If approving, show the success modal instead of redirecting immediately
@@ -716,13 +748,44 @@ export default function ReviewInsuranceProposal({
                         </p>
                     </div>
                 )}
-                {/* Page Header */}
-                <div className="flex justify-between items-center mb-6">
-                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
-                        Rever Proposta
-                    </h2>
+                {/* Page Header — above the tabs: the number, the status and every
+                    action on the whole proposal or policy (LF-100389, tabs proposal). */}
+                <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
+                    <div className="min-w-0">
+                        <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
+                            Rever Proposta
+                        </h2>
+                        {!isMock && (
+                            <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-neutral-600" data-testid="proposal-header-meta">
+                                <span>{proposal.number || `Nº ${proposal.id}`}</span>
+                                {proposal?.status?.name && (
+                                    <span className="rounded-full bg-white px-3 py-0.5 text-xs font-semibold text-neutral-800 shadow-sm">{proposal.status.name}</span>
+                                )}
+                            </p>
+                        )}
+                    </div>
                     {!isMock && (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                            {/* Moved from the policy card (tabs proposal, 23/11). */}
+                            {policy && canManagePolicy && (
+                                !policy.cancel_date ? (
+                                    <Button variant="danger"
+                                        type="button"
+                                        onClick={() => setIsCancelDialogOpen(true)}
+                                        disabled={isProcessingAction}
+                                    >
+                                        Cancelar Apólice
+                                    </Button>
+                                ) : (
+                                    <Button variant="primary"
+                                        type="button"
+                                        onClick={() => setIsReactivateDialogOpen(true)}
+                                        disabled={isProcessingAction}
+                                    >
+                                        Reativar Apólice
+                                    </Button>
+                                )
+                            )}
                             {canEdit && !policy && !(insuranceRgpd?.erasure || insuranceRgpd?.erased_on) && (
                                 !isCancelled ? (
                                     <Button variant="dark" className="flex"
@@ -754,478 +817,597 @@ export default function ReviewInsuranceProposal({
                         </div>
                     )}
                 </div>
-                <div className="flex flex-col lg:flex-row min-h-screen gap-4 lg:gap-8">
-                    <StatusHistoryModal
-                        statusHistory={statusHistory}
-                        isOpen={isModalOpen}
-                        onClose={() => setIsModalOpen(false)}
-                    />
+                <StatusHistoryModal
+                    statusHistory={statusHistory}
+                    isOpen={isModalOpen}
+                    onClose={() => setIsModalOpen(false)}
+                />
 
-                    <ApprovalSuccessModal
-                        isOpen={isApprovalSuccessModalOpen}
-                        onClose={() => {
-                            setIsApprovalSuccessModalOpen(false);
-                            // Redirect to proposals after closing modal
-                            router.visit(route('proposal.review'));
-                        }}
-                        proposal={proposal}
-                        policy={approvedPolicy}
-                    />
+                <ApprovalSuccessModal
+                    isOpen={isApprovalSuccessModalOpen}
+                    onClose={() => {
+                        setIsApprovalSuccessModalOpen(false);
+                        // Redirect to proposals after closing modal
+                        router.visit(route('proposal.review'));
+                    }}
+                    proposal={proposal}
+                    policy={approvedPolicy}
+                />
 
-                    {/* Coluna Esquerda */}
-                    <div className="w-full lg:w-1/2 lg:pr-8 rounded-lg space-y-4">
-                        <DetailsProposal proposal={proposal} isCoordinator={isCoordinator} />
+                {/* LF-100389 fase 2 (Ricardo, 23/11) — a proposta em separadores, como o
+                    crédito e o imobiliário. Os painéis inativos ficam MONTADOS (forceMount)
+                    e só escondidos: formulários a meio e uploads continuam. O ativo vai para
+                    o URL (?tab=); #comunicacoes, #autorizacao-contacto e #rgpd abrem o seu. */}
+                <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
+                    <DetailTabsBar id="insurance-proposal-tabs" tabs={PROPOSAL_TABS} available={detailTabs} badges={badges} ariaLabel="Secções da proposta" testIdPrefix="proposal-tab-" badgeLabel={COMMUNICATIONS_BADGE_LABEL} />
 
-                        {/* LF-1113 fase 1b — consentimento RGPD por pessoa + correção de nome / data (nada com as flags desligadas). */}
-                        {!isMock && <InsurancePeopleRgpd proposalId={proposal.id} data={insuranceRgpd} />}
+                    {/* Resumo — a proposta, o responsável e, depois de emitida, a apólice. */}
+                    <TabsContent value="resumo" forceMount className="mt-6 data-[state=inactive]:hidden">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-8 items-start">
+                            <div className="space-y-4">
+                                <DetailsProposal proposal={proposal} isCoordinator={isCoordinator} />
 
-                        {/* CC Documents Section - Hide for Coordinator */}
-                        {!isCoordinator && (
-                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
-                                <h2 className="text-xl font-bold text-primary mb-6 uppercase">
-                                    Documentos de Identificação
-                                </h2>
-
-                                {/* Show upload interface when user can edit - it will display existing files with view/download buttons */}
-                                {canEditCC ? (
-                                    titularsForCC.length > 0 ? (
-                                        <div className="space-y-4">
-                                            {titularsForCC.map((titular, index) => {
-                                                const titularKey = `${titular?.type}_${titular?.id}`;
-                                                // LF-101110: a CC uploaded next to a passport (or another non-CC document).
-                                                const ccNext = titular?.cc || null;
-                                                // LF-1773 (W2): a purged side shows as removed; on a cancelled or erased
-                                                // proposal nothing else, on an active one (a contested CC) the upload stays.
-                                                const slots = [
-                                                    [titular?.front, titular?.identity_document_type === "cc" ? "Frente do CC" : "Documento"],
-                                                    [titular?.back, "Verso do CC"],
-                                                    [ccNext?.front, "Frente do CC"],
-                                                    [ccNext?.back, "Verso do CC"],
-                                                ];
-                                                const purged = slots.filter(([doc]) => doc?.purged);
-                                                const live = (doc) => (doc?.purged ? null : doc || null);
-                                                const reloadDocuments = () => router.reload({ only: ['ccDocuments', 'titularsForCC'] });
-                                                // LF-101110: a person whose document is not a CC can be given one; the
-                                                // existing document stays, the CC (front and back) is added below it.
-                                                const offersCc = titular?.identity_document_type !== "cc";
-                                                const showsCc = offersCc && (ccNext || addingCc[titularKey]);
-                                                const ccHasFile = !!(ccNext?.front || ccNext?.back);
-                                                const currentDocument = {
-                                                    passport: "O passaporte",
-                                                    titulo_residencia: "O título de residência",
-                                                }[titular?.identity_document_type] || "O documento atual";
-                                                // Its real name, as the sub-heading of the existing document's part of the box.
-                                                const currentHeading = {
-                                                    passport: "Passaporte",
-                                                    titulo_residencia: "Título de Residência",
-                                                }[titular?.identity_document_type] || "Outro documento de identificação";
-                                                const ccRegionId = `insurance-add-cc-${titularKey}`;
-                                                // «Ler dados do CC» is offered on the «Consentimento RGPD» card: the same rule
-                                                // as the card (signed, not contested, a CC front), read from its payload.
-                                                const rgpdRow = (insuranceRgpd?.people || []).find((p) => p.type === titular?.type && Number(p.id) === Number(titular?.id));
-                                                const pointsToReading = !!(live(ccNext?.front) && rgpdRow?.can_read_cc);
-                                                const addCcSection = offersCc ? (
-                                                    <div
-                                                        ref={(el) => { addCcRefs.current[titularKey] = el; }}
-                                                        id={ccRegionId}
-                                                        className="flex flex-col gap-3 border-t border-neutral-100 pt-4"
-                                                        data-testid="insurance-add-cc"
-                                                    >
-                                                        {showsCc ? (
-                                                            <>
-                                                                <CCUploader
-                                                                    key={`${titularKey}_cc`}
-                                                                    embedded
-                                                                    keepPageState
-                                                                    heading="Cartão de Cidadão (adicionado)"
-                                                                    headingNote={`${ccNext?.front && ccNext?.back ? "" : "Carregue a frente e o verso. "}${currentDocument} mantém-se guardado.`}
-                                                                    titularName={titular?.name || 'N/A'}
-                                                                    titularType={titular?.type}
-                                                                    titularIndex={index}
-                                                                    proposalId={proposal.id}
-                                                                    titularId={titular.id}
-                                                                    documentType="cc"
-                                                                    existingFront={live(ccNext?.front)}
-                                                                    existingBack={live(ccNext?.back)}
-                                                                    purgedFront={ccNext?.front?.purged || null}
-                                                                    purgedBack={ccNext?.back?.purged || null}
-                                                                    canDelete={canEditCC && !policy}
-                                                                    onUploadSuccess={reloadDocuments}
-                                                                    onRemove={reloadDocuments}
-                                                                />
-                                                                {pointsToReading && (
-                                                                    <p className="text-xs text-neutral-700" data-testid="insurance-cc-read-pointer">
-                                                                        Pode ler o nome e a data de nascimento em «Ler dados do CC», na secção «Consentimento RGPD».
-                                                                    </p>
-                                                                )}
-                                                                {!ccHasFile && (
-                                                                    <Button
-                                                                        type="button"
-                                                                        variant="ghost"
-                                                                        className="min-h-11 self-start"
-                                                                        onClick={() => {
-                                                                            setAddingCc((prev) => ({ ...prev, [titularKey]: false }));
-                                                                            setCcFocus({ key: titularKey, to: "button" });
-                                                                        }}
-                                                                    >
-                                                                        Cancelar
-                                                                    </Button>
-                                                                )}
-                                                            </>
-                                                        ) : (
-                                                            <div className="flex flex-col items-start gap-3">
-                                                                <p className="text-xs text-neutral-700">
-                                                                    Se a pessoa entregou o Cartão de Cidadão, carregue a frente e o verso. {currentDocument} mantém-se guardado.
-                                                                </p>
-                                                                <Button
-                                                                    type="button"
-                                                                    variant="secondary"
-                                                                    className="min-h-11"
-                                                                    data-add-cc-button
-                                                                    aria-expanded={false}
-                                                                    aria-controls={ccRegionId}
-                                                                    onClick={() => {
-                                                                        setAddingCc((prev) => ({ ...prev, [titularKey]: true }));
-                                                                        setCcFocus({ key: titularKey, to: "upload" });
-                                                                    }}
-                                                                >
-                                                                    <MdOutlineFileUpload size={16} aria-hidden="true" />
-                                                                    Carregar Cartão de Cidadão
-                                                                </Button>
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                ) : null;
-                                                return (
-                                                <div key={titularKey} className="space-y-2">
-                                                {/* Cancelled or erased: the person's block with each removed side, nothing to do. */}
-                                                {ccPurgedLocked && purged.length > 0 && (
-                                                    <div className="rounded-2xl border border-neutral-200 bg-white p-4" data-testid="insurance-cc-purged">
-                                                        <div className="mb-2 text-sm font-bold text-neutral-900">{titular?.name || 'N/A'}</div>
-                                                        <div className="grid gap-2 sm:grid-cols-2">
-                                                            {purged.map(([doc, label]) => (
-                                                                <div key={doc.id} className="flex flex-col gap-2">
-                                                                    <span className="text-xs font-semibold uppercase text-neutral-800">{label}</span>
-                                                                    <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">
-                                                                        <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={16} aria-hidden="true" />
-                                                                        <span>Apagado (RGPD) a {doc.purged}</span>
-                                                                    </div>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                )}
-                                                {!(ccPurgedLocked && purged.length > 0) && (
-                                                <CCUploader
-                                                    key={titularKey}
-                                                    keepPageState
-                                                    heading={offersCc ? currentHeading : null}
-                                                    titularName={titular?.name || 'N/A'}
-                                                    titularType={titular?.type}
-                                                    titularIndex={index}
-                                                    proposalId={proposal.id}
-                                                    titularId={titular.id}
-                                                    documentType={titular.identity_document_type}
-                                                    existingFront={live(titular.front)}
-                                                    existingBack={live(titular.back)}
-                                                    purgedFront={titular.front?.purged || null}
-                                                    purgedBack={titular.back?.purged || null}
-                                                    canDelete={canEditCC && !policy}
-                                                    onUploadSuccess={reloadDocuments}
-                                                    onRemove={reloadDocuments}
-                                                >
-                                                    {addCcSection}
-                                                </CCUploader>
-                                                )}
-                                                </div>
-                                                );
-                                            })}
-                                        </div>
-                                    ) : (
-                                        <p className="text-neutral-600">A carregar dados...</p>
-                                    )
-                                ) : ccDocuments && ccDocuments.length > 0 ? (
-                                    // Show display only if user can't edit
-                                    <div className="space-y-4">
-                                        {ccDocuments.map((ccDocGroup, index) => (
-                                            <React.Fragment key={index}>
-                                            {/* LF-1773 (W2): purged files are listed as removed, never as files. */}
-                                            {ccDocGroup.documents.some((doc) => doc.purged) && (
-                                                <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2" data-testid="insurance-cc-purged">
-                                                    <div className="text-sm font-bold text-neutral-900">{ccDocGroup.titular_name}</div>
-                                                    {ccDocGroup.documents.filter((doc) => doc.purged).map((doc) => (
-                                                        <div key={doc.id} className="flex items-center gap-2 text-sm text-neutral-700">
-                                                            <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={18} aria-hidden="true" />
-                                                            <span>Apagado (RGPD) a {doc.purged}</span>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            )}
-                                            {ccDocGroup.documents.some((doc) => !doc.purged) && (() => {
-                                                // LF-101110: a passport (or another non-CC document) and a CC added next to it
-                                                // share the person's one box, each under its own sub-heading, passport first.
-                                                const liveDocs = ccDocGroup.documents.filter((doc) => !doc.purged);
-                                                const nonCc = liveDocs.filter((doc) => doc.identity_document_type !== "cc");
-                                                const cc = liveDocs.filter((doc) => doc.identity_document_type === "cc");
-                                                const both = nonCc.length > 0 && cc.length > 0;
-                                                return (
-                                                    <CCDocumentDisplay
-                                                        documents={both ? nonCc : liveDocs}
-                                                        addedCcDocuments={both ? cc : []}
-                                                        titularName={ccDocGroup.titular_name}
-                                                        titularType={ccDocGroup.titular_type}
-                                                        canDelete={false}
-                                                        proposalId={proposal.id}
-                                                    />
-                                                );
-                                            })()}
-                                            </React.Fragment>
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <p className="text-neutral-600">Nenhum cartão de cidadão carregado para esta proposta.</p>
+                                {/* Assignment Section - Only show for users with reassign
+                                    permission. !isCoordinator is belt and braces: the
+                                    server no longer sends canReassign for a coordinator
+                                    (LF-1374, read-only), and the card must not come back
+                                    if some other role ever inherits that flag. */}
+                                {canReassign && !isCoordinator && assignableUsers && assignableUsers.length > 0 && !isMock && !isCancelled && (
+                                    <AssignmentCard
+                                        itemId={proposal?.id}
+                                        currentAssignedId={proposal?.assigned_id || null}
+                                        assignableUsers={assignableUsers}
+                                        routeName="proposals.update-assignment"
+                                        title={proposal?.assigned_id ? "Reatribuir Proposta" : "Atribuir Responsável"}
+                                        itemType="proposta"
+                                    />
                                 )}
                             </div>
-                        )}
-
-                        {/* LF-249 — "Documento Importante" anexado na emissão. Só
-                            aparece quando existe (secção opcional na emissão), e
-                            fica escondido do Coordenador como os cartões de cidadão. */}
-                        {!isCoordinator && importantDocuments.length > 0 && (
-                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
-                                <h2 className="text-xl font-bold text-primary mb-6 uppercase">
-                                    Documento Importante
-                                </h2>
-                                <div className="space-y-3">
-                                    {importantDocuments.map((doc) => (
-                                        <div
-                                            key={doc.id}
-                                            className="flex items-center gap-3 rounded-2xl border border-neutral-50 px-4 py-3"
-                                        >
-                                            {doc.purged ? (
-                                                <span className="flex flex-1 items-center gap-2 text-sm text-neutral-700">
-                                                    <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={18} aria-hidden="true" />
-                                                    Apagado (RGPD) a {doc.purged}
-                                                </span>
-                                            ) : (<>
-                                            <span className="flex-1 min-w-0 truncate text-sm text-neutral-800" title={doc.name}>
-                                                {doc.name}
-                                            </span>
-                                            <a
-                                                href={route('documents.view', doc.id)}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shrink-0"
-                                            >
-                                                Visualizar
-                                            </a>
-                                            <a
-                                                href={route('documents.download', doc.id)}
-                                                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
-                                            >
-                                                Descarregar
-                                            </a>
-                                            </>)}
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Assignment Section - Only show for users with reassign
-                            permission. !isCoordinator is belt and braces: the
-                            server no longer sends canReassign for a coordinator
-                            (LF-1374, read-only), and the card must not come back
-                            if some other role ever inherits that flag. */}
-                        {canReassign && !isCoordinator && assignableUsers && assignableUsers.length > 0 && !isMock && !isCancelled && (
-                            <AssignmentCard
-                                itemId={proposal?.id}
-                                currentAssignedId={proposal?.assigned_id || null}
-                                assignableUsers={assignableUsers}
-                                routeName="proposals.update-assignment"
-                                title={proposal?.assigned_id ? "Reatribuir Proposta" : "Atribuir Responsável"}
-                                itemType="proposta"
-                            />
-                        )}
-                    </div>
-
-                    {/* LF-1773: the right column holds separate cards — the policy,
-                        notes and status, then the client's contact authorisation. */}
-                    <div className="w-full lg:w-1/2 flex flex-col gap-4">
-                    {policy && (
-                    <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
-                        {/* Policy Information Section - Show on right side when policy exists */}
-                        {policy && (
-                            <div className="mb-6">
-                                <h2 className="text-xl font-bold text-primary mb-6 uppercase">
-                                    Informações da Apólice
-                                </h2>
-                                <div className="space-y-4">
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                        <div>
-                                            <label className="uppercase text-sm font-semibold mb-2 block">
-                                                Número da Apólice
-                                            </label>
-                                            <input
-                                                type="text"
-                                                value={policy.number || "N/A"}
-                                                disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
-                                            />
-                                            {canEditNumber && (
-                                                <Button variant="secondary" size="sm" className="mt-2 gap-1.5"
+                            {policy && (
+                            <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
+                                {/* Policy Information Section - Show on right side when policy exists */}
+                                {policy && (
+                                    <div className="mb-6">
+                                        <h2 className="text-xl font-bold text-primary mb-6 uppercase">
+                                            Informações da Apólice
+                                        </h2>
+                                        <div className="space-y-4">
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                                <div>
+                                                    <label className="uppercase text-sm font-semibold mb-2 block">
+                                                        Número da Apólice
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        value={policy.number || "N/A"}
+                                                        disabled
+                                                        className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                    />
+                                                    {canEditNumber && (
+                                                        <Button variant="secondary" size="sm" className="mt-2 gap-1.5"
+                                                            type="button"
+                                                            onClick={() => { setNewNumber(policy.number || ""); setEditNumberError(""); setIsEditNumberOpen(true); }}
+                                                            title="Editar número da apólice"
+                                                        >
+                                                            <Pencil size={14} />
+                                                            Editar número
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                                <div>
+                                                    <label className="uppercase text-sm font-semibold mb-2 block">
+                                                        Estado da Apólice
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        value={policy.policy_status?.name || "N/A"}
+                                                        disabled
+                                                        className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                    />
+                                                </div>
+                                            </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                                <div>
+                                                    <label className="uppercase text-sm font-semibold mb-2 block">
+                                                        Data de Início
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        value={
+                                                            policy.start_date
+                                                                ? new Date(policy.start_date).toLocaleDateString("pt-PT")
+                                                                : "N/A"
+                                                        }
+                                                        disabled
+                                                        className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                    />
+                                                </div>
+                                                {policy.cancel_date && (
+                                                    <div>
+                                                        <label className="uppercase text-sm font-semibold mb-2 block">
+                                                            Data de Cancelamento
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            value={new Date(policy.cancel_date).toLocaleDateString("pt-PT")}
+                                                            disabled
+                                                            className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                        />
+                                                    </div>
+                                                )}
+                                            </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                                <div>
+                                                    <label className="uppercase text-sm font-semibold mb-2 block">
+                                                        API Base
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        value={`€ ${parseFloat(policy.base_api || 0).toFixed(2)}`}
+                                                        disabled
+                                                        className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="uppercase text-sm font-semibold mb-2 block">
+                                                        API Complementar
+                                                    </label>
+                                                    <input
+                                                        type="text"
+                                                        value={`€ ${parseFloat(policy.complementary_api || 0).toFixed(2)}`}
+                                                        disabled
+                                                        className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
+                                                    />
+                                                </div>
+                                            </div>
+                                            {canEditApi && (
+                                                <Button variant="secondary" size="sm" className="gap-1.5"
                                                     type="button"
-                                                    onClick={() => { setNewNumber(policy.number || ""); setEditNumberError(""); setIsEditNumberOpen(true); }}
-                                                    title="Editar número da apólice"
+                                                    onClick={() => {
+                                                        setNewBaseApi(String(policy.base_api ?? ""));
+                                                        setNewCompApi(String(policy.complementary_api ?? ""));
+                                                        setEditApiError("");
+                                                        setIsEditApiOpen(true);
+                                                    }}
+                                                    title="Editar valores de API da apólice"
                                                 >
                                                     <Pencil size={14} />
-                                                    Editar número
+                                                    Editar API
                                                 </Button>
                                             )}
-                                        </div>
-                                        <div>
-                                            <label className="uppercase text-sm font-semibold mb-2 block">
-                                                Estado da Apólice
-                                            </label>
-                                            <input
-                                                type="text"
-                                                value={policy.policy_status?.name || "N/A"}
-                                                disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
-                                            />
+                                            <PolicyPriceHistory priceHistory={policy.price_history} />
+                                            <PolicyNumberHistory numberHistory={numberHistory} />
                                         </div>
                                     </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                        <div>
-                                            <label className="uppercase text-sm font-semibold mb-2 block">
-                                                Data de Início
-                                            </label>
-                                            <input
-                                                type="text"
-                                                value={
-                                                    policy.start_date
-                                                        ? new Date(policy.start_date).toLocaleDateString("pt-PT")
-                                                        : "N/A"
-                                                }
-                                                disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
-                                            />
-                                        </div>
-                                        {policy.cancel_date && (
-                                            <div>
-                                                <label className="uppercase text-sm font-semibold mb-2 block">
-                                                    Data de Cancelamento
-                                                </label>
-                                                <input
-                                                    type="text"
-                                                    value={new Date(policy.cancel_date).toLocaleDateString("pt-PT")}
-                                                    disabled
-                                                    className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
-                                                />
-                                            </div>
-                                        )}
-                                    </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                        <div>
-                                            <label className="uppercase text-sm font-semibold mb-2 block">
-                                                API Base
-                                            </label>
-                                            <input
-                                                type="text"
-                                                value={`€ ${parseFloat(policy.base_api || 0).toFixed(2)}`}
-                                                disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="uppercase text-sm font-semibold mb-2 block">
-                                                API Complementar
-                                            </label>
-                                            <input
-                                                type="text"
-                                                value={`€ ${parseFloat(policy.complementary_api || 0).toFixed(2)}`}
-                                                disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
-                                            />
-                                        </div>
-                                    </div>
-                                    {canEditApi && (
-                                        <Button variant="secondary" size="sm" className="gap-1.5"
-                                            type="button"
-                                            onClick={() => {
-                                                setNewBaseApi(String(policy.base_api ?? ""));
-                                                setNewCompApi(String(policy.complementary_api ?? ""));
-                                                setEditApiError("");
-                                                setIsEditApiOpen(true);
-                                            }}
-                                            title="Editar valores de API da apólice"
-                                        >
-                                            <Pencil size={14} />
-                                            Editar API
-                                        </Button>
-                                    )}
-                                    <PolicyPriceHistory priceHistory={policy.price_history} />
-                                    <PolicyNumberHistory numberHistory={numberHistory} />
-                                </div>
-                            </div>
-                        )}
+                                )}
 
-                        {/* Cancel/Reactivate Policy Buttons - AdministrativeCoordinator and CEO only */}
-                        {policy && canManagePolicy && (
-                            <div className="mt-6 p-4 bg-white rounded-lg">
-                                <div className="flex flex-col sm:flex-row gap-3 justify-end">
-                                    {!policy.cancel_date ? (
-                                        <Button variant="danger"
-                                            type="button"
-                                            onClick={() => setIsCancelDialogOpen(true)}
-                                            disabled={isProcessingAction}
-                                        >
-                                            Cancelar Apólice
-                                        </Button>
-                                    ) : (
-                                        <Button variant="primary"
-                                            type="button"
-                                            onClick={() => setIsReactivateDialogOpen(true)}
-                                            disabled={isProcessingAction}
-                                        >
-                                            Reativar Apólice
-                                        </Button>
-                                    )}
-                                </div>
-                            </div>
-                        )}
 
-                    </div>
+                            </div>
+                            )}
+                        </div>
+                    </TabsContent>
+
+                    {detailTabs.includes("pessoas") && (
+                        <TabsContent value="pessoas" forceMount className="mt-6 lg:max-w-4xl data-[state=inactive]:hidden">
+                            {/* LF-1113 fase 1b — consentimento RGPD por pessoa + correção de nome / data (nada com as flags desligadas). */}
+                            {!isMock && <InsurancePeopleRgpd proposalId={proposal.id} data={insuranceRgpd} />}
+                        </TabsContent>
                     )}
 
-                    <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
-                        <form onSubmit={submit}>
-                            <div className="flex flex-col">
-                                <button
-                                    type="button"
-                                    className="cursor-pointer text-accent-ink font-semibold text-xs underline text-end"
-                                    onClick={() => setIsModalOpen(true)}
-                                >
-                                    Ver atualizações de estado
-                                </button>
+                    {detailTabs.includes("documentos") && (
+                        <TabsContent value="documentos" forceMount className="mt-6 space-y-4 data-[state=inactive]:hidden">
+                            {/* CC Documents Section - Hide for Coordinator */}
+                            {!isCoordinator && (
+                                <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
+                                    <h2 className="text-xl font-bold text-primary mb-6 uppercase">
+                                        Documentos de Identificação
+                                    </h2>
 
-                                {/* Hide form fields when policy exists, only show notes */}
-                                {!policy ? (
-                                    <>
-                                        <div className="space-y-6">
-                                            <SingleSelectionInput
-                                                title="Atribuir estado"
-                                                value={data.new_status}
-                                                options={sortedStatuses}
-                                                onChange={onStatusChanged}
-                                                eloquent
-                                                disabled={isReadOnly}
-                                                errorMessage={
-                                                    errors.new_status &&
-                                                        "Insira um estado"
-                                                }
-                                            />
+                                    {/* Show upload interface when user can edit - it will display existing files with view/download buttons */}
+                                    {canEditCC ? (
+                                        titularsForCC.length > 0 ? (
+                                            <div className="space-y-4">
+                                                {titularsForCC.map((titular, index) => {
+                                                    const titularKey = `${titular?.type}_${titular?.id}`;
+                                                    // LF-101110: a CC uploaded next to a passport (or another non-CC document).
+                                                    const ccNext = titular?.cc || null;
+                                                    // LF-1773 (W2): a purged side shows as removed; on a cancelled or erased
+                                                    // proposal nothing else, on an active one (a contested CC) the upload stays.
+                                                    const slots = [
+                                                        [titular?.front, titular?.identity_document_type === "cc" ? "Frente do CC" : "Documento"],
+                                                        [titular?.back, "Verso do CC"],
+                                                        [ccNext?.front, "Frente do CC"],
+                                                        [ccNext?.back, "Verso do CC"],
+                                                    ];
+                                                    const purged = slots.filter(([doc]) => doc?.purged);
+                                                    const live = (doc) => (doc?.purged ? null : doc || null);
+                                                    const reloadDocuments = () => router.reload({ only: ['ccDocuments', 'titularsForCC'] });
+                                                    // LF-101110: a person whose document is not a CC can be given one; the
+                                                    // existing document stays, the CC (front and back) is added below it.
+                                                    const offersCc = titular?.identity_document_type !== "cc";
+                                                    const showsCc = offersCc && (ccNext || addingCc[titularKey]);
+                                                    const ccHasFile = !!(ccNext?.front || ccNext?.back);
+                                                    const currentDocument = {
+                                                        passport: "O passaporte",
+                                                        titulo_residencia: "O título de residência",
+                                                    }[titular?.identity_document_type] || "O documento atual";
+                                                    // Its real name, as the sub-heading of the existing document's part of the box.
+                                                    const currentHeading = {
+                                                        passport: "Passaporte",
+                                                        titulo_residencia: "Título de Residência",
+                                                    }[titular?.identity_document_type] || "Outro documento de identificação";
+                                                    const ccRegionId = `insurance-add-cc-${titularKey}`;
+                                                    // «Ler dados do CC» is offered on the «Consentimento RGPD» card: the same rule
+                                                    // as the card (signed, not contested, a CC front), read from its payload.
+                                                    const rgpdRow = (insuranceRgpd?.people || []).find((p) => p.type === titular?.type && Number(p.id) === Number(titular?.id));
+                                                    const pointsToReading = !!(live(ccNext?.front) && rgpdRow?.can_read_cc);
+                                                    const addCcSection = offersCc ? (
+                                                        <div
+                                                            ref={(el) => { addCcRefs.current[titularKey] = el; }}
+                                                            id={ccRegionId}
+                                                            className="flex flex-col gap-3 border-t border-neutral-100 pt-4"
+                                                            data-testid="insurance-add-cc"
+                                                        >
+                                                            {showsCc ? (
+                                                                <>
+                                                                    <CCUploader
+                                                                        key={`${titularKey}_cc`}
+                                                                        embedded
+                                                                        keepPageState
+                                                                        heading="Cartão de Cidadão (adicionado)"
+                                                                        headingNote={`${ccNext?.front && ccNext?.back ? "" : "Carregue a frente e o verso. "}${currentDocument} mantém-se guardado.`}
+                                                                        titularName={titular?.name || 'N/A'}
+                                                                        titularType={titular?.type}
+                                                                        titularIndex={index}
+                                                                        proposalId={proposal.id}
+                                                                        titularId={titular.id}
+                                                                        documentType="cc"
+                                                                        existingFront={live(ccNext?.front)}
+                                                                        existingBack={live(ccNext?.back)}
+                                                                        purgedFront={ccNext?.front?.purged || null}
+                                                                        purgedBack={ccNext?.back?.purged || null}
+                                                                        canDelete={canEditCC && !policy}
+                                                                        onUploadSuccess={reloadDocuments}
+                                                                        onRemove={reloadDocuments}
+                                                                    />
+                                                                    {pointsToReading && (
+                                                                        <p className="text-xs text-neutral-700" data-testid="insurance-cc-read-pointer">
+                                                                            Pode ler o nome e a data de nascimento em «Ler dados do CC», na secção «Consentimento RGPD».
+                                                                        </p>
+                                                                    )}
+                                                                    {!ccHasFile && (
+                                                                        <Button
+                                                                            type="button"
+                                                                            variant="ghost"
+                                                                            className="min-h-11 self-start"
+                                                                            onClick={() => {
+                                                                                setAddingCc((prev) => ({ ...prev, [titularKey]: false }));
+                                                                                setCcFocus({ key: titularKey, to: "button" });
+                                                                            }}
+                                                                        >
+                                                                            Cancelar
+                                                                        </Button>
+                                                                    )}
+                                                                </>
+                                                            ) : (
+                                                                <div className="flex flex-col items-start gap-3">
+                                                                    <p className="text-xs text-neutral-700">
+                                                                        Se a pessoa entregou o Cartão de Cidadão, carregue a frente e o verso. {currentDocument} mantém-se guardado.
+                                                                    </p>
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="secondary"
+                                                                        className="min-h-11"
+                                                                        data-add-cc-button
+                                                                        aria-expanded={false}
+                                                                        aria-controls={ccRegionId}
+                                                                        onClick={() => {
+                                                                            setAddingCc((prev) => ({ ...prev, [titularKey]: true }));
+                                                                            setCcFocus({ key: titularKey, to: "upload" });
+                                                                        }}
+                                                                    >
+                                                                        <MdOutlineFileUpload size={16} aria-hidden="true" />
+                                                                        Carregar Cartão de Cidadão
+                                                                    </Button>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    ) : null;
+                                                    return (
+                                                    <div key={titularKey} className="space-y-2">
+                                                    {/* Cancelled or erased: the person's block with each removed side, nothing to do. */}
+                                                    {ccPurgedLocked && purged.length > 0 && (
+                                                        <div className="rounded-2xl border border-neutral-200 bg-white p-4" data-testid="insurance-cc-purged">
+                                                            <div className="mb-2 text-sm font-bold text-neutral-900">{titular?.name || 'N/A'}</div>
+                                                            <div className="grid gap-2 sm:grid-cols-2">
+                                                                {purged.map(([doc, label]) => (
+                                                                    <div key={doc.id} className="flex flex-col gap-2">
+                                                                        <span className="text-xs font-semibold uppercase text-neutral-800">{label}</span>
+                                                                        <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">
+                                                                            <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={16} aria-hidden="true" />
+                                                                            <span>Apagado (RGPD) a {doc.purged}</span>
+                                                                        </div>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                    {!(ccPurgedLocked && purged.length > 0) && (
+                                                    <CCUploader
+                                                        key={titularKey}
+                                                        keepPageState
+                                                        heading={offersCc ? currentHeading : null}
+                                                        titularName={titular?.name || 'N/A'}
+                                                        titularType={titular?.type}
+                                                        titularIndex={index}
+                                                        proposalId={proposal.id}
+                                                        titularId={titular.id}
+                                                        documentType={titular.identity_document_type}
+                                                        existingFront={live(titular.front)}
+                                                        existingBack={live(titular.back)}
+                                                        purgedFront={titular.front?.purged || null}
+                                                        purgedBack={titular.back?.purged || null}
+                                                        canDelete={canEditCC && !policy}
+                                                        onUploadSuccess={reloadDocuments}
+                                                        onRemove={reloadDocuments}
+                                                    >
+                                                        {addCcSection}
+                                                    </CCUploader>
+                                                    )}
+                                                    </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        ) : (
+                                            <p className="text-neutral-600">A carregar dados...</p>
+                                        )
+                                    ) : ccDocuments && ccDocuments.length > 0 ? (
+                                        // Show display only if user can't edit
+                                        <div className="space-y-4">
+                                            {ccDocuments.map((ccDocGroup, index) => (
+                                                <React.Fragment key={index}>
+                                                {/* LF-1773 (W2): purged files are listed as removed, never as files. */}
+                                                {ccDocGroup.documents.some((doc) => doc.purged) && (
+                                                    <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2" data-testid="insurance-cc-purged">
+                                                        <div className="text-sm font-bold text-neutral-900">{ccDocGroup.titular_name}</div>
+                                                        {ccDocGroup.documents.filter((doc) => doc.purged).map((doc) => (
+                                                            <div key={doc.id} className="flex items-center gap-2 text-sm text-neutral-700">
+                                                                <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={18} aria-hidden="true" />
+                                                                <span>Apagado (RGPD) a {doc.purged}</span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                                {ccDocGroup.documents.some((doc) => !doc.purged) && (() => {
+                                                    // LF-101110: a passport (or another non-CC document) and a CC added next to it
+                                                    // share the person's one box, each under its own sub-heading, passport first.
+                                                    const liveDocs = ccDocGroup.documents.filter((doc) => !doc.purged);
+                                                    const nonCc = liveDocs.filter((doc) => doc.identity_document_type !== "cc");
+                                                    const cc = liveDocs.filter((doc) => doc.identity_document_type === "cc");
+                                                    const both = nonCc.length > 0 && cc.length > 0;
+                                                    return (
+                                                        <CCDocumentDisplay
+                                                            documents={both ? nonCc : liveDocs}
+                                                            addedCcDocuments={both ? cc : []}
+                                                            titularName={ccDocGroup.titular_name}
+                                                            titularType={ccDocGroup.titular_type}
+                                                            canDelete={false}
+                                                            proposalId={proposal.id}
+                                                        />
+                                                    );
+                                                })()}
+                                                </React.Fragment>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <p className="text-neutral-600">Nenhum cartão de cidadão carregado para esta proposta.</p>
+                                    )}
+                                </div>
+                            )}
 
+                            {/* LF-249 — "Documento Importante" anexado na emissão. Só
+                                aparece quando existe (secção opcional na emissão), e
+                                fica escondido do Coordenador como os cartões de cidadão. */}
+                            {!isCoordinator && importantDocuments.length > 0 && (
+                                <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
+                                    <h2 className="text-xl font-bold text-primary mb-6 uppercase">
+                                        Documento Importante
+                                    </h2>
+                                    <div className="space-y-3">
+                                        {importantDocuments.map((doc) => (
+                                            <div
+                                                key={doc.id}
+                                                className="flex items-center gap-3 rounded-2xl border border-neutral-50 px-4 py-3"
+                                            >
+                                                {doc.purged ? (
+                                                    <span className="flex flex-1 items-center gap-2 text-sm text-neutral-700">
+                                                        <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={18} aria-hidden="true" />
+                                                        Apagado (RGPD) a {doc.purged}
+                                                    </span>
+                                                ) : (<>
+                                                <span className="flex-1 min-w-0 truncate text-sm text-neutral-800" title={doc.name}>
+                                                    {doc.name}
+                                                </span>
+                                                <a
+                                                    href={route('documents.view', doc.id)}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shrink-0"
+                                                >
+                                                    Visualizar
+                                                </a>
+                                                <a
+                                                    href={route('documents.download', doc.id)}
+                                                    className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
+                                                >
+                                                    Descarregar
+                                                </a>
+                                                </>)}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </TabsContent>
+                    )}
+
+                    {/* Estado e notas — o formulário do estado e «Ver atualizações de estado». */}
+                    <TabsContent value="estado" forceMount className="mt-6 lg:max-w-4xl data-[state=inactive]:hidden">
+                        <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
+                            <form onSubmit={submit}>
+                                <div className="flex flex-col">
+                                    <button
+                                        type="button"
+                                        className="cursor-pointer text-accent-ink font-semibold text-xs underline text-end"
+                                        onClick={() => setIsModalOpen(true)}
+                                    >
+                                        Ver atualizações de estado
+                                    </button>
+
+                                    {/* Hide form fields when policy exists, only show notes */}
+                                    {!policy ? (
+                                        <>
+                                            <div className="space-y-6">
+                                                <SingleSelectionInput
+                                                    title="Atribuir estado"
+                                                    value={data.new_status}
+                                                    options={sortedStatuses}
+                                                    onChange={onStatusChanged}
+                                                    eloquent
+                                                    disabled={isReadOnly}
+                                                    errorMessage={
+                                                        errors.new_status &&
+                                                            "Insira um estado"
+                                                    }
+                                                />
+
+                                                <TextAreaInput
+                                                    title="Notas"
+                                                    optional
+                                                    placeholder={
+                                                        statusHistory[0]?.description ??
+                                                        "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
+                                                    }
+                                                    className="mt-2 rounded-lg bg-neutral-50 "
+                                                    onChange={(e) =>
+                                                        setData("notes", e.target.value)
+                                                    }
+                                                    disabled={isReadOnly}
+                                                    errorMessage={
+                                                        errors.notes &&
+                                                            "Insira uma descrição para o estado"
+                                                    }
+                                                />
+                                            </div>
+
+                                            <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
+                                                Preencher em caso de aprovação
+                                            </span>
+
+                                            <div className="space-y-6">
+                                                <MonetaryInput
+                                                    title="Atribuir API Base"
+                                                    className="mt-2 rounded-lg"
+                                                    onChange={(e) =>
+                                                        setData("base_api", e.target.value)
+                                                    }
+                                                    errorMessage={
+                                                        errors.base_api &&
+                                                            "Insira o API base"
+                                                    }
+                                                    disabled={isReadOnly || !statusIsApproved()}
+                                                    optional={!statusIsApproved()}
+                                                    value={data.base_api}
+                                                />
+
+                                                <MonetaryInput
+                                                    title="Atribuir API Complementar"
+                                                    className="mt-2 rounded-lg"
+                                                    onChange={(e) =>
+                                                        setData(
+                                                            "complementary_api",
+                                                            e.target.value
+                                                        )
+                                                    }
+                                                    errorMessage={
+                                                        errors.complementary_api &&
+                                                            "Insira o API complementar"
+                                                    }
+                                                    value={data.complementary_api}
+                                                    optional={!statusIsApproved()}
+                                                    disabled={isReadOnly || !statusIsApproved()}
+                                                />
+
+                                                <div className="w-full">
+                                                    <TitleWithErrorInput
+                                                        title="Atribuir Número de Apólice"
+                                                        optional={!statusIsApproved()}
+                                                        disabled={!statusIsApproved()}
+                                                        errorMessage={
+                                                            errors.number &&
+                                                            "Insira o número da apólice"
+                                                        }
+                                                    />
+                                                    <div className="flex space-x-2 w-full">
+                                                        <input
+                                                            value={
+                                                                proposal.proposal_details?.insurance_type?.acronym ||
+                                                                proposal.proposal_details?.insurance_type?.rv_code ||
+                                                                ''
+                                                            }
+                                                            disabled={isReadOnly || !statusIsApproved()}
+                                                            className={`mt-2 rounded-lg bg-primary-light text-center w-1/4 text-sm ${
+                                                                errors.number
+                                                                    ? "border border-red-500 focus:border-red-500 focus:ring-0"
+                                                                    : "border-none focus:border-none focus:ring-0"
+                                                            }`}
+                                                            readOnly
+                                                        />
+                                                        <input
+                                                            type="text"
+                                                            value={data.number}
+                                                            className={`mt-2 rounded-lg bg-primary-light w-full ${
+                                                                errors.number
+                                                                    ? "border border-red-500 focus:border-red-500 focus:ring-0"
+                                                                    : "border-none focus:border-none focus:ring-0"
+                                                            }`}
+                                                            onChange={(e) =>
+                                                                setData(
+                                                                    "number",
+                                                                    e.target.value
+                                                                )
+                                                            }
+                                                            disabled={isReadOnly || !statusIsApproved()}
+                                                        />
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
+                                                    <Link href={route("proposal.review")}>
+                                                        <Button variant="primary" className="w-full sm:w-auto">
+                                                            Voltar
+                                                        </Button>
+                                                    </Link>
+
+                                                    {!isReadOnly && (
+                                                        <Button variant="dark" className="w-full sm:w-auto sm:ml-2"
+                                                            type="submit"
+                                                            disabled={processing}
+                                                        >
+                                                            CONFIRMAR
+                                                        </Button>
+                                                    )}
+                                                    {isReadOnly && (
+                                                        <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
+                                                            {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </>
+                                    ) : (
+                                        /* When policy exists, only show notes */
+                                        <div className="space-y-6 mt-4">
                                             <TextAreaInput
                                                 title="Notas"
                                                 optional
@@ -1244,188 +1426,67 @@ export default function ReviewInsuranceProposal({
                                                 }
                                             />
                                         </div>
-
-                                        <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
-                                            Preencher em caso de aprovação
-                                        </span>
-
-                                        <div className="space-y-6">
-                                            <MonetaryInput
-                                                title="Atribuir API Base"
-                                                className="mt-2 rounded-lg"
-                                                onChange={(e) =>
-                                                    setData("base_api", e.target.value)
-                                                }
-                                                errorMessage={
-                                                    errors.base_api &&
-                                                        "Insira o API base"
-                                                }
-                                                disabled={isReadOnly || !statusIsApproved()}
-                                                optional={!statusIsApproved()}
-                                                value={data.base_api}
-                                            />
-
-                                            <MonetaryInput
-                                                title="Atribuir API Complementar"
-                                                className="mt-2 rounded-lg"
-                                                onChange={(e) =>
-                                                    setData(
-                                                        "complementary_api",
-                                                        e.target.value
-                                                    )
-                                                }
-                                                errorMessage={
-                                                    errors.complementary_api &&
-                                                        "Insira o API complementar"
-                                                }
-                                                value={data.complementary_api}
-                                                optional={!statusIsApproved()}
-                                                disabled={isReadOnly || !statusIsApproved()}
-                                            />
-
-                                            <div className="w-full">
-                                                <TitleWithErrorInput
-                                                    title="Atribuir Número de Apólice"
-                                                    optional={!statusIsApproved()}
-                                                    disabled={!statusIsApproved()}
-                                                    errorMessage={
-                                                        errors.number &&
-                                                        "Insira o número da apólice"
-                                                    }
-                                                />
-                                                <div className="flex space-x-2 w-full">
-                                                    <input
-                                                        value={
-                                                            proposal.proposal_details?.insurance_type?.acronym ||
-                                                            proposal.proposal_details?.insurance_type?.rv_code ||
-                                                            ''
-                                                        }
-                                                        disabled={isReadOnly || !statusIsApproved()}
-                                                        className={`mt-2 rounded-lg bg-primary-light text-center w-1/4 text-sm ${
-                                                            errors.number
-                                                                ? "border border-red-500 focus:border-red-500 focus:ring-0"
-                                                                : "border-none focus:border-none focus:ring-0"
-                                                        }`}
-                                                        readOnly
-                                                    />
-                                                    <input
-                                                        type="text"
-                                                        value={data.number}
-                                                        className={`mt-2 rounded-lg bg-primary-light w-full ${
-                                                            errors.number
-                                                                ? "border border-red-500 focus:border-red-500 focus:ring-0"
-                                                                : "border-none focus:border-none focus:ring-0"
-                                                        }`}
-                                                        onChange={(e) =>
-                                                            setData(
-                                                                "number",
-                                                                e.target.value
-                                                            )
-                                                        }
-                                                        disabled={isReadOnly || !statusIsApproved()}
-                                                    />
-                                                </div>
-                                            </div>
-
-                                            <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
-                                                <Link href={route("proposal.review")}>
-                                                    <Button variant="primary" className="w-full sm:w-auto">
-                                                        Voltar
-                                                    </Button>
-                                                </Link>
-
-                                                {!isReadOnly && (
-                                                    <Button variant="dark" className="w-full sm:w-auto sm:ml-2"
-                                                        type="submit"
-                                                        disabled={processing}
-                                                    >
-                                                        CONFIRMAR
-                                                    </Button>
-                                                )}
-                                                {isReadOnly && (
-                                                    <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
-                                                        {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </>
-                                ) : (
-                                    /* When policy exists, only show notes */
-                                    <div className="space-y-6 mt-4">
-                                        <TextAreaInput
-                                            title="Notas"
-                                            optional
-                                            placeholder={
-                                                statusHistory[0]?.description ??
-                                                "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
-                                            }
-                                            className="mt-2 rounded-lg bg-neutral-50 "
-                                            onChange={(e) =>
-                                                setData("notes", e.target.value)
-                                            }
-                                            disabled={isReadOnly}
-                                            errorMessage={
-                                                errors.notes &&
-                                                    "Insira uma descrição para o estado"
-                                            }
-                                        />
-                                    </div>
-                                )}
-                                    {false && (
-                                        <>
-                                            <div>
-                                                <label className="uppercase text-xs font-bold text-primary">
-                                                    ENVIAR DOCUMENTOS
-                                                </label>
-                                                <div className="uppercase bg-neutral-50 p-5 rounded-2xl mt-2 text-primary">
-                                                    Estás a enviar e-mail para
-                                                    <br />
-                                                    <b>Cliente@email.com</b> com
-                                                    o e-mail
-                                                    <br />
-                                                    <b>
-                                                        Geral@lfimovida.pt
-                                                    </b>{" "}
-                                                    podes alterar os dados de
-                                                    envio{" "}
-                                                    <b className="text-accent-ink cursor-pointer">
-                                                        AQUI
-                                                    </b>
-                                                </div>
-                                            </div>
-                                            <div className="flex items-center space-x-2 text-neutral-800">
-                                                {/* Ícone de Upload */}
-                                                <IoMdDownload
-                                                    className="text-blue-500"
-                                                    size={20}
-                                                />
-
-                                                {/* Texto */}
-                                                <span className="text-sm font-medium">
-                                                    UPLOAD DE DOCUMENTOS
-                                                </span>
-                                            </div>
-                                            <div className="flex justify-end p-4">
-                                                <Button variant="dark"
-                                                    disabled
-                                                >
-                                                    ENVIAR E-MAIL
-                                                </Button>
-                                            </div>
-                                        </>
                                     )}
+                                        {false && (
+                                            <>
+                                                <div>
+                                                    <label className="uppercase text-xs font-bold text-primary">
+                                                        ENVIAR DOCUMENTOS
+                                                    </label>
+                                                    <div className="uppercase bg-neutral-50 p-5 rounded-2xl mt-2 text-primary">
+                                                        Estás a enviar e-mail para
+                                                        <br />
+                                                        <b>Cliente@email.com</b> com
+                                                        o e-mail
+                                                        <br />
+                                                        <b>
+                                                            Geral@lfimovida.pt
+                                                        </b>{" "}
+                                                        podes alterar os dados de
+                                                        envio{" "}
+                                                        <b className="text-accent-ink cursor-pointer">
+                                                            AQUI
+                                                        </b>
+                                                    </div>
+                                                </div>
+                                                <div className="flex items-center space-x-2 text-neutral-800">
+                                                    {/* Ícone de Upload */}
+                                                    <IoMdDownload
+                                                        className="text-blue-500"
+                                                        size={20}
+                                                    />
+
+                                                    {/* Texto */}
+                                                    <span className="text-sm font-medium">
+                                                        UPLOAD DE DOCUMENTOS
+                                                    </span>
+                                                </div>
+                                                <div className="flex justify-end p-4">
+                                                    <Button variant="dark"
+                                                        disabled
+                                                    >
+                                                        ENVIAR E-MAIL
+                                                    </Button>
+                                                </div>
+                                            </>
+                                        )}
+                                </div>
+                            </form>
+                        </div>
+                    </TabsContent>
+
+                    {detailTabs.includes("comunicacoes") && (
+                        <TabsContent value="comunicacoes" forceMount className="mt-6 space-y-4 lg:max-w-4xl data-[state=inactive]:hidden">
+                            <div id="autorizacao-contacto" className="scroll-mt-20">
+                            {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp), debaixo das notas. */}
+                            <ContactConsentSection consent={contactConsent} look="proposal" />
                             </div>
-                        </form>
-                    </div>
 
-                    {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp), debaixo das notas. */}
-                    <ContactConsentSection consent={contactConsent} look="proposal" />
-
-                    {/* LF-100389 fase 2 — a conversa WhatsApp da proposta (a mesma que a apólice mostra depois de emitida). */}
-                    <TeamWhatsAppPanel panel={teamWhatsApp} userId={auth?.user?.id} look="proposal" className="" />
-                    </div>
-                </div>
+                        {/* LF-100389 fase 2 — a conversa WhatsApp da proposta (a mesma que a apólice mostra depois de emitida). */}
+                        <TeamWhatsAppPanel panel={teamWhatsApp} userId={auth?.user?.id} look="proposal" className="" />
+                        </TabsContent>
+                    )}
+                </Tabs>
             </div>
         </AuthenticatedLayout>
     );

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router } from "@inertiajs/react";
 import InputReadOnly from "@/Components/Proposals/Review/InputReadOnly";
@@ -14,6 +14,12 @@ import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { POLICY_STATUS_TONE, statusBadge } from "@/lib/statusStyles";
+import { Tabs, TabsContent } from "@/Components/ui/tabs";
+import DetailTabsBar from "@/Components/DetailTabsBar";
+import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { POLICY_TABS, availablePolicyTabs, initialInsuranceTab, effectiveTab, urlWithTab, insuranceTabBadges } from "@/lib/insuranceDetailTabs";
+
+const COMMUNICATIONS_BADGE_LABEL = (n) => `${n} ${n === 1 ? "mensagem" : "mensagens"} do cliente por responder`;
 
 const statusColors = Object.fromEntries(
     Object.keys(POLICY_STATUS_TONE).map((k) => [k, statusBadge(POLICY_STATUS_TONE, k)]),
@@ -44,6 +50,22 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
     const [reason, setReason] = useState("");
     const [saving, setSaving] = useState(false);
     const [editError, setEditError] = useState("");
+
+    // LF-100389 fase 2 — separadores (lib/insuranceDetailTabs), como a proposta.
+    const detailTabs = availablePolicyTabs({ receipts: mbReceipts.length > 0, communications: !!(contactConsent || teamWhatsApp) });
+    const detailTabsKey = detailTabs.join(",");
+    const [activeTabRaw, setActiveTabRaw] = useState(() => (
+        typeof window !== "undefined" ? initialInsuranceTab(window.location.search, window.location.hash, detailTabs) : detailTabs[0]
+    ));
+    const activeTab = effectiveTab(activeTabRaw, detailTabs);
+    const badges = insuranceTabBadges(teamWhatsApp);
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const next = urlWithTab(window.location.href, activeTab, detailTabs);
+        if (next === window.location.href) return;
+        replaceUrlKeepingInertia(next, router);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTab, detailTabsKey]);
 
     const submitEdit = (e) => {
         e.preventDefault();
@@ -97,15 +119,25 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                         >
                             &larr; Voltar
                         </button>
-                        <h1 className="text-2xl font-bold text-accent-ink">
-                            Detalhes da Apólice
-                        </h1>
+                        <div className="min-w-0">
+                            <h1 className="text-2xl font-bold text-accent-ink">
+                                Detalhes da Apólice
+                            </h1>
+                            <p className="text-sm text-neutral-600" data-testid="policy-header-number">{policy.number || "Sem número"}</p>
+                        </div>
                     </div>
                     <span className={`px-3 py-1 rounded-full text-sm font-semibold ${statusColor}`}>
                         {status?.name || "—"}
                     </span>
                 </div>
 
+                {/* LF-100389 fase 2 (Ricardo, 23/11) — separadores, como a proposta, o
+                    crédito e o imobiliário. Painéis montados e só escondidos (forceMount);
+                    o ativo vai para o URL (?tab=); #comunicacoes abre o seu. */}
+                <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
+                <DetailTabsBar id="policy-tabs" tabs={POLICY_TABS} available={detailTabs} badges={badges} ariaLabel="Secções da apólice" testIdPrefix="policy-tab-" badgeLabel={COMMUNICATIONS_BADGE_LABEL} />
+
+                <TabsContent value="resumo" forceMount className="mt-6 data-[state=inactive]:hidden">
                 {/* Policy info */}
                 <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                     <h2 className="text-lg font-semibold text-accent-ink mb-4">Informação da Apólice</h2>
@@ -170,26 +202,40 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                     </div>
                 )}
 
+                </TabsContent>
+
+                {detailTabs.includes("comunicacoes") && (
+                <TabsContent value="comunicacoes" forceMount className="mt-6 data-[state=inactive]:hidden">
                 {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp). */}
-                <ContactConsentSection consent={contactConsent} />
+                <div id="autorizacao-contacto" className="scroll-mt-20">
+                    <ContactConsentSection consent={contactConsent} />
+                </div>
 
                 {/* LF-100389 — conversa WhatsApp da equipa de Seguros (flag; fase 1 sem envio). */}
                 <TeamWhatsAppPanel panel={teamWhatsApp} userId={auth?.user?.id} />
+                </TabsContent>
+                )}
 
+                {detailTabs.includes("recibos") && (
+                <TabsContent value="recibos" forceMount className="mt-6 data-[state=inactive]:hidden">
+                {/* LF-1140 — receipts Real Vida still has open, with the Multibanco
+                    reference the consultant passes to the client. */}
+                <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
+                    <h2 className="text-lg font-semibold text-accent-ink mb-4">Recibos por pagar e referências Multibanco</h2>
+                    <MbReceiptsTable rows={mbReceipts} />
+                </div>
+                </TabsContent>
+                )}
+
+                <TabsContent value="historico" forceMount className="mt-6 data-[state=inactive]:hidden">
+                {!(policy.price_history?.length > 0) && numberHistory.length === 0 && !meta && (
+                    <p className="rounded-2xl bg-white p-6 text-sm text-neutral-600 shadow-sm">Sem alterações de preço nem de número registadas.</p>
+                )}
                 {/* Price History */}
                 {policy.price_history && policy.price_history.length > 0 && (
                     <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
                         <h2 className="text-lg font-semibold text-accent-ink mb-4">Evolução de Preço</h2>
                         <PolicyPriceHistory priceHistory={policy.price_history} />
-                    </div>
-                )}
-
-                {/* LF-1140 — receipts Real Vida still has open, with the Multibanco
-                    reference the consultant passes to the client. */}
-                {mbReceipts.length > 0 && (
-                    <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
-                        <h2 className="text-lg font-semibold text-accent-ink mb-4">Recibos por pagar e referências Multibanco</h2>
-                        <MbReceiptsTable rows={mbReceipts} />
                     </div>
                 )}
 
@@ -208,6 +254,8 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                         {meta.source_sheet && ` — Folha: ${meta.source_sheet}`}
                     </div>
                 )}
+                </TabsContent>
+                </Tabs>
             </div>
 
             {/* Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido */}
