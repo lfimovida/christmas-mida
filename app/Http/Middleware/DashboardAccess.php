@@ -246,6 +246,34 @@ class DashboardAccess
         'dashboard.payments' => ['AdministrativeCoordinator'],
     ];
 
+    /**
+     * LF-1687 — a resposta do mapa para um utilizador e uma rota do grupo, sem
+     * passar pelo pedido: a página inicial 2.0 só desenha um indicador quando a
+     * rota para onde ele leva abre a este utilizador. A MESMA regra do handle()
+     * (SELF_SCOPED passa; senão ROUTE_ROLES).
+     *
+     * ARMADILHA: isto é só o mapa de papéis, NÃO a decisão completa do handle().
+     * O handle() ainda nega, depois do mapa, ao Coordenador Nacional nas rotas
+     * com o middleware `national-coordinator.blocked` (PR #412) — aqui essa
+     * rota responde `true` para ele. Quem precisar dessa resposta junta
+     * NationalCoordinatorBlockedRoutes::allows($user) (como a página do CEO faz
+     * para o ranking), ou espera pela cadeia das capacidades, que troca isto por
+     * ROUTE_CAPABILITIES. Nunca usar como autorização: é só para decidir se um
+     * link se desenha.
+     */
+    public static function allowsRoute(?\App\Models\User $user, string $routeName): bool
+    {
+        if ($user === null) {
+            return false;
+        }
+        if (in_array($routeName, self::SELF_SCOPED, true)) {
+            return true;
+        }
+        $allowed = self::ROUTE_ROLES[$routeName] ?? [];
+
+        return $allowed !== [] && $user->hasAnyRole($allowed);
+    }
+
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();

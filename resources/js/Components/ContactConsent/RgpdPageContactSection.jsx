@@ -91,6 +91,12 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     };
 
     const focusFirstQuestion = () => document.querySelector('[aria-labelledby="rgpd-contact-q-email"] [role="radio"]')?.focus();
+    // LF-101105 — «Não aceito» calls prepare() while its confirmation is still mounted, and
+    // that dialog's focus trap would pull a focus() back: the question takes it after the render.
+    const [focusQuestion, setFocusQuestion] = useState(0);
+    useEffect(() => {
+        if (focusQuestion > 0) focusFirstQuestion();
+    }, [focusQuestion]);
 
     useImperativeHandle(ref, () => ({
         prepare(onReady, { recordUnchanged = false } = {}) {
@@ -105,7 +111,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
             }
             if (missing) {
                 setTriedEmpty(true);
-                focusFirstQuestion();
+                setFocusQuestion((n) => n + 1);
                 return;
             }
             if (bothNo) {
@@ -176,7 +182,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
 
                 <div className="mt-3 overflow-hidden rounded-2xl">
                     {rows.map(({ field, question, detail }) => (
-                        <div key={field} className="flex flex-col gap-3 border-b border-white bg-neutral-100 px-4 py-3 last:border-b-0">
+                        <div key={field} className="flex flex-col gap-3 border-b border-white bg-neutral-100 px-5 py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
                             <div id={`rgpd-contact-q-${field}`} className="text-sm font-bold text-black">
                                 {question}
                                 {detail && <span className="mt-0.5 block break-all text-xs font-medium text-neutral-600">{detail}</span>}
@@ -221,7 +227,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
 
                 {/* While the warning is open its two buttons are the only way on. */}
                 {!showWarning && (
-                    <Button className="mt-4 w-full" variant="secondary" size="lg" type="submit" disabled={busy}>
+                    <Button className="mt-4 w-full sm:w-auto" variant="secondary" size="lg" type="submit" disabled={busy}>
                         {busy ? "A guardar…" : "Guardar preferências"}
                     </Button>
                 )}

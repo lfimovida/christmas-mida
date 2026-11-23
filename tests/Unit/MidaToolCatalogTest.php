@@ -80,6 +80,29 @@ class MidaToolCatalogTest extends TestCase
     }
 
     /**
+     * LF-101007 (quality round 31, DEV 16/11): «taxa de juro média dos processos
+     * aprovados este mês» → the CEO got two processes approved in August called
+     * «aprovados este mês» and the mean of eleven bank offers as «a taxa média».
+     * list_processes has no date filter and get_fine_summary returns offers, not
+     * the contracted rate; the descriptions are the only place that is said.
+     */
+    public function test_process_list_and_fine_descriptions_say_what_they_cannot_answer(): void
+    {
+        $descriptions = [];
+        foreach ($this->registry()->definitionsForUser($this->fakeUser('CEO')) as $definition) {
+            $descriptions[$definition['function']['name']] = $definition['function']['description'];
+        }
+
+        $this->assertStringContainsString('não há filtro por data', $descriptions['list_processes']);
+        $this->assertStringContainsString('NÃO diga que os processos são desse período', $descriptions['list_processes']);
+        $this->assertStringContainsString('NÃO faça a média dos cenários', $descriptions['get_fine_summary']);
+        $this->assertStringContainsString('não a taxa contratada', $descriptions['get_fine_summary']);
+        // Merge-up with LF-1862: the rows now carry deed_date, so a deed period is answerable.
+        $this->assertStringContainsString('deed_date', $descriptions['list_processes']);
+        $this->assertStringContainsString('«escriturados este mês»', $descriptions['list_processes']);
+    }
+
+    /**
      * LF-101011 (8/12 demo, DEV 16/11): «O que tenho para hoje?» listed the last
      * ten notifications and ended with ten «MailboxNewEmailNotification» lines.
      * The answer is the «Para hoje» bubble: same service, same people.
@@ -149,7 +172,7 @@ class MidaToolCatalogTest extends TestCase
             'list_at_risk_policies', 'search_policy_holder', 'get_process_pipeline_counts',
             'get_process_documents_status', 'get_fine_summary', 'list_leads',
             'get_leads_pipeline_counts', 'list_team_members', 'get_production_summary',
-            'list_upcoming_trainings',
+            'list_upcoming_trainings', 'list_required_documents',
         ] as $tool) {
             $this->assertContains($tool, $names);
         }
@@ -181,6 +204,8 @@ class MidaToolCatalogTest extends TestCase
         $this->assertNotContains('get_process_pipeline_counts', $names);
         $this->assertNotContains('get_process_documents_status', $names);
         $this->assertNotContains('list_team_members', $names);
+        // LF-101033: the required-documents list follows the process screens.
+        $this->assertNotContains('list_required_documents', $names);
 
         // But the academy tools, which are what a trainee actually needs, are there.
         $this->assertContains('get_academy_progress', $names);

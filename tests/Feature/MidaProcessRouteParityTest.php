@@ -263,4 +263,19 @@ class MidaProcessRouteParityTest extends TestCase
         $pending($this->process(['credit_manager_id' => $gc->id]));
         $this->assertContains('process_documents_pending', $keys());
     }
+
+    public function test_priority_counts_leave_out_closed_processes_like_the_route_cards(): void
+    {
+        // LF-1860 — os cartões alta/média/baixa de /processos não contam as fases
+        // terminadas (ProcessManagementController, COMPLETED_STAGES); a Mida contava.
+        $this->process(['priority' => 'alta']);
+        $this->process(['priority' => 'alta', 'stage' => 'Escriturado']);
+        $this->process(['priority' => 'alta', 'stage' => 'Cancelado']);
+        $this->process(['priority' => 'baixa', 'stage' => 'Descontinuado']);
+
+        $counts = json_decode(app(MidaToolRegistry::class)->execute('get_process_pipeline_counts', [], $this->manager)['content'], true);
+
+        $this->assertSame(4, $counts['total'], 'o total continua a contar todos');
+        $this->assertSame(['alta' => 1], $counts['by_priority'], 'só os abertos, como nos cartões');
+    }
 }

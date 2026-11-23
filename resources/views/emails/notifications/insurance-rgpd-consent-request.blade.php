@@ -1,7 +1,11 @@
 @extends('emails.layouts.gold-email')
 
+@php
+    // LF-101106 — sent again after the policy was issued: the request is about managing it.
+    $policyIssued = !empty($data['policy_issued']);
+@endphp
 @section('title', 'Pedido de consentimento RGPD')
-@section('preheader', 'Precisamos da sua autorização para tratar os seus dados na proposta de seguro.')
+@section('preheader', $policyIssued ? 'Precisamos da sua autorização para tratar os seus dados na apólice de seguro.' : 'Precisamos da sua autorização para tratar os seus dados na proposta de seguro.')
 
 @section('content')
     @php
@@ -29,8 +33,14 @@
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Exmo(a). Senhor(a){{ !empty($data['client_name']) ? ' ' . $data['client_name'] : '' }},</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            Para analisarmos e emitirmos a sua proposta de seguro
-                            @if(!empty($data['insurance_type']))(<strong>{{ $data['insurance_type'] }}</strong>)@endif,
+                            @if($policyIssued)
+                                Para gerirmos a sua apólice de seguro
+                                @if(!empty($data['insurance_type']))(<strong>{{ $data['insurance_type'] }}</strong>)@endif
+                                junto da seguradora,
+                            @else
+                                Para analisarmos e emitirmos a sua proposta de seguro
+                                @if(!empty($data['insurance_type']))(<strong>{{ $data['insurance_type'] }}</strong>)@endif,
+                            @endif
                             precisamos da sua autorização para tratar os seus dados pessoais. Confira os dados e dê a sua resposta no botão abaixo.
                         </p>
                         @if(!empty($data['consultant_name']))

@@ -340,6 +340,27 @@ button suffix with the rest of the link (`rgpd-seguro/<token>`, or `contacto/<to
 holder or while the insurance RGPD flag is off). The URL's fixed start is per WABA: lfimovida.pt on
 production, the DEV host on the DEV WABA.
 
+### Its policy variant: `insurance_policy_issued_client` (LF-101106)
+
+«Reenviar pedido» on the holder's RGPD row after the policy was issued sends this one instead (same
+link, same button). It has its **own** row on `/admin/definicoes-email` («Seguros — Apólice Emitida:
+Falta um Passo (Cliente)»: on, to the client, channel «Email»), so it is switched to «Email +
+WhatsApp» on its own once approved. Until then (or with no template mapped) nothing goes to Meta for
+it and the email still goes out; the «proposta recebida» template is never sent in its place.
+
+| Field | Value |
+|---|---|
+| Name | `insurance_policy_issued_client` (env `WHATSAPP_TEMPLATE_INSURANCE_POLICY_ISSUED` if approved under another name) |
+| Category | Utility |
+| Language | Portuguese (Portugal), `pt_PT` |
+| Body | `Olá {{1}}, a tua apólice de {{2}} ({{3}}) já está emitida. Para a gerirmos junto da seguradora, confirma os teus dados e diz-nos como preferes ser contactado.` |
+| Body samples | {{1}} `Ana`, {{2}} `Seguro de Vida`, {{3}} `Nº RV04/123456` |
+| Button | Call to action → *Visit website*, text `Confirmar e escolher`, **dynamic** URL `https://<env host>/publico/{{1}}` |
+| Button sample | `rgpd-seguro/exemplo` |
+
+The app fills {{1}} first name, {{2}} product, {{3}} «Nº {policy number}» (`policies.number`), and
+the button suffix `rgpd-seguro/<token>`.
+
 **The insurance sender.** Insurance messages leave from their own number on the same WABA:
 `WHATSAPP_INSURANCE_PHONE_NUMBER_ID` (its Phone Number ID, set per environment in Coolify, never in
 code). Empty, they leave from `WHATSAPP_PHONE_NUMBER_ID`. The production number is added once L&F

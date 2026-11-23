@@ -49,7 +49,8 @@ class InsuranceRgpdConsent extends Model
         // U1: {had: bool, pending: [{id, path}]} — the contested copies still to delete.
         'contested_cc_copies' => 'array',
         'signed_at' => 'datetime',
-        // LF-1773 (B): the optional automatic CC reading; null on rows signed before the split = accepted.
+        // LF-1773 (B): the old optional automatic CC reading box. LF-1925: «Aceito»
+        // covers the reading; the column is no longer written nor read.
         'cc_reading_accepted' => 'boolean',
         'rejected_at' => 'datetime',
         'superseded_at' => 'datetime',
@@ -146,23 +147,14 @@ class InsuranceRgpdConsent extends Model
         return $this->signed_at !== null && $this->rejected_at === null;
     }
 
-    /** LF-1773 (B) — signed the required purpose but not the optional automatic CC reading. */
-    public function declinedCcReading(): bool
-    {
-        return $this->isSigned() && $this->cc_reading_accepted === false;
-    }
-
-    /** The reason this person's own answer blocks the automatic CC reading, or null. */
+    /**
+     * The reason this person's own answer blocks the automatic CC reading, or null.
+     * LF-1925: signing covers the reading; only contesting the wizard reading blocks it.
+     */
     public function ownCcReadingRefusal(): ?string
     {
-        return match (true) {
-            $this->isSigned() && $this->emission_cc_read_contested_at !== null => self::CC_READ_CONTESTED,
-            $this->declinedCcReading() => self::CC_READING_DECLINED,
-            default => null,
-        };
+        return $this->isSigned() && $this->emission_cc_read_contested_at !== null ? self::CC_READ_CONTESTED : null;
     }
-
-    public const CC_READING_DECLINED = 'Esta pessoa não autorizou novas leituras automáticas do CC.';
 
     public const CC_READ_CONTESTED = 'Esta pessoa contestou a leitura do CC feita na emissão.';
 
@@ -226,6 +218,23 @@ class InsuranceRgpdConsent extends Model
         if ($left !== []) {
             Log::error('Insurance CC read contested: a CC copy was kept on disk; the daily command retries it', ['consent_id' => $this->id]);
         }
+    }
+
+    /**
+     * LF-101118: this document's old file is a contested copy whose delete a
+     * disk refused, recorded for the daily retry (purgeContestedCopies deletes
+     * it by its path once a replacement took the row). A replacement over it
+     * may go ahead: the file is not left untracked.
+     */
+    public static function tracksPendingCopy(Document $document, string $path): bool
+    {
+        if (! $document->proposal_id) {
+            return false;
+        }
+
+        return self::where('proposal_id', $document->proposal_id)->whereNotNull('contested_cc_copies')->get(['id', 'contested_cc_copies'])
+            ->contains(fn (self $consent) => collect($consent->contested_cc_copies['pending'] ?? [])
+                ->contains(fn ($copy) => (int) ($copy['id'] ?? 0) === (int) $document->id && ($copy['path'] ?? null) === $path));
     }
 
     public function isRejected(): bool
@@ -417,7 +426,7 @@ class InsuranceRgpdConsent extends Model
             return 'Esta pessoa ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
         }
 
-        // LF-1773 (B): accepted the required purpose only — no reading for this person.
+        // LF-1925: signed → only a contested wizard reading blocks this person.
         return $consent->ownCcReadingRefusal();
     }
 
@@ -485,11 +494,12 @@ class InsuranceRgpdConsent extends Model
         $holder = $person['type'] === self::PERSON_POLICYHOLDER && ClientContactConsent::insuranceEnabled()
             ? Policyholder::find($person['id'])
             : null;
-        $typeKey = $holder ? \App\Services\Insurance\ProposalReceivedMessage::TYPE : 'insurance_rgpd_consent_request';
+        // LF-101106: after issue, the holder's message is the policy variant (its own type).
+        $typeKey = $holder ? \App\Services\Insurance\ProposalReceivedMessage::typeFor($proposal, true) : 'insurance_rgpd_consent_request';
         if ($holder) {
             // Independent of the email: a holder whose email fails can still
             // be reached on WhatsApp when they said «Sim».
-            \App\Services\Insurance\ProposalReceivedMessage::sendWhatsApp($proposal, $holder, $consent->publicUrl());
+            \App\Services\Insurance\ProposalReceivedMessage::sendWhatsApp($proposal, $holder, $consent->publicUrl(), true);
         }
 
         if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -521,6 +531,8 @@ class InsuranceRgpdConsent extends Model
                         'insurance_type' => $details?->insuranceType?->name,
                         'proposal_id' => $proposal->id,
                         'signing_url' => $consent->publicUrl(),
+                        // LF-101106 — «Reenviar pedido» after issue (annulled included, as on the page): about the policy.
+                        'policy_issued' => Policy::where('proposal_id', $proposal->id)->exists(),
                     ],
                     $proposal,
                     $consent->client_email
@@ -540,7 +552,7 @@ class InsuranceRgpdConsent extends Model
                 $consent->client_email,
                 $consent->client_name,
                 $holder
-                    ? \App\Services\Insurance\ProposalReceivedMessage::TYPE_OFF_REASON
+                    ? \App\Services\Insurance\ProposalReceivedMessage::offReason($typeKey)
                     : 'O pedido de consentimento RGPD não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.'
             );
         }

@@ -71,7 +71,7 @@ final class InsuranceRgpdErasure
     ];
 
     /** Insurance emails always addressed to the person (their recipient goes whatever the address). */
-    private const CLIENT_TYPE_KEYS = ['insurance_rgpd_consent_request', ProposalReceivedMessage::TYPE];
+    private const CLIENT_TYPE_KEYS = ['insurance_rgpd_consent_request', ProposalReceivedMessage::TYPE, ProposalReceivedMessage::POLICY_TYPE];
 
     /** Whether a refusal or withdrawal on this proposal cancels it and erases its data (flag on, no policy). */
     public static function applies(Proposal $proposal): bool
@@ -257,7 +257,9 @@ final class InsuranceRgpdErasure
             ->map(fn ($n) => trim(preg_replace('/\s+/u', ' ', (string) $n)))
             ->filter(fn ($n) => $n !== self::PLACEHOLDER && count(explode(' ', $n)) >= 2)
             ->unique()->values()->all();
-        $plan = ['emails' => $emails, 'phones' => $phones, 'names' => $names, 'mida' => self::midaPlan($proposal, $names)];
+        // LF-101119: what tells these people from a namesake in a Mida tool call.
+        $identifiers = array_merge($emails, $phones, $people->pluck('taxpayer_number')->map(fn ($n) => (string) $n)->all());
+        $plan = ['emails' => $emails, 'phones' => $phones, 'names' => $names, 'mida' => self::midaPlan($proposal, $names, $identifiers)];
 
         DB::table('insurance_proposals')->where('proposal_id', $proposal->id)
             ->update(['rgpd_erasure_plan' => \Illuminate\Support\Facades\Crypt::encryptString(json_encode($plan, JSON_THROW_ON_ERROR))]);
@@ -401,12 +403,14 @@ final class InsuranceRgpdErasure
      * takes the name, NIF, email and phone) and the lead this proposal came
      * from can have Mida evidence. Discovered by full name (never a lone first
      * name), before the anonymisation; ids and hashes only, never the text.
+     * LF-101119: a tool call naming them but carrying only someone else's
+     * NIF/email/phone is a namesake's and stays.
      *
      * @return array{argument_message_ids: array<int, int>, argument_receipts: array<int, string>, lead_ids: array<int, int>, lead_message_ids: array<int, int>}
      */
-    private static function midaPlan(Proposal $proposal, array $names): array
+    private static function midaPlan(Proposal $proposal, array $names, array $identifiers = []): array
     {
-        return MidaPrivateQueries::run(function () use ($proposal, $names): array {
+        return MidaPrivateQueries::run(function () use ($proposal, $names, $identifiers): array {
             $leadIds = DB::table('leads')->where('proposal_id', $proposal->id)->pluck('id')->map(fn ($id) => (int) $id)->all();
             $leadMessageIds = $leadIds === [] ? [] : DB::table('mida_messages')->where(function ($query) use ($leadIds) {
                 foreach ($leadIds as $leadId) {
@@ -414,7 +418,8 @@ final class InsuranceRgpdErasure
                 }
             })->pluck('id')->map(fn ($id) => (int) $id)->all();
 
-            $arguments = app(MidaToolEvidence::class)->argumentPurgePlan($names);
+            // LF-101119: a namesake's tool call (another client's NIF/email/phone) stays.
+            $arguments = app(MidaToolEvidence::class)->argumentPurgePlan($names, $identifiers);
             // The conversations proven to be about these people (a tool call
             // named them, or touched their lead): where their names are
             // searched in the text, as credit scopes names to the process's

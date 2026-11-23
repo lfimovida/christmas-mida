@@ -12,6 +12,7 @@ import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluat
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
+import LeadsCard from "../ResponsibilityCards/Leads";
 
 // LF-100326 — Coordenador(a) Norte / Sul: os cartões do Coordenador
 // (CoordinatorResponsibilities). Decisão do André (24/09): os regionais entram
@@ -26,6 +27,8 @@ export default function RegionalCoordinatorResponsibilities({ user }) {
         <ResponsibilityContainer isOpen>
             <DashboardCard invertColors />
             <NationalRankingCard invertColors />
+            {/* LF-1931 — abre /painel/leads (LF-1796: o painel da coordenação desenha-as). */}
+            <LeadsCard invertColors />
             <SimulateCard invertColors />
             <SimulationHistoryCard invertColors />
             {/* LF-1403 — um só «Rever» (seguros + crédito); a quem só entra em
