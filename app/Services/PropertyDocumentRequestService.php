@@ -236,13 +236,13 @@ class PropertyDocumentRequestService
     public static function pageRefusal(Proposal $proposal): ?string
     {
         if ($proposal->property_docs_requested_at === null) {
-            return 'Ainda não te pedimos os documentos do imóvel.';
+            return __('Ainda não te pedimos os documentos do imóvel.');
         }
         if (in_array($proposal->stage, Proposal::CLOSED_STAGES, true)) {
-            return 'Este pedido já foi encerrado. Se precisares de ajuda, fala com o teu consultor.';
+            return __('Este pedido já foi encerrado. Se precisares de ajuda, fala com o teu consultor.');
         }
         if ($proposal->documentsBlockedByPendingRgpd()) {
-            return 'Ainda falta a assinatura do RGPD de um dos titulares. Assim que estiver assinada, podes voltar a carregar documentos.';
+            return __('Ainda falta a assinatura do RGPD de um dos titulares. Assim que estiver assinada, podes voltar a carregar documentos.');
         }
 
         return null;
@@ -535,10 +535,10 @@ class PropertyDocumentRequestService
     public static function clientDeleteRefusal(Document $document): ?string
     {
         if ($document->created_by !== null) {
-            return 'Este ficheiro foi adicionado pela tua gestora e não pode ser removido aqui. Se não estiver certo, fala com ela.';
+            return __('Este ficheiro foi adicionado pela tua gestora e não pode ser removido aqui. Se não estiver certo, fala com ela.');
         }
         if ($document->review_status === 'approved') {
-            return 'Este ficheiro já seguiu para o banco e não pode ser removido. Se houver um engano, fala com a tua gestora.';
+            return __('Este ficheiro já seguiu para o banco e não pode ser removido. Se houver um engano, fala com a tua gestora.');
         }
 
         return null;
