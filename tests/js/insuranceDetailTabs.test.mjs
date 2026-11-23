@@ -19,7 +19,7 @@ import {
     tabFromSearch,
     urlWithTab,
 } from '../../resources/js/lib/insuranceDetailTabs.js';
-import { rgpdPendingActions } from '../../resources/js/lib/insuranceRgpd.js';
+import { rgpdPendingActions, rgpdSendLabel } from '../../resources/js/lib/insuranceRgpd.js';
 
 const src = (p) => readFileSync(new URL(`../../resources/js/${p}`, import.meta.url), 'utf8');
 
@@ -73,22 +73,39 @@ test('«Comunicações» conta as mensagens do cliente por responder, nunca um t
     assert.equal(insuranceBadgeLabel(1, 'comunicacoes'), '1 mensagem do cliente por responder');
 });
 
-// U9: what the RGPD block needs from the team.
-const person = (state) => ({ state });
-test('«Pessoas e RGPD» marca os pedidos por enviar e um apagamento por confirmar; nada à espera do cliente', () => {
-    const data = { consent_enabled: true, people: [person('pending'), person('send_failed'), person('sent'), person('signed')], erasure: null, erased_on: null };
-    assert.deepEqual(rgpdPendingActions(data), { unsent: 2, erasure: null, total: 2 });
-    assert.equal(insuranceTabBadges(null, data).pessoas, 2);
+// U9 / R2: what the RGPD block needs from this viewer — counted on the server
+// (InsuranceRgpdController::pendingActions); the page only renders it.
+test('«Pessoas e RGPD» mostra o que o servidor conta para quem vê; nenhuma regra repetida no JS', () => {
+    const data = { pending_actions: { unsent: 1, erasure: true, erasure_to_confirm: false, count: 1 } };
+    assert.deepEqual(rgpdPendingActions(data), { unsent: 1, erasure: true, total: 1 });
+    assert.equal(insuranceTabBadges(null, data).pessoas, 1);
     assert.equal(insuranceBadgeLabel(2, 'pessoas'), '2 assuntos de RGPD por tratar');
-    const erasure = { role: 'Tomador', withdrawn: true, date: '23/11/2026', can_confirm: true };
-    assert.equal(rgpdPendingActions({ ...data, people: [person('sent')], erasure }).total, 1);
-    assert.equal(rgpdPendingActions({ ...data, erased_on: '24/11/2026' }).total, 0, 'erased: nothing left to do');
-    assert.equal(rgpdPendingActions({ ...data, consent_enabled: false }).total, 0, 'flag off');
+    // An erasure nobody here confirms is told, not counted.
+    assert.deepEqual(rgpdPendingActions({ pending_actions: { unsent: 0, erasure: true, erasure_to_confirm: false, count: 0 } }), { unsent: 0, erasure: true, total: 0 });
     assert.equal(rgpdPendingActions(null).total, 0);
+    assert.doesNotMatch(src('lib/insuranceRgpd.js'), /const UNSENT/, 'the rule lives on the server only');
 });
 
-test('R1: «Pedido RGPD não enviado» abre «Pessoas e RGPD»; os outros avisos o Resumo', () => {
+test('U25: «Enviar pedido» enquanto o pedido nunca saiu; «Reenviar» depois de sair ou de falhar', () => {
+    assert.equal(rgpdSendLabel({ state: 'pending' }), 'Enviar pedido');
+    assert.equal(rgpdSendLabel({ state: 'none' }), 'Enviar pedido');
+    assert.equal(rgpdSendLabel({ state: 'sent' }), 'Reenviar pedido');
+    assert.equal(rgpdSendLabel({ state: 'send_failed' }), 'Reenviar pedido');
+    assert.equal(rgpdSendLabel({ state: 'pending' }, true), 'A enviar…');
+    assert.match(src('Components/Proposals/Review/InsurancePeopleRgpd.jsx'), /\{rgpdSendLabel\(person, busy === `resend-\$\{key\}`\)\}/);
+});
+
+test('R1 / U20: cada aviso de seguros no sino abre a proposta no separador do assunto; os outros o Resumo', () => {
     assert.equal(insuranceNotificationTab('insurance_rgpd_request_failed'), 'pessoas');
+    for (const type of ['insurance_rgpd_consent_rejected', 'insurance_cc_read_contested', 'insurance_rgpd_erasure_reminder']) {
+        assert.equal(insuranceNotificationTab(type), 'pessoas', type);
+    }
+    assert.equal(insuranceNotificationTab('insurance_contact_refused_all'), 'comunicacoes');
+    // U20: each of them has a case in the bell's click switch (they did nothing).
+    const bell = src('Pages/Notifications/Index.jsx');
+    for (const type of ['insurance_rgpd_request_failed', 'insurance_rgpd_consent_rejected', 'insurance_cc_read_contested', 'insurance_rgpd_erasure_reminder', 'insurance_contact_refused_all']) {
+        assert.match(bell, new RegExp(`case '${type}':`), type);
+    }
     for (const type of ['proposal_status_changed', 'proposal_assigned', 'proposal_approved', 'new_insurance_proposal', 'policy_created']) {
         assert.equal(insuranceNotificationTab(type), null, type);
     }
@@ -141,8 +158,18 @@ test('o cabeçalho da proposta tem as ações sobre a proposta e a apólice; nen
     assert.doesNotMatch(code, /<TabsContent [^>]*max-w-/);
     // U19: the status is a radio group; U11: a read-only viewer reads the note as text.
     assert.match(tab('resumo'), /<SingleSelectionInput\s+variant="radio"\s+title="Atribuir estado"/);
-    assert.match(tab('resumo'), /\{isReadOnly \? readOnlyNotes : \(/);
-    assert.match(code, /só leitura/);
+    // U21/U23: the status card has a heading and the current status; who cannot change it reads a summary.
+    assert.match(tab('resumo'), /Estado da proposta[\s\S]*\{isReadOnly \? statusSummary : \(/);
+    assert.match(code, /const statusSummary = \([\s\S]*Estado atual[\s\S]*\{readOnlyNotes\}[\s\S]*Só leitura/);
+    assert.doesNotMatch(code, /Apenas visualização/);
+    // R4: no dead block left.
+    assert.doesNotMatch(code, /\{false && \(/);
+    // U24: on a phone, who can change the status gets that card first.
+    assert.match(tab('resumo'), /isReadOnly \? "" : "order-2 lg:order-1"[\s\S]*isReadOnly \? "" : "order-1 lg:order-2"/);
+    // U22: «Abrir Pessoas e RGPD» moves the focus to that tab.
+    assert.match(code, /querySelector\('\[data-testid="proposal-tab-pessoas"\]'\)\?\.focus\(/);
+    // R3: the form posts no tab (it lives only on Resumo).
+    assert.match(code, /post\(route\("proposal\.review-insurance-specific-post", \{ id: proposal\.id \}\)/);
     // U18: money in the app's pt-PT format.
     assert.doesNotMatch(code, /`€ \$\{parseFloat/);
     assert.match(code, /formatMoneyPt\(policy\.base_api/);
@@ -154,8 +181,11 @@ test('o cabeçalho da proposta tem as ações sobre a proposta e a apólice; nen
     };
     assert.match(ptab('resumo'), /Informação da Apólice[\s\S]*Editar número[\s\S]*Valores API[\s\S]*Consultor/);
     // U18: payment status in pt-PT; the link back to the proposal; U14: number and button stack on a phone.
-    assert.match(policy, /all_paid: "Tudo pago"/);
-    assert.match(policy, /PAYMENT_STATUS_LABELS\[policy\.current_payment_status\]/);
+    // R3: one list, on the server (Policy::PAYMENT_STATUS_LABELS).
+    assert.doesNotMatch(policy, /all_paid/);
+    assert.match(policy, /policy\.current_payment_status_label/);
+    // U14: the number is text, never a clipped input.
+    assert.match(policy, /data-testid="policy-number-value">\{policy\.number/);
     assert.match(policy, /proposalLink\.label/);
     assert.match(policy, /flex flex-col gap-2 sm:flex-row sm:items-end/);
     assert.match(ptab('recibos'), /<MbReceiptsTable/);
@@ -169,7 +199,9 @@ test('U12/U13: a barra diz que desliza, os separadores têm 44 px ao toque e o a
     assert.match(bar, /edges\.left && edge\("left"\)/);
     assert.match(bar, /bg-gradient-to-l/);
     assert.match(bar, /\[@media\(pointer:coarse\)\]:min-h-\[44px\]/);
-    assert.match(bar, /forced-colors:data-\[state=active\]:outline /);
+    // U13: a plain rule, outline style included (the utility only set the width).
+    const css = readFileSync(new URL('../../resources/css/app.css', import.meta.url), 'utf8');
+    assert.match(css, /@media \(forced-colors: active\) \{\s*\[role="tab"\]\[data-state="active"\] \{\s*outline: 2px solid CanvasText;/);
     // The active tab scrolled into view (sideways only).
     assert.match(bar, /querySelector\('\[role="tab"\]\[data-state="active"\]'\)/);
     assert.doesNotMatch(bar, /scrollIntoView/);

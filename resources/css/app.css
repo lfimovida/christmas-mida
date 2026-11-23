@@ -587,3 +587,13 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
 .lf-pano-large-controls .pnlm-fullscreen-toggle-button-active {
     background-position: 0 -132px;
 }
+
+/* LF-100389 (UX U13) — Windows high contrast (forced colours) drops the dark
+   fill of the active tab: an outline in the system text colour keeps it
+   visible. Attribute selectors, so no utility on the trigger overrides it. */
+@media (forced-colors: active) {
+    [role="tab"][data-state="active"] {
+        outline: 2px solid CanvasText;
+        outline-offset: -2px;
+    }
+}

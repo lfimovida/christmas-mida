@@ -83,7 +83,17 @@ export function insuranceBadgeLabel(n, tab) {
 // what it is about (null = Resumo).
 const NOTIFICATION_TABS = {
     insurance_rgpd_request_failed: "pessoas",
+    // U20: the staff notices about a person's RGPD answer, a contested CC
+    // reading and the erasure reminder are on «Pessoas e RGPD»; the client
+    // refusing every channel is about «Autorização de contacto».
+    insurance_rgpd_consent_rejected: "pessoas",
+    insurance_cc_read_contested: "pessoas",
+    insurance_rgpd_erasure_reminder: "pessoas",
+    insurance_contact_refused_all: "comunicacoes",
 };
+
+/** U20: the insurance notices that open the proposal page (each on its tab). */
+export const INSURANCE_PROPOSAL_NOTIFICATION_TYPES = Object.keys(NOTIFICATION_TABS);
 
 export function insuranceNotificationTab(type) {
     return NOTIFICATION_TABS[type] ?? null;

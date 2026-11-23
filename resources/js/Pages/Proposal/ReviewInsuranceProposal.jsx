@@ -1,7 +1,6 @@
 import React from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
-import { IoMdDownload } from "react-icons/io";
 import { Trash2, Pencil } from "lucide-react";
 import DetailsProposal from "@/Components/Proposals/Review/Details";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
@@ -79,10 +78,15 @@ export default function ReviewInsuranceProposal({
     const { activeTab, chooseTab } = useDetailTab(detailTabs, { fromHash: insuranceTabFromHash });
     const badges = insuranceTabBadges(teamWhatsApp, insuranceRgpd);
     // U9: what the RGPD block needs from the team, said on Resumo too.
-    const rgpdPending = detailTabs.includes("pessoas") ? rgpdPendingActions(insuranceRgpd) : { total: 0, unsent: 0, erasure: null };
+    const rgpdPending = detailTabs.includes("pessoas") ? rgpdPendingActions(insuranceRgpd) : { total: 0, unsent: 0, erasure: false };
+    // U22: the button disappears with the tab change; the focus goes to the
+    // «Pessoas e RGPD» tab, which also brings the bar into view.
     const openRgpdTab = () => {
         chooseTab("pessoas");
-        if (typeof window !== "undefined") window.requestAnimationFrame?.(() => document.getElementById("insurance-proposal-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+        if (typeof window !== "undefined") window.requestAnimationFrame?.(() => {
+            document.querySelector('[data-testid="proposal-tab-pessoas"]')?.focus({ preventScroll: true });
+            document.getElementById("insurance-proposal-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
     };
     // LF-101110: «Carregar Cartão de Cidadão» opened for a person whose document is not a CC
     // (keyed `${type}_${id}`), and where keyboard focus goes after opening or cancelling it.
@@ -254,9 +258,9 @@ export default function ReviewInsuranceProposal({
         // Check if this is an approval
         const isApproving = statusIsApproved();
 
-        // LF-100389: the tab goes with the post, so the redirect lands on it again
-        // (the form is on Resumo since D1, so normally none).
-        post(route("proposal.review-insurance-specific-post", { id: proposal.id, ...(activeTab && activeTab !== "resumo" ? { tab: activeTab } : {}) }), {
+        // LF-100389: the form lives on Resumo (the first tab), so the redirect
+        // to the plain URL lands back on it.
+        post(route("proposal.review-insurance-specific-post", { id: proposal.id }), {
             onSuccess: (response) => {
                 if (isApproving) {
                     // If approving, show the success modal instead of redirecting immediately
@@ -478,16 +482,33 @@ export default function ReviewInsuranceProposal({
         </div>
     ) : null;
 
-    // U9: what the RGPD block needs from the team, on Resumo, with the way there.
+    // U23: who cannot change the status reads it (no disabled form).
+    const statusSummary = (
+        <div className="space-y-4" data-testid="proposal-status-read-only">
+            <p className="flex flex-wrap items-center gap-2 text-sm text-neutral-700">
+                Estado atual
+                <span className="rounded-full bg-neutral-100 px-3 py-0.5 font-semibold text-neutral-800">{proposal?.status?.name ?? "—"}</span>
+            </p>
+            {readOnlyNotes}
+            <p className="text-xs text-neutral-600">
+                Só leitura: {policy ? "a apólice já foi emitida." : isCancelled ? "a proposta está cancelada." : "o estado desta proposta não é alterável por ti."}
+            </p>
+        </div>
+    );
+
+    // U9 / R2: what the RGPD block needs from this viewer, said on Resumo with
+    // the way there. The server counts it (InsuranceRgpdController::pendingActions);
+    // a pending erasure is told to whoever sees the block, counted only for who confirms it.
+    const rgpdErasure = rgpdPending.erasure ? insuranceRgpd?.erasure : null;
     const rgpdNoticeText = [
-        rgpdPending.erasure
-            ? `Dados por apagar: ${rgpdPending.erasure.role} ${rgpdPending.erasure.withdrawn ? "retirou" : "recusou"} o consentimento RGPD${rgpdPending.erasure.date ? ` a ${rgpdPending.erasure.date}` : ""}.`
+        rgpdErasure
+            ? `Dados por apagar: ${rgpdErasure.role} ${rgpdErasure.withdrawn ? "retirou" : "recusou"} o consentimento RGPD${rgpdErasure.date ? ` a ${rgpdErasure.date}` : ""}.`
             : null,
         rgpdPending.unsent > 0
             ? `${rgpdPending.unsent} ${rgpdPending.unsent === 1 ? "pedido de consentimento RGPD por enviar" : "pedidos de consentimento RGPD por enviar"}.`
             : null,
     ].filter(Boolean).join(" ");
-    const rgpdNotice = rgpdPending.total > 0 ? (
+    const rgpdNotice = rgpdNoticeText ? (
         <div role="status" className={`mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${rgpdPending.erasure ? "border-danger/30 bg-danger-light text-danger" : "border-warning/30 bg-warning-light text-warning"}`} data-testid="rgpd-pending-notice">
             <p className="min-w-0 font-semibold">{rgpdNoticeText}</p>
             <Button variant="secondary" size="sm" type="button" onClick={openRgpdTab}>Abrir Pessoas e RGPD</Button>
@@ -874,7 +895,8 @@ export default function ReviewInsuranceProposal({
                     <TabsContent value="resumo" forceMount className="mt-6 data-[state=inactive]:hidden">
                         {rgpdNotice}
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-8 items-start">
-                            <div className="space-y-4">
+                            {/* U24: on a phone, who can change the status gets that card first. */}
+                            <div className={`space-y-4 ${isReadOnly ? "" : "order-2 lg:order-1"}`}>
                                 <DetailsProposal proposal={proposal} isCoordinator={isCoordinator} />
 
                                 {/* Assignment Section - Only show for users with reassign
@@ -895,211 +917,155 @@ export default function ReviewInsuranceProposal({
                             </div>
                             {/* D1 (Ricardo, 23/11): o estado e as notas, ao lado dos detalhes; depois
                                 de emitida, a apólice por baixo. */}
-                            <div className="space-y-4">
-                            <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
-                                <form onSubmit={submit}>
-                                    <div className="flex flex-col">
-                                        <button
-                                            type="button"
-                                            className="cursor-pointer text-accent-ink font-semibold text-xs underline text-end"
-                                            onClick={() => setIsModalOpen(true)}
-                                        >
-                                            Ver atualizações de estado
-                                        </button>
+                            <div className={`space-y-4 ${isReadOnly ? "" : "order-1 lg:order-2"}`}>
+                            {/* U21/U23: the card always says what it is and the current status; who cannot
+                                change it reads a summary instead of a disabled form. */}
+                            <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col" data-testid="proposal-status-card">
+                                <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                                    <h2 className="text-xl font-bold text-primary uppercase">Estado da proposta</h2>
+                                    <button
+                                        type="button"
+                                        className="cursor-pointer text-accent-ink font-semibold text-xs underline"
+                                        onClick={() => setIsModalOpen(true)}
+                                    >
+                                        Ver atualizações de estado
+                                    </button>
+                                </div>
+                                {isReadOnly ? statusSummary : (
+                                    <form onSubmit={submit}>
+                                        <div className="flex flex-col">
+                                            <div className="space-y-6">
+                                                <SingleSelectionInput
+                                                    variant="radio"
+                                                    title="Atribuir estado"
+                                                    value={data.new_status}
+                                                    options={sortedStatuses}
+                                                    onChange={onStatusChanged}
+                                                    eloquent
+                                                    errorMessage={
+                                                        errors.new_status &&
+                                                            "Insira um estado"
+                                                    }
+                                                />
 
-                                        {/* Hide form fields when policy exists, only show notes */}
-                                        {!policy ? (
-                                            <>
-                                                <div className="space-y-6">
-                                                    <SingleSelectionInput
-                                                        variant="radio"
-                                                        title="Atribuir estado"
-                                                        value={data.new_status}
-                                                        options={sortedStatuses}
-                                                        onChange={onStatusChanged}
-                                                        eloquent
-                                                        disabled={isReadOnly}
-                                                        errorMessage={
-                                                            errors.new_status &&
-                                                                "Insira um estado"
-                                                        }
-                                                    />
+                                                <TextAreaInput
+                                                    title="Notas"
+                                                    optional
+                                                    placeholder={
+                                                        statusHistory[0]?.description ??
+                                                        "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
+                                                    }
+                                                    className="mt-2 rounded-lg bg-neutral-50 "
+                                                    onChange={(e) =>
+                                                        setData("notes", e.target.value)
+                                                    }
+                                                    errorMessage={
+                                                        errors.notes &&
+                                                            "Insira uma descrição para o estado"
+                                                    }
+                                                />
+                                            </div>
 
-                                                    {isReadOnly ? readOnlyNotes : (
-                                                        <TextAreaInput
-                                                            title="Notas"
-                                                            optional
-                                                            placeholder={
-                                                                statusHistory[0]?.description ??
-                                                                "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
-                                                            }
-                                                            className="mt-2 rounded-lg bg-neutral-50 "
-                                                            onChange={(e) =>
-                                                                setData("notes", e.target.value)
-                                                            }
-                                                            errorMessage={
-                                                                errors.notes &&
-                                                                    "Insira uma descrição para o estado"
-                                                            }
-                                                        />
-                                                    )}
-                                                </div>
+                                            <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
+                                                Preencher em caso de aprovação
+                                            </span>
 
-                                                <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
-                                                    Preencher em caso de aprovação
-                                                </span>
+                                            <div className="space-y-6">
+                                                <MonetaryInput
+                                                    title="Atribuir API Base"
+                                                    className="mt-2 rounded-lg"
+                                                    onChange={(e) =>
+                                                        setData("base_api", e.target.value)
+                                                    }
+                                                    errorMessage={
+                                                        errors.base_api &&
+                                                            "Insira o API base"
+                                                    }
+                                                    disabled={!statusIsApproved()}
+                                                    optional={!statusIsApproved()}
+                                                    value={data.base_api}
+                                                />
 
-                                                <div className="space-y-6">
-                                                    <MonetaryInput
-                                                        title="Atribuir API Base"
-                                                        className="mt-2 rounded-lg"
-                                                        onChange={(e) =>
-                                                            setData("base_api", e.target.value)
-                                                        }
-                                                        errorMessage={
-                                                            errors.base_api &&
-                                                                "Insira o API base"
-                                                        }
-                                                        disabled={isReadOnly || !statusIsApproved()}
+                                                <MonetaryInput
+                                                    title="Atribuir API Complementar"
+                                                    className="mt-2 rounded-lg"
+                                                    onChange={(e) =>
+                                                        setData(
+                                                            "complementary_api",
+                                                            e.target.value
+                                                        )
+                                                    }
+                                                    errorMessage={
+                                                        errors.complementary_api &&
+                                                            "Insira o API complementar"
+                                                    }
+                                                    value={data.complementary_api}
+                                                    optional={!statusIsApproved()}
+                                                    disabled={!statusIsApproved()}
+                                                />
+
+                                                <div className="w-full">
+                                                    <TitleWithErrorInput
+                                                        title="Atribuir Número de Apólice"
                                                         optional={!statusIsApproved()}
-                                                        value={data.base_api}
-                                                    />
-
-                                                    <MonetaryInput
-                                                        title="Atribuir API Complementar"
-                                                        className="mt-2 rounded-lg"
-                                                        onChange={(e) =>
-                                                            setData(
-                                                                "complementary_api",
-                                                                e.target.value
-                                                            )
-                                                        }
+                                                        disabled={!statusIsApproved()}
                                                         errorMessage={
-                                                            errors.complementary_api &&
-                                                                "Insira o API complementar"
+                                                            errors.number &&
+                                                            "Insira o número da apólice"
                                                         }
-                                                        value={data.complementary_api}
-                                                        optional={!statusIsApproved()}
-                                                        disabled={isReadOnly || !statusIsApproved()}
                                                     />
-
-                                                    <div className="w-full">
-                                                        <TitleWithErrorInput
-                                                            title="Atribuir Número de Apólice"
-                                                            optional={!statusIsApproved()}
+                                                    <div className="flex space-x-2 w-full">
+                                                        <input
+                                                            value={
+                                                                proposal.proposal_details?.insurance_type?.acronym ||
+                                                                proposal.proposal_details?.insurance_type?.rv_code ||
+                                                                ''
+                                                            }
                                                             disabled={!statusIsApproved()}
-                                                            errorMessage={
-                                                                errors.number &&
-                                                                "Insira o número da apólice"
-                                                            }
+                                                            className={`mt-2 rounded-lg bg-primary-light text-center w-1/4 text-sm ${
+                                                                errors.number
+                                                                    ? "border border-red-500 focus:border-red-500 focus:ring-0"
+                                                                    : "border-none focus:border-none focus:ring-0"
+                                                            }`}
+                                                            readOnly
                                                         />
-                                                        <div className="flex space-x-2 w-full">
-                                                            <input
-                                                                value={
-                                                                    proposal.proposal_details?.insurance_type?.acronym ||
-                                                                    proposal.proposal_details?.insurance_type?.rv_code ||
-                                                                    ''
-                                                                }
-                                                                disabled={isReadOnly || !statusIsApproved()}
-                                                                className={`mt-2 rounded-lg bg-primary-light text-center w-1/4 text-sm ${
-                                                                    errors.number
-                                                                        ? "border border-red-500 focus:border-red-500 focus:ring-0"
-                                                                        : "border-none focus:border-none focus:ring-0"
-                                                                }`}
-                                                                readOnly
-                                                            />
-                                                            <input
-                                                                type="text"
-                                                                value={data.number}
-                                                                className={`mt-2 rounded-lg bg-primary-light w-full ${
-                                                                    errors.number
-                                                                        ? "border border-red-500 focus:border-red-500 focus:ring-0"
-                                                                        : "border-none focus:border-none focus:ring-0"
-                                                                }`}
-                                                                onChange={(e) =>
-                                                                    setData(
-                                                                        "number",
-                                                                        e.target.value
-                                                                    )
-                                                                }
-                                                                disabled={isReadOnly || !statusIsApproved()}
-                                                            />
-                                                        </div>
-                                                    </div>
-
-                                                    <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
-                                                        <Link href={route("proposal.review")}>
-                                                            <Button variant="primary" className="w-full sm:w-auto">
-                                                                Voltar
-                                                            </Button>
-                                                        </Link>
-
-                                                        {!isReadOnly && (
-                                                            <Button variant="dark" className="w-full sm:w-auto sm:ml-2"
-                                                                type="submit"
-                                                                disabled={processing}
-                                                            >
-                                                                CONFIRMAR
-                                                            </Button>
-                                                        )}
-                                                        {isReadOnly && (
-                                                            <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
-                                                                {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
-                                                            </div>
-                                                        )}
+                                                        <input
+                                                            type="text"
+                                                            value={data.number}
+                                                            className={`mt-2 rounded-lg bg-primary-light w-full ${
+                                                                errors.number
+                                                                    ? "border border-red-500 focus:border-red-500 focus:ring-0"
+                                                                    : "border-none focus:border-none focus:ring-0"
+                                                            }`}
+                                                            onChange={(e) =>
+                                                                setData(
+                                                                    "number",
+                                                                    e.target.value
+                                                                )
+                                                            }
+                                                            disabled={!statusIsApproved()}
+                                                        />
                                                     </div>
                                                 </div>
-                                            </>
-                                        ) : (
-                                            /* When policy exists, only the notes, read-only (U11: never a
-                                               disabled box inviting to write). */
-                                            readOnlyNotes && <div className="mt-4">{readOnlyNotes}</div>
-                                        )}
-                                            {false && (
-                                                <>
-                                                    <div>
-                                                        <label className="uppercase text-xs font-bold text-primary">
-                                                            ENVIAR DOCUMENTOS
-                                                        </label>
-                                                        <div className="uppercase bg-neutral-50 p-5 rounded-2xl mt-2 text-primary">
-                                                            Estás a enviar e-mail para
-                                                            <br />
-                                                            <b>Cliente@email.com</b> com
-                                                            o e-mail
-                                                            <br />
-                                                            <b>
-                                                                Geral@lfimovida.pt
-                                                            </b>{" "}
-                                                            podes alterar os dados de
-                                                            envio{" "}
-                                                            <b className="text-accent-ink cursor-pointer">
-                                                                AQUI
-                                                            </b>
-                                                        </div>
-                                                    </div>
-                                                    <div className="flex items-center space-x-2 text-neutral-800">
-                                                        {/* Ícone de Upload */}
-                                                        <IoMdDownload
-                                                            className="text-blue-500"
-                                                            size={20}
-                                                        />
 
-                                                        {/* Texto */}
-                                                        <span className="text-sm font-medium">
-                                                            UPLOAD DE DOCUMENTOS
-                                                        </span>
-                                                    </div>
-                                                    <div className="flex justify-end p-4">
-                                                        <Button variant="dark"
-                                                            disabled
-                                                        >
-                                                            ENVIAR E-MAIL
+                                                <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
+                                                    <Link href={route("proposal.review")}>
+                                                        <Button variant="primary" className="w-full sm:w-auto">
+                                                            Voltar
                                                         </Button>
-                                                    </div>
-                                                </>
-                                            )}
-                                    </div>
-                                </form>
+                                                    </Link>
+
+                                                    <Button variant="dark" className="w-full sm:w-auto sm:ml-2"
+                                                        type="submit"
+                                                        disabled={processing}
+                                                    >
+                                                        CONFIRMAR
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </form>
+                                )}
                             </div>
                                 {policy && (
                                 <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">

@@ -8,7 +8,7 @@
 // • The active tab is scrolled into view on load and whenever it changes.
 // • Tabs are at least 44 px tall on a touch screen (U12).
 // • In forced colours (Windows high contrast) the active tab keeps an outline,
-//   since its dark fill is dropped there (U13).
+//   since its dark fill is dropped there (U13, resources/css/app.css).
 // • `sticky` (real estate, insurance): below 1024 the bar sticks to the top when
 //   scrolling (z-20, under the dialogs' z-50). The credit bar is not sticky.
 // • The number beside a tab only when there is something to act on.
@@ -16,7 +16,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { TabsList, TabsTrigger } from "@/Components/ui/tabs";
 
-const TRIGGER = "px-4 gap-2 hover:text-neutral-900 data-[state=active]:bg-neutral-800 data-[state=active]:text-white [@media(pointer:coarse)]:min-h-[44px] forced-colors:data-[state=active]:outline forced-colors:data-[state=active]:outline-2 forced-colors:data-[state=active]:-outline-offset-2";
+// The forced-colours outline of the active tab is a plain rule in app.css (U13).
+const TRIGGER = "px-4 gap-2 hover:text-neutral-900 data-[state=active]:bg-neutral-800 data-[state=active]:text-white [@media(pointer:coarse)]:min-h-[44px]";
 
 export default function DetailTabsBar({
     id,

@@ -6,7 +6,7 @@ import { Button } from "@/Components/ui/button";
 import { useAskDialog } from "@/Components/AskDialog";
 import { handleToast } from "@/Components/toast";
 import { citizenCardRefusalMessage } from "@/lib/citizenCardOcr";
-import { REASON_ERROR, changedPersonFields, consentBadge, displayDate, emissionCcReadLine, reasonIsValid, rejectedAlert } from "@/lib/insuranceRgpd";
+import { REASON_ERROR, changedPersonFields, consentBadge, displayDate, emissionCcReadLine, reasonIsValid, rejectedAlert, rgpdSendLabel } from "@/lib/insuranceRgpd";
 
 const TONES = {
     ok: "bg-emerald-100 text-emerald-900",
@@ -235,7 +235,7 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                             <div className="flex flex-wrap gap-2 sm:flex-col sm:items-end lg:flex-row lg:items-start 2xl:flex-col 2xl:items-end">
                                 {person.can_resend && (
                                     <Button id={`insurance-rgpd-resend-${key}`} variant="secondary" size="sm" type="button" className="whitespace-nowrap" disabled={busy !== null} onClick={() => resend(person)}>
-                                        {busy === `resend-${key}` ? "A reenviar…" : "Reenviar pedido"}
+                                        {rgpdSendLabel(person, busy === `resend-${key}`)}
                                     </Button>
                                 )}
                                 {person.can_read_cc && (

@@ -532,7 +532,12 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'proposal_assigned':
             case 'proposal_approved':
             case 'proposal_rejected':
-            case 'insurance_rgpd_request_failed': {
+            case 'insurance_rgpd_request_failed':
+            // U20: they had no case, so a click did nothing.
+            case 'insurance_rgpd_consent_rejected':
+            case 'insurance_cc_read_contested':
+            case 'insurance_rgpd_erasure_reminder':
+            case 'insurance_contact_refused_all': {
                 const proposalId = data.proposal_id || notification.data?.related_model_id;
                 // LF-100389 (R1): on the tab holding what the notice is about
                 // («Pedido RGPD não enviado» → «Pessoas e RGPD»); Resumo otherwise.

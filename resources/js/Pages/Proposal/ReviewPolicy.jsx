@@ -19,13 +19,7 @@ import DetailTabsBar from "@/Components/DetailTabsBar";
 import { useDetailTab } from "@/lib/useDetailTab";
 import { POLICY_TABS, availablePolicyTabs, insuranceTabFromHash, insuranceTabBadges, insuranceBadgeLabel } from "@/lib/insuranceDetailTabs";
 
-// U18: the policy's payment status in pt-PT (Policy::current_payment_status).
-const PAYMENT_STATUS_LABELS = {
-    all_paid: "Tudo pago",
-    in_collection: "Em cobrança",
-    some_overdue: "Com recibos em atraso",
-    cancelled: "Cancelada",
-};
+
 
 const statusColors = Object.fromEntries(
     Object.keys(POLICY_STATUS_TONE).map((k) => [k, statusBadge(POLICY_STATUS_TONE, k)]),
@@ -146,8 +140,10 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {/* U14: at 320 the number keeps the whole width and the button goes under it. */}
                         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                            {/* U14: text, not an input, so a long number is never cut at any width. */}
                             <div className="min-w-0 flex-1">
-                                <InputReadOnly title="Número da Apólice" value={policy.number || "—"} />
+                                <span className="uppercase text-sm font-semibold">Número da Apólice</span>
+                                <p className="mt-2 w-full break-all rounded-lg bg-primary-light p-3 font-semibold text-accent-ink" data-testid="policy-number-value">{policy.number || "—"}</p>
                             </div>
                             {canEditNumber && (
                                 <Button variant="secondary" size="sm" className="mb-1 gap-1.5 self-start sm:self-auto"
@@ -166,7 +162,8 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                         <InputReadOnly title="NIF" value={policy.nif || "—"} />
                         <InputReadOnly title="Data de Início" value={formatDate(policy.start_date)} />
                         <InputReadOnly title="Data de Cancelamento" value={formatDate(policy.cancel_date)} />
-                        <InputReadOnly title="Estado de Pagamento" value={PAYMENT_STATUS_LABELS[policy.current_payment_status] ?? policy.current_payment_status ?? "—"} />
+                        {/* U18 / R3: labelled on the server (Policy::PAYMENT_STATUS_LABELS). */}
+                        <InputReadOnly title="Estado de Pagamento" value={policy.current_payment_status_label || "—"} />
                         {/* LF-100239 / LF-100307 — o contacto do cliente só aparece
                             quando há razão para ligar (atraso, em anulação, recibo
                             anulado, apólice anulada); o servidor manda `null` nos
