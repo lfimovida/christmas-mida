@@ -334,10 +334,15 @@ class MidaRealtimeVoiceTest extends TestCase
         $user = $this->staff('FinancialDirector', 'rt-tap@synthetic.test');
         $this->notify($user, 3);
         $conversation = \App\Models\MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $sid = MidaRealtimeSession::markSession($user);
+        // The spoken ask, saved by the widget's turn saver as the person's turn (LF-101111).
+        $this->actingAs($user)->postJson('/web-api/mida/conversations/'.$conversation->id.'/realtime-turns', [
+            'role' => 'user', 'content' => 'Marca todas as minhas notificações como lidas.', 'session_id' => $sid,
+        ])->assertOk()->assertJsonPath('saved', true);
         $res = $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
             'name' => 'mark_notification_read',
             'arguments' => json_encode(['all' => true, 'dry_run' => false]),
-            'session_id' => MidaRealtimeSession::markSession($user),
+            'session_id' => $sid,
             'call_id' => 'call_tap',
             'conversation_id' => $conversation->id,
         ])->assertOk()->assertJsonPath('ok', true)->assertJsonPath('write_preview', true);
