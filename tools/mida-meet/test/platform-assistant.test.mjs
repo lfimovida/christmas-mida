@@ -88,7 +88,8 @@ test('a write is confirmed out loud: the next plain «sim» is forwarded as the 
     await m.handleUtterance('Rui', 'Sim.');
     await m.chain;
     assert.deepEqual(ask.calls.map((c) => [c.text, c.followUp]), [['cria uma proposta de seguro auto para o João Teste.', false], ['Sim.', true]]);
-    assert.deepEqual(av.spoken(), ['Confirma: Iniciar proposta de seguro — Nome João Teste? Diga «sim» para confirmar ou «não» para cancelar.', 'Feito: Iniciar proposta de seguro.']);
+    // Spoken sentence by sentence (LF-100584: a barge-in knows where she stopped).
+    assert.deepEqual(av.spoken(), ['Confirma: Iniciar proposta de seguro — Nome João Teste?', 'Diga «sim» para confirmar ou «não» para cancelar.', 'Feito: Iniciar proposta de seguro.']);
     const action = events.find((e) => e.kind === 'decision' && e.decision === 'assistant-action');
     assert.ok(action, 'the executed action is logged in the meeting events');
     assert.match(action.text, /executed M-ACDE/);
@@ -134,7 +135,7 @@ test('a «sim» the platform did not receive is never answered from the knowledg
     await m.chain;
     assert.equal(ask.calls.length, 2);
     assert.equal(deps.chat.calls.length, 0);
-    assert.equal(av.spoken().at(-1), 'Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.');
+    assert.deepEqual(av.spoken().slice(-2), ['Não consegui confirmar a ação com a plataforma.', 'Verifique lá, por favor.']);
 });
 
 test('without the platform assistant the worker answers from the KB as before', async () => {

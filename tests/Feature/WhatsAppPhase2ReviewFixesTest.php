@@ -199,21 +199,23 @@ class WhatsAppPhase2ReviewFixesTest extends TestCase
     // 4. An ambiguous number is recorded, not silently resolved
     // -----------------------------------------------------------------
 
-    public function test_the_same_number_on_two_processes_attaches_to_the_newest_and_is_logged(): void
+    public function test_the_same_number_on_two_processes_is_held_for_the_credit_team_and_logged(): void
     {
-        [$older] = $this->makeProcess(phone: '912345678');
-        [$newer, $newerHolder] = $this->makeProcess(phone: '912345678');
+        // LF-100656: o titular mais recente já não ganha — o telefone é
+        // declarado, não verificado. Sem envio recente que diga a qual dos dois
+        // o cliente responde, a mensagem vai para «WhatsApp por associar».
+        $this->makeProcess(phone: '912345678');
+        $this->makeProcess(phone: '912345678');
 
         \Illuminate\Support\Facades\Log::spy();
 
         $this->deliverInbound('wamid.DOIS', '351912345678', 'text', 'Qual dos dois?');
 
-        $row = WhatsAppMessage::where('direction', 'inbound')->first();
-        $this->assertSame($newer->id, $row->proposal_id, 'ganha o mais recente, como documentado');
-        $this->assertSame($newerHolder->id, $row->account_holder_id);
+        $this->assertSame(0, WhatsAppMessage::where('direction', 'inbound')->count());
+        $this->assertSame('ambiguous_phone', WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.DOIS')->value('reason'));
 
         \Illuminate\Support\Facades\Log::shouldHaveReceived('info')
-            ->withArgs(fn ($msg, $ctx = []) => str_contains($msg, 'more than one titular'))
+            ->withArgs(fn ($msg, $ctx = []) => str_contains($msg, 'more than one open process'))
             ->once();
     }
 

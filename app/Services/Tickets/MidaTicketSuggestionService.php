@@ -1077,21 +1077,36 @@ PROMPT;
             return $quote;
         }
         // Compound questions can cite separate passages, but every passage must remain verbatim.
+        // LF-100457 (TK-12): the model may cite them in any order (it follows its answer, e.g.
+        // «Como aceder» before «O que é»); they are put back in the article's order, so the
+        // verifier and the author see the manual's own sequence and a reversed list of steps is
+        // still caught. Overlapping or repeated passages stay refused.
         $passages = preg_split('/\s*\[\.\.\.\]\s*|\R\s*\.\.\.\s*\R|\R\s*\R/u', $quote);
         if (count($passages) < 2 || count($passages) > 3) {
             return null;
         }
-        $offset = 0;
-        foreach ($passages as &$passage) {
+        $located = [];
+        foreach ($passages as $passage) {
             $passage = trim($passage);
-            $position = strpos($content, $passage, $offset);
+            $position = strpos($content, $passage);
             if (mb_strlen($passage) < 20 || $position === false) {
                 return null;
             }
-            $offset = $position + strlen($passage);
+            $located[$position] = $passage;
+        }
+        if (count($located) !== count($passages)) {
+            return null;
+        }
+        ksort($located);
+        $end = 0;
+        foreach ($located as $position => $passage) {
+            if ($position < $end) {
+                return null;
+            }
+            $end = $position + strlen($passage);
         }
 
-        return implode("\n\n[…]\n\n", $passages);
+        return implode("\n\n[…]\n\n", $located);
     }
 
     /** $rule: the stable id of the check that escalated (provenance.rule_id); never ticket text. */

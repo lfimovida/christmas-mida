@@ -60,6 +60,21 @@ class AcademyScheduleController extends Controller
             ->get(['id', 'name']);
     }
 
+    /**
+     * LF-101009 — the day's document must be one of academyDocumentOptions().
+     * `documents` also holds the clients' process files (bank statements,
+     * payslips, IRS), and issueDayDocument() hands this document to every
+     * trainee who finishes the module's test (assignedUsers, which
+     * DocumentsController honours). A bare exists:documents,id let a crafted
+     * request from any Trainer pick one of those.
+     */
+    protected function dayDocumentRule(): \Illuminate\Validation\Rules\Exists
+    {
+        return \Illuminate\Validation\Rule::exists('documents', 'id')
+            ->where('academy_specific', true)
+            ->whereNull('candidate_id');
+    }
+
     public function create()
     {
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
@@ -82,7 +97,7 @@ class AcademyScheduleController extends Controller
             'schedule_type' => 'required|in:aula,other',
             'class_id' => 'required_if:schedule_type,aula|nullable|exists:academy_classes,id',
             'module_id' => 'required_if:schedule_type,aula|nullable|exists:academy_modules,id',
-            'document_id' => 'nullable|exists:documents,id',
+            'document_id' => ['nullable', 'integer', $this->dayDocumentRule()],
             'formador_id' => 'nullable|exists:academy_trainers,id',
             'trainee_id' => 'nullable|exists:academy_trainees,id',
             'title' => 'required|string|max:255',
@@ -371,7 +386,7 @@ class AcademyScheduleController extends Controller
             'schedule_type' => 'required|in:aula,other',
             'class_id' => 'required_if:schedule_type,aula|nullable|exists:academy_classes,id',
             'module_id' => 'required_if:schedule_type,aula|nullable|exists:academy_modules,id',
-            'document_id' => 'nullable|exists:documents,id',
+            'document_id' => ['nullable', 'integer', $this->dayDocumentRule()],
             'formador_id' => 'nullable|exists:academy_trainers,id',
             'trainee_id' => 'nullable|exists:academy_trainees,id',
             'title' => 'required|string|max:255',

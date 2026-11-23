@@ -18,9 +18,17 @@ final class MidaToolEvidence
         'get_wallet_status', 'get_debt_and_retention', 'get_policy_risk_counts',
         'list_at_risk_policies', 'search_policy_holder', 'get_process_pipeline_counts',
         'get_leads_pipeline_counts', 'list_team_members', 'get_production_summary',
+        // LF-1871
+        'list_escriturados',
         'get_academy_progress', 'list_upcoming_trainings',
+        // LF-100886
+        'list_my_trainees',
         // LF-1559
         'get_house',
+        // LF-101042
+        'list_news',
+        // LF-101011
+        'get_day_digest',
     ];
 
     public function manualStamp(): string
@@ -70,6 +78,9 @@ final class MidaToolEvidence
         $payload = ['tool' => $tool, 'args' => $args, 'kind' => $kind, 'owner' => (int) $user->id,
             'role' => MidaProvenance::roleFingerprint($user)];
         $payload['process_ids'] = array_map('intval', array_keys($result['process_versions'] ?? []));
+        // LF-1913: real-estate processes have no process lifecycle; the tool
+        // names the ones it read or touched so a withdrawal can find this receipt.
+        $payload['real_estate_ids'] = self::realEstateIdsOf($result);
         $payload['digest'] = match (true) {
             $kind === 'read', $kind === 'preview' && $wasPreview => $this->digest($result),
             $kind === 'manual' => $manualStamp ?? throw new \RuntimeException('O contexto da Mida deixou de estar disponível.'),
@@ -174,6 +185,44 @@ final class MidaToolEvidence
         }));
     }
 
+    /** LF-1913: the real-estate processes a tool result declares (`real_estate_process_ids`). */
+    public static function realEstateIdsOf(#[SensitiveParameter] array $result): array
+    {
+        return array_values(array_unique(array_filter(array_map('intval', (array) ($result['real_estate_process_ids'] ?? [])), static fn (int $id) => $id > 0)));
+    }
+
+    /** LF-1913: receipts that name none of these real-estate processes. Unreadable ones go (fail closed). */
+    public function withoutRealEstate(#[SensitiveParameter] array $receipts, array $realEstateIds): array
+    {
+        $realEstateIds = array_map('intval', $realEstateIds);
+
+        return array_values(array_filter($receipts, function ($receipt) use ($realEstateIds): bool {
+            try {
+                $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+
+                return array_intersect(array_map('intval', $payload['real_estate_ids'] ?? []), $realEstateIds) === [];
+            } catch (\Throwable) {
+                return false;
+            }
+        }));
+    }
+
+    /** LF-1913: the plain index kept next to tool_lead_ids, so a purge finds messages without decrypting. */
+    public function realEstateIds(#[SensitiveParameter] array $receipts): array
+    {
+        $ids = [];
+        foreach ($receipts as $receipt) {
+            try {
+                $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+                $ids = array_merge($ids, $payload['real_estate_ids'] ?? []);
+            } catch (\Throwable) {
+                // As leadIds(): fail-closed elsewhere.
+            }
+        }
+
+        return array_values(array_unique(array_map('intval', $ids)));
+    }
+
     public function leadIds(#[SensitiveParameter] array $receipts): array
     {
         $ids = [];
@@ -242,35 +291,56 @@ final class MidaToolEvidence
         return true;
     }
 
-    /** Discover private search arguments even when their query found no record. */
-    public function argumentPurgePlan(#[SensitiveParameter] array $terms): array
+    /**
+     * Discover private search arguments even when their query found no record.
+     *
+     * $terms are the people's full names; $exactTerms (the process numbers)
+     * match on their own. LF-101119: a name is not unique, but a call is kept
+     * as a namesake's ONLY on positive proof: every mention of the name is the
+     * whole value of a `*name` argument whose own group (`owner_name` →
+     * `owner_nif`/`owner_taxpayer_number`/`owner_email`/`owner_phone`,
+     * bare `name` → `nif`/`email`/`phone`) carries a NIF that is not
+     * theirs, and none of these people's identifiers appears anywhere in the
+     * call. Free text, other keys' numbers, a group with only a phone/email,
+     * or no known identifiers at all: erased. An erasure
+     * that misses the person is the worse mistake.
+     */
+    public function argumentPurgePlan(#[SensitiveParameter] array $terms, #[SensitiveParameter] array $identifiers = [], #[SensitiveParameter] array $exactTerms = []): array
     {
-        $terms = array_values(array_filter(array_map(static fn ($term) => trim((string) $term), $terms)));
+        $clean = static fn (array $values) => array_values(array_filter(array_map(static fn ($term) => trim((string) $term), $values)));
+        $terms = $clean($terms);
+        $exactTerms = $clean($exactTerms);
+        $known = self::identifierSet($identifiers);
         $ids = [];
         $hashes = [];
-        if ($terms === []) {
+        if ($terms === [] && $exactTerms === []) {
             return ['argument_message_ids' => [], 'argument_receipts' => []];
         }
-        MidaPrivateQueries::run(function () use ($terms, &$ids, &$hashes): void {
-            DB::table('mida_messages')->whereNotNull('tool_calls')->orderBy('id')->chunkById(100, function ($messages) use ($terms, &$ids, &$hashes): void {
+        MidaPrivateQueries::run(function () use ($terms, $exactTerms, $known, &$ids, &$hashes): void {
+            DB::table('mida_messages')->whereNotNull('tool_calls')->orderBy('id')->chunkById(100, function ($messages) use ($terms, $exactTerms, $known, &$ids, &$hashes): void {
                 foreach ($messages as $message) {
                     $metadata = json_decode((string) $message->tool_calls, true) ?: [];
                     foreach ($this->receipts($metadata) as $receipt) {
                         try {
                             $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+                        } catch (\Throwable) {
+                            // An unreadable receipt remains unusable; never log its bytes.
+                            continue;
+                        }
+                        try {
                             if (! empty($payload['process_ids']) || ! empty($payload['lead_ids']) || empty($payload['args'])) {
                                 continue;
                             }
                             $arguments = json_encode($payload['args'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-                            foreach ($terms as $term) {
-                                if (preg_match('/(?<![\pL\pN])'.preg_quote($term, '/').'(?![\pL\pN])/iu', $arguments)) {
-                                    $ids[] = (int) $message->id;
-                                    $hashes[] = hash('sha256', $receipt);
-                                    break;
-                                }
-                            }
+                            $erase = self::mentions($arguments, $exactTerms)
+                                || (self::mentions($arguments, $terms) && ! self::provenNamesake($payload['args'], $arguments, $terms, $known));
                         } catch (\Throwable) {
-                            // An unreadable receipt remains unusable; never log its bytes.
+                            // LF-101119: a readable payload that could not be judged is erased (fail closed).
+                            $erase = true;
+                        }
+                        if ($erase) {
+                            $ids[] = (int) $message->id;
+                            $hashes[] = hash('sha256', $receipt);
                         }
                     }
                 }
@@ -278,6 +348,180 @@ final class MidaToolEvidence
         });
 
         return ['argument_message_ids' => array_values(array_unique($ids)), 'argument_receipts' => array_values(array_unique($hashes))];
+    }
+
+    /** @param array<int, string> $terms */
+    private static function mentions(string $arguments, array $terms): bool
+    {
+        foreach ($terms as $term) {
+            if (preg_match('/(?<![\pL\pN])'.preg_quote($term, '/').'(?![\pL\pN])/iu', $arguments)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** LF-101119 — the keys of a `<prefix>name` argument's own group that tell a person apart. */
+    private const IDENTIFIER_KEYS = ['nif', 'taxpayer_number', 'email', 'phone', 'phone_number'];
+
+    /** LF-101119 — of those, the keys whose different value proves another person. */
+    private const NIF_KEYS = ['nif', 'taxpayer_number'];
+
+    /**
+     * LF-101119 — one identifier normalised: an email in lower case, or a
+     * phone/NIF as its 9 digits (+351, 00351 and spacing dropped). Anything
+     * else is not an identifier (null).
+     */
+    private static function normaliseIdentifier(mixed $value): ?string
+    {
+        if (! is_scalar($value)) {
+            return null;
+        }
+        $value = trim((string) $value);
+        if (preg_match('/^[\pL\pN._%+-]+@[\pL\pN.-]+\.[\pL]{2,}$/u', $value)) {
+            return mb_strtolower($value);
+        }
+        if (! preg_match('/^\+?[\d .()-]+$/', $value)) {
+            return null;
+        }
+        $digits = preg_replace('/\D/', '', $value);
+        if (strlen($digits) === 14 && str_starts_with($digits, '00351')) {
+            $digits = substr($digits, 5);
+        } elseif (strlen($digits) === 12 && str_starts_with($digits, '351')) {
+            $digits = substr($digits, 3);
+        }
+
+        return strlen($digits) === 9 ? $digits : null;
+    }
+
+    /**
+     * LF-101119 — every email and 9-digit number (NIF or phone; +351/00351
+     * and spacing dropped) anywhere in a text, normalised as
+     * normaliseIdentifier() reads them.
+     *
+     * @return array<int, string>
+     */
+    private static function identifiersIn(string $text): array
+    {
+        preg_match_all('/[\pL\pN._%+-]+@[\pL\pN.-]+\.[\pL]{2,}/u', $text, $emails);
+        preg_match_all('/(?<!\d)\+?\d(?:[\d .-]*\d)?(?!\d)/', $text, $runs);
+        $found = array_map('mb_strtolower', $emails[0]);
+        foreach ($runs[0] as $run) {
+            if (($id = self::normaliseIdentifier($run)) !== null) {
+                $found[] = $id;
+            }
+        }
+
+        return array_values(array_unique($found));
+    }
+
+    /**
+     * LF-101119 — does the text carry any of these identifiers? Substring
+     * match, so a known number glued to another digit («298765432 2») or an
+     * email inside a longer token still counts (a1 delta LOW, t3z). Erring
+     * towards true only erases more.
+     *
+     * @param array<int, string> $known
+     */
+    private static function carriesAnyOf(string $text, array $known): bool
+    {
+        if (array_intersect(self::identifiersIn($text), $known) !== []) {
+            return true;
+        }
+        $lower = mb_strtolower($text);
+        preg_match_all('/\d(?:[\d .()+-]*\d)?/', $text, $runs);
+        $digitRuns = array_map(static fn ($run) => preg_replace('/\D/', '', $run), $runs[0]);
+        foreach ($known as $id) {
+            if (str_contains($id, '@')) {
+                if (str_contains($lower, $id)) {
+                    return true;
+                }
+
+                continue;
+            }
+            foreach ($digitRuns as $digits) {
+                if (str_contains($digits, $id)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<int, string> the people's identifiers, normalised */
+    private static function identifierSet(array $identifiers): array
+    {
+        return array_values(array_unique(array_filter(array_map(self::normaliseIdentifier(...), $identifiers))));
+    }
+
+    /**
+     * LF-101119 — true only when every mention of the names in the arguments
+     * is the whole value of a `*name` key whose group carries identifiers,
+     * none of them these people's. Any other mention (free text, a key,
+     * part of a longer value) leaves it unproven.
+     *
+     * @param array<int, string> $terms
+     * @param array<int, string> $known
+     */
+    private static function provenNamesake(array $args, string $encoded, array $terms, array $known): bool
+    {
+        // Any of these people's own identifiers anywhere in the call (another
+        // key, free text) vetoes the proof (a2 delta LOW, t3y).
+        if ($known === [] || self::carriesAnyOf($encoded, $known)) {
+            return false;
+        }
+        $proven = 0;
+        $ok = true;
+        $walk = function (array $level) use (&$walk, $terms, $known, &$proven, &$ok): void {
+            foreach ($level as $key => $value) {
+                if (self::mentions((string) $key, $terms)) {
+                    $ok = false;
+
+                    return;
+                }
+                if (is_array($value)) {
+                    $walk($value);
+                    if (! $ok) {
+                        return;
+                    }
+
+                    continue;
+                }
+                if (! is_string($value) || ! self::mentions($value, $terms)) {
+                    continue;
+                }
+                $whole = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $value)));
+                $isName = in_array($whole, array_map(static fn ($t) => mb_strtolower(preg_replace('/\s+/u', ' ', $t)), $terms), true);
+                if (! $isName || ! is_string($key) || ! preg_match('/^(.*?)(name|nome)$/i', $key, $m)) {
+                    $ok = false;
+
+                    return;
+                }
+                $group = [];
+                $nifs = [];
+                foreach (self::IDENTIFIER_KEYS as $suffix) {
+                    if (array_key_exists($m[1].$suffix, $level) && ($id = self::normaliseIdentifier($level[$m[1].$suffix])) !== null) {
+                        $group[] = $id;
+                        if (in_array($suffix, self::NIF_KEYS, true)) {
+                            $nifs[] = $id;
+                        }
+                    }
+                }
+                // Only a different NIF proves another person; a second phone
+                // or email can be the same person's (a1 delta LOW, t3z).
+                if ($nifs === [] || array_intersect($group, $known) !== []) {
+                    $ok = false;
+
+                    return;
+                }
+                $proven++;
+            }
+        };
+        $walk($args);
+
+        return $ok && $proven > 0;
     }
 
     /** Find copies committed after discovery without persisting private arguments. */
@@ -343,6 +587,7 @@ final class MidaToolEvidence
                     }
                     $metadata['tool_evidence'] = array_values(array_filter((array) ($metadata['tool_evidence'] ?? []), static fn ($receipt) => ! $matches($receipt)));
                     $metadata['tool_lead_ids'] = $this->leadIds($metadata['tool_evidence']);
+                    $metadata['tool_real_estate_ids'] = $this->realEstateIds($metadata['tool_evidence']);
                     DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($metadata, JSON_THROW_ON_ERROR)]);
                 }
             });

@@ -105,6 +105,7 @@ class MidaWithdrawalRetryTest extends TestCase
         $this->assertNotSame((int) DB::selectOne('SELECT CONNECTION_ID() AS id')->id, (int) $blocker->selectOne('SELECT CONNECTION_ID() AS id')->id);
         $this->assertSame(1, (int) $blocker->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$name])->acquired);
         try {
+            $this->confirmRgpdWithdrawalWithNif();
             $this->post(route('public.rgpd.reject', $consent->token), ['nif' => $consent->client_nif])->assertRedirect();
             $this->assertNotNull($consent->fresh()->rejected_at);
             $this->assertSame('Recusado RGPD', $a->fresh()->stage);

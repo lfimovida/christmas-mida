@@ -141,6 +141,7 @@ class MidaRgpdProvenanceTest extends TestCase
             ]);
         }
         if (in_array($endpoint, ['withdraw', 'second-holder'], true)) {
+            $this->confirmRgpdWithdrawalWithNif();
             $this->post(route('public.rgpd.reject', $consent->token), ['nif' => $consent->client_nif])->assertRedirect();
             $this->assertNotNull($consent->fresh()->rejected_at);
         } else {
@@ -338,7 +339,8 @@ class MidaRgpdProvenanceTest extends TestCase
 
     private function survivingSources($user, $process): string
     {
-        return implode(' — ', [$process->number, $process->stage, $process->priority])."\n\n".$user->name;
+        // LF-101078: rows carry the screen's priority label («Média»), not the code.
+        return implode(' — ', [$process->number, $process->stage, \App\Services\Mida\MidaToolRegistry::priorityLabel($process->priority)])."\n\n".$user->name;
     }
 
     public function test_memory_history_is_fail_closed_after_durable_revocation_before_cleanup(): void

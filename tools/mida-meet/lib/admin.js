@@ -54,7 +54,8 @@ ${live ? '<span data-autorefresh></span>' : ''}`);
 export function meetingPage(m) {
     const report = store.readJson(m.sid, 'report.json');
     const { lines, source, counts } = bestTranscript(m.sid, m);
-    const decisions = store.readJsonl(m.sid, 'decisions.jsonl').slice(-60).reverse();
+    // LF-101018: latency rows (kind 'timing') are for measuring, not for this list.
+    const decisions = store.readJsonl(m.sid, 'decisions.jsonl').filter((d) => d.kind !== 'timing').slice(-60).reverse();
     const hasRec = m.recording && fs.existsSync(store.file(m.sid, m.recording));
     const active = !['done', 'fatal', 'error', 'call_ended'].includes(m.status);
     const li = (xs) => (xs?.length ? `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="mute">(nenhuma)</p>');
