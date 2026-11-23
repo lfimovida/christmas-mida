@@ -20,8 +20,10 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     // LF-1773 — «Aceito» / «Não aceito» also send the contact section's changed answers.
     const contactRef = useRef(null);
     const withContact = (send, options) => (contactRef.current ? contactRef.current.prepare(send, options) : send(null));
-    // LF-1923 — set while «Aceito» / «Não aceito» is on its way.
+    // LF-1923 — set while «Aceito» / «Não aceito» is on its way (and, LF-101105, once a withdrawal went through).
     const answering = useRef(false);
+    // LF-101105 — the button of a refusal on its way: a refused NIF brings the focus back to it.
+    const refuser = useRef(null);
     const postRgpd = (routeName, body) => router.post(route(routeName, { token }), body, {
         onStart: () => {
             answering.current = true;
@@ -49,7 +51,14 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     useEffect(() => {
         if (busy || !answering.current) return;
         answering.current = false;
-        if (!answerFormShown) document.getElementById("insurance-rgpd-result")?.focus();
+        const refused = refuser.current;
+        refuser.current = null;
+        // LF-101105 — a refusal the server sent back (a wrong NIF, said right below its button, the
+        // cancelled proposal's too): that button, enabled again, with the error scrolled into view.
+        if (state === "pending" && refused?.isConnected) {
+            refused.focus();
+            document.getElementById("reject_nif_error")?.scrollIntoView({ block: "nearest" });
+        } else if (!answerFormShown) document.getElementById("insurance-rgpd-result")?.focus();
     }, [busy, answerFormShown]);
     const contactResult = contact?.savedAt ? "rgpd-contact-saved" : undefined;
 
@@ -72,6 +81,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
     const accept = (e) => {
         e.preventDefault();
+        // LF-101105 — a refusal's wrong NIF is no longer the answer: never left on the withdrawal field.
+        clearErrors("nif");
         // LF-1923: the unchanged contact choices shown count as the client's answer too.
         withContact((contactAnswers) => postRgpd("public.insurance-rgpd.accept", {
             terms_accepted: form.terms_accepted,
@@ -89,7 +100,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     const canRefuseCancelled = proposalCancelled && !erased && state === "pending";
 
     // MED-1 (20/11) — the refusal cancels and erases: like the withdrawal, the person's NIF confirms it.
-    const reject = async () => {
+    const reject = async (e) => {
+        const button = e?.currentTarget;
         const nif = await ask({
             title: canRefuseCancelled ? "Recusar e apagar os seus dados?" : "Tem a certeza de que não aceita?",
             message: `${refusalErases || canRefuseCancelled ? erasesOn("não aceitar") : hasPolicy ? policyKept : noMoreReads} Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.`,
@@ -100,7 +112,10 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         });
         if (nif === null) return;
         clearErrors("nif");
-        withContact((contactAnswers) => postRgpd("public.insurance-rgpd.reject", { nif, ...(contactAnswers ? { contact: contactAnswers } : {}) }));
+        withContact((contactAnswers) => {
+            refuser.current = button;
+            postRgpd("public.insurance-rgpd.reject", { nif, ...(contactAnswers ? { contact: contactAnswers } : {}) });
+        });
     };
     // A missing or wrong NIF on the refusal: said below its button (the withdrawal
     // form, which shows its own `nif` error, is never on the same page).
@@ -117,6 +132,10 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         }))) return;
         setBusy(true);
         post(route("public.insurance-rgpd.withdraw", { token }), {
+            // LF-101105 — done: its result takes the focus, as after a refusal.
+            onSuccess: () => {
+                answering.current = true;
+            },
             onFinish: () => setBusy(false),
             // A wrong NIF: back to the field, so the error is read where it is.
             onError: () => document.getElementById("withdraw_nif")?.focus(),
