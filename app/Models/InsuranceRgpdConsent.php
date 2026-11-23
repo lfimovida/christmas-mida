@@ -220,6 +220,23 @@ class InsuranceRgpdConsent extends Model
         }
     }
 
+    /**
+     * LF-101118: this document's old file is a contested copy whose delete a
+     * disk refused, recorded for the daily retry (purgeContestedCopies deletes
+     * it by its path once a replacement took the row). A replacement over it
+     * may go ahead: the file is not left untracked.
+     */
+    public static function tracksPendingCopy(Document $document, string $path): bool
+    {
+        if (! $document->proposal_id) {
+            return false;
+        }
+
+        return self::where('proposal_id', $document->proposal_id)->whereNotNull('contested_cc_copies')->get(['id', 'contested_cc_copies'])
+            ->contains(fn (self $consent) => collect($consent->contested_cc_copies['pending'] ?? [])
+                ->contains(fn ($copy) => (int) ($copy['id'] ?? 0) === (int) $document->id && ($copy['path'] ?? null) === $path));
+    }
+
     public function isRejected(): bool
     {
         return $this->rejected_at !== null;
