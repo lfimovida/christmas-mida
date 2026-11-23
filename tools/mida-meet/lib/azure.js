@@ -5,18 +5,57 @@ import { config } from './config.js';
 import { request } from './http.js';
 import { configureRecognition, addRecognitionPhrases } from './speech-profile.js';
 
-// onUsage(tokens) receives Azure's own usage.total_tokens for each call (counted per meeting for costs).
-export async function chat(messages, { json = false, maxTokens = 400, temperature = 0.4, onUsage = null, operation = 'answer' } = {}) {
-    const a = config.azure;
-    const url = `${a.endpoint}/openai/deployments/${a.deployment}/chat/completions?api-version=${a.apiVersion}`;
-    const body = { messages, max_tokens: maxTokens, temperature };
-    if (json) body.response_format = { type: 'json_object' };
-    const res = await request(fetch, url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify(body) }, { timeoutMs: 30000, maxBytes: 4 * 1024 * 1024 });
-    if (!res.ok) throw new Error(`Azure chat ${res.status}`);
-    const out = await res.json();
-    if (onUsage && typeof out.usage?.total_tokens === 'number') onUsage(out.usage.total_tokens, { operation, input_tokens: out.usage.prompt_tokens, output_tokens: out.usage.completion_tokens, total_tokens: out.usage.total_tokens, provider: 'azure_openai', service: 'chat', model: out.model, deployment: a.deployment, unit: 'token' });
+// LF-101133: a provider failure is a timeout/no connection, 408, 429 or 5xx. A 4xx (bad key, bad
+// request) or an unreadable answer is not: the second provider would not fix it.
+export function isProviderFailure(error) {
+    if (error instanceof SyntaxError) return false;
+    const status = error?.status;
+    if (typeof status !== 'number') return true;
+    return status === 408 || status === 429 || status >= 500;
+}
+
+export function chatFallbackConfigured() {
+    const f = config.chatFallback;
+    return Boolean(f.baseUrl && f.key && f.model);
+}
+
+function parseAnswer(out, json) {
     const text = out.choices?.[0]?.message?.content ?? '';
     return json ? JSON.parse(text || '{}') : text.trim();
+}
+
+async function azureChat(body, { json, onUsage, operation }) {
+    const a = config.azure;
+    const url = `${a.endpoint}/openai/deployments/${a.deployment}/chat/completions?api-version=${a.apiVersion}`;
+    const res = await request(fetch, url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify(body) }, { timeoutMs: a.chatTimeoutMs, maxBytes: 4 * 1024 * 1024 });
+    if (!res.ok) throw Object.assign(new Error(`Azure chat ${res.status}`), { status: res.status });
+    const out = await res.json();
+    if (onUsage && typeof out.usage?.total_tokens === 'number') onUsage(out.usage.total_tokens, { operation, input_tokens: out.usage.prompt_tokens, output_tokens: out.usage.completion_tokens, total_tokens: out.usage.total_tokens, provider: 'azure_openai', service: 'chat', model: out.model, deployment: a.deployment, unit: 'token' });
+    return parseAnswer(out, json);
+}
+
+// Any OpenAI-compatible /chat/completions host (Mistral: https://api.mistral.ai/v1).
+async function fallbackChat(body, { json, onUsage, operation }) {
+    const f = config.chatFallback;
+    const res = await request(fetch, `${f.baseUrl}/chat/completions`, { method: 'POST', headers: { authorization: `Bearer ${f.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ ...body, model: f.model }) }, { timeoutMs: f.timeoutMs, maxBytes: 4 * 1024 * 1024 });
+    if (!res.ok) throw Object.assign(new Error(`Fallback chat ${res.status}`), { status: res.status });
+    const out = await res.json();
+    if (onUsage && typeof out.usage?.total_tokens === 'number') onUsage(out.usage.total_tokens, { operation, input_tokens: out.usage.prompt_tokens, output_tokens: out.usage.completion_tokens, total_tokens: out.usage.total_tokens, provider: f.provider, service: 'chat', model: out.model ?? f.model, deployment: f.model, unit: 'token' });
+    return parseAnswer(out, json);
+}
+
+// onUsage(tokens) receives the provider's own usage.total_tokens for each call (counted per meeting for costs).
+// Azure first; the second provider (MIDA_CHAT_FALLBACK_*) only after a provider failure, and only when configured.
+export async function chat(messages, { json = false, maxTokens = 400, temperature = 0.4, onUsage = null, operation = 'answer' } = {}) {
+    const body = { messages, max_tokens: maxTokens, temperature };
+    if (json) body.response_format = { type: 'json_object' };
+    try {
+        return await azureChat(body, { json, onUsage, operation });
+    } catch (error) {
+        if (!chatFallbackConfigured() || !isProviderFailure(error)) throw error;
+        console.warn(JSON.stringify({ event: 'mida-meet chat falling back', operation, from: 'azure_openai', to: config.chatFallback.provider, status: error.status ?? null, error: error.status ? undefined : error.name }));
+        return fallbackChat(body, { json, onUsage, operation });
+    }
 }
 
 export async function embed(text, { onUsage = null, operation = 'embeddings' } = {}) {
