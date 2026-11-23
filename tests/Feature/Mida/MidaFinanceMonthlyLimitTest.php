@@ -179,9 +179,9 @@ final class MidaFinanceMonthlyLimitTest extends TestCase
         $this->assertSame(['SuperAdmin'], app(MonthlyLimitSettings::class)->state()['roles']);
     }
 
-    public function test_the_route_itself_declares_the_finance_roles(): void
+    public function test_the_route_declares_the_policy_guard_the_controller_calls(): void
     {
-        $this->assertContains('role:CEO|SuperAdmin', app('router')->getRoutes()->getByName('mida-meetings.finance-limit')->gatherMiddleware());
+        $this->assertContains('authz:update', app('router')->getRoutes()->getByName('mida-meetings.finance-limit')->gatherMiddleware());
     }
 
     public function test_finance_state_does_not_leak_record_identities(): void
