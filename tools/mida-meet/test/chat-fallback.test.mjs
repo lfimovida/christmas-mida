@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { spawnSync } from 'node:child_process';
 import * as h from '../test-support/harness.mjs';
 import { chat } from '../lib/azure.js';
 
@@ -43,6 +44,22 @@ test('without MIDA_CHAT_FALLBACK_* an Azure failure is thrown as before and noth
     });
 });
 
+test('MIDA_AZURE_CHAT_TIMEOUT_MS sets the Azure chat timeout; empty or 0 keeps 30000', () => {
+    const read = (value) => {
+        const env = { ...process.env };
+        delete env.MIDA_AZURE_CHAT_TIMEOUT_MS;
+        if (value !== undefined) env.MIDA_AZURE_CHAT_TIMEOUT_MS = value;
+        const out = spawnSync(process.execPath, ['--input-type=module', '-e',
+            `const { config } = await import(${JSON.stringify(new URL('../lib/config.js', import.meta.url).href)}); process.stdout.write(String(config.azure.chatTimeoutMs));`],
+        { env, encoding: 'utf8' });
+        assert.equal(out.status, 0, out.stderr);
+        return Number(out.stdout);
+    };
+    assert.equal(read('1234'), 1234);
+    assert.equal(read(undefined), 30000);
+    assert.equal(read('0'), 30000);
+});
+
 test('the default config has the fallback off', () => {
     assert.equal(config.chatFallback.baseUrl, '');
     assert.equal(config.chatFallback.model, '');
@@ -56,7 +73,7 @@ test('Azure answers: the second provider is never called', async () => {
     });
 });
 
-for (const code of [503, 500, 429, 408]) {
+for (const code of [503, 500, 429, 408, 401, 403]) {
     test(`Azure ${code}: the second provider answers, with its model, its key and its usage`, async () => {
         await withProviders(status(code), status(200, answer('Olá da Mistral', 'mistral-medium-2604')), {}, async ({ azure, second }) => {
             const usage = [];
@@ -91,7 +108,7 @@ test('Azure unreachable (connection refused): the second provider answers', asyn
     });
 });
 
-for (const code of [400, 401, 403, 404]) {
+for (const code of [400, 404]) {
     test(`Azure ${code} is not a provider failure: no fallback`, async () => {
         await withProviders(status(code), status(200, answer('nunca')), {}, async ({ second }) => {
             await assert.rejects(chat(messages), { message: `Azure chat ${code}` });

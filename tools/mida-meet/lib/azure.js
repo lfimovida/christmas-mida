@@ -5,15 +5,17 @@ import { config } from './config.js';
 import { request } from './http.js';
 import { configureRecognition, addRecognitionPhrases } from './speech-profile.js';
 
-// LF-101133: a provider failure is a timeout/no connection, 408, 429 or 5xx. A 4xx (bad key, bad
-// request) or an unreadable answer is not: the second provider would not fix it.
+// LF-101133: a provider failure is a timeout/no connection, 401/403, 408, 429 or 5xx. 401/403
+// count because a rotated or revoked Azure key is exactly what the second provider covers (the
+// 18/11 outage was a 401 after a key rotation). Any other 4xx (bad request, wrong deployment) or
+// an unreadable answer is not: the second provider would not fix it.
 export function isProviderFailure(error) {
     if (error instanceof SyntaxError) return false;
     // Our own egress policy refused the Azure URL: a configuration error, not a provider failure.
     if (error?.message === 'destination not allowed') return false;
     const status = error?.status;
     if (typeof status !== 'number') return true;
-    return status === 408 || status === 429 || status >= 500;
+    return status === 401 || status === 403 || status === 408 || status === 429 || status >= 500;
 }
 
 export function chatFallbackConfigured() {

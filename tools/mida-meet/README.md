@@ -203,7 +203,7 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 | `MIDA_AZURE_API_VERSION` | `2024-10-21` | Azure OpenAI API version |
 | `MIDA_AZURE_EMBEDDING_DEPLOYMENT` | (empty = no KB search) | Embeddings deployment for the knowledge base |
 | `MIDA_AZURE_CHAT_TIMEOUT_MS` | `30000` | How long one Azure chat call may take before it counts as a failure |
-| `MIDA_CHAT_FALLBACK_BASE_URL` | (empty = no second provider) | LF-101133: OpenAI-compatible base URL tried after an Azure chat failure (timeout/no connection, 408, 429, 5xx), e.g. `https://api.mistral.ai/v1`. Never after a 4xx or a bad answer |
+| `MIDA_CHAT_FALLBACK_BASE_URL` | (empty = no second provider) | LF-101133: OpenAI-compatible base URL tried after an Azure chat failure (timeout/no connection, 401/403 — a rotated or revoked key —, 408, 429, 5xx), e.g. `https://api.mistral.ai/v1`. Never after another 4xx (400, 404) or a bad answer |
 | `MIDA_CHAT_FALLBACK_API_KEY` | (empty = off) | Bearer key for that host |
 | `MIDA_CHAT_FALLBACK_MODEL` | (empty = off) | Model name on that host, e.g. `mistral-medium-latest` |
 | `MIDA_CHAT_FALLBACK_PROVIDER` | `mistral` | Provider name written to the usage ledger |
