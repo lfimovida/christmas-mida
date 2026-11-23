@@ -1391,6 +1391,11 @@ class MidaToolRegistry
                 ->orWhereIn($q->getModel()->qualifyColumn('id'), $holderProcesses));
         }
 
+        // LF-1943: what get_process/canReadProcess refuse to read is not listed
+        // either. On DEV 42 «Recusado RGPD» processes were counted and took places
+        // among the N newest, then the snapshot dropped them («334; mostra-se 1»).
+        $query->where($query->getModel()->qualifyColumn('stage'), '!=', 'Recusado RGPD');
+
         if (filter_var($args['mine'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
             // LF-1943: «os meus processos» = the /processos person filter with the
             // user's own id (ProcessManagementController::applyConsultantNarrowing):

@@ -99,8 +99,25 @@ class MidaListProcessesLatestTest extends TestCase
         $this->assertSame(['LFS.11.101', 'LFS.11.102', 'LFS.11.103'], array_column($this->list(['limit' => 3])['processes'], 'number'));
     }
 
-    /** Francisco's «mostra-se 1»: the two newest withdrawn from Mida no longer eat two of the three places. */
-    public function test_withdrawn_processes_do_not_shrink_the_list_below_the_limit(): void
+    /**
+     * Francisco's «mostra-se 1» (measured on DEV 23/11: the CEO's newest were «Recusado RGPD», which
+     * get_process refuses to read): they no longer take places among the N newest, nor count.
+     */
+    public function test_rgpd_refused_processes_neither_take_places_nor_count(): void
+    {
+        $p = $this->fixture();
+        Proposal::whereKey([$p['mine1']->id, $p['mine2']->id])->update(['stage' => 'Recusado RGPD']);
+        DB::table('proposals')->whereIn('id', [$p['mine1']->id, $p['mine2']->id])->update(['updated_at' => now()]);
+
+        $data = $this->list(['mine' => true, 'limit' => 3]);
+
+        $this->assertSame(['LFS.11.003', 'LFS.11.004', 'LFS.11.005'], array_column($data['processes'], 'number'));
+        $this->assertSame(3, $data['returned']);
+        $this->assertSame(3, $data['total_matching'], 'the refused two are not counted either');
+    }
+
+    /** A process withdrawn from Mida stays out, and the list still fills up to the limit. */
+    public function test_withdrawn_processes_stay_out_and_the_list_still_fills(): void
     {
         $p = $this->fixture();
         app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds(); // configures the gate connection
@@ -110,10 +127,7 @@ class MidaListProcessesLatestTest extends TestCase
             $gate->table('mida_process_lifecycles')->insert(['proposal_id' => $id, 'version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
         }
         try {
-            $data = $this->list(['mine' => true, 'limit' => 3]);
-
-            $this->assertSame(['LFS.11.003', 'LFS.11.004', 'LFS.11.005'], array_column($data['processes'], 'number'));
-            $this->assertSame(3, $data['returned']);
+            $this->assertSame(['LFS.11.003', 'LFS.11.004', 'LFS.11.005'], array_column($this->list(['mine' => true, 'limit' => 3])['processes'], 'number'));
         } finally {
             $gate->table('mida_process_lifecycles')->whereIn('proposal_id', $withdrawn)->delete();
         }
