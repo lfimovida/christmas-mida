@@ -195,16 +195,12 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                                 {consentOn && person.cc_read_contested_alert && (
                                     <p role="alert" className="mt-2 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900" data-testid="insurance-rgpd-cc-read-contested">{person.cc_read_contested_alert}</p>
                                 )}
-                                {/* LF-1773 (B) — accepted the required purpose, not the optional CC reading. */}
-                                {/* U2 — two facts: the emission reading, and new readings. */}
+                                {/* U2 — the emission reading (confirmed / contested). */}
                                 {consentOn && person.emission_read && (
                                     <div className="mt-1 text-xs font-bold text-neutral-800" data-testid="insurance-rgpd-emission-read">Leitura na emissão: {person.emission_read === "contested" ? "contestada" : "confirmada"}</div>
                                 )}
-                                {consentOn && person.new_reads && (
-                                    <div className="mt-1 text-xs text-neutral-800" data-testid="insurance-rgpd-new-reads">Novas leituras automáticas: {person.new_reads === "authorised" ? "autorizadas" : "não autorizadas"}</div>
-                                )}
-                                {/* The reason only when «Novas leituras automáticas: não autorizadas» does not already say it. */}
-                                {consentOn && person.cc_reading_block && person.can_edit && !(person.new_reads === "not_authorised" && person.emission_read !== "contested") && (
+                                {/* LF-1925 — only a contested wizard reading blocks the person's automatic CC reading. */}
+                                {consentOn && person.cc_reading_block && person.can_edit && (
                                     <div className="mt-1 text-xs text-neutral-600">{person.cc_reading_block}</div>
                                 )}
                                 {/* LF-1773 — the wizard read this person's CC on the consultant's declaration. */}

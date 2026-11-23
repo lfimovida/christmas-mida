@@ -119,6 +119,7 @@ import { BANK_STAGE_LOCKED_TITLE, canSelectStage, isBankStageLocked } from "@/li
 import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
 import { rgpdRejectionHeadline } from "@/lib/rgpdConsentLabels";
 import { holderSavedToast } from "@/lib/holderSaveToast";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
@@ -4750,7 +4751,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         clientName,
         financingType,
         loanAmount: defaultLoanCapital
-            ? `${Number(defaultLoanCapital).toLocaleString('pt-PT', { minimumFractionDigits: 2 })} €`
+            ? formatEuros(defaultLoanCapital)
             : "",
         // TODOS os cenários preenchidos, cada um com as suas vistas — não só o que
         // estava aberto no ecrã. Uma GC que monta três cenários de taxa enviava
@@ -5727,7 +5728,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
 // ProcessManagementController::updateFundingDetails: the card re-submits the
 // stored type on every save, so a type missing there blocks the whole card.
 
-function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null, typeLockedReason = null }) {
+export function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null, typeLockedReason = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [collapsed, setCollapsed] = useCollapseMemory('details');
@@ -5742,9 +5743,9 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
     const [formData, setFormData] = useState({
         financingType: details.financingType || "",
         notes: details.notes || "",
-        downPayment: details.downPayment ? details.downPayment.replace('€', '').trim() : "",
-        loanCapital: details.loanCapital ? details.loanCapital.replace('€', '').trim() : "",
-        acquisitionValue: details.acquisitionValue ? details.acquisitionValue.replace('€', '').trim() : "",
+        downPayment: details.downPayment || "",
+        loanCapital: details.loanCapital || "",
+        acquisitionValue: details.acquisitionValue || "",
         companyName: details.companyName || "",
         companyNif: details.companyNif || "",
         companyEmail: details.companyEmail || "",
@@ -6045,7 +6046,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                         />
                     ) : (
                         <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
-                            {details.acquisitionValue || ' '}
+                            {formatEuros(details.acquisitionValue, '\u00A0')}
                         </div>
                     )}
                     {isEditing && !canEditAcquisition && (
@@ -6053,7 +6054,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                     )}
                     {details.acquisitionValueSubmitted && (
                         <p className="text-xs text-neutral-600 mt-1">
-                            Submetido pelo consultor: {details.acquisitionValueSubmitted}
+                            Submetido pelo consultor: {formatEuros(details.acquisitionValueSubmitted)}
                         </p>
                     )}
                 </div>
@@ -6084,7 +6085,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             />
                         ) : (
                         <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
-                            {details.downPayment || '\u00A0'}
+                            {formatEuros(details.downPayment, '\u00A0')}
                         </div>
                         )}
                     </div>
@@ -6114,7 +6115,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                             />
                         ) : (
                             <div className="w-full px-4 py-2 bg-neutral-100 rounded-lg text-neutral-700 min-h-[38px] flex items-center">
-                                {details.loanCapital || '\u00A0'}
+                                {formatEuros(details.loanCapital, '\u00A0')}
                             </div>
                         )}
                     </div>
@@ -8352,13 +8353,17 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const fineActionsRef = useRef(null);
     const [fineAnalyzing, setFineAnalyzing] = useState(false);
     const [fineAnalyzeError, setFineAnalyzeError] = useState(null);
+    // LF-100855 — os valores seguem CRUS («150000.00»): o input de edição usa-os
+    // tal e qual e o cartão só de leitura formata-os com o formatEuros, o mesmo
+    // do imobiliário («150 000,00 €»). Antes iam como «150000.00€».
+    const fundingAmount = (v) => (v ? parseFloat(v).toFixed(2) : "");
     const detailsData = {
         financingType: fundingProposal.financing_type || "",
         notes: fundingProposal.notes || "",
-        downPayment: fundingProposal.down_payment ? `${parseFloat(fundingProposal.down_payment).toFixed(2)}€` : "",
-        loanCapital: fundingProposal.loan_capital ? `${parseFloat(fundingProposal.loan_capital).toFixed(2)}€` : "",
-        acquisitionValue: fundingProposal.acquisition_value ? `${parseFloat(fundingProposal.acquisition_value).toFixed(2)}€` : "",
-        acquisitionValueSubmitted: fundingProposal.acquisition_value_submitted ? `${parseFloat(fundingProposal.acquisition_value_submitted).toFixed(2)}€` : "",
+        downPayment: fundingAmount(fundingProposal.down_payment),
+        loanCapital: fundingAmount(fundingProposal.loan_capital),
+        acquisitionValue: fundingAmount(fundingProposal.acquisition_value),
+        acquisitionValueSubmitted: fundingAmount(fundingProposal.acquisition_value_submitted),
         companyName: fundingProposal.company_name || "",
         companyNif: fundingProposal.company_nif || "",
         companyEmail: fundingProposal.company_email || "",

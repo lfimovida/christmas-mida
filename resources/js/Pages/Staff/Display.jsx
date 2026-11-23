@@ -219,8 +219,8 @@ export default function Display({
             headerTitle="Staff"
             title={isCreditTeamManager ? "A tua equipa" : "A nossa rede"}
         >
-            <div className="mt-10 flex flex-col gap-4 sm:flex-row sm:justify-between">
-                <div className="flex justify-between gap-x-5 align-items-center">
+            <div className="mt-10 flex flex-col gap-4 lg:flex-row lg:justify-between">
+                <div className="flex flex-wrap gap-x-5 gap-y-3 align-items-center">
                     <SimpleDropdown
                         text="Filtrar por cargo"
                         options={visibleCategories.map((category) => ({

@@ -203,13 +203,9 @@ class InsuranceRgpdController extends Controller
                 // coordinator (anonymised) sees only that it happened.
                 'emission_cc_read' => ($read = $consent?->emissionCcRead()) === null ? null
                     : ($anonymised ? ['date' => null, 'consultant' => null] : $read),
-                // LF-1773 (B): accepted without the automatic CC reading.
-                'cc_reading_declined' => $consentOn && (bool) $consent?->declinedCcReading(),
-                // U2: two facts — the emission reading (confirmed / contested) and new readings.
+                // U2: the emission reading (confirmed / contested).
                 'emission_read' => $consentOn && $consent?->isSigned() && $consent->emission_cc_read_at !== null
                     ? ($consent->emission_cc_read_contested_at !== null ? 'contested' : 'confirmed') : null,
-                'new_reads' => $consentOn && $consent?->isSigned()
-                    ? ($consent->cc_reading_accepted === false ? 'not_authorised' : 'authorised') : null,
                 'cc_reading_block' => $consentOn ? $consent?->ownCcReadingRefusal() : null,
                 // LF-1773 (D): the red alert when the person contested the emission reading.
                 'cc_read_contested_alert' => $consentOn && $consent?->emission_cc_read_contested_at !== null

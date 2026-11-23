@@ -102,7 +102,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
             <AuthenticatedLayout user={auth.user} news={false}>
                 <div className="py-10">
                     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-                        <Link href={route("mida-meetings.index")} className="text-sm font-semibold text-accent hover:underline">
+                        <Link href={route("mida-meetings.index")} className="inline-flex items-center min-h-11 sm:min-h-0 text-sm font-semibold text-accent-ink hover:underline">
                             ← Reuniões da Mida
                         </Link>
 
@@ -342,7 +342,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                         {[["minutes", "Descarregar ata (PDF)"], ["transcript", "Descarregar transcrição (PDF)"], ["recording", "Descarregar gravação"]].map(([kind, label]) => (
                                             <li key={kind}>
                                                 {meeting.artifacts?.[kind] ? (
-                                                    <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, kind]) + (kind === "recording" ? "" : "?pdf=1")}>
+                                                    <a className="inline-flex items-center min-h-11 sm:min-h-0 text-accent-ink hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, kind]) + (kind === "recording" ? "" : "?pdf=1")}>
                                                         {label}
                                                     </a>
                                                 ) : (
