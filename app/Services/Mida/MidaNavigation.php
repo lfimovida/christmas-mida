@@ -32,6 +32,8 @@ class MidaNavigation
         // quem mudou o email e ainda não o confirmou, e a Mida também (resolve()).
         'credit_simulator' => ['credit-simulator.internal', 'o simulador de crédito'],
         'policies' => ['proposal.review', 'as apólices'],
+        // LF-101046 — o separador «Propostas» do Rever (a mesma rota sem `view`).
+        'review_proposals' => ['proposal.review', 'as propostas para rever'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
         'leads' => ['leads.index', 'as leads'],
         'documents' => ['documents', 'os documentos'],
@@ -44,6 +46,11 @@ class MidaNavigation
         'whatsapp_unmatched' => ['whatsapp-unmatched.index', 'as mensagens WhatsApp por associar'],
         // LF-1592 — «O Meu Contrato» (LF-1161): ConsultantContractAccess, por pessoa.
         'my_contract' => ['academy.trainee.contract', 'O Meu Contrato'],
+        // LF-101039 — sem estes dois, «em que lugar estou no ranking» abria os
+        // recibos e «as simulações que guardei» o simulador (o enum só tinha
+        // destinos vizinhos). As mesmas guardas que o mapa (platformMap).
+        'ranking' => ['ranking.index', 'o ranking'],
+        'simulation_history' => ['simulations.history', 'o histórico de simulações'],
     ];
 
     /**
@@ -90,6 +97,8 @@ class MidaNavigation
         'credit_simulator' => 'simulador de credito(?: habitacao)?',
         'processes' => 'processos(?: de credito)?',
         'at_risk_policies' => 'apolices em risco',
+        // Antes de «apolices»: «as propostas para rever» é o outro separador do Rever.
+        'review_proposals' => '(?:propostas (?:para|a|por) rever|rever propostas)',
         'policies' => 'apolices',
         'documents' => 'documentos',
         // «Centro de Leads» é o nome que a plataforma dá ao ecrã na homepage.
@@ -103,6 +112,8 @@ class MidaNavigation
         'whatsapp_unmatched' => '(?:mensagens )?whats ?app por associar',
         // Só formas na primeira pessoa: «o contrato» solto é de um processo ou casa.
         'my_contract' => 'meu contrato(?: de (?:consultor|formacao))?',
+        'ranking' => 'ranking',
+        'simulation_history' => 'historico (?:das |de )?simulacoes',
     ];
 
     /**
@@ -482,14 +493,14 @@ class MidaNavigation
         if ($destination === 'processes' && !ProcessManagementAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
-        if (in_array($destination, ['policies', 'at_risk_policies'], true) && !$user->can_access_insurance) {
+        if (in_array($destination, ['policies', 'review_proposals', 'at_risk_policies'], true) && !$user->can_access_insurance) {
             return $this->failure('Não tem acesso a esta página: a área de seguros não está disponível para o seu perfil.');
         }
         // O destino abre /proposta/revisao. Quem lá entra decide-o UMA fonte —
         // a mesma que o controlador (404) e o cartão da página inicial usam.
         // LF-100322: aqui havia uma lista própria que esqueceu o
         // NationalCoordinator quando a rota o passou a aceitar (LF-1374).
-        if ($destination === 'policies' && !ReviewProposalsAccess::allows($user)) {
+        if (in_array($destination, ['policies', 'review_proposals'], true) && !ReviewProposalsAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
         }
         if ($destination === 'team_commissions' && !\App\Support\HierarchyFinanceScope::allows($user)) {
@@ -524,6 +535,12 @@ class MidaNavigation
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         if ($destination === 'mida_finance' && !app(MidaMeetingFinancePolicy::class)->viewAny($user)->allowed()) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // LF-101039 — a rota tem `national-coordinator.blocked`; pelo nome do
+        // papel, como o mapa ($notBlocked em platformMap), que não lhe dá /ranking.
+        if ($destination === 'ranking'
+            && (string) $user->getRoleNames()->first() === \App\Support\NationalCoordinatorBlockedRoutes::ROLE) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         if (in_array($destination, ['documents', 'calendar'], true)

@@ -32,7 +32,7 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
     const pageErrors = usePage().props.errors ?? {};
     const roleChangeError = errors.role_change ?? pageErrors.role_change;
     return (
-        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+        <div className="bg-white rounded-2xl p-6 sm:p-10 flex flex-col gap-y-5">
             {readOnly ? (
                 currentPhoto && (
                     <div className="flex flex-col items-center mb-5">
@@ -101,7 +101,7 @@ const PdeadsCourseSection = ({ userId, course }) => {
     };
 
     return (
-        <form onSubmit={save} className="mt-10 bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+        <form onSubmit={save} className="mt-10 bg-white rounded-2xl p-6 sm:p-10 flex flex-col gap-y-5">
             <span className="text-primary text-lg font-black">Curso PDEADS</span>
             <CheckboxInput
                 name="pdeads_course_done"
@@ -200,7 +200,7 @@ const PayFlagRow = ({ userId, flag, state, canEdit, minFrom }) => {
 };
 
 const PayFlagsSection = ({ userId, payFlags }) => (
-    <div className="mt-10 bg-white rounded-2xl p-10 flex flex-col gap-y-6" id="pay-flags">
+    <div className="mt-10 bg-white rounded-2xl p-6 sm:p-10 flex flex-col gap-y-6" id="pay-flags">
         <span className="text-primary text-lg font-black">Comissões e salário</span>
         <p className="text-sm text-neutral-700">
             Vale ao mês: a geração de comissões só inclui quem tem «Recebe comissões» ligado no mês gerado,
@@ -249,7 +249,7 @@ const EmailVerificationSection = ({ userId, verification }) => {
     const needsAction = !verification.verified_at || verification.pending_email;
 
     return (
-        <div className="mt-10 bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+        <div className="mt-10 bg-white rounded-2xl p-6 sm:p-10 flex flex-col gap-y-5">
             <span className="text-primary text-lg font-black">Verificação do email</span>
             <p className="text-sm text-neutral-700">
                 {verification.verified_at
@@ -274,7 +274,7 @@ const EmailVerificationSection = ({ userId, verification }) => {
 
 const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode, readOnly, canViewProfessional = true, showInlineSubmit = false, processing = false, isDesigner = false }) => {
     return (
-        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+        <div className="bg-white rounded-2xl p-6 sm:p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
                 <span className="text-primary text-lg font-black">Informações Pessoais</span>
             </div>
@@ -592,7 +592,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
 
 const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false, creditGcProcessFee = null, canOverrideCreditGcFee = false, possibleCreditManagers = [], readOnly = false, showInlineSubmit = false, processing = false, isDesigner = false }) => {
     return (
-        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+        <div className="bg-white rounded-2xl p-6 sm:p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
                 <span className="text-primary text-lg font-black">Informações Profissionais</span>
             </div>
@@ -1223,7 +1223,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
 
                 {/* Supervision History */}
                 {supervisionHistory.length > 0 && (
-                    <div className="bg-white rounded-2xl p-10">
+                    <div className="bg-white rounded-2xl p-6 sm:p-10">
                         <div className="flex items-center gap-2 mb-4">
                             <History size={20} className="text-primary" />
                             <span className="text-primary text-lg font-black">Histórico de Supervisão</span>

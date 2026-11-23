@@ -80,6 +80,18 @@ return [
     ),
 
     /*
+    | LF-1681 — Plataforma 2.0, A2: a letra Geist no lugar da BwModelica (mesmos
+    | tamanhos e layout). Desligado por omissão; liga-se com
+    | PLATFORM_V2_TYPE_ENABLED=true. Desligado, o <html> não leva
+    | data-type="v2" e a letra é a de hoje para todos. Lê-se
+    | App\Support\Features::platformV2Type() (ou `features.platformV2Type`).
+    */
+    'platform_v2_type' => filter_var(
+        EnvDefault::get('PLATFORM_V2_TYPE_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
     | LF-1656 — «Contabilidade»: o pacote mensal de faturas, recibos e despesas
     | que a Direção Financeira envia à contabilidade (ZIP + Excel). Desligado
     | por omissão; liga-se com ACCOUNTING_PACK_ENABLED=true. Desligado, as rotas
@@ -88,6 +100,57 @@ return [
     */
     'accounting' => filter_var(
         EnvDefault::get('ACCOUNTING_PACK_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
+    | LF-1712 — Plataforma 2.0, AG3: a agenda de trabalho (entradas ligadas a um
+    | registo). Desligado por omissão; liga-se com PLATFORM_V2_AGENDA_ENABLED=true.
+    | Desligado, /agenda/* responde 404 a todos e /calendario fica como hoje.
+    | Lê-se App\Support\Features::agenda().
+    */
+    'platform_v2_agenda' => filter_var(
+        EnvDefault::get('PLATFORM_V2_AGENDA_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
+    | LF-1710 — Plataforma 2.0, AG1: o motor «Precisa de ti» (o que espera por
+    | cada pessoa, com um botão). Desligado por omissão; liga-se com
+    | NEEDS_YOU_ENABLED=true. Desligado, nenhum fornecedor corre, as páginas
+    | iniciais não recebem a prop `needsYou` e nada muda para ninguém. Lê-se
+    | App\Support\Features::needsYou() (ou `features.needsYou` no frontend).
+    */
+    'needs_you' => filter_var(
+        EnvDefault::get('NEEDS_YOU_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
+    | LF-1687 — Plataforma 2.0, C1: a página inicial 2.0 do CEO (indicadores,
+    | «Só tu podes decidir», gráficos de 6 meses, Mida e Top 3). Desligado por
+    | omissão; liga-se com HOME_V2_CEO_ENABLED=true e só faz efeito com a
+    | banda 2.0 ligada (PLATFORM_V2_SHELL_ENABLED: é ela que dá o «Bom dia»).
+    | Desligado, o CEO vê a página inicial de hoje e nada muda para ninguém.
+    | Lê-se App\Support\Features::homeV2Ceo() (ou `features.homeV2Ceo` no
+    | frontend).
+    */
+    'home_v2_ceo' => filter_var(
+        EnvDefault::get('HOME_V2_CEO_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
+    | LF-100389 — WhatsApp das equipas de Seguros e Imobiliário (fase 1): a
+    | conversa na apólice e no processo de imobiliário e os números por equipa.
+    | FASE 1 NÃO ENVIA NADA: cada mensagem fica gravada como «Simulação — não
+    | enviado», sem nenhuma chamada à Meta (o envio real é a fase 2). Desligado
+    | por omissão; liga-se com WHATSAPP_TEAMS_ENABLED=true. Desligado, o painel
+    | não aparece, as rotas respondem 404 e as definições dos números não
+    | aparecem. Lê-se App\Support\Features::whatsappTeams().
+    */
+    'whatsapp_teams' => filter_var(
+        EnvDefault::get('WHATSAPP_TEAMS_ENABLED', false),
         FILTER_VALIDATE_BOOLEAN
     ),
 

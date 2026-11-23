@@ -24,6 +24,7 @@ import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import AccountingCard from "../ResponsibilityCards/Accounting";
+import LeadsCard from "../ResponsibilityCards/Leads";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -90,6 +91,8 @@ export default function FinancialDirectorResponsibilities() {
             <ReviewProposalsCard invertColors />
             <RealEstateProcessesCard invertColors />
             <NationalRankingCard invertColors />
+            {/* LF-1931 (Francisco 17/11 #26) — abre /painel/leads, que já lhe desenha as Leads (LF-1796). */}
+            <LeadsCard invertColors />
             <DocumentsCard invertColors />
             <VouchersManagementCard invertColors />
             {<StaffEvaluationCard invertColors />}
