@@ -131,6 +131,15 @@ class MidaInsuranceProposalsParityTest extends NeedsYouTestCase
         }
     }
 
+    public function test_the_tool_is_offered_exactly_to_who_opens_the_review_screen(): void
+    {
+        $names = fn (User $u) => collect(app(MidaToolRegistry::class)->definitionsForUser($u))->pluck('function.name')->all();
+        $this->assertContains('list_insurance_proposals', $names($this->user('Consultant')));
+        $this->assertNotContains('list_insurance_proposals', $names($this->user('Consultant', ['can_access_insurance' => false])), 'só-crédito: sem a área de seguros');
+        $this->assertNotContains('list_insurance_proposals', $names($this->user('Trainee')));
+        $this->assertNotContains('list_insurance_proposals', $names($this->user('MarketingDirector')));
+    }
+
     public function test_coordinators_get_the_client_anonymised_and_cannot_search_by_client_name(): void
     {
         $consultant = $this->user('Consultant');
