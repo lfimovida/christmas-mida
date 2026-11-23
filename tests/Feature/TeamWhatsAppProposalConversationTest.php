@@ -347,6 +347,28 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $row->forceFill(['subject_type' => 'policy', 'subject_id' => $legacy->id])->save();
     }
 
+    /** One «is it insurance?» rule: the model, the ledger, the delete and the migration agree. */
+    public function test_insurance_is_decided_by_one_rule(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $fundings = DB::table('business_sectors')->where('slug', 'fundings')->value('id')
+            ?? DB::table('business_sectors')->insertGetId(['name' => 'Crédito', 'slug' => 'fundings']);
+        $credit = Proposal::create(['business_sector_id' => $fundings, 'proposal_status_id' => $proposal->proposal_status_id, 'creator_id' => $creator->id, 'stage' => 'Novo', 'priority' => 'media']);
+
+        $this->assertTrue($proposal->isInsurance());
+        $this->assertFalse($credit->isInsurance());
+        $this->assertSame([$proposal->id], Proposal::query()->insurance()->whereKey([$proposal->id, $credit->id])->pluck('id')->all());
+        $this->assertSame(WhatsAppMessage::SECTOR_INSURANCE, WhatsAppMessage::sectorFor($proposal->id));
+        $this->assertSame(WhatsAppMessage::SECTOR_CREDIT, WhatsAppMessage::sectorFor($credit->id));
+        $this->assertStringContainsString("->where('business_sectors.slug', '" . Proposal::INSURANCE_SECTOR_SLUG . "')",
+            file_get_contents(base_path('database/migrations/2026_11_24_100000_merge_team_whatsapp_into_whatsapp_messages.php')));
+
+        // The insurance delete refuses a credit proposal.
+        $this->actingAs($this->insuranceUser('CEO'))->delete(route('proposal.delete-insurance', ['id' => $credit->id]));
+        $this->assertNotNull(Proposal::find($credit->id));
+    }
+
     // ------------------------------------------------------------ migration
 
     /**

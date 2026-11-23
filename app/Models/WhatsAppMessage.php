@@ -6,7 +6,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\DB;
 
 /**
  * A single WhatsApp message (LF-152 Phase 1): of a credit process, and since
@@ -101,12 +100,9 @@ class WhatsAppMessage extends Model
         if ($subjectType === self::SUBJECT_POLICY) {
             return self::SECTOR_INSURANCE;
         }
-        $slug = $proposalId === null ? null : DB::table('proposals')
-            ->join('business_sectors', 'business_sectors.id', '=', 'proposals.business_sector_id')
-            ->where('proposals.id', $proposalId)
-            ->value('business_sectors.slug');
-
-        return $slug === 'insurances' ? self::SECTOR_INSURANCE : self::SECTOR_CREDIT;
+        return $proposalId !== null && Proposal::query()->whereKey($proposalId)->insurance()->exists()
+            ? self::SECTOR_INSURANCE
+            : self::SECTOR_CREDIT;
     }
 
     /** Only the credit conversation: what every credit screen and the credit matching read. */

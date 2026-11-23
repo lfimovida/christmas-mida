@@ -55,7 +55,7 @@ final class Conversation
     public static function forPolicy(Policy $policy): self
     {
         $proposal = $policy->proposal_id
-            ? Proposal::query()->whereKey($policy->proposal_id)->byBusinessSectorSlug('insurances')->first()
+            ? Proposal::query()->whereKey($policy->proposal_id)->insurance()->first()
             : null;
 
         return $proposal !== null

@@ -64,6 +64,7 @@ return new class extends Migration
         DB::table('whatsapp_messages')
             ->whereIn('proposal_id', DB::table('proposals')
                 ->join('business_sectors', 'business_sectors.id', '=', 'proposals.business_sector_id')
+                // = Proposal::INSURANCE_SECTOR_SLUG (a migration keeps its own literal).
                 ->where('business_sectors.slug', 'insurances')
                 ->select('proposals.id'))
             ->update(['sector' => 'seguros']);

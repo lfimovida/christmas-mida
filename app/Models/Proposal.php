@@ -1918,6 +1918,27 @@ class Proposal extends Model
     }
 
 
+    /**
+     * LF-100389 — «is it an insurance proposal?», one answer: the business
+     * sector's slug. The merge migration of whatsapp_messages keeps its own
+     * literal (migrations do not depend on app code); it must match this.
+     */
+    public const INSURANCE_SECTOR_SLUG = 'insurances';
+
+    public function scopeInsurance($query)
+    {
+        return $query->byBusinessSectorSlug(self::INSURANCE_SECTOR_SLUG);
+    }
+
+    public function isInsurance(): bool
+    {
+        $slug = $this->relationLoaded('businessSector')
+            ? $this->businessSector?->slug
+            : BusinessSector::whereKey($this->business_sector_id)->value('slug');
+
+        return $slug === self::INSURANCE_SECTOR_SLUG;
+    }
+
     public function scopeByBusinessSectorSlug($query, $slug)
     {
         return $query->whereHas('businessSector', function ($subQuery) use ($slug) {

@@ -167,7 +167,7 @@ class TeamWhatsAppController extends Controller
         // LF-100389 phase 2: the insurance proposal page, with the rule of its
         // «Autorização de contacto» (ContactConsentController).
         if ($subject === 'proposta') {
-            $proposal = Proposal::query()->byBusinessSectorSlug('insurances')->findOrFail($id);
+            $proposal = Proposal::query()->insurance()->findOrFail($id);
             if (! TeamWhatsApp::proposalVisibleTo($user, $proposal)) {
                 abort(404);
             }

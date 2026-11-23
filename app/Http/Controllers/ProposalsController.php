@@ -2171,7 +2171,8 @@ class ProposalsController extends Controller
             $proposal = Proposal::findOrFail($id);
 
             // Validate that the proposal is actually an insurance proposal
-            if ($proposal->business_sector_id != 1) {
+            // (LF-100389: the one Proposal::isInsurance rule).
+            if (! $proposal->isInsurance()) {
                 abort(404, 'This is not an insurance proposal');
             }
 

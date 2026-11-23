@@ -655,7 +655,7 @@ final class TeamWhatsApp
     public static function forgetPolicy(Policy $policy): void
     {
         $proposal = $policy->proposal_id
-            ? Proposal::query()->whereKey($policy->proposal_id)->byBusinessSectorSlug('insurances')->first()
+            ? Proposal::query()->whereKey($policy->proposal_id)->insurance()->first()
             : null;
         if ($proposal === null) {
             self::forgetSubject(self::SUBJECT_POLICY, (int) $policy->id);
