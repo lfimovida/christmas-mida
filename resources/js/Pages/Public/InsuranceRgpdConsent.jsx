@@ -285,7 +285,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                                 <h1 className="text-2xl font-black text-black sm:text-4xl">Proposta cancelada</h1>
                                 <div role="status" id="insurance-rgpd-result" tabIndex={-1} aria-describedby={contactResult} className="outline-none">
                                     <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black" data-testid="insurance-rgpd-proposal-cancelled">
-                                        {refusalErases ? "A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode retirar o consentimento aqui:" : "A sua proposta de seguro foi cancelada."}
+                                        {refusalErases ? "A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode retirar o consentimento aqui:" : erasurePending ? "A proposta de seguro foi cancelada e os seus dados vão ser apagados." : "A sua proposta de seguro foi cancelada."}
                                     </p>
                                     <p className="mt-3 text-sm text-neutral-700">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
                                 </div>
@@ -301,24 +301,29 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             Registámos que não autorizou a leitura do seu Cartão de Cidadão.{" "}
                             {{ deleted: "A cópia foi apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação.", pending: "A cópia vai ser apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação." }[ccReadContested] ?? "A sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação."}
                         </p>}
-                        {!(proposalCancelled && refusalErases) && <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>}
-                        <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">
-                            <label htmlFor="withdraw_nif" className="mt-2 block text-sm font-semibold text-neutral-900">O seu NIF, para confirmar</label>
-                            <input
-                                id="withdraw_nif"
-                                name="nif"
-                                inputMode="numeric"
-                                autoComplete="off"
-                                maxLength={20}
-                                value={form.nif}
-                                onChange={(e) => setData("nif", e.target.value)}
-                                aria-invalid={errors.nif ? "true" : undefined}
-                                aria-describedby={errors.nif ? "withdraw_nif_error" : undefined}
-                                className={`mt-1 block w-full rounded-full border px-4 py-2 text-base sm:max-w-xs ${errors.nif ? "border-red-600" : "border-neutral-500"}`}
-                            />
-                            {errors.nif && <p id="withdraw_nif_error" role="alert" className="mt-2 text-xs font-bold text-red-600">{errors.nif}</p>}
-                            <Button className="mt-3 w-full sm:w-auto" variant="secondary" size="lg" type="submit" disabled={processing || busy || form.nif.trim() === ""}>Retirar o consentimento</Button>
-                        </form>
+                        {/* LF-101107 — another person's answer already has the data on its way out: nothing to withdraw. */}
+                        {!(proposalCancelled && erasurePending) && (
+                            <>
+                                {!(proposalCancelled && refusalErases) && <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>}
+                                <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">
+                                    <label htmlFor="withdraw_nif" className="mt-2 block text-sm font-semibold text-neutral-900">O seu NIF, para confirmar</label>
+                                    <input
+                                        id="withdraw_nif"
+                                        name="nif"
+                                        inputMode="numeric"
+                                        autoComplete="off"
+                                        maxLength={20}
+                                        value={form.nif}
+                                        onChange={(e) => setData("nif", e.target.value)}
+                                        aria-invalid={errors.nif ? "true" : undefined}
+                                        aria-describedby={errors.nif ? "withdraw_nif_error" : undefined}
+                                        className={`mt-1 block w-full rounded-full border px-4 py-2 text-base sm:max-w-xs ${errors.nif ? "border-red-600" : "border-neutral-500"}`}
+                                    />
+                                    {errors.nif && <p id="withdraw_nif_error" role="alert" className="mt-2 text-xs font-bold text-red-600">{errors.nif}</p>}
+                                    <Button className="mt-3 w-full sm:w-auto" variant="secondary" size="lg" type="submit" disabled={processing || busy || form.nif.trim() === ""}>Retirar o consentimento</Button>
+                                </form>
+                            </>
+                        )}
                     </div>
                 )}
 
