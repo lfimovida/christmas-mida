@@ -132,7 +132,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         e?.preventDefault();
         if (!(await ask({
             title: proposalCancelled && !erased && refusalErases ? "Retirar o consentimento e apagar os seus dados?" : "Retirar o consentimento?",
-            message: refusalErases || (proposalCancelled && !erased) ? erasesOn("retirar") : hasPolicy ? policyKept : "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
+            // LF-101107 — erasure only when it happens: a proposal cancelled with a policy keeps its data.
+            message: refusalErases ? erasesOn("retirar") : hasPolicy ? policyKept : "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
             confirmLabel: proposalCancelled && !erased && refusalErases ? "Retirar e apagar os meus dados" : "Retirar o consentimento",
             cancelLabel: "Voltar",
             tone: "danger",
@@ -279,15 +280,17 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                     <div>
                         {/* U8 / LF-101107 — cancelled after signing: no «Obrigado» nor green box; the notice first,
                             then the consent on record as a plain line. The result wraps both, so the focus reads
-                            the outcome whole (cancelled, consent kept); «retirar» said once. */}
+                            the outcome whole (cancelled, consent kept); «retirar» said once, right above the form. */}
                         {proposalCancelled ? (
                             <>
                                 <h1 className="text-2xl font-black text-black sm:text-4xl">Proposta cancelada</h1>
                                 <div role="status" id="insurance-rgpd-result" tabIndex={-1} aria-describedby={contactResult} className="outline-none">
                                     <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black" data-testid="insurance-rgpd-proposal-cancelled">
-                                        {refusalErases ? "A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode retirar o consentimento aqui:" : erasurePending ? "A proposta de seguro foi cancelada e os seus dados vão ser apagados." : "A sua proposta de seguro foi cancelada."}
+                                        {refusalErases ? "A proposta de seguro foi cancelada." : erasurePending ? "A proposta de seguro foi cancelada e os seus dados vão ser apagados." : "A sua proposta de seguro foi cancelada."}
                                     </p>
                                     <p className="mt-3 text-sm text-neutral-700">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
+                                    {/* Nothing to withdraw: the next step, as the refused and withdrawn states say it. */}
+                                    {erasurePending && <p className="mt-3 text-sm text-neutral-700">Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>}
                                 </div>
                             </>
                         ) : (
@@ -299,12 +302,15 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                         )}
                         {ccReadContested && <p role="status" className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm text-neutral-800" data-testid="insurance-rgpd-cc-read-contested">
                             Registámos que não autorizou a leitura do seu Cartão de Cidadão.{" "}
-                            {{ deleted: "A cópia foi apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação.", pending: "A cópia vai ser apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação." }[ccReadContested] ?? "A sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação."}
+                            {/* LF-101107 — a cancelled proposal asks for no document again: only what happens to the copy. */}
+                            {proposalCancelled
+                                ? { deleted: "A cópia foi apagada.", pending: "A cópia vai ser apagada." }[ccReadContested] ?? ""
+                                : { deleted: "A cópia foi apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação.", pending: "A cópia vai ser apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação." }[ccReadContested] ?? "A sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação."}
                         </p>}
                         {/* LF-101107 — another person's answer already has the data on its way out: nothing to withdraw. */}
                         {!(proposalCancelled && erasurePending) && (
                             <>
-                                {!(proposalCancelled && refusalErases) && <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>}
+                                <p className="mt-3 text-sm text-neutral-700">{proposalCancelled && refusalErases ? "Se não quiser que guardemos os seus dados, pode retirar o consentimento aqui:" : "Se mudar de ideias, pode retirar o consentimento aqui:"}</p>
                                 <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">
                                     <label htmlFor="withdraw_nif" className="mt-2 block text-sm font-semibold text-neutral-900">O seu NIF, para confirmar</label>
                                     <input
