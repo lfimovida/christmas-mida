@@ -1421,8 +1421,8 @@ class MidaToolRegistry
         // LF-101128: keyset paging on (updated_at, id), not an offset. A process
         // written between two page queries moves to the top; with an offset the
         // last row of a page slid into the next one and was listed twice (or one
-        // was skipped). Each page now starts strictly after the last row read,
-        // and a row already kept is never kept again.
+        // was skipped). Each page now starts strictly after the last row read
+        // (NULL updated_at sorts last on MySQL/MariaDB, then by id).
         $rows = collect();
         $versions = [];
         $scanned = 0;
@@ -1449,7 +1449,7 @@ class MidaToolRegistry
             $after = [$last->getRawOriginal('updated_at'), (int) $last->getKey()];
             $snapshot = app(MidaFragmentStore::class)->snapshot($discovered->modelKeys(), $user);
             $versions += $snapshot;
-            $readable = array_diff(array_keys(array_filter($snapshot, fn ($version) => (int) $version > 0)), $rows->map(fn ($row) => $row->getKey())->all());
+            $readable = array_keys(array_filter($snapshot, fn ($version) => (int) $version > 0));
             if ($readable !== []) {
                 $kept = $this->withoutWithdrawnProcesses(clone $query)->whereKey($readable)
                     ->orderByDesc($updatedColumn)->orderByDesc($idColumn)->limit($limit - $rows->count())->get();

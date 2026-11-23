@@ -237,6 +237,39 @@ class MidaListProcessesLatestTest extends TestCase
         $this->assertSame(['LFS.11.820', 'LFS.11.001', 'LFS.11.002'], $numbers);
     }
 
+    /** LF-101128: rows with no updated_at (the column is nullable) are still reached on a later page, by id. */
+    public function test_a_later_page_reaches_rows_without_updated_at(): void
+    {
+        $p = $this->fixture();
+        DB::table('proposals')->whereIn('id', array_map(fn ($k) => $p["mine{$k}"]->id, [1, 2, 3, 4, 5]))->update(['updated_at' => null]);
+        $newer = [];
+        foreach (range(1, 20) as $i) {
+            $newer[] = $this->process(sprintf('LFS.11.7%02d', $i), now()->subMinutes($i)->toDateTimeString(),
+                ['assigned_id' => $this->ceo->id, 'creator_id' => $this->ceo->id])->id;
+        }
+        app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds(); // configures the gate connection
+        $gate = DB::connection('mida_lifecycle_gate');
+        $fired = false;
+        DB::listen(function ($query) use (&$fired, $gate, $newer) {
+            if ($fired || $query->connectionName === 'mida_lifecycle_gate'
+                || ! preg_match('/^select .* from [`"]?proposals[`"]? .*limit 20/i', $query->sql)) {
+                return;
+            }
+            $fired = true;
+            foreach ($newer as $id) {
+                $gate->table('mida_process_lifecycles')->insert(['proposal_id' => $id, 'version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+            }
+        });
+        try {
+            $data = $this->list(['mine' => true, 'limit' => 3]);
+        } finally {
+            $gate->table('mida_process_lifecycles')->whereIn('proposal_id', $newer)->delete();
+        }
+
+        $this->assertTrue($fired);
+        $this->assertSame(['LFS.11.005', 'LFS.11.004', 'LFS.11.003'], array_column($data['processes'], 'number'), 'NULL last, then newest id first');
+    }
+
     public function test_the_schema_offers_mine_and_says_how_to_ask_for_the_latest(): void
     {
         $defs = app(MidaToolRegistry::class)->definitionsForUser($this->ceo);
