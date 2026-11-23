@@ -1141,6 +1141,10 @@ class MidaChatService
         if (! $emailMode && ($hint = MidaSystemPrompt::howToHint($userText)) !== null) {
             $merged[] = ['role' => 'system', 'content' => $hint];
         }
+        // LF-1942 — um pedido de SMS: dizer que não e acabar aí (ver impossibleRequestHint).
+        if (! $emailMode && ($hint = MidaSystemPrompt::impossibleRequestHint($userText)) !== null) {
+            $merged[] = ['role' => 'system', 'content' => $hint];
+        }
 
         return $merged;
     }

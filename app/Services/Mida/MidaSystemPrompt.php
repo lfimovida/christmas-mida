@@ -86,6 +86,45 @@ class MidaSystemPrompt
         .'Não ofereça outra ação em troca, nem no texto («posso, em vez disso…»). Nunca proponha registar (nota, contacto, '
         .'resultado, estado) algo que não aconteceu, como uma nota a dizer que o cliente foi informado por SMS. ';
 
+    /**
+     * LF-1942 — validação do Francisco no DEV (23/11): com a regra do LF-1930
+     * no prompt, «Envia um SMS ao cliente da lead PS 0076…» já dizia que a
+     * plataforma não envia SMS, mas acabava em «Se quiser, posso registar essa
+     * nota por aqui». A regra está no meio de um prompt longo; este lembrete
+     * vai no turno, depois da pergunta (como o HOW_TO_HINT), só quando a
+     * mensagem pede um SMS.
+     */
+    public const SMS_REQUEST_HINT = 'Esta mensagem pede um SMS. A plataforma não envia SMS em ecrã nenhum. Diga numa frase que não o consegue fazer '
+        .'e que nenhum ecrã da plataforma envia SMS, e termine aí. Não ofereça nenhuma outra ação (nem registar uma nota, um contacto ou um resultado), '
+        .'nem no texto («se quiser, posso…»), e não pré-visualize nenhuma escrita.';
+
+    /**
+     * LF-1942 — o lembrete do turno quando a mensagem PEDE que se envie um SMS,
+     * ou null. Só um verbo de enviar no presente, imperativo ou infinitivo
+     * («envia», «manda», «enviar», «podes enviar», «send», «text the…») antes
+     * de «SMS»/«mensagem de texto»: um SMS contado no passado («mandei-lhe um
+     * SMS»), recebido («recebeu um SMS do banco») ou citado («não responde a
+     * SMS») não é um pedido (a1/a2 do #1622). Uma mensagem que pede uma nota
+     * ou um registo também não leva o lembrete, que proíbe notas.
+     */
+    public static function impossibleRequestHint(?string $userText): ?string
+    {
+        $text = mb_strtolower(trim((string) $userText));
+        if ($text === '' || mb_strlen($text) > self::HOW_TO_MAX_LENGTH) {
+            return null;
+        }
+        if (preg_match('/\b(?:regist(?:a|e|ar)|anot(?:a|e|ar)|nota|log)\b/u', $text)) {
+            return null;
+        }
+        $send = '\b(?:envi(?:a|e|ar|as|em)|mand(?:a|e|ar|as|em)|send|sends)\b';
+        $sms = '\b(?:sms|smss|mensage(?:m|ns) de texto|text message)\b';
+        if (preg_match('/'.$send.'[^.?!;]{0,60}?'.$sms.'/u', $text) || preg_match('/^(?:please\s+)?text\s+(?:the|him|her|them|my)\b/u', $text)) {
+            return self::SMS_REQUEST_HINT;
+        }
+
+        return null;
+    }
+
     /** Comprimento máximo de uma pergunta que ainda se lê como «como usar». */
     private const HOW_TO_MAX_LENGTH = 600;
 
