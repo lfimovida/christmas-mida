@@ -12,6 +12,8 @@ import { Button } from "@/Components/ui/button";
  *
  * LF-101116: when the answer cancels the proposal, the holder's NIF is asked
  * here too (as the RGPD refusal): the server refuses the cancellation without it.
+ * LF-101108: Enter in that field is this warning's confirmation — never an implicit
+ * submission of the form around it (the insurance RGPD answer form, while pending).
  */
 export default function RefuseAllWarning({ id, message, onBack, onConfirm, confirmLabel, busy = false, askNif = false, nif = "", onNifChange, nifLabel, nifError = null }) {
     const backRef = useRef(null);
@@ -42,6 +44,11 @@ export default function RefuseAllWarning({ id, message, onBack, onConfirm, confi
                         maxLength={20}
                         value={nif}
                         onChange={(event) => onNifChange?.(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key !== "Enter") return;
+                            event.preventDefault();
+                            if (!busy) onConfirm?.();
+                        }}
                         aria-invalid={nifError ? "true" : undefined}
                         aria-describedby={nifError ? `${id}-nif-error` : undefined}
                         className="mt-1 block w-full max-w-xs rounded-lg border-2 border-neutral-300 bg-white px-3 py-2 text-base text-neutral-900"
