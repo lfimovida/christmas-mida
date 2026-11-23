@@ -216,22 +216,59 @@ class MidaRealtimeHistoryTest extends TestCase
         $this->assertSame(['Removido', 'Removido'], DB::table('mida_messages')->whereIn('id', [$question, $answer])->orderBy('id')->pluck('content')->all());
     }
 
-    /** t44 a1 LOW: a lock timeout or DB error while re-linking must not redact the person's turns. */
-    public function test_a_relink_that_fails_for_another_reason_leaves_the_turn_as_it_was(): void
+    /** The conversation is no longer the person's: its turns are not touched (they go with it). */
+    public function test_a_relink_into_a_conversation_that_is_gone_leaves_the_turn_alone(): void
     {
         $user = $this->speaker();
         [$process] = $this->creditProcess($user, 'LF-RT-HIST-LOCK', 'Synthetic Lock Holder');
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
         $question = $this->turn($user, $chat, 'user', 'Como está o processo da Synthetic Lock Holder?')->assertJsonPath('saved', true)->json('id');
 
-        // Any failure other than «source no longer valid» (here the store refuses the
-        // conversation; a lock timeout takes the same path): the turn is not touched.
         $other = $this->staff('CEO', 'rt-history-lock-other@synthetic.test');
         DB::table('mida_conversations')->where('id', $chat->id)->update(['user_id' => $other->id]);
         $this->readProcess($user, $process->id);
 
         $this->assertSame('Como está o processo da Synthetic Lock Holder?', DB::table('mida_messages')->where('id', $question)->value('content'));
         $this->assertDatabaseMissing('mida_message_proposals', ['mida_message_id' => $question]);
+    }
+
+    /**
+     * t43 a2 (RGPD): a withdrawal holds the process lock while it purges. A relink that
+     * races it times out; the purge never saw the turn, so the turn must not survive
+     * with the client's name in it: fail closed.
+     */
+    public function test_a_relink_that_cannot_take_the_process_lock_redacts_the_turn(): void
+    {
+        $user = $this->speaker();
+        [$process] = $this->creditProcess($user, 'LF-RT-HIST-RACE', 'Synthetic Race Holder');
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $question = $this->turn($user, $chat, 'user', 'Como está o processo da Synthetic Race Holder?')->assertJsonPath('saved', true)->json('id');
+
+        // The tool's own read took the lock and returned (version noted in the session's
+        // sources); then a withdrawal takes the process lock, just as the relink needs it.
+        $realtime = app(\App\Services\Mida\MidaRealtimeSession::class);
+        $sid = $this->sids[$user->id];
+        $version = app(\App\Services\Mida\MidaFragmentStore::class)->snapshot([$process->id], $user)[$process->id];
+        $keyOf = new \ReflectionMethod(\App\Services\Mida\MidaRealtimeSession::class, 'sourcesKey');
+        $key = $keyOf->invoke(null, $user, $sid);
+        $sources = \Illuminate\Support\Facades\Cache::get($key);
+        $sources['versions'][$process->id] = $version;
+        \Illuminate\Support\Facades\Cache::put($key, $sources, 3600);
+
+        $peerName = 'mida_relink_peer';
+        config(['database.connections.'.$peerName => array_replace(DB::connection()->getConfig(), ['name' => $peerName])]);
+        $peer = DB::connection($peerName);
+        $lock = 'mida-rgpd:'.substr(hash('sha256', $peer->getDatabaseName()), 0, 16).':process:'.$process->id;
+        try {
+            $held = (int) $peer->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lock])->acquired === 1;
+            (new \ReflectionMethod($realtime, 'relinkSavedTurns'))->invoke($realtime, $user, $sid);
+        } finally {
+            $peer->select('SELECT RELEASE_LOCK(?)', [$lock]);
+            DB::purge($peerName);
+        }
+
+        $this->assertTrue($held, 'the peer held the process lock during the relink');
+        $this->assertSame('Removido', DB::table('mida_messages')->where('id', $question)->value('content'));
     }
 
     public function test_a_turn_stays_linked_to_its_own_session_after_another_is_minted_and_withdrawal_removes_it(): void
