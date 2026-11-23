@@ -71,7 +71,7 @@ final class InsuranceRgpdErasure
     ];
 
     /** Insurance emails always addressed to the person (their recipient goes whatever the address). */
-    private const CLIENT_TYPE_KEYS = ['insurance_rgpd_consent_request', ProposalReceivedMessage::TYPE];
+    private const CLIENT_TYPE_KEYS = ['insurance_rgpd_consent_request', ProposalReceivedMessage::TYPE, ProposalReceivedMessage::POLICY_TYPE];
 
     /** Whether a refusal or withdrawal on this proposal cancels it and erases its data (flag on, no policy). */
     public static function applies(Proposal $proposal): bool

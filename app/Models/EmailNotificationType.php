@@ -62,6 +62,8 @@ class EmailNotificationType extends Model
         'insurance_rgpd_consent_request',
         // Seguros — o tomador, ao submeter: «proposta recebida — falta um passo» (LF-1773)
         'insurance_proposal_received_client',
+        // Seguros — o tomador, «Reenviar pedido» depois de emitida a apólice (LF-101106)
+        'insurance_policy_issued_client',
         // Apólices — o cliente da apólice
         'policy_created_client',
         // Público — quem preencheu o formulário

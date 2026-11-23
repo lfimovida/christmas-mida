@@ -30,6 +30,10 @@ class InsuranceContactConsentWizardTest extends TestCase
 
     private User $consultant;
 
+    /** LF-101106 — the policy variant's type, and its notification (a string: it may not exist yet). */
+    private const POLICY_TYPE = 'insurance_policy_issued_client';
+    private const POLICY_NOTIFICATION = 'App\\Notifications\\InsurancePolicyIssuedClientNotification';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -387,6 +391,199 @@ class InsuranceContactConsentWizardTest extends TestCase
         Notification::assertSentOnDemandTimes(InsuranceProposalReceivedClientNotification::class, 2);
         Notification::assertNotSentTo(new \Illuminate\Notifications\AnonymousNotifiable, InsuranceRgpdConsentRequestNotification::class);
         Http::assertSentCount(2);
+    }
+
+    /** LF-101106 — «Reenviar pedido» after issue: the holder's email is about the policy, not the proposal. */
+    public function test_reenviar_pedido_after_issue_sends_the_policy_variant_of_the_holders_email(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+
+        // On submit (no policy): the proposal wording, as before.
+        Notification::assertSentOnDemand(InsuranceProposalReceivedClientNotification::class, function ($n, $c, $notifiable) {
+            $text = $this->mailText($n, $notifiable);
+
+            return $n->toMail($notifiable)->subject === 'A tua proposta de seguro foi recebida — falta um passo'
+                && str_contains($text, 'submeteu a tua proposta de Seguro de Vida Pleno')
+                && str_contains($text, 'Quando a apólice estiver ativa, avisamos-te.');
+        });
+
+        foreach (['active' => null, 'annulled' => '2026-11-20'] as $case => $cancelDate) {
+            DB::table('policies')->delete();
+            $this->makePolicyFor($consent->proposal_id, 'RV04/123456');
+            DB::table('policies')->update(['cancel_date' => $cancelDate]);
+            Notification::fake();
+
+            $this->actingAs($this->consultant)
+                ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
+                ->assertOk();
+
+            // Its own type (Admin → Definições de Email), never the «proposta recebida» one.
+            Notification::assertNotSentTo(new \Illuminate\Notifications\AnonymousNotifiable, InsuranceProposalReceivedClientNotification::class);
+            Notification::assertSentOnDemandTimes(self::POLICY_NOTIFICATION, 1);
+            Notification::assertSentOnDemand(self::POLICY_NOTIFICATION, function ($n, $c, $notifiable) use ($consent, $case) {
+                $mail = $n->toMail($notifiable);
+                $text = $this->mailText($n, $notifiable);
+                $this->assertSame('A tua apólice de seguro — falta um passo', $mail->subject, $case);
+                $this->assertStringContainsString('A tua apólice de Seguro de Vida Pleno (Nº RV04/123456) já está emitida. Para a gerirmos junto da seguradora, confirma os teus dados e diz-nos como preferes ser contactado.', $text, $case);
+                $this->assertStringNotContainsString('Quando a apólice estiver ativa, avisamos-te.', $text, $case);
+                $this->assertStringNotContainsString('proposta', $text, $case);
+                $this->assertStringContainsString(route('public.insurance-rgpd.show', ['token' => $consent->token]), $text, "{$case}: the same link");
+
+                return $notifiable->routes['mail'] === $consent->client_email;
+            });
+        }
+    }
+
+    /** LF-101106 — the policy variant's own Email Settings row: on, to the client, «Email» only until Meta approves the template. */
+    public function test_the_policy_variant_has_its_own_email_settings_row_on_and_email_only(): void
+    {
+        $type = \App\Models\EmailNotificationType::where('key', self::POLICY_TYPE)->first();
+        $this->assertNotNull($type, 'the type exists after the migrations');
+        $this->assertTrue((bool) $type->is_active);
+        $this->assertSame('Seguros — Apólice Emitida: Falta um Passo (Cliente)', $type->name);
+        $this->assertSame('proposals', $type->category);
+        $this->assertTrue((bool) $type->setting->is_enabled, 'the resend after issue still goes out by email');
+        $this->assertSame('user_related', $type->setting->recipient_type);
+        $this->assertSame('form_email', $type->setting->user_related_field);
+        $this->assertSame('email', $type->setting->channel);
+        $this->assertContains(self::POLICY_TYPE, \App\Models\EmailNotificationType::CLIENT_FACING_KEYS);
+        $this->assertSame(self::POLICY_TYPE, config('services.whatsapp.templates.' . self::POLICY_TYPE), 'listed for Meta, mapped by its own name');
+    }
+
+    /** LF-101106 — Admin → Definições de Email, «Enviar teste» and the test to an address: the policy row's test email is the policy variant. */
+    public function test_the_policy_rows_test_email_renders_the_policy_variant(): void
+    {
+        Role::findOrCreate('CEO', 'web');
+        $admin = User::factory()->create();
+        $admin->assignRole('CEO');
+        $type = \App\Models\EmailNotificationType::where('key', self::POLICY_TYPE)->sole();
+        $proposalType = \App\Models\EmailNotificationType::where('key', 'insurance_proposal_received_client')->sole();
+        // «Enviar teste» goes to the row's recipients: a fixed address here (the client's is per send).
+        \App\Models\EmailNotificationSetting::whereIn('email_notification_type_id', [$type->id, $proposalType->id])
+            ->update(['recipient_type' => 'emails', 'recipient_emails' => json_encode(['admin.teste@example.test'])]);
+
+        $sends = [
+            'Enviar teste' => fn ($id) => $this->actingAs($admin)->post(route('admin.email-settings.test', $id)),
+            'test to an address' => fn ($id) => $this->actingAs($admin)->post(route('admin.email-settings.test-custom', $id), ['email' => 'admin.teste@example.test']),
+        ];
+        foreach ($sends as $how => $send) {
+            $send($type->id)->assertSessionHas('success');
+            $message = $this->lastTestMail();
+            $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($message->getHtmlBody()), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+            $this->assertSame('A tua apólice de seguro — falta um passo', $message->getSubject(), $how);
+            $this->assertStringContainsString('Apólice emitida', $text, $how);
+            $this->assertMatchesRegularExpression('/A tua apólice de Seguro de Vida \(Nº RV04\/123456\) já está emitida\. Para a gerirmos junto da seguradora, confirma os teus dados e diz-nos como preferes ser contactado\./u', $text, $how);
+            $this->assertStringNotContainsString('proposta', $text, $how);
+            $this->assertStringNotContainsString('Quando a apólice estiver ativa', $text, $how);
+
+            // The «proposta recebida» row's test email stays as it was.
+            $send($proposalType->id)->assertSessionHas('success');
+            $message = $this->lastTestMail();
+            $this->assertSame('A tua proposta de seguro foi recebida — falta um passo', $message->getSubject(), $how);
+            $this->assertStringContainsString('Quando a apólice estiver ativa, avisamos-te.', strip_tags($message->getHtmlBody()), $how);
+        }
+    }
+
+    /** The last message the array mailer kept (the test sends bypass notifications). */
+    private function lastTestMail(): \Symfony\Component\Mime\Email
+    {
+        $messages = app('mailer')->getSymfonyTransport()->messages();
+        $this->assertGreaterThan(0, $messages->count(), 'a test email went out');
+
+        return $messages->last()->getOriginalMessage();
+    }
+
+    /** LF-101106 — the resend after issue sends the policy template, from the insurance sender, with the policy number. */
+    public function test_reenviar_pedido_after_issue_sends_the_policy_whatsapp_template(): void
+    {
+        $this->rgpdOn();
+        $this->whatsAppOn();
+        $this->policyWhatsAppOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        $this->makePolicyFor($consent->proposal_id, 'RV04/123456');
+        // The faked Meta answers every send with the same id: the submit's row gives it up (ids are unique).
+        WhatsAppMessage::query()->update(['wa_message_id' => 'wamid.submit']);
+
+        $this->actingAs($this->consultant)
+            ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
+            ->assertOk();
+
+        Http::assertSentCount(2);
+        $sent = Http::recorded()->map(fn ($pair) => $pair[0])->last();
+        $components = collect($sent['template']['components']);
+        $this->assertStringContainsString('/insurance-sender-id/messages', $sent->url());
+        $this->assertSame('lf_insurance_policy_issued', $sent['template']['name']);
+        $this->assertSame([
+            ['type' => 'text', 'text' => 'Diana'],
+            ['type' => 'text', 'text' => 'Seguro de Vida Pleno'],
+            ['type' => 'text', 'text' => 'Nº RV04/123456'],
+        ], $components->firstWhere('type', 'body')['parameters']);
+        $this->assertSame([
+            'type' => 'button', 'sub_type' => 'url', 'index' => '0',
+            'parameters' => [['type' => 'text', 'text' => 'rgpd-seguro/' . $consent->token]],
+        ], $components->firstWhere('type', 'button'));
+
+        $row = WhatsAppMessage::latest('id')->first();
+        $this->assertSame(self::POLICY_TYPE, $row->type_key);
+        $this->assertSame('sent', $row->status);
+        // The history keeps the template text exactly as L&F submits it to Meta (the holder email's text).
+        $this->assertSame('Olá Diana, a tua apólice de Seguro de Vida Pleno (Nº RV04/123456) já está emitida. Para a gerirmos junto da seguradora, confirma os teus dados e diz-nos como preferes ser contactado.', $row->body);
+    }
+
+    /** LF-101106 — until the policy template is approved and routed: no WhatsApp at all (never the proposal one), the email still goes. */
+    public function test_while_the_policy_template_is_not_routed_only_the_email_goes(): void
+    {
+        $this->rgpdOn();
+        $this->whatsAppOn(); // «proposta recebida» routed through WhatsApp; the policy row keeps its default «Email»
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        $this->makePolicyFor($consent->proposal_id, 'RV04/123456');
+        $resend = fn () => $this->actingAs($this->consultant)
+            ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
+            ->assertOk();
+
+        $resend();
+        Http::assertSentCount(1); // the submit's only
+        $this->assertSame(1, WhatsAppMessage::count());
+        Notification::assertSentOnDemandTimes(self::POLICY_NOTIFICATION, 1);
+
+        // Routed through WhatsApp but no template mapped: refused before Meta, nothing on the ledger.
+        $this->policyWhatsAppOn();
+        config(['services.whatsapp.templates.' . self::POLICY_TYPE => null]);
+        $resend();
+        Http::assertSentCount(1);
+        $this->assertSame(1, WhatsAppMessage::count());
+        Notification::assertSentOnDemandTimes(self::POLICY_NOTIFICATION, 2);
+    }
+
+    /** LF-101106 — the policy row switched off: the resend says the request did not go out, recorded with its own reason. */
+    public function test_the_policy_type_switched_off_fails_the_resend_with_its_reason(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        $this->makePolicyFor($consent->proposal_id, 'RV04/123456');
+        \App\Models\EmailNotificationSetting::whereHas('notificationType', fn ($q) => $q->where('key', self::POLICY_TYPE))->update(['is_enabled' => false]);
+
+        $this->actingAs($this->consultant)
+            ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
+            ->assertStatus(422)->assertJsonFragment(['message' => 'O pedido não saiu: confirme as Configurações de Email.']);
+
+        $rows = \App\Models\ProposalEmailLog::where('email_type_key', \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->get()
+            ->filter(fn ($r) => ($r->context['attempted_type_key'] ?? null) === self::POLICY_TYPE);
+        $this->assertCount(1, $rows);
+        $this->assertSame('O email «apólice emitida» não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.', $rows->first()->context['error']);
     }
 
     // ---- «Carregar CC» block (§2) -------------------------------------------
@@ -827,6 +1024,14 @@ class InsuranceContactConsentWizardTest extends TestCase
         config(['services.insurance_rgpd.consent_enabled' => true]);
     }
 
+    /** LF-101106 — the policy variant's template mapped and its row routed through WhatsApp. */
+    private function policyWhatsAppOn(): void
+    {
+        config(['services.whatsapp.templates.' . self::POLICY_TYPE => 'lf_insurance_policy_issued']);
+        \App\Models\EmailNotificationSetting::whereHas('notificationType', fn ($q) => $q->where('key', self::POLICY_TYPE))
+            ->update(['channel' => 'both']);
+    }
+
     /** WhatsApp on, the type routed through it, Meta faked; the insurance sender is its own id. */
     private function whatsAppOn(): void
     {
@@ -843,6 +1048,25 @@ class InsuranceContactConsentWizardTest extends TestCase
     }
 
     // ---- helpers -----------------------------------------------------------
+
+    private function makePolicyFor(int $proposalId, string $number): void
+    {
+        DB::table('policy_statuses')->insertOrIgnore(['id' => 1, 'name' => 'Ativa', 'slug' => 'active-lf101106']);
+        DB::table('policies')->insert([
+            'proposal_id' => $proposalId, 'number' => $number, 'user_id' => $this->consultant->id,
+            'start_date' => now()->toDateString(), 'base_api' => 0, 'complementary_api' => 0,
+            'taxpayer_number' => '300000002', 'insurance_type_id' => 4, 'policy_status_id' => 1,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    /** The rendered email as one line of text (tags dropped, spaces collapsed). */
+    private function mailText($notification, $notifiable): string
+    {
+        $html = (string) $notification->toMail($notifiable)->render();
+
+        return trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    }
 
     private function person(string $name, string $nif): array
     {
