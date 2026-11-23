@@ -78,6 +78,35 @@ final class ProcessManagementAccess
     }
 
     /**
+     * LF-1710 — a fila de triagem: processos de crédito vivos sem Gestor(a) de
+     * Crédito, no âmbito deste utilizador. Era privada no
+     * ProcessManagementController (unassignedQuery); agora serve a página
+     * /processos e o fornecedor «processos sem gestora» do motor «Precisa de
+     * ti» com a MESMA consulta. Desde a LF-148 só uma gestora fica com o
+     * processo que cria, por isso cobre as submissões do site público e tudo o
+     * que é criado na app por outra pessoa.
+     */
+    public static function unassignedQuery(User $user): Builder
+    {
+        return self::proposalsQuery($user)
+            ->whereNotIn('stage', Proposal::COMPLETED_STAGES)
+            ->whereNull('credit_manager_id');
+    }
+
+    /**
+     * LF-1710 — quem vê os processos agrupados por gestora (e a fila «sem
+     * gestora»): o CEO, a Super Gestora e, desde a decisão L&F de 2026-07-28,
+     * o DDJ. Era privada no ProcessManagementController
+     * (canViewCreditManagerGrouping); a lista é a mesma. O âmbito das linhas
+     * continua a ser o de proposalsQuery(): o DDJ vê a sua estrutura.
+     */
+    public static function viewsCreditManagerGrouping(?User $user): bool
+    {
+        return $user !== null
+            && in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
+    }
+
+    /**
      * As pessoas (criador / responsável) a que proposalsQuery() reduz os
      * processos deste utilizador; null quando o âmbito do papel não é um
      * conjunto de pessoas (vê tudo; a GC, por atribuição) e [] para o Formando

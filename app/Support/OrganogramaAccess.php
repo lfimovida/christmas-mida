@@ -69,6 +69,50 @@ final class OrganogramaAccess
      */
     public const TEAM_ONLY_ROLES = ['Consultant', 'Trainee'];
 
+    /**
+     * Quem reestrutura a hierarquia (arrastar, mudar o superior). Era privada
+     * no OrganogramaController (EDIT_ROLES); a lista é a mesma. Coerente com a
+     * gestão de pessoal: os papéis que ali mudam o superior de QUALQUER
+     * pessoa, sem recorte de equipa (DE e DDJ ficam de fora de propósito).
+     */
+    public const EDIT_ROLES = [
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'AdministrativeCoordinator',
+        'FinancialDirector',
+    ];
+
+    /** A regra do controlador (assertCanRestructure): o PRIMEIRO papel. */
+    public static function canRestructure(?User $user): bool
+    {
+        return $user !== null && in_array($user->getRoleNames()->first(), self::EDIT_ROLES, true);
+    }
+
+    /**
+     * LF-1710 — quem pode ligar QUALQUER pessoa sem supervisor: reestrutura e
+     * vê a rede inteira. O Coordenador Nacional só liga órfãos abaixo do seu
+     * nível, dentro da sua rede (moveRefusal), e quem a definição de âmbito
+     * restringe à própria estrutura só mexe nela — nenhum dos dois pode
+     * resolver a lista «Sem supervisor» da empresa, por isso não a recebe.
+     */
+    public static function restructuresWholeNetwork(?User $user): bool
+    {
+        return self::canRestructure($user)
+            && ! $user->hasRole('NationalCoordinator')
+            && ! VisibilityScope::restrictsToOwnStructure($user, self::roles());
+    }
+
+    /**
+     * Quem o organograma desenha: toda a gente menos o papel «Inativo»
+     * (OrganogramaController::activeUsers). O fornecedor «pessoas sem
+     * supervisor» do motor «Precisa de ti» conta sobre o MESMO conjunto.
+     */
+    public static function activeUsersQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        return User::query()->whereDoesntHave('roles', fn ($q) => $q->where('name', 'Inactive'));
+    }
+
     /** @return list<string> STAFF_ROLES ∪ os papéis da definição de âmbito. */
     public static function roles(): array
     {

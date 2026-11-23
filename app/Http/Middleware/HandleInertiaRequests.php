@@ -276,6 +276,8 @@ class HandleInertiaRequests extends Middleware
                 'experimental' => Features::experimental(),
                 // LF-1683 — banda escura da Plataforma 2.0 (desligada por omissão).
                 'platformV2Shell' => Features::platformV2Shell(),
+                // LF-1710 — motor «Precisa de ti» (desligado por omissão).
+                'needsYou' => Features::needsYou(),
                 // LF-1681 — letra Geist da Plataforma 2.0 (desligada por omissão).
                 'platformV2Type' => Features::platformV2Type(),
             ],

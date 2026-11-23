@@ -22,13 +22,7 @@ class OrganogramaController extends Controller
      * organograma drag reparents globally, so the two team-scoped roles
      * (TeamDirector / JuniorDistrictDirector) are intentionally excluded.
      */
-    private const EDIT_ROLES = [
-        'CEO',
-        'OperationsDirector',
-        'NationalCoordinator',
-        'AdministrativeCoordinator',
-        'FinancialDirector',
-    ];
+    private const EDIT_ROLES = OrganogramaAccess::EDIT_ROLES;
 
     public function index()
     {
@@ -276,9 +270,9 @@ class OrganogramaController extends Controller
     /** Os utilizadores que o organograma desenha: todos menos os inativos. */
     private function activeUsers()
     {
-        return User::with('roles')
-            ->whereDoesntHave('roles', fn($q) => $q->where('name', 'Inactive'))
-            ->get();
+        // LF-1710: o conjunto vive em OrganogramaAccess, partilhado com o motor
+        // «Precisa de ti» (a contagem «sem supervisor» é sobre o mesmo).
+        return OrganogramaAccess::activeUsersQuery()->with('roles')->get();
     }
 
     private function node(User $u): array
