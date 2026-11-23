@@ -14,18 +14,16 @@
     $fbConsultant = $fbPolicy?->user()->first()?->name;
     $fbNumber     = $data['policy_number'] ?? null;
     $reviewUrl    = config('app.google_review_url');
-    // LF-101130: issued today, cover starting later — say when, not «já está ativo».
-    $fbStart      = \App\Notifications\PolicyCreatedClientNotification::laterStart($data ?? []);
 @endphp
 
-@section('title', $fbStart ? 'Apólice emitida' : 'Seguro ativo')
-@section('preheader', $fbStart ? 'A tua apólice já está emitida. Gostávamos de saber a tua opinião.' : 'O teu seguro já está ativo. Gostávamos de saber a tua opinião.')
+@section('title', 'Seguro ativo')
+@section('preheader', 'O teu seguro já está ativo. Gostávamos de saber a tua opinião.')
 
 @section('content')
     {{-- ============ TÍTULO ============ --}}
     <tr>
         <td align="center" style="padding: 4px 32px 0;">
-            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">{{ $fbStart ? 'Apólice Emitida' : 'Seguro Ativo' }}</span></p>
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Seguro Ativo</span></p>
             <p style="margin: 0 0 14px; color: #000000; font-size: 22px; font-weight: 900;">Gostávamos de saber</p>
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
@@ -45,11 +43,7 @@
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
                         <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">
-                            @if($fbStart)
-                                A tua apólice {!! $fbNumber ? '<strong>' . e($fbNumber) . '</strong> ' : '' !!}já está emitida e o teu seguro começa a <strong>{{ $fbStart->format('d/m/Y') }}</strong>. A partir dessa data ficas protegido, e é para isso que cá estamos.
-                            @else
-                                @if($fbNumber) O teu seguro já está ativo, com a apólice <strong>{{ $fbNumber }}</strong>. @else O teu seguro já está ativo. @endif Ficas desde já protegido, e é para isso que cá estamos.
-                            @endif
+                            @if($fbNumber) O teu seguro já está ativo, com a apólice <strong>{{ $fbNumber }}</strong>. @else O teu seguro já está ativo. @endif Ficas desde já protegido, e é para isso que cá estamos.
                         </p>
                         <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">
                             Foi um gosto para toda a equipa do Grupo L&amp;F tratar deste processo contigo.@if($fbConsultant) Um agradecimento especial em nome de <strong>{{ $fbConsultant }}</strong>.@endif

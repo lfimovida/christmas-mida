@@ -1629,11 +1629,6 @@ class ProposalsController extends Controller
                         && \App\Models\ClientContactConsent::currentFor($policyholder)[\App\Models\ClientContactConsent::CHANNEL_EMAIL] !== false;
                     \App\Services\EmailNotificationService::send('policy_created_client', array_filter([
                         'policy_number' => $policyNumber,
-                        // LF-101130: the start date chosen on the proposal; a
-                        // later one turns «já está ativo» into «começa a …».
-                        'insurance_start_date' => $proposal->proposalDetails?->start_date
-                            ? \Carbon\Carbon::parse($proposal->proposalDetails->start_date)->toDateString()
-                            : null,
                         'client_name' => $policyholder->name ?? null,
                         'proposal_id' => $proposal->id,
                         'contact_preferences_url' => $emailAuthorised

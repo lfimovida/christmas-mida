@@ -255,7 +255,7 @@ class PolicyCreatedClientEmailTest extends TestCase
      *
      * @return array{0: \App\Models\Proposal, 1: \App\Models\ProposalStatus}
      */
-    private function makeInsuranceProposalReadyForApproval(?string $startDate = null): array
+    private function makeInsuranceProposalReadyForApproval(): array
     {
         DB::table('policy_statuses')->insertOrIgnore(['name' => 'Ativa', 'slug' => 'active']);
 
@@ -300,7 +300,6 @@ class PolicyCreatedClientEmailTest extends TestCase
             'policyholder_first_insured' => true,
             'iban'                       => 'PT50000000000000000000000',
             'payment_splitting_id'       => $paymentSplittingId,
-            'start_date'                 => $startDate,
             'created_at'                 => now(),
             'updated_at'                 => now(),
         ]);
@@ -391,7 +390,7 @@ class PolicyCreatedClientEmailTest extends TestCase
         $this->assertFalse(EmailNotificationService::isEnabled('funding_deeded_client'));
     }
 
-    // ---- LF-101130: the start date chosen on the proposal ----------------
+    // ---- LF-101130: the staff «Proposta Aprovada» email ------------------
 
     private function approve(\App\Models\Proposal $proposal, \App\Models\ProposalStatus $approved, string $number): void
     {
@@ -405,77 +404,6 @@ class PolicyCreatedClientEmailTest extends TestCase
             ])
             ->assertRedirect();
     }
-
-    /** @return array{0: string, 1: string} subject and rendered HTML of the client's email */
-    private function clientEmailAfterApproval(?string $startDate, string $number): array
-    {
-        Notification::fake();
-        $this->seedType();
-        [$proposal, $approved] = $this->makeInsuranceProposalReadyForApproval($startDate);
-
-        $this->approve($proposal, $approved, $number);
-
-        $sent = null;
-        Notification::assertSentOnDemand(
-            PolicyCreatedClientNotification::class,
-            function ($notification, $channels, $notifiable) use (&$sent) {
-                $sent = $notification->toMail($notifiable);
-
-                return $notifiable->routes['mail'] === self::CLIENT_EMAIL;
-            }
-        );
-
-        return [$sent->subject, (string) $sent->render()];
-    }
-
-    /**
-     * Approved on 23/11 for an insurance starting on 01/12: the client was told
-     * «O teu seguro já está ativo… Ficas desde já protegido» eight days early.
-     */
-    public function test_a_later_start_date_says_the_policy_is_issued_and_when_cover_starts(): void
-    {
-        $start = now('Europe/Lisbon')->addDays(8);
-
-        [$subject, $html] = $this->clientEmailAfterApproval($start->toDateString(), '700001');
-
-        $this->assertSame('A tua apólice foi emitida — conta-nos como correu', $subject);
-        $this->assertStringContainsString(
-            'A tua apólice <strong>RV01/700001</strong> já está emitida e o teu seguro começa a <strong>' . $start->format('d/m/Y') . '</strong>. A partir dessa data ficas protegido, e é para isso que cá estamos.',
-            $html
-        );
-        $this->assertStringNotContainsString('já está ativo', $html);
-        $this->assertStringNotContainsString('desde já protegido', $html);
-    }
-
-    /** Starting today: the email stays as it was. */
-    public function test_a_start_date_today_keeps_the_active_wording(): void
-    {
-        $this->assertActiveWording(now('Europe/Lisbon')->toDateString(), '700002');
-    }
-
-    /** Started before the approval (cover already running): the email stays as it was. */
-    public function test_an_earlier_start_date_keeps_the_active_wording(): void
-    {
-        $this->assertActiveWording(now('Europe/Lisbon')->subDays(3)->toDateString(), '700005');
-    }
-
-    /** No start date recorded (older proposals): the email stays as it was. */
-    public function test_a_missing_start_date_keeps_the_active_wording(): void
-    {
-        $this->assertActiveWording(null, '700003');
-    }
-
-    private function assertActiveWording(?string $startDate, string $number): void
-    {
-        [$subject, $html] = $this->clientEmailAfterApproval($startDate, $number);
-
-        $this->assertSame('O teu seguro está ativo — conta-nos como correu', $subject);
-        $this->assertStringContainsString('O teu seguro já está ativo, com a apólice <strong>RV01/' . $number . '</strong>.', $html);
-        $this->assertStringContainsString('Ficas desde já protegido', $html);
-        $this->assertStringNotContainsString('já está emitida', $html);
-    }
-
-    // ---- LF-101130: the staff «Proposta Aprovada» email ------------------
 
     private function seedApprovedType(): void
     {
