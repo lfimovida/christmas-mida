@@ -505,6 +505,21 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
     }
 }
 
+/* LF-100756 — no telemóvel o botão flutuante da Mida (canto inferior direito, ou
+   o dock do v2 à esquerda) tapava o fim da página: paginador, último botão. O
+   conteúdo principal do layout autenticado (`main.lf-mida-clear`) ganha uma
+   folga em baixo SÓ enquanto o botão está à vista — a mesma marca
+   `lf-mida-fab-open` e a mesma altura `--lf-mida-fab-height` que o MidaWidget
+   publica para os toasts. Assenta em «a Mida está montada», não no lado em que
+   está, por isso serve o botão atual e o dock v2. Sem Mida (cargo sem acesso)
+   a marca não existe e não há folga. Altura do botão (56) + 1,25 rem de margem
+   + 1,25 rem de respiro + safe-area ≈ 96 px. A partir de md não muda nada. */
+@media (max-width: 767px) {
+    html.lf-mida-fab-open main.lf-mida-clear {
+        padding-bottom: calc(var(--lf-mida-fab-height, 56px) + 2.5rem + env(safe-area-inset-bottom, 0px));
+    }
+}
+
 /* LF-100369 E3 — em ecrãs de toque, campos abaixo de 16 px fazem o iOS dar
    zoom ao focar (o backoffice tem inputs a 14 px e um select a 11 px). Só em
    `pointer: coarse`: no rato mantém-se o tamanho compacto do backoffice. */
