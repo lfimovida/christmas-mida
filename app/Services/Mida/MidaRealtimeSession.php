@@ -328,18 +328,22 @@ final class MidaRealtimeSession
     }
 
     /**
-     * Record one clamped usage block (model = the deployment). Called from here so
-     * the recorder attributes the row to this consumer (MidaProviderFactory::CONSUMERS).
+     * Record one clamped usage block. Called from here so the recorder attributes
+     * the row to this consumer (MidaProviderFactory::CONSUMERS). `response` = the
+     * realtime deployment's own turn; `transcription` = what the transcription
+     * model billed for the person's speech, under THAT model (nothing when no
+     * transcription model is configured: a browser can't invent one).
      *
      * @return bool false when there was nothing to record (all zero)
      */
-    public function recordUsage(mixed $usage): bool
+    public function recordUsage(mixed $usage, string $kind = 'response'): bool
     {
+        $model = $kind === 'transcription' ? self::transcriptionModel() : (string) self::cfg('deployment');
         $clamped = self::clampUsage($usage);
-        if (array_sum($clamped) === 0) {
+        if ($model === '' || array_sum($clamped) === 0) {
             return false;
         }
-        MidaAiUsageRecorder::recordRealtime((string) self::cfg('deployment'), $clamped);
+        MidaAiUsageRecorder::recordRealtime($model, $clamped);
 
         return true;
     }
