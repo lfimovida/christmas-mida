@@ -20,6 +20,8 @@ import { formatCountPt } from "@/lib/formatPt";
 
 const LABEL_ROW = 20; // leading-4 (16 px) + mb-1 (4 px)
 const isBlank = (v) => v === null || v === undefined || v === "" || !Number.isFinite(Number(v));
+// Math.round(-0.4) dá -0 e o Intl escreve «-0»: normaliza-se para 0 (o arredondamento é o mesmo do formatCountPt).
+const formatBarValue = (v) => formatCountPt(Math.round(Number(v)) || 0);
 
 /** Alturas em px (0..plot) de cada valor; sem valor → null; um valor > 0 nunca fica abaixo de 2 px. */
 export function barHeights(values, plot = 80) {
@@ -33,7 +35,7 @@ export function barHeights(values, plot = 80) {
 }
 
 const BarColumns = React.forwardRef(
-    ({ data = [], caption, formatValue = formatCountPt, activeText = "este mês", plotHeight = 80, className, ...props }, ref) => {
+    ({ data = [], caption, formatValue = formatBarValue, activeText = "este mês", plotHeight = 80, className, ...props }, ref) => {
         const rows = (Array.isArray(data) ? data : []).filter(Boolean);
         const heights = barHeights(rows.map((d) => d?.value), plotHeight);
         return (

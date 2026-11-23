@@ -142,6 +142,16 @@ test('BarColumns: entradas null ignoradas; meses repetidos não colidem', () => 
     assert.equal(out.match(/<li /g).length, 2);
 });
 
+test('BarColumns: -0,4 lê-se «0» (não «-0») no número e no texto acessível; -1,4 continua «-1»', () => {
+    const out = html(h(ui.BarColumns, { data: [{ label: 'A', value: -0.4 }, { label: 'B', value: -1.4 }], caption: 'x' }));
+    const [a, b] = out.match(/<li[^]*?<\/li>/g);
+    assert.match(a, /<span class="sr-only">A: 0<\/span>/);
+    assert.match(a, /tabular-nums[^"]*">0<\/span>/);
+    assert.ok(!/(>|: )-0</.test(a), 'sem «-0»');
+    assert.match(b, /<span class="sr-only">B: -1<\/span>/);
+    assert.match(b, /tabular-nums[^"]*">-1<\/span>/);
+});
+
 test('BarColumns: formatValue, activeText e dados vazios', () => {
     const out = html(h(ui.BarColumns, { data: [{ label: 'Jun', value: 5229.5, active: true }], caption: 'x', formatValue: (v) => `${v} €`, activeText: 'mês corrente' }));
     assert.match(out, /Jun: 5229.5 €, mês corrente/);
