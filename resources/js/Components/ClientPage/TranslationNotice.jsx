@@ -13,7 +13,7 @@ export default function TranslationNotice({ className = "" }) {
     const { lang, setLanguage } = useClientPageLanguage();
     if (lang === "pt" || !TEXT[lang]) return null;
     return (
-        <div role="note" className={`flex items-start gap-3 rounded-lg bg-blue-50 px-4 py-3.5 text-sm leading-relaxed text-blue-900 ${className}`}>
+        <div role="note" className={`flex items-start gap-3 rounded-lg bg-surface-info-subtle px-4 py-3.5 text-sm leading-relaxed text-fg-info ${className}`}>
             <span aria-hidden="true" className="text-lg leading-tight">ⓘ</span>
             <p>
                 {TEXT[lang].body}{" "}
