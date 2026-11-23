@@ -87,8 +87,11 @@ function DataTable({
     };
 
     if (list.length === 0) {
+        // Texto → a frase simples de sempre; um nó (p. ex. <EmptyState>) entra
+        // tal como vem, sem a folga, que o EmptyState já traz a sua.
+        const plain = typeof empty === "string" || typeof empty === "number";
         return (
-            <div className={cn("px-4 py-10 text-center text-sm text-fg-secondary", className)} role="status">
+            <div className={cn(plain && "px-4 py-10 text-center text-sm text-fg-secondary", className) || undefined} role="status">
                 {empty}
             </div>
         );
