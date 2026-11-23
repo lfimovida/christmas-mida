@@ -170,7 +170,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         ? [
               ["Nome", data.name],
               ["Data de nascimento", data.birth_date],
-              ["Email", data.email],
+              ["Email", data.email, true],
               ["Documentos", data.documents],
           ].filter(([, value]) => value)
         : [];
@@ -223,10 +223,12 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
                         <h2 className="mt-8 text-base font-bold text-black">Confira os seus dados</h2>
                         <div className="mt-2 overflow-hidden rounded-2xl">
-                            {rows.map(([label, value]) => (
+                            {/* LF-101108 — a value keeps its words whole (the label wraps instead); only the
+                                email may shrink, so one longer than the row breaks inside it. */}
+                            {rows.map(([label, value, mayBreak]) => (
                                 <div key={label} className="flex items-center justify-between gap-4 border-b border-white bg-neutral-100 px-5 py-3 text-sm last:border-0">
                                     <span className="font-bold text-black">{label}</span>
-                                    <span className="min-w-0 break-words text-right text-neutral-700">{value}</span>
+                                    <span className={`${mayBreak ? "min-w-0 " : ""}break-words text-right text-neutral-700`}>{value}</span>
                                 </div>
                             ))}
                         </div>

@@ -101,11 +101,16 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     };
 
     const focusFirstQuestion = () => document.querySelector('[aria-labelledby="rgpd-contact-q-email"] [role="radio"]')?.focus();
+    // LF-101108 — a missing answer: the first unanswered question's tab stop, never an answered one.
+    const focusMissingQuestion = () => {
+        const field = data.email === null ? "email" : data.whatsapp === null ? "whatsapp" : "email";
+        document.querySelector(`[aria-labelledby="rgpd-contact-q-${field}"] [role="radio"][tabindex="0"]`)?.focus();
+    };
     // LF-101105 — «Não aceito» calls prepare() while its confirmation is still mounted, and
     // that dialog's focus trap would pull a focus() back: the question takes it after the render.
     const [focusQuestion, setFocusQuestion] = useState(0);
     useEffect(() => {
-        if (focusQuestion > 0) focusFirstQuestion();
+        if (focusQuestion > 0) focusMissingQuestion();
     }, [focusQuestion]);
 
     useImperativeHandle(ref, () => ({
@@ -143,6 +148,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
         setWithAnswer(false);
         if (missing) {
             setTriedEmpty(true);
+            setFocusQuestion((n) => n + 1);
             return;
         }
         if (bothNo) {
