@@ -1146,10 +1146,16 @@ class RgpdConsentWithdrawalService
     {
         return \App\Services\Mida\MidaPrivateQueries::run(function () use ($proposal, $holder): array {
             [$numbers, $names] = self::midaSearchTerms($proposal, null);
+            // LF-101119: what tells these people from a namesake in a Mida tool call.
+            $people = collect($proposal->proposalDetails?->accountHolders ?? []);
+            $identifiers = $people->flatMap(fn ($person) => [$person->nif, $person->email, $person->phone_number])
+                ->merge($proposal->proposalRgpdConsents()->get(['client_nif', 'client_email'])->flatMap(fn ($c) => [$c->client_nif, $c->client_email]));
             if ($holder) {
                 $name = trim(preg_replace('/\s+/u', ' ', (string) $holder->name));
                 $names = count(explode(' ', $name)) >= 2 ? [$name] : [];
+                $identifiers = collect([$holder->nif, $holder->email, $holder->phone_number]);
             }
+            $identifiers = $identifiers->filter(fn ($value) => trim((string) $value) !== '' && $value !== self::PURGED_PLACEHOLDER)->map(fn ($value) => (string) $value)->values()->all();
             $linked = DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->pluck('mida_message_id');
             $byNumber = self::midaMessagesMatching($numbers);
             $scoped = DB::table('mida_messages')->whereIn('id', $linked->merge($byNumber)->unique())->pluck('conversation_id')
@@ -1180,7 +1186,7 @@ class RgpdConsentWithdrawalService
 
             return ['message_ids' => $ids->map(fn ($id) => (int) $id)->all(), 'title_ids' => $titles->map(fn ($id) => (int) $id)->all(),
                 'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all(), 'lead_ids' => array_map('intval', $leadIds)]
-                + app(\App\Services\Mida\MidaToolEvidence::class)->argumentPurgePlan(array_merge($numbers, $names));
+                + app(\App\Services\Mida\MidaToolEvidence::class)->argumentPurgePlan($names, $identifiers, $numbers);
         });
     }
 

@@ -50,6 +50,11 @@ export function insuranceProposalLabel(insuranceType) {
     return /^seguro\b/i.test(type) ? `proposta de ${type}` : `proposta de seguro ${type}`;
 }
 
+/** LF-101106 — the same rule once the policy is issued: «apólice de Seguro de Vida», never «apólice de seguro Seguro de Vida». */
+export function insurancePolicyLabel(insuranceType) {
+    return insuranceProposalLabel(insuranceType).replace(/^proposta/, 'apólice');
+}
+
 /**
  * LF-1773 — the staff card's line for a person whose CC the emission wizard
  * read: «CC lido na emissão a {data} · declarado por {consultor}». Without the

@@ -2,7 +2,9 @@
 
 namespace App\Support;
 
+use App\Models\Proposal;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Quem entra em «Rever Propostas» (/proposta/revisao, route proposal.review).
@@ -45,6 +47,48 @@ final class ReviewProposalsAccess
         'Consultant',
         'Trainee',
     ];
+
+    /**
+     * LF-1710 — os papéis a quem reviewProposals() mostra a empresa inteira
+     * sem recorte comercial: a direção e o apoio administrativo. O Coordenador
+     * e o Coordenador Nacional também leem a rede toda, mas pela via comercial
+     * (ProductionScope), e a linha «propostas paradas na seguradora» do motor
+     * «Precisa de ti» é de quem fecha com a seguradora, não de quem vende.
+     */
+    public const COMPANY_WIDE_ROLES = ['CEO', 'FinancialDirector', 'AdministrativeCoordinator'];
+
+    public static function seesWholeCompany(?User $user): bool
+    {
+        return self::allows($user)
+            && in_array($user->getRoleNames()->first(), self::COMPANY_WIDE_ROLES, true);
+    }
+
+    /**
+     * LF-1710 — o âmbito das propostas de seguros que reviewProposals() serve
+     * aos papéis de COMPANY_WIDE_ROLES (CEO, Direção Financeira, Coordenação
+     * Administrativa), sem os filtros do pedido (datas, estado, pesquisa): a
+     * empresa inteira. O controlador só aplica a estes papéis o recorte
+     * ProductionScope::forViewer (que não lhes toca), repetido aqui para as
+     * duas pontas não divergirem se a regra mudar.
+     *
+     * Só existe este ramo de propósito (revisão t41): os outros papéis (equipa,
+     * consultor) continuam a viver no controlador, entrelaçados com os filtros,
+     * e uma cópia aqui apodreceria. Para quem não vê a empresa inteira a query
+     * vem vazia. O teste ReviewProposalsAccessParityTest compara-a com a lista
+     * que a rota entrega.
+     */
+    public static function proposalsQuery(User $user): Builder
+    {
+        $base = Proposal::query()->byBusinessSectorSlug('insurances');
+
+        if (! self::seesWholeCompany($user)) {
+            return $base->whereRaw('1 = 0');
+        }
+
+        ProductionScope::forViewer($user, $base, 'proposals.creator_id');
+
+        return $base;
+    }
 
     public static function allows(?User $user): bool
     {

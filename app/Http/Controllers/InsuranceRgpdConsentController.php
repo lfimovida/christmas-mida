@@ -111,6 +111,9 @@ class InsuranceRgpdConsentController extends Controller
             'ccReadContested' => $consent->emission_cc_read_contested_at !== null ? $consent->contestCopyState() : null,
             // U6: with a policy a refusal keeps it in force.
             'hasPolicy' => $proposal !== null && \App\Models\Policy::where('proposal_id', $proposal->id)->exists(),
+            // LF-101106 — only a policy in force is «mantém-se em vigor»; an annulled one (cancel_date
+            // set, the contact page's `policy_active` rule) changes the wording, never what is erased.
+            'policyActive' => $proposal !== null && \App\Models\Policy::where('proposal_id', $proposal->id)->whereNull('cancel_date')->exists(),
         ]);
     }
 

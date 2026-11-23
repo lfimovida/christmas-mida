@@ -30,6 +30,8 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
         whatsapp: contact.answers?.whatsapp ?? null,
     });
     const [warnNone, setWarnNone] = useState(false);
+    // LF-101116: the NIF asked before both «Não» cancels the proposal.
+    const [noneNif, setNoneNif] = useState("");
     const [triedEmpty, setTriedEmpty] = useState(false);
     const [confirming, setConfirming] = useState(false);
     // Set when the warning was opened by «Aceito» / «Não aceito»: confirming continues that action.
@@ -42,10 +44,12 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     const busy = processing || confirming;
     // The server's one rule (ContactPreferences::proposalState).
     const cancellable = contact.proposalState?.cancellable === true;
+    // LF-101116 (a1 LOW, t3y): a stale page that the server says now cancels still gets the NIF field.
+    const askNif = cancellable || !!errors.contact_nif;
 
     const missing = data.email === null || data.whatsapp === null;
     const error = (triedEmpty && missing) || errors.email || errors.whatsapp ? MISSING : null;
-    const showWarning = warnNone || !!errors.contact;
+    const showWarning = warnNone || !!errors.contact || !!errors.contact_nif;
     const bothNo = data.email === false && data.whatsapp === false;
     // What is in force (saved) vs the selection on screen.
     const matchesSaved = data.email === (contact.answers?.email ?? null) && data.whatsapp === (contact.answers?.whatsapp ?? null);
@@ -73,7 +77,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     // itself (not through useForm's transform, which may not reach a post
     // made in the same tick).
     const confirmNone = () => {
-        const answers = { email: data.email, whatsapp: data.whatsapp, confirm_none: true };
+        const answers = { email: data.email, whatsapp: data.whatsapp, confirm_none: true, ...(askNif ? { nif: noneNif } : {}) };
         if (pendingAction.current) {
             const action = pendingAction.current;
             pendingAction.current = null;
@@ -91,6 +95,12 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     };
 
     const focusFirstQuestion = () => document.querySelector('[aria-labelledby="rgpd-contact-q-email"] [role="radio"]')?.focus();
+    // LF-101105 — «Não aceito» calls prepare() while its confirmation is still mounted, and
+    // that dialog's focus trap would pull a focus() back: the question takes it after the render.
+    const [focusQuestion, setFocusQuestion] = useState(0);
+    useEffect(() => {
+        if (focusQuestion > 0) focusFirstQuestion();
+    }, [focusQuestion]);
 
     useImperativeHandle(ref, () => ({
         prepare(onReady, { recordUnchanged = false } = {}) {
@@ -105,7 +115,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
             }
             if (missing) {
                 setTriedEmpty(true);
-                focusFirstQuestion();
+                setFocusQuestion((n) => n + 1);
                 return;
             }
             if (bothNo) {
@@ -116,7 +126,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
             onReady({ email: data.email, whatsapp: data.whatsapp });
         },
         showServerErrors(serverErrors) {
-            const picked = Object.fromEntries(Object.entries(serverErrors ?? {}).filter(([key]) => ["email", "whatsapp", "contact"].includes(key)));
+            const picked = Object.fromEntries(Object.entries(serverErrors ?? {}).filter(([key]) => ["email", "whatsapp", "contact", "contact_nif"].includes(key)));
             if (Object.keys(picked).length > 0) setError(picked);
         },
     }));
@@ -203,9 +213,14 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
                     <RefuseAllWarning
                         id="rgpd-contact-refuse-all"
                         message={cancellable ? REFUSE_ALL : REFUSE_ALL_KEEPS}
-                        confirmLabel={cancellable ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
+                        confirmLabel={askNif ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
                         onBack={backToChoose}
                         onConfirm={confirmNone}
+                        askNif={askNif}
+                        nif={noneNif}
+                        onNifChange={setNoneNif}
+                        nifLabel="O seu NIF"
+                        nifError={errors.contact_nif || null}
                         busy={busy}
                     />
                 )}

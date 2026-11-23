@@ -220,6 +220,23 @@ class InsuranceRgpdConsent extends Model
         }
     }
 
+    /**
+     * LF-101118: this document's old file is a contested copy whose delete a
+     * disk refused, recorded for the daily retry (purgeContestedCopies deletes
+     * it by its path once a replacement took the row). A replacement over it
+     * may go ahead: the file is not left untracked.
+     */
+    public static function tracksPendingCopy(Document $document, string $path): bool
+    {
+        if (! $document->proposal_id) {
+            return false;
+        }
+
+        return self::where('proposal_id', $document->proposal_id)->whereNotNull('contested_cc_copies')->get(['id', 'contested_cc_copies'])
+            ->contains(fn (self $consent) => collect($consent->contested_cc_copies['pending'] ?? [])
+                ->contains(fn ($copy) => (int) ($copy['id'] ?? 0) === (int) $document->id && ($copy['path'] ?? null) === $path));
+    }
+
     public function isRejected(): bool
     {
         return $this->rejected_at !== null;
@@ -477,11 +494,12 @@ class InsuranceRgpdConsent extends Model
         $holder = $person['type'] === self::PERSON_POLICYHOLDER && ClientContactConsent::insuranceEnabled()
             ? Policyholder::find($person['id'])
             : null;
-        $typeKey = $holder ? \App\Services\Insurance\ProposalReceivedMessage::TYPE : 'insurance_rgpd_consent_request';
+        // LF-101106: after issue, the holder's message is the policy variant (its own type).
+        $typeKey = $holder ? \App\Services\Insurance\ProposalReceivedMessage::typeFor($proposal, true) : 'insurance_rgpd_consent_request';
         if ($holder) {
             // Independent of the email: a holder whose email fails can still
             // be reached on WhatsApp when they said «Sim».
-            \App\Services\Insurance\ProposalReceivedMessage::sendWhatsApp($proposal, $holder, $consent->publicUrl());
+            \App\Services\Insurance\ProposalReceivedMessage::sendWhatsApp($proposal, $holder, $consent->publicUrl(), true);
         }
 
         if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -513,6 +531,8 @@ class InsuranceRgpdConsent extends Model
                         'insurance_type' => $details?->insuranceType?->name,
                         'proposal_id' => $proposal->id,
                         'signing_url' => $consent->publicUrl(),
+                        // LF-101106 — «Reenviar pedido» after issue (annulled included, as on the page): about the policy.
+                        'policy_issued' => Policy::where('proposal_id', $proposal->id)->exists(),
                     ],
                     $proposal,
                     $consent->client_email
@@ -532,7 +552,7 @@ class InsuranceRgpdConsent extends Model
                 $consent->client_email,
                 $consent->client_name,
                 $holder
-                    ? \App\Services\Insurance\ProposalReceivedMessage::TYPE_OFF_REASON
+                    ? \App\Services\Insurance\ProposalReceivedMessage::offReason($typeKey)
                     : 'O pedido de consentimento RGPD não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.'
             );
         }

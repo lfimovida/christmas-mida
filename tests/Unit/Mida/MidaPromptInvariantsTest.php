@@ -52,6 +52,25 @@ class MidaPromptInvariantsTest extends TestCase
         }
     }
 
+    /**
+     * LF-1946 (t41): the FINE and the bank comparison live in a credit process (/processos detail),
+     * so they are named only to who opens /processos; the credit simulator opens to every profile.
+     */
+    public function test_fine_and_bank_comparison_are_named_only_to_who_opens_processes(): void
+    {
+        $agent = MidaEvalGrader::fakeUser('RealEstateAgent');
+        $this->assertFalse(\App\Support\ProcessManagementAccess::allows($agent), 'premise');
+        $prompt = $this->promptFor('RealEstateAgent');
+        $this->assertStringNotContainsString('FINE, comparação de propostas', $prompt);
+        $this->assertStringNotContainsString('comparação de propostas', $prompt);
+        $this->assertStringContainsString('multirriscos exigido pelo banco num crédito à habitação (simulador de crédito)', $prompt);
+
+        foreach (['Consultant', 'CreditManager', 'CEO'] as $role) {
+            $this->assertTrue(\App\Support\ProcessManagementAccess::allows(MidaEvalGrader::fakeUser($role)), "premise: {$role}");
+            $this->assertStringContainsString('num processo de crédito (FINE, comparação de propostas, simulador de crédito)', $this->promptFor($role), $role);
+        }
+    }
+
     private function promptFor(string $role, string $name = 'Ana Ferreira'): string
     {
         $user = MidaEvalGrader::fakeUser($role, $name);
@@ -66,6 +85,28 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('Ana Ferreira', $prompt, 'She must know who she is talking to.');
         $this->assertStringContainsString('TeamDirector', $prompt, 'She must know the caller role.');
         $this->assertStringContainsString('Mida', $prompt);
+    }
+
+    public function test_the_technical_role_name_stays_out_of_the_answer(): void
+    {
+        // LF-101008 (round 31, DEV 16/11): a gestora read «para o perfil de
+        // CreditTeamManager». The model needs the role; the user never sees it.
+        $prompt = $this->promptFor('CreditTeamManager');
+
+        $this->assertStringContainsString('NUNCA o escreva na resposta', $prompt);
+        $this->assertStringContainsString('«o seu perfil»', $prompt);
+    }
+
+    public function test_a_follow_up_reads_the_record_again_instead_of_recalling_it(): void
+    {
+        // LF-101010 (round 32, DEV 16/11): the coordinator asked for the phone of a
+        // lead listed one turn before; no tool call, and Mida answered 912345678
+        // for a lead with no phone. Earlier tool results are not in the conversation.
+        $prompt = $this->promptFor('NationalCoordinator');
+
+        $this->assertStringContainsString('resultados das ferramentas de perguntas anteriores NÃO ficam na conversa', $prompt);
+        $this->assertStringContainsString('chame de novo a ferramenta', $prompt);
+        $this->assertStringContainsString('Nunca escreva um contacto ou dado pessoal que não tenha vindo de uma ferramenta nesta volta ou do que o próprio utilizador escreveu', $prompt);
     }
 
     public function test_an_off_topic_regulation_is_not_presented_as_the_answer(): void

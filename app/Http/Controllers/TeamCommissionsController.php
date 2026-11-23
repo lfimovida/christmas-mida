@@ -10,6 +10,7 @@ use App\Support\HierarchyFinanceScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
+use App\Support\NoStore;
 
 /**
  * LF-1399 — «Comissões da equipa»: o DE, o DDJ e o Coordenador Nacional veem
@@ -48,7 +49,7 @@ class TeamCommissionsController extends Controller
         $filename = 'comissoes-equipa-'.now()->format('Y-m-d').'.csv';
         $months = $data['months'];
 
-        return response()->streamDownload(function () use ($data, $months) {
+        return NoStore::apply(response()->streamDownload(function () use ($data, $months) {
             $handle = fopen('php://output', 'w');
             // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
             fwrite($handle, "\xEF\xBB\xBF");
@@ -79,7 +80,7 @@ class TeamCommissionsController extends Controller
             }
 
             fclose($handle);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']));
     }
 
     /**

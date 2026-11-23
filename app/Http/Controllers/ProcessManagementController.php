@@ -39,6 +39,9 @@ class ProcessManagementController extends Controller
 {
     use Concerns\ExtractsCitizenCard;
 
+    /** LF-101113 — the wizard's wording (FundingProposalEmissionController::secondHolderPost). */
+    public const SAME_HOLDER_EMAIL_MESSAGE = 'O email do 2º titular deve ser diferente do 1º titular.';
+
     /**
      * Stages that mark a credit process as terminated. Active views (priority,
      * issuer, dashboard counts) exclude these — completed processes are reached
@@ -2372,11 +2375,10 @@ class ProcessManagementController extends Controller
 
     private function canViewCreditManagerGrouping(): bool
     {
-        return in_array(
-            Auth::user()?->getRoleNames()->first(),
-            self::CREDIT_MANAGER_GROUPING_ROLES,
-            true
-        );
+        // LF-1710: a lista vive em ProcessManagementAccess, partilhada com o
+        // fornecedor «processos sem gestora» do motor «Precisa de ti»; os papéis
+        // são os de CREDIT_MANAGER_GROUPING_ROLES (LF-1862, também da Mida).
+        return ProcessManagementAccess::viewsCreditManagerGrouping(Auth::user());
     }
 
     /**
@@ -2406,9 +2408,9 @@ class ProcessManagementController extends Controller
      */
     private function unassignedQuery()
     {
-        return $this->getFilteredProposalsQuery()
-            ->whereNotIn('stage', self::COMPLETED_STAGES)
-            ->whereNull('credit_manager_id');
+        // LF-1710: a consulta vive em ProcessManagementAccess (a mesma que o
+        // motor «Precisa de ti» conta).
+        return ProcessManagementAccess::unassignedQuery(Auth::user());
     }
 
     /**
@@ -14354,6 +14356,18 @@ class ProcessManagementController extends Controller
                 }
                 $seen[$email] = true;
             }
+        }
+
+        // LF-101113 — the 2nd holder with the 1st holder's email: each holder gets
+        // their own RGPD consent request at that address, so one person would
+        // answer for both. The wizard (FundingProposalEmissionController) and
+        // SecondHolderService::add() already refuse it; Mida's
+        // create_credit_process reaches this store too.
+        if (!$isCompany && !empty($validated['has_second_holder'])
+            && strcasecmp(trim((string) ($validated['second_holder_email'] ?? '')), trim((string) $validated['client_email'])) === 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'second_holder_email' => self::SAME_HOLDER_EMAIL_MESSAGE,
+            ]);
         }
 
         // Check if mock mode is enabled
