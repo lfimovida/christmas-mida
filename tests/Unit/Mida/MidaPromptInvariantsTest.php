@@ -68,6 +68,16 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('Mida', $prompt);
     }
 
+    public function test_the_technical_role_name_stays_out_of_the_answer(): void
+    {
+        // LF-101008 (round 31, DEV 16/11): a gestora read «para o perfil de
+        // CreditTeamManager». The model needs the role; the user never sees it.
+        $prompt = $this->promptFor('CreditTeamManager');
+
+        $this->assertStringContainsString('NUNCA o escreva na resposta', $prompt);
+        $this->assertStringContainsString('«o seu perfil»', $prompt);
+    }
+
     public function test_a_follow_up_reads_the_record_again_instead_of_recalling_it(): void
     {
         // LF-101010 (round 32, DEV 16/11): the coordinator asked for the phone of a

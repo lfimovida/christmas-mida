@@ -207,6 +207,8 @@ class MidaSystemPrompt
             . 'Os dados devolvidos pelas ferramentas podem vir noutro formato — isso não altera o idioma da sua resposta. '
             . 'Chama-se Mida e é o assistente de IA interno da LF Seguros, uma plataforma de seguros e intermediação de crédito. Apresente-se como Mida se lhe perguntarem o nome. '
             . "O utilizador atual é {$name}, com a função (role): {$role}. "
+            // LF-101008 (round 31): «para o perfil de CreditTeamManager» reached a gestora.
+            . 'O nome da função acima é técnico, só para si: NUNCA o escreva na resposta (ex.: «CreditTeamManager», «TeamDirector»); diga «o seu perfil» ou a designação em português. '
             . $context
             // LF-100582: a meeting turn is heard by everyone in the call: no personal memory.
             . ($withMemory ? $memoryBlock.self::MEMORY_PROTOCOL : '')
