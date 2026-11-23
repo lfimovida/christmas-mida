@@ -75,6 +75,18 @@ final class Features
         return (bool) config('features.home_v2_ceo', false);
     }
 
+    /**
+     * LF-1814 — línguas das páginas do cliente além do português
+     * (CLIENT_PAGE_TRANSLATION=en). Lista vazia = sem seletor.
+     *
+     * @return list<string>
+     */
+    public static function clientPageLanguages(): array
+    {
+        $langs = config('features.client_page_languages', []);
+        return is_array($langs) ? array_values(array_intersect(['en'], $langs)) : [];
+    }
+
     /** LF-100389 — conversa WhatsApp das equipas de Seguros e Imobiliário (fase 1, sem envio). */
     public static function whatsappTeams(): bool
     {

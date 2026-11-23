@@ -282,6 +282,8 @@ class HandleInertiaRequests extends Middleware
                 'homeV2Ceo' => Features::homeV2Ceo(),
                 // LF-1681 — letra Geist da Plataforma 2.0 (desligada por omissão).
                 'platformV2Type' => Features::platformV2Type(),
+                // LF-1814 — línguas do seletor das páginas do cliente ([] = sem seletor).
+                'clientPageLanguages' => Features::clientPageLanguages(),
             ],
         ];
     }
