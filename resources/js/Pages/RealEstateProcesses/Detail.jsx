@@ -22,7 +22,8 @@ import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisC
 import { PRIORITY_META, PRIORITY_ORDER, formatAskingPrice, formatArea, stageOptionState, hasReachedStage, formatPercent } from "@/lib/realEstateProcess";
 import { Button } from "@/Components/ui/button";
 import TeamWhatsAppPanel from "@/Components/TeamWhatsApp/TeamWhatsAppPanel";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/Components/ui/tabs";
+import { Tabs, TabsContent } from "@/Components/ui/tabs";
+import DetailTabsBar from "@/Components/DetailTabsBar";
 import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
 import { RE_DETAIL_TABS, availableReDetailTabs, tabFromSearch, effectiveTab, urlWithTab, tabBadges, summaryTiles, stageProgress, tabForOwnerSection } from "@/lib/realEstateDetailTabs";
 
@@ -1013,19 +1014,9 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                             sem conteúdo ainda não aparece (André 18/11). */}
                         <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
                             {/* Abaixo de 1440 a barra desliza na horizontal; no telemóvel
-                                fica colada ao topo ao fazer scroll. */}
-                            <div id="re-detail-tabs" className="-mx-2 px-2 overflow-x-auto scroll-mt-4 max-lg:sticky max-lg:top-0 max-lg:z-20 max-lg:bg-secondary max-lg:py-2">
-                                <TabsList aria-label="Secções do processo" className="w-max min-w-full sm:min-w-0 justify-start bg-white shadow-sm">
-                                    {RE_DETAIL_TABS.filter((t) => detailTabs.includes(t.id)).map((t) => (
-                                        <TabsTrigger key={t.id} value={t.id} className="px-4 gap-2 hover:text-neutral-900 data-[state=active]:bg-neutral-800 data-[state=active]:text-white" data-testid={`re-tab-${t.id}`}>
-                                            {t.label}
-                                            {badges[t.id] > 0 && (
-                                                <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-accent text-accent-foreground text-xs font-bold" aria-label={`${badges[t.id]} por tratar`}>{badges[t.id]}</span>
-                                            )}
-                                        </TabsTrigger>
-                                    ))}
-                                </TabsList>
-                            </div>
+                                fica colada ao topo ao fazer scroll (DetailTabsBar, partilhada
+                                com a proposta de seguro e a apólice). */}
+                            <DetailTabsBar id="re-detail-tabs" tabs={RE_DETAIL_TABS} available={detailTabs} badges={badges} ariaLabel="Secções do processo" testIdPrefix="re-tab-" />
 
                             {/* Resumo — o que estava no topo da página + «O que falta». */}
                             <TabsContent value="resumo" forceMount className="mt-6 space-y-6 data-[state=inactive]:hidden">
