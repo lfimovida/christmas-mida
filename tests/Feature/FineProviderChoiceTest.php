@@ -222,6 +222,41 @@ class FineProviderChoiceTest extends TestCase
         $this->assertSame(12000, $mistral['max_tokens'], 'the open-provider options, not the Azure ones');
     }
 
+    /**
+     * LF-101134 a1 (t40, MED) — FINE_TOKENS_PER_MINUTE is the slice of AZURE's
+     * deployment. Azure gets a 429 on part 1 (its window is full: the very case
+     * the fallback is for), so Mistral reads part 1 again and parts 2 and 3:
+     * none of them waits for, or reserves in, Azure's window. Before the fix
+     * every Mistral part was paced like an Azure one (~60 s each, or the FINE
+     * stopped half read at the deadline).
+     */
+    public function test_after_an_azure_429_the_mistral_parts_are_not_paced_by_azures_quota(): void
+    {
+        $this->azureFirstMistralSecond();
+        config(['services.fine.tokens_per_minute' => 1500, 'services.fine.chunk_max_chars' => 1000,
+            'services.fine.skip_repayment_tables' => false, 'services.fine.part_min_seconds' => 0,
+            'services.fine.total_budget_seconds' => 0]);
+        \Illuminate\Support\Facades\Cache::forget('fine:tokens-per-minute-window');
+        Http::fake(function (Request $request) {
+            return str_contains($request->url(), 'mistral.ai')
+                ? self::ok()
+                : Http::response(['error' => ['message' => 'rate limited']], 429, ['Retry-After' => '30']);
+        });
+        $sleeps = new \ArrayObject();
+        [$provider, $fallback] = MidaProviderFactory::forFine(['maxTokens' => 4000], ['maxTokens' => 12000]);
+        $this->assertSame(['azure', 'mistral'], [$provider->name(), $fallback?->name()]);
+        $service = new FineExtractionService($provider, new FineFieldMapper(), fn (float $s) => $sleeps->append($s), $fallback);
+
+        $result = $service->extractFromPdf($this->stubPdf(pages: 3, charsPerPage: 900));
+
+        $this->assertSame('mistral_fallback', $result['ai_provider']);
+        $this->assertSame(3, $result['coverage']['parts_read'] ?? null, 'every part was read');
+        $this->assertSame(['azure' => 1, 'mistral' => 3, 'fireworks' => 0], $this->calls());
+        $this->assertSame([], $sleeps->getArrayCopy(), 'no FINE_TOKENS_PER_MINUTE wait while Mistral reads');
+        $window = (array) \Illuminate\Support\Facades\Cache::get('fine:tokens-per-minute-window', []);
+        $this->assertCount(1, $window, 'only the Azure attempt of part 1 sits in Azure\'s window');
+    }
+
     public function test_without_the_env_an_azure_failure_is_still_the_error(): void
     {
         config(['services.mida.fine_provider' => 'azure', 'services.mida.fine_fallback' => 'azure',
