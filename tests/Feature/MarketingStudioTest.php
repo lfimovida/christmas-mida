@@ -1048,4 +1048,59 @@ class MarketingStudioTest extends TestCase
         $this->assertSame('flux-2-pro', $row->model);
         $this->assertCount(1, $row->files);
     }
+
+    public function test_lf101136_an_unconfigured_primary_goes_straight_to_the_fallback(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image.api_key' => '']);
+        Http::fake(['backup.services.ai.azure.com/*' => Http::response(['data' => [['b64_json' => base64_encode(self::png())]]])]);
+        $generator = $this->realGenerator();
+        $this->assertTrue($generator->available());
+        $this->assertSame('flux-2-pro', $generator->model(), 'the reservation names the model that will draw');
+        $ceo = $this->person('CEO');
+
+        $id = $this->ask($ceo)->assertStatus(202)->json('id');
+
+        $row = MarketingStudioGeneration::findOrFail($id);
+        $this->assertSame('completed', $row->status);
+        $this->assertSame('flux-2-pro', $row->model, 'reserved and recorded under the model that can draw');
+        Http::assertNotSent(fn (HttpRequest $r) => str_contains($r->url(), 'studio.openai.azure.com'));
+    }
+
+    public function test_lf101136_a_fallback_without_a_key_leaves_the_primary_error_and_calls_nothing_else(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image_fallback.api_key' => '']);
+        Http::fake([
+            'studio.openai.azure.com/*' => Http::response(['error' => ['code' => 'server_error']], 503),
+            'backup.services.ai.azure.com/*' => Http::response(['data' => [['b64_json' => base64_encode(self::png())]]]),
+        ]);
+
+        try {
+            $this->realGenerator()->generate('prompt', 1, '1024x1024');
+            $this->fail('expected a failure');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIImageGenerator::FAILED_MESSAGE, $e->getMessage());
+        }
+        Http::assertNotSent(fn (HttpRequest $r) => str_contains($r->url(), 'backup.services.ai.azure.com'));
+    }
+
+    public function test_lf101136_the_time_limit_covers_both_providers(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image.timeout' => 600, 'services.marketing_studio.image_fallback.timeout' => 400]);
+        Http::fake(['studio.openai.azure.com/*' => Http::response(['data' => [['b64_json' => base64_encode(self::png())]]])]);
+        $this->realGenerator();
+        $ceo = $this->person('CEO');
+
+        try {
+            set_time_limit(30);
+            $row = app(MarketingStudioService::class)->request($ceo, ['format' => 'post', 'prompt' => 'Com limite', 'variations' => 1]);
+            app(MarketingStudioService::class)->generate($row->id, $row->generation);
+            // 600 (primário) + 400 (segunda via) + 60
+            $this->assertSame(1060, (int) ini_get('max_execution_time'));
+        } finally {
+            set_time_limit(0);
+        }
+    }
 }
