@@ -52,6 +52,25 @@ class MidaPromptInvariantsTest extends TestCase
         }
     }
 
+    /**
+     * LF-1946 (t41): the FINE and the bank comparison live in a credit process (/processos detail),
+     * so they are named only to who opens /processos; the credit simulator opens to every profile.
+     */
+    public function test_fine_and_bank_comparison_are_named_only_to_who_opens_processes(): void
+    {
+        $agent = MidaEvalGrader::fakeUser('RealEstateAgent');
+        $this->assertFalse(\App\Support\ProcessManagementAccess::allows($agent), 'premise');
+        $prompt = $this->promptFor('RealEstateAgent');
+        $this->assertStringNotContainsString('FINE, comparação de propostas', $prompt);
+        $this->assertStringNotContainsString('comparação de propostas', $prompt);
+        $this->assertStringContainsString('multirriscos exigido pelo banco num crédito à habitação (simulador de crédito)', $prompt);
+
+        foreach (['Consultant', 'CreditManager', 'CEO'] as $role) {
+            $this->assertTrue(\App\Support\ProcessManagementAccess::allows(MidaEvalGrader::fakeUser($role)), "premise: {$role}");
+            $this->assertStringContainsString('num processo de crédito (FINE, comparação de propostas, simulador de crédito)', $this->promptFor($role), $role);
+        }
+    }
+
     private function promptFor(string $role, string $name = 'Ana Ferreira'): string
     {
         $user = MidaEvalGrader::fakeUser($role, $name);
