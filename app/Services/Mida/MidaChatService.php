@@ -1149,6 +1149,26 @@ class MidaChatService
         return $merged;
     }
 
+    /**
+     * Data rows a model answer lists: list lines plus markdown table rows, without each
+     * table's header and its |---| separator (a 3-of-5 table must not count as 5).
+     */
+    private static function listedItems(string $content): int
+    {
+        $items = 0;
+        $separators = 0;
+        foreach (preg_split('/\R/u', $content) as $line) {
+            $line = trim($line);
+            if (preg_match('/^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$/u', $line)) {
+                $separators++;
+            } elseif (preg_match('/^(\||[-*•]\s|\d+[.)]\s)/u', $line)) {
+                $items++;
+            }
+        }
+
+        return max(0, $items - $separators);
+    }
+
     /** Model synthesis is indivisible; server-owned source rows remain separable. */
     private function responseFragments(#[\SensitiveParameter] ?array $final, #[\SensitiveParameter] array $sources, array $dependencies, array $memoryVersions, array $toolEvidence = []): array
     {
@@ -1162,7 +1182,7 @@ class MidaChatService
         // answer is linked to every row's process and receipt, so withdrawing
         // any of them hides the answer and the remaining rows show again
         // (MidaFragmentStore::prepareMessages).
-        $listed = $rows !== [] && preg_match_all('/^\s*(\||[-*•]\s|\d+[.)]\s)/mu', $content) >= count($rows);
+        $listed = $rows !== [] && self::listedItems($content) >= count($rows);
         if ($content !== '') {
             $fragments[] = ['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $content]
                 + ($listed ? ['kind' => 'answer'] : []);

@@ -102,7 +102,13 @@ class MidaListNoRepeatTest extends TestCase
 
     public static function unlistedAnswers(): array
     {
-        return ['empty answer' => [''], 'prose without the list' => ['Encontrei dois processos.']];
+        return ['empty answer' => [''], 'prose without the list' => ['Encontrei dois processos.'],
+            // a2 (t42) on e27d3bf7e: the header and |---| must not count as rows, so a table
+            // showing 2 of the 3 rows keeps the row lines (none of them is hidden).
+            'table with a header showing 2 of 3 rows' => ["| Processo | Titular |
+|---|---|
+| LF-LIST-A | Synthetic Holder Alpha |
+| LF-LIST-B | Synthetic Holder Beta |"]];
     }
 
     #[DataProvider('unlistedAnswers')]
