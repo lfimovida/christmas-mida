@@ -31,8 +31,11 @@ final class MonthlyLimitSettings
                     'payload' => ['threshold' => $threshold, 'basis' => $basis, 'reference' => 'user:'.$user->id]]],
             ], JSON_THROW_ON_ERROR));
 
-            // Same list as Email Settings; is_enabled is never touched here.
-            $this->setting()?->update(['recipient_type' => 'roles', 'recipient_roles' => array_values(array_intersect(self::ROLES, $roles))]);
+            // Same list as Email Settings; is_enabled is never touched here. Specific emails already set
+            // there are kept (type becomes «mixed»), never silently dropped.
+            $setting = $this->setting();
+            $setting?->update(['recipient_type' => in_array($setting->recipient_type, ['emails', 'mixed'], true) ? 'mixed' : 'roles',
+                'recipient_roles' => array_values(array_intersect(self::ROLES, $roles))]);
         });
     }
 
@@ -56,7 +59,7 @@ final class MonthlyLimitSettings
         return [
             'currency' => self::CURRENCY,
             'current' => $current ? array_intersect_key($current, array_flip(['from', 'threshold', 'basis'])) : null,
-            'roles' => array_values(array_intersect(self::ROLES, $setting?->recipient_type === 'roles' ? ($setting->recipient_roles ?? []) : [])),
+            'roles' => array_values(array_intersect(self::ROLES, in_array($setting?->recipient_type, ['roles', 'mixed'], true) ? ($setting->recipient_roles ?? []) : [])),
             'delivery' => 'disabled',
             'history' => $changes->map(fn ($c) => ['at' => $c['at'], 'from' => $c['from'], 'threshold' => $c['threshold'],
                 'basis' => $c['basis'], 'by' => $names[$c['user_id']] ?? null])->values()->all(),

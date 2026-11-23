@@ -1779,7 +1779,9 @@ Route::middleware('auth')->group(function () {
     Route::middleware('verified')->prefix('mida/financeiro')->group(function () {
         Route::get('/', [\App\Http\Controllers\MidaMeetingController::class, 'finance'])->name('mida-meetings.finance');
         Route::get('/estado', [\App\Http\Controllers\MidaMeetingController::class, 'financeState'])->name('mida-meetings.finance-state');
-        Route::post('/limite', [\App\Http\Controllers\MidaMeetingController::class, 'financeLimit'])->name('mida-meetings.finance-limit');
+        // LF-1922: fixed roles on the route; the controller still asks MidaMeetingFinancePolicy::update.
+        Route::post('/limite', [\App\Http\Controllers\MidaMeetingController::class, 'financeLimit'])
+            ->middleware('role:CEO|SuperAdmin')->name('mida-meetings.finance-limit');
     });
 
     // LF-100512 — «Reuniões da Mida». Quem entra decide a MidaMeetingPolicy

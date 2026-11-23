@@ -165,6 +165,25 @@ final class MidaFinanceMonthlyLimitTest extends TestCase
         $this->assertSame([], $this->setting()->recipient_roles);
     }
 
+    public function test_specific_emails_already_set_in_email_settings_are_kept(): void
+    {
+        $this->setting()->update(['recipient_type' => 'emails', 'recipient_emails' => ['financeiro@invalid.example']]);
+        $this->actingAs($this->user('CEO'))->post(route('mida-meetings.finance-limit'), ['threshold' => '50', 'basis' => 'estimated', 'roles' => ['SuperAdmin']])
+            ->assertSessionHasNoErrors();
+
+        $setting = $this->setting()->fresh();
+        $this->assertSame('mixed', $setting->recipient_type);
+        $this->assertSame(['financeiro@invalid.example'], $setting->recipient_emails);
+        $this->assertSame(['SuperAdmin'], $setting->recipient_roles);
+        $this->assertFalse($setting->is_enabled);
+        $this->assertSame(['SuperAdmin'], app(MonthlyLimitSettings::class)->state()['roles']);
+    }
+
+    public function test_the_route_itself_declares_the_finance_roles(): void
+    {
+        $this->assertContains('role:CEO|SuperAdmin', app('router')->getRoutes()->getByName('mida-meetings.finance-limit')->gatherMiddleware());
+    }
+
     public function test_finance_state_does_not_leak_record_identities(): void
     {
         $this->actingAs($this->user('CEO'))->post(route('mida-meetings.finance-limit'), ['threshold' => '50', 'basis' => 'estimated', 'roles' => []]);
