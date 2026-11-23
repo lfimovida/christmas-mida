@@ -357,6 +357,44 @@ class MidaPlatformMapTest extends TestCase
     }
 
     /**
+     * LF-1944 (Francisco, DEV 23/11): ao Agente Imobiliário sem a área de seguros a Mida oferecia os
+     * simuladores de seguros (404 para ele; /simular só lhe mostra o crédito) e nomeava /processos,
+     * que ele não abre. O mapa segue o que a plataforma oferece ao papel.
+     */
+    public function test_insurance_simulators_are_only_offered_with_the_insurance_area(): void
+    {
+        foreach (['RealEstateAgent', 'Consultant', 'CEO'] as $role) {
+            $without = $this->mapFor($role, false);
+            $this->assertStringNotContainsString('simuladores Vida Pleno', $without, $role);
+            $this->assertNotContains('/simular', $this->mapPaths($without), $role);
+            $this->assertNotContains('/simulacoes', $this->mapPaths($without), $role);
+
+            $with = $this->mapFor($role, true);
+            $this->assertStringContainsString('Seguros → /simular, /simulacoes (simuladores Vida Pleno', $with, $role);
+        }
+    }
+
+    public function test_the_real_estate_line_names_processos_only_to_who_opens_it(): void
+    {
+        $agent = MidaEvalGrader::fakeUser('RealEstateAgent');
+        $this->assertFalse(\App\Support\ProcessManagementAccess::allows($agent), 'premise: the agent has no /processos');
+        $this->assertTrue(\App\Http\Controllers\RealEstateProcessController::canOpen($agent), 'premise: the agent opens /imobiliario/processos');
+        foreach ([true, false] as $insurance) {
+            $map = $this->mapFor('RealEstateAgent', $insurance);
+            $this->assertNotContains('/processos', $this->mapPaths($map));
+            $this->assertNotContains('/processos/detalhe/{numero}', $this->mapPaths($map));
+            $this->assertStringContainsString('NÃO são os processos de crédito)', $map);
+        }
+
+        $both = array_values(array_filter([...\App\Models\RealEstateProcess::allowedRoles()],
+            fn ($role) => \App\Support\ProcessManagementAccess::allows(MidaEvalGrader::fakeUser($role))));
+        $this->assertNotEmpty($both, 'premise: some role opens both');
+        foreach ($both as $role) {
+            $this->assertStringContainsString('NÃO são os processos de crédito de /processos)', $this->mapFor($role), $role);
+        }
+    }
+
+    /**
      * LF-100969 — ronda 14: «como ponho a Mida a gravar uma reunião do Teams»
      * dava «não encontrei no manual» à CEO. Os passos vão na linha das
      * reuniões, e só para quem as abre (MidaMeetingAccess).
