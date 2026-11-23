@@ -65,8 +65,11 @@ const canTakeFocus = (element) => !!element && element !== document.body && elem
  * Escape counts as «Cancelar».
  *
  * On close the focus goes back to the element that had it when the dialog
- * opened, if it is still on the page and enabled; otherwise nothing else gets
- * it. Radix only returns it to a Dialog.Trigger, and these dialogs have none.
+ * opened, if it is still on the page and enabled and nothing else took the
+ * focus meanwhile; otherwise it is left alone. Radix only returns it to a
+ * Dialog.Trigger, and these dialogs have none. A caller that moves the focus
+ * after the answer does it once the dialog has gone (an effect): a focus()
+ * while the dialog is still mounted is pulled back into it by its focus trap.
  */
 export function DialogShell({ title, description, onCancel, children, footer, wide = false }) {
     // Read once, on the first render: by the first effect Radix has moved the focus inside.
@@ -91,6 +94,9 @@ export function DialogShell({ title, description, onCancel, children, footer, wi
         // Taken over by a chained question (or nothing to return): leave the focus alone.
         if (!handover.current || closingOpener !== handover.current) return;
         closingOpener = null;
+        // Only a lost focus comes back: what the caller focused after the answer keeps it.
+        const active = document.activeElement;
+        if (active && active !== document.body) return;
         if (canTakeFocus(opener)) opener.focus();
     };
 

@@ -276,6 +276,16 @@ test('a dialog opened with nothing focused does not send the focus to an older o
     await page.close();
 });
 
+test('a caller that moves the focus once the dialog closes keeps that focus', async () => {
+    const page = await fixture();
+    for (const close of [() => page.keyboard.press('Escape'), () => page.locator('[role="dialog"]').getByRole('button', { name: 'Continuar' }).click()]) {
+        await openFrom(page, '#foca-depois');
+        await close();
+        assert.equal(await focusAfterClose(page), '#alvo');
+    }
+    await page.close();
+});
+
 test('DialogShell used directly (e.g. «Registar oferta»): Esc and its own button return to the opener', async () => {
     const page = await fixture();
     await openFrom(page, '#shell');
@@ -296,7 +306,30 @@ const insuranceProps = (state) => ({
     insuranceType: 'Vida',
     signedAt: state === 'accepted' ? '2026-11-20T10:00:00+00:00' : null,
 });
-const insurance = (state) => open(htmlOf(insuranceJs, `window.__INITIAL_PROPS__ = ${JSON.stringify(insuranceProps(state))};`), 'main');
+const insurance = (state, extra = {}) => open(htmlOf(insuranceJs, `window.__INITIAL_PROPS__ = ${JSON.stringify({ ...insuranceProps(state), ...extra })};`), 'main');
+// LF-1773 — «Como prefere ser contactado?» on the policyholder's link, with the answers in force.
+const withContact = (answers) => ({
+    contact: {
+        questions: { email: 'Podemos contactá-lo por email?', whatsapp: 'Podemos contactá-lo por WhatsApp?' },
+        answers,
+        email: 'ana@example.pt',
+        phone: '+351 912 345 678',
+        proposalState: { cancellable: true },
+        clientAnsweredAt: null,
+        savedAt: null,
+    },
+});
+const firstQuestion = '[aria-labelledby="rgpd-contact-q-email"] [role="radio"]';
+const isFocused = (page, selector) => page.evaluate((sel) => document.activeElement === document.querySelector(sel), selector);
+// «Não aceito» by the keyboard, a NIF, Enter.
+async function refuseWithNif(page) {
+    await page.getByRole('button', { name: 'Não aceito' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]');
+    await page.waitForTimeout(100);
+    await page.keyboard.type('123456789');
+    await page.keyboard.press('Enter');
+}
 
 test('insurance page: «Voltar» and Esc on «Não aceito» return to «Não aceito»', async () => {
     const page = await insurance('pending');
@@ -360,5 +393,34 @@ test('insurance page: a wrong NIF on the withdrawal still focuses the NIF field 
     await page.evaluate(() => window.__finish({ errors: { nif: 'O NIF não confere com o da pessoa deste consentimento.' } }));
     await page.waitForSelector('#withdraw_nif_error');
     assert.equal(await focusAfterClose(page), '#withdraw_nif');
+    await page.close();
+});
+
+test('insurance page: «Não aceito» with a contact answer missing ends on the first question, with its error, as «Aceito» does', async () => {
+    // Email changed to «Não», WhatsApp still unanswered.
+    const page = await insurance('pending', withContact({ email: true, whatsapp: null }));
+    await page.locator('[aria-labelledby="rgpd-contact-q-email"]').getByRole('radio', { name: 'Não' }).click();
+    await refuseWithNif(page);
+    await focusAfterClose(page);
+    assert.ok(await page.isVisible('#rgpd-contact-error'), 'the missing answer is said');
+    assert.ok(await isFocused(page, firstQuestion), `focus on the first question, not ${await page.evaluate(() => document.activeElement?.textContent || document.activeElement?.tagName)}`);
+    assert.deepEqual(await page.evaluate(() => window.__visits.map((v) => v.url)), [], 'nothing posted');
+
+    // The same answer missing on «Aceito» (no dialog): the same place.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.check('#terms_accepted');
+    await page.getByRole('button', { name: 'Aceito', exact: true }).click();
+    await page.waitForTimeout(150);
+    assert.ok(await isFocused(page, firstQuestion), 'premise: «Aceito» ends on the first question');
+    await page.close();
+});
+
+test('insurance page: «Não aceito» with both contact answers «Não» ends on the warning\'s safe choice', async () => {
+    const page = await insurance('pending', withContact({ email: true, whatsapp: false }));
+    await page.locator('[aria-labelledby="rgpd-contact-q-email"]').getByRole('radio', { name: 'Não' }).click();
+    await refuseWithNif(page);
+    await page.waitForSelector('[data-testid="contact-refuse-all-warning"]');
+    assert.equal(await focusAfterClose(page), 'BUTTON «Escolher uma forma de contacto»');
+    assert.deepEqual(await page.evaluate(() => window.__visits.map((v) => v.url)), [], 'nothing posted before the warning is answered');
     await page.close();
 });
