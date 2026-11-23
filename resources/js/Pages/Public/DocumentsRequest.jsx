@@ -10,69 +10,102 @@ import { maybeCompressImage } from "@/lib/compressImage";
 import { financingTypeLabel } from "@/lib/financingTypes";
 import PortalAutoFetch from "@/Components/PortalRobot/PortalAutoFetch";
 import { identityAllCc, identitySlotTargets, uploadsForTarget } from "@/lib/identitySlot";
+import LanguagePicker from "@/Components/ClientPage/LanguagePicker";
+import TranslationNotice from "@/Components/ClientPage/TranslationNotice";
+import { ClientPageLanguageProvider, useT } from "@/i18n/useClientPageLanguage";
+import dict from "@/i18n/documentsRequest";
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024; // 16MB — matches server max:16384 and PHP upload_max_filesize
-const SIZE_ERROR_MESSAGE = "O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.";
 
 // "Como obter" guidance for documents the client has to fetch from official
 // portals, keyed by the exact required-document title (see the seeder). Add
 // entries here to give step-by-step help + links for other documents too.
+// LF-1814: os passos e as ligações são chaves do dicionário (howto.<id>.N).
 const DOC_INSTRUCTIONS = {
     // LF-100418 (LF-205) — as Notas do Crédito Pessoal dão o link do formulário
     // do Banco de Portugal e dizem que se entra com as credenciais do Portal
     // das Finanças; o subtítulo («No portal do Banco de Portugal.») não levava
     // o cliente lá. O documento é o mesmo em todos os tipos de financiamento.
     "Mapa de Responsabilidades do Banco de Portugal": {
-        links: [{ url: "https://www.bportugal.pt/area-cidadao/formulario/227", label: "Banco de Portugal — Mapa de Responsabilidades" }],
-        steps: [
-            "Abre o formulário do Mapa de Responsabilidades no site do Banco de Portugal (ligação abaixo).",
-            "Entra com as tuas credenciais do Portal das Finanças (NIF + senha de acesso).",
-            "Descarrega o mapa em PDF e carrega-o aqui no campo de quem o entrega.",
-        ],
+        id: "bdp",
+        links: [{ url: "https://www.bportugal.pt/area-cidadao/formulario/227", label: "howto.bdp.link" }],
     },
     "Declaração de IRS + Nota de Liquidação": {
-        links: [{ url: "https://www.portaldasfinancas.gov.pt", label: "Portal das Finanças" }],
-        steps: [
-            "Entra no Portal das Finanças e autentica-te (NIF + senha de acesso ou Chave Móvel Digital).",
-            "Descarrega a última declaração de IRS entregue e a respetiva Nota de Liquidação, em PDF.",
-            "Carrega aqui os dois documentos — podes adicionar vários ficheiros no mesmo campo.",
-        ],
+        id: "irs",
+        links: [{ url: "https://www.portaldasfinancas.gov.pt", label: "howto.link.financas" }],
     },
     "Certidão Predial Negativa – AT": {
-        links: [{ url: "https://www.portaldasfinancas.gov.pt", label: "Portal das Finanças" }],
-        steps: [
-            "Entra no Portal das Finanças e autentica-te (NIF + senha de acesso ou Chave Móvel Digital).",
-            "Procura por «Obter Certidões» e pede a certidão de inexistência de prédios (certidão negativa).",
-            "Descarrega o PDF e carrega-o aqui no campo de quem o entrega.",
-        ],
+        id: "predial",
+        links: [{ url: "https://www.portaldasfinancas.gov.pt", label: "howto.link.financas" }],
     },
     "Certidão de Não Dívida – AT e Segurança Social": {
+        id: "naodivida",
         links: [
-            { url: "https://www.portaldasfinancas.gov.pt", label: "Portal das Finanças" },
-            { url: "https://www.seg-social.pt", label: "Segurança Social Direta" },
-        ],
-        steps: [
-            "Nas Finanças: autentica-te e pede a «Certidão de Dívida e Não Dívida à Autoridade Tributária». Descarrega o PDF.",
-            "Na Segurança Social Direta: autentica-te e pede a «Declaração de Situação Contributiva». Descarrega o PDF.",
-            "Carrega aqui os dois documentos — podes adicionar vários ficheiros no mesmo campo.",
+            { url: "https://www.portaldasfinancas.gov.pt", label: "howto.link.financas" },
+            { url: "https://www.seg-social.pt", label: "howto.link.ss" },
         ],
     },
     "Certidão de Domicílio Fiscal – AT": {
-        links: [{ url: "https://www.portaldasfinancas.gov.pt", label: "Portal das Finanças" }],
-        steps: [
-            "Entra no Portal das Finanças e autentica-te (NIF + senha de acesso ou Chave Móvel Digital).",
-            "Procura por «Comprovativo de Morada Fiscal» / domicílio fiscal e gera o comprovativo.",
-            "Descarrega o PDF e carrega-o aqui no campo de quem o entrega.",
-        ],
+        id: "domicilio",
+        links: [{ url: "https://www.portaldasfinancas.gov.pt", label: "howto.link.financas" }],
     },
 };
+const HOWTO_STEPS = [1, 2, 3];
+
+// Os erros locais podem ser traduzidos a cada render. As mensagens do
+// servidor já vêm traduzidas no idioma que estava ativo ao enviar o pedido.
+function useDocumentError() {
+    const { t, lang } = useT(dict);
+    const [error, setError] = useState(null);
+    const currentLang = useRef(lang);
+
+    useEffect(() => {
+        currentLang.current = lang;
+        setError((previous) => (previous?.lang && previous.lang !== lang ? null : previous));
+    }, [lang]);
+
+    const onRequestError = (field, fallbackKey) => {
+        const requestLang = currentLang.current;
+        return (errors) => {
+            const message = errors?.[field];
+        if (!message || requestLang !== currentLang.current) {
+            setError({ key: fallbackKey });
+            return;
+        }
+
+        setError({ message, lang: requestLang });
+    };
+
+    };
+
+    return {
+        message: error?.key ? t(error.key) : error?.lang === lang ? error.message : null,
+        clear: () => setError(null),
+        show: (key) => setError({ key }),
+        onRequestError,
+    };
+}
+
+// LF-1814: o que a equipa escreveu à mão (nota da devolução, nota de um
+// ficheiro) fica em português; noutra língua diz-se que não foi traduzido.
+function TeamWritten({ children, className, as: Tag = "p" }) {
+    const { t, lang } = useT(dict);
+    return (
+        <Tag className={className}>
+            <span lang="pt-PT">{children}</span>
+            {lang !== "pt" && <span className="mt-0.5 block text-xs italic opacity-80">{t("team_written")}</span>}
+        </Tag>
+    );
+}
 
 function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holderName, uploaded = [], onFile, disabled, ccSide = null, sideLabel = null, singleFile = false, showRejections = false }) {
     const fileInputRef = useRef(null);
     const [isUploading, setIsUploading] = useState(false);
     const [removingId, setRemovingId] = useState(null);
     const [confirmId, setConfirmId] = useState(null);
-    const [errorMessage, setErrorMessage] = useState(null);
+    const { message: errorMessage, clear, show, onRequestError } = useDocumentError();
+    const { t, rich } = useT(dict);
+    const b = { b: (c) => <strong>{c}</strong> };
 
     // A slot can hold several files — upload each selected file in turn.
     // Images are compressed client-side (large phone photos shrink from ~8MB
@@ -82,7 +115,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
     const uploadFiles = async (fileList) => {
         const files = Array.from(fileList || []);
         if (!files.length || disabled) return;
-        setErrorMessage(null);
+        clear();
         setIsUploading(true);
         for (const original of files) {
             let file = original;
@@ -92,14 +125,14 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                     file = await maybeCompressImage(file);
                 } catch (err) {
                     if (err?.imageTooLarge) {
-                        setErrorMessage(SIZE_ERROR_MESSAGE);
+                        show("upload.size_error");
                         continue;
                     }
                     // Other compression errors fall through — maybeCompressImage
                     // already returns the original file in that case.
                 }
             } else if (file.size > MAX_UPLOAD_BYTES) {
-                setErrorMessage(SIZE_ERROR_MESSAGE);
+                show("upload.size_error");
                 continue;
             }
 
@@ -112,7 +145,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                 router.post(route("public.docs.upload", { token }), formData, {
                     forceFormData: true,
                     preserveScroll: true,
-                    onError: (errors) => setErrorMessage(errors?.file || "Falha ao enviar."),
+                    onError: onRequestError("file", "upload.failed"),
                     onFinish: resolve,
                 });
             });
@@ -123,12 +156,12 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
 
     const removeFile = (documentId) => {
         if (disabled) return;
-        setErrorMessage(null);
+        clear();
         setRemovingId(documentId);
         router.delete(route("public.docs.delete", { token }), {
             data: { document_id: documentId },
             preserveScroll: true,
-            onError: (errors) => setErrorMessage(errors?.file || "Falha ao remover."),
+            onError: onRequestError("file", "remove.failed"),
             onFinish: () => setRemovingId(null),
         });
     };
@@ -147,9 +180,9 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                 <div className="flex items-start gap-2 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
                     <span>✅</span>
                     <div className="text-sm text-green-800">
-                        <strong>{onFile.type_label}</strong> — já recebido
+                        {rich("slot.received", b, { type: onFile.type_label })}
                         <p className="text-xs text-green-700 mt-0.5">
-                            Já entregaste este documento ao teu consultor no início do processo. Não precisas de o enviar novamente.
+                            {t("slot.received_note")}
                         </p>
                     </div>
                 </div>
@@ -189,20 +222,20 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                     // know which file is being talked about.
                     const actions = confirmId === f.id ? (
                         <>
-                            <span className="text-xs text-neutral-700 whitespace-nowrap">Remover? É permanente.</span>
+                            <span className="text-xs text-neutral-700 whitespace-nowrap">{t("slot.confirm_remove")}</span>
                             <button
                                 type="button"
                                 onClick={() => { setConfirmId(null); removeFile(f.id); }}
                                 className="text-xs font-bold text-red-600 hover:text-red-700 whitespace-nowrap"
                             >
-                                Sim
+                                {t("slot.yes")}
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setConfirmId(null)}
                                 className="text-xs text-neutral-600 hover:text-neutral-800 whitespace-nowrap"
                             >
-                                Não
+                                {t("slot.no")}
                             </button>
                         </>
                     ) : (
@@ -213,9 +246,9 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="text-xs font-semibold text-brand-linkedin hover:underline whitespace-nowrap"
-                                    title="Abrir numa nova aba"
+                                    title={t("slot.view_title")}
                                 >
-                                    👁 Ver
+                                    {t("slot.view")}
                                 </a>
                             )}
                             {!disabled && !lockedByTeam && (
@@ -235,9 +268,9 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                             : 'text-xs text-red-600 hover:text-red-700'
                                     }`}
                                     disabled={removingId === f.id}
-                                    title={rejected ? 'Remove este ficheiro e carrega o novo por baixo' : 'Remover documento'}
+                                    title={rejected ? t("slot.remove_replace_title") : t("slot.remove_title")}
                                 >
-                                    {removingId === f.id ? "A remover…" : (rejected ? "Remover e enviar outro" : "✕ Remover")}
+                                    {removingId === f.id ? t("slot.removing") : (rejected ? t("slot.remove_replace") : t("slot.remove"))}
                                 </button>
                             )}
                         </>
@@ -250,8 +283,8 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     <span>{rejected ? '⚠️' : (f.submitted === false ? '🕒' : '✅')}</span>
                                     <span className={`text-sm truncate ${rejected ? 'text-red-800 font-semibold' : (f.submitted === false ? 'text-amber-800' : 'text-green-800')}`} title={f.name}>
                                         {f.name}
-                                        {f.is_identity && !rejected && <span className="ml-1 text-xs text-green-700">· do início do processo</span>}
-                                        {f.submitted === false && !rejected && <span className="ml-1 text-xs font-semibold">· por submeter</span>}
+                                        {f.is_identity && !rejected && <span className="ml-1 text-xs text-green-700">{t("slot.from_start")}</span>}
+                                        {f.submitted === false && !rejected && <span className="ml-1 text-xs font-semibold">{t("slot.not_submitted")}</span>}
                                     </span>
                                 </div>
                                 {!rejected && (
@@ -271,19 +304,20 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                             {lockedByTeam && !disabled && (
                                 <p className="text-xs text-green-700 leading-snug">
                                     {f.staff_upload && f.review_status !== 'approved'
-                                        ? 'Adicionado pela nossa equipa — não pode ser removido.'
-                                        : 'Em análise pela nossa equipa — já não pode ser removido.'}
+                                        ? t("slot.locked_staff")
+                                        : t("slot.locked_review")}
+                                    {" "}
                                     {singleFile
-                                        ? ' Para o substituir, fala com o teu consultor.'
-                                        : ' Podes enviar outra versão em «+ Adicionar mais».'}
+                                        ? t("slot.replace_single")
+                                        : t("slot.replace_more")}
                                 </p>
                             )}
 
                             {rejected && (
                                 <>
-                                    <p className="text-xs font-bold text-red-800 uppercase tracking-wide">A corrigir</p>
+                                    <p className="text-xs font-bold text-red-800 uppercase tracking-wide">{t("slot.to_fix")}</p>
                                     {f.review_note && (
-                                        <p className="text-xs text-red-800 leading-snug">{f.review_note}</p>
+                                        <TeamWritten className="text-xs text-red-800 leading-snug">{f.review_note}</TeamWritten>
                                     )}
                                     <div className="flex items-center justify-end gap-3 flex-wrap mt-1">{actions}</div>
                                 </>
@@ -305,12 +339,12 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     : "bg-accent text-accent-foreground hover:opacity-90"
                             }`}
                         >
-                            {isUploading ? "A enviar…" : uploaded.length ? "+ Adicionar mais" : (ccSide === 'front' ? "Carregar frente" : ccSide === 'back' ? "Carregar verso" : "Carregar")}
+                            {isUploading ? t("slot.uploading") : uploaded.length ? t("slot.add_more") : (ccSide === 'front' ? t("slot.upload_front") : ccSide === 'back' ? t("slot.upload_back") : t("slot.upload"))}
                         </button>
                     ) : (
                         disabled && uploaded.length === 0 && (
                             <div className="bg-white border-2 border-dashed border-neutral-200 rounded-lg px-3 py-2">
-                                <span className="text-sm text-neutral-600">Sem ficheiro</span>
+                                <span className="text-sm text-neutral-600">{t("slot.no_file")}</span>
                             </div>
                         )
                     )}
@@ -336,7 +370,9 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
  */
 function PropertyDocumentsSection({ token, propertyRequest }) {
     const [sending, setSending] = useState(false);
-    const [error, setError] = useState(null);
+    const { message: error, clear, onRequestError } = useDocumentError();
+    const { t, rich } = useT(dict);
+    const b = { b: (c) => <strong>{c}</strong> };
     const slots = propertyRequest.slots || [];
     const canUpload = !!propertyRequest.canUpload;
     const required = slots.filter((s) => s.is_required);
@@ -346,10 +382,10 @@ function PropertyDocumentsSection({ token, propertyRequest }) {
     const send = () => {
         if (sending || !anyFile) return;
         setSending(true);
-        setError(null);
+        clear();
         router.post(route("public.docs.property-submit", { token }), {}, {
             preserveScroll: true,
-            onError: (errors) => setError(errors?.property_submit || "Não foi possível enviar. Tenta novamente."),
+            onError: onRequestError("property_submit", "property.send_failed"),
             onFinish: () => setSending(false),
         });
     };
@@ -358,17 +394,17 @@ function PropertyDocumentsSection({ token, propertyRequest }) {
         <section id="imovel" className="min-w-0 scroll-mt-4 border-2 border-accent rounded-2xl p-3 sm:p-6 my-8">
             <div className="text-center mb-5">
                 <div className="inline-block bg-accent rounded-full px-6 py-2">
-                    <h3 className="text-black font-black text-lg sm:text-xl">Imóvel</h3>
+                    <h3 className="text-black font-black text-lg sm:text-xl">{t("property.title")}</h3>
                 </div>
                 <p className="text-neutral-800 mt-3 text-sm sm:text-base">
                     {propertyRequest.bankName
-                        ? <>Para o <strong>{propertyRequest.bankName}</strong> pedir a avaliação do imóvel, envia-nos os documentos abaixo.</>
-                        : <>Para o banco pedir a avaliação do imóvel, envia-nos os documentos abaixo.</>}
-                    {' '}<span className="text-sm text-neutral-600">({requiredFilled} de {required.length} obrigatórios carregados)</span>
+                        ? rich("property.intro_bank", b, { bank: propertyRequest.bankName })
+                        : t("property.intro")}
+                    {' '}<span className="text-sm text-neutral-600">{t("property.count", { filled: requiredFilled, total: required.length })}</span>
                 </p>
                 {propertyRequest.submittedAtFormatted && (
                     <p className="text-sm text-green-700 mt-2">
-                        ✅ Avisaste a tua gestora em <strong>{propertyRequest.submittedAtFormatted}</strong>. Se faltar algum, podes acrescentá-lo aqui.
+                        {rich("property.notified", b, { date: propertyRequest.submittedAtFormatted })}
                     </p>
                 )}
                 {!canUpload && propertyRequest.refusal && (
@@ -386,7 +422,7 @@ function PropertyDocumentsSection({ token, propertyRequest }) {
                             <div className="flex-1 min-w-0">
                                 <h4 className="font-bold text-black text-base">
                                     {slot.title}
-                                    {!slot.is_required && <span className="ml-2 align-middle text-xs font-semibold text-neutral-600">(opcional)</span>}
+                                    {!slot.is_required && <span className="ml-2 align-middle text-xs font-semibold text-neutral-600">{t("optional")}</span>}
                                 </h4>
                                 {slot.subtitle && <p className="text-sm text-neutral-700 mt-1">{slot.subtitle}</p>}
                                 <div className="mt-3">
@@ -411,10 +447,10 @@ function PropertyDocumentsSection({ token, propertyRequest }) {
                         disabled={!anyFile || sending}
                         className={`px-8 py-3 rounded-full text-sm font-bold transition-colors ${anyFile && !sending ? 'bg-accent text-black hover:bg-accent-hover' : 'bg-neutral-100 text-neutral-600 cursor-not-allowed'}`}
                     >
-                        {sending ? 'A enviar…' : 'Enviar à gestora'}
+                        {sending ? t("property.sending") : t("property.send")}
                     </button>
                     <p className="text-xs text-neutral-600 max-w-md text-center">
-                        Os ficheiros ficam guardados assim que os carregas. Quando terminares, avisa a tua gestora.
+                        {t("property.saved_note")}
                     </p>
                     {error && <p role="alert" className="text-sm text-red-600 font-semibold">{error}</p>}
                 </div>
@@ -423,7 +459,16 @@ function PropertyDocumentsSection({ token, propertyRequest }) {
     );
 }
 
-export default function DocumentsRequest({
+// LF-1814: o provider da língua envolve a página; sem a flag fica em português.
+export default function DocumentsRequest(props) {
+    return (
+        <ClientPageLanguageProvider>
+            <DocumentsRequestPage {...props} />
+        </ClientPageLanguageProvider>
+    );
+}
+
+function DocumentsRequestPage({
     token,
     financingType,
     awaitingRgpd = false,
@@ -466,17 +511,25 @@ export default function DocumentsRequest({
     const [showInfo, setShowInfo] = useState(false);
     // Recusa do servidor ao submeter (ex.: pedido já encerrado): sem isto o botão
     // parava de rodar e o cliente não via nada (LF-100470).
-    const [submitError, setSubmitError] = useState(null);
+    const { message: submitError, clear: clearSubmitError, onRequestError } = useDocumentError();
+    const { t, rich, lang } = useT(dict);
+    const b = { b: (c) => <strong>{c}</strong> };
+    // «titular» / «sócio-gerente» vêm do servidor em português.
+    const noun = (word) => (dict.pt[`noun.${word}`] !== undefined ? t(`noun.${word}`) : word);
+    // Rótulos dos alvos de identificação (lib/identitySlot): frente/verso do CC
+    // traduzem-se; um título de documento vindo do servidor fica como veio.
+    const targetLabel = (side, label) =>
+        side === "front" ? t("slot.front") : side === "back" ? t("slot.back") : label === dict.pt["slot.id_document"] ? t("slot.id_document") : label;
     const missingSlots = Math.max(0, totalSlots - filledSlots);
 
     const postSubmit = () => {
         setShowConfirm(false);
         if (!canSubmit || isSubmitting) return;
         setIsSubmitting(true);
-        setSubmitError(null);
+        clearSubmitError();
         router.post(route('public.docs.submit', { token }), {}, {
             preserveScroll: true,
-            onError: (errors) => setSubmitError(errors?.submit || 'Não foi possível submeter os documentos. Tenta novamente.'),
+            onError: onRequestError("submit", "submit.failed"),
             onFinish: () => setIsSubmitting(false),
         });
     };
@@ -513,7 +566,7 @@ export default function DocumentsRequest({
 
     // "Maria Santos" / "Maria Santos e João Silva"
     const awaitingNames = (awaitingRgpdHolders || []).length > 1
-        ? `${awaitingRgpdHolders.slice(0, -1).join(', ')} e ${awaitingRgpdHolders[awaitingRgpdHolders.length - 1]}`
+        ? `${awaitingRgpdHolders.slice(0, -1).join(', ')} ${t("names.and")} ${awaitingRgpdHolders[awaitingRgpdHolders.length - 1]}`
         : (awaitingRgpdHolders || [])[0];
 
     // Um só rodapé partilhado (variante credit) para as duas formas da página.
@@ -522,17 +575,17 @@ export default function DocumentsRequest({
     if (linkUnavailable) {
         return (
             <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
-                <SeoHead title="Documentos necessários" noindex />
+                <SeoHead title={t("page.title")} noindex />
                 <div className="flex-1 w-full px-4 py-8 sm:py-12">
                     <div className="mx-auto w-full max-w-xl rounded-2xl bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-5 sm:px-10 py-8 sm:py-10">
-                        <div className="mb-5">
+                        <div className="mb-5 flex items-center justify-between gap-3">
                             <ApplicationLogo className="h-10" />
+                            <LanguagePicker />
                         </div>
-                        <h1 className="text-black font-black text-lg sm:text-2xl">Este link já não está disponível</h1>
+                        <TranslationNotice className="mb-5" />
+                        <h1 className="text-black font-black text-lg sm:text-2xl">{t("unavailable.title")}</h1>
                         <p className="mt-4 text-sm text-neutral-700">
-                            O processo a que este link diz respeito já foi concluído, pelo que os documentos deixaram
-                            de estar acessíveis por esta via. Para qualquer esclarecimento, contacte a sua Gestora de
-                            Crédito.
+                            {t("unavailable.body")}
                         </p>
                     </div>
                 </div>
@@ -543,10 +596,13 @@ export default function DocumentsRequest({
 
     return (
         <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
-            <SeoHead title="Documentos necessários" noindex />
+            <SeoHead title={t("page.title")} noindex />
 
             <div className="flex-1 w-full px-4 py-8 sm:py-12">
                 <div className="mx-auto w-full max-w-4xl rounded-2xl bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-6 sm:px-12 py-10 sm:py-12">
+                    {/* LF-1814: seletor de língua (só com a flag) e o aviso de tradução. */}
+                    <div className="flex justify-end empty:hidden"><LanguagePicker /></div>
+                    <TranslationNotice className="mt-4" />
                     {/* Header web — logo + tipo + título + pill */}
                     <div className="text-center">
                         <div className="flex justify-center mb-6">
@@ -558,11 +614,11 @@ export default function DocumentsRequest({
                             </p>
                         )}
                         <h1 className="text-black font-black text-2xl sm:text-3xl mt-2">
-                            Documentos necessários para
+                            {t("header.title")}
                         </h1>
                         <div className="inline-block bg-accent rounded-full px-8 py-3 mt-3">
                             <h2 className="text-black font-black text-xl sm:text-2xl">
-                                {focusProperty ? 'Avaliação do Imóvel' : 'Análise de Crédito'}
+                                {focusProperty ? t("header.property") : t("header.analysis")}
                             </h2>
                         </div>
                     </div>
@@ -575,14 +631,14 @@ export default function DocumentsRequest({
                 {inEditMode && rejectionPending && rejectionNote && (
                     <div className="bg-orange-50 border-l-4 border-orange-500 rounded-lg p-4 mb-5">
                         <p className="text-sm font-bold text-orange-900">
-                            ⚠️ A nossa equipa devolveu a tua documentação
+                            {t("returned.title")}
                             {rejectedAtFormatted && <span className="font-normal text-xs text-orange-800"> — {rejectedAtFormatted}</span>}
                         </p>
-                        <p className="text-sm text-orange-900 whitespace-pre-line leading-relaxed mt-1">
+                        <TeamWritten className="text-sm text-orange-900 whitespace-pre-line leading-relaxed mt-1">
                             {rejectionNote}
-                        </p>
+                        </TeamWritten>
                         <p className="text-sm text-orange-900 mt-2">
-                            Corrige o que está indicado e volta a clicar em <strong>Submeter documentos</strong>.
+                            {rich("returned.fix", b)}
                         </p>
                     </div>
                 )}
@@ -595,7 +651,7 @@ export default function DocumentsRequest({
                 <div className="bg-red-50 border-l-4 border-red-500 rounded-lg p-3 mb-4 flex items-start gap-2">
                     <span className="text-lg leading-none">🔒</span>
                     <p className="text-sm text-red-900">
-                        <strong>Este link é pessoal e intransmissível.</strong> Contém os teus documentos e dados pessoais — não o partilhes com ninguém. Se achas que foi exposto, avisa de imediato o teu consultor.
+                        {rich("private", b)}
                     </p>
                 </div>
 
@@ -604,16 +660,16 @@ export default function DocumentsRequest({
                 {inEditMode ? (
                     <div className="text-center mb-6">
                         <h3 className="text-xl sm:text-2xl font-bold text-black">
-                            Olá{firstHolder?.name ? `, ${firstHolder.name}` : ''}!
+                            {firstHolder?.name ? t("hello_name", { name: firstHolder.name }) : t("hello")}
                         </h3>
                         <p className="text-neutral-800 mt-1">
-                            Para avançarmos com a análise do teu financiamento, envia os documentos abaixo.
+                            {t("intro")}
                         </p>
                     </div>
                 ) : (
                     firstHolder?.name && (
                         <h3 className="text-xl sm:text-2xl font-bold text-black text-center mb-6">
-                            Olá, {firstHolder.name}!
+                            {t("hello_name", { name: firstHolder.name })}
                         </h3>
                     )
                 )}
@@ -626,18 +682,16 @@ export default function DocumentsRequest({
                     <div className="bg-blue-50 border border-blue-200 rounded-2xl p-8 text-center my-8">
                         <p className="text-3xl mb-4">✍️</p>
                         <h3 className="text-xl font-bold text-blue-800 mb-2">
-                            Falta a autorização de tratamento de dados
+                            {t("awaiting.title")}
                         </h3>
                         <p className="text-blue-700 leading-relaxed">
-                            {awaitingNames ? (
-                                <>Estamos à espera que <strong>{awaitingNames}</strong> assine a autorização de tratamento de dados (RGPD), enviada por email.</>
-                            ) : (
-                                <>Estamos à espera que todos os {holderNouns.many} assinem a autorização de tratamento de dados (RGPD), enviada por email.</>
-                            )}
-                            {' '}Só depois disso podemos receber e tratar os documentos.
+                            {awaitingNames
+                                ? rich("awaiting.named", b, { names: awaitingNames })
+                                : t("awaiting.all", { holders: noun(holderNouns.many) })}
+                            {' '}{t("awaiting.after")}
                         </p>
                         <p className="text-blue-700 text-sm mt-3">
-                            Os documentos que já nos enviaste estão guardados — não precisas de os voltar a carregar.
+                            {t("awaiting.saved")}
                         </p>
                     </div>
                 )}
@@ -646,8 +700,8 @@ export default function DocumentsRequest({
                 {focusProperty && (
                     <p className="text-sm text-green-800 bg-green-50 border border-green-200 rounded-2xl px-4 py-2 my-4 text-center">
                         ✅ {isApproved
-                            ? <>Documentação da análise validada{approvedAtFormatted ? <> em <strong>{approvedAtFormatted}</strong></> : null}.</>
-                            : <>A fase de documentos da análise já terminou.</>}
+                            ? (approvedAtFormatted ? rich("closed.approved_on", b, { date: approvedAtFormatted }) : t("closed.approved"))
+                            : t("closed.ended")}
                     </p>
                 )}
 
@@ -655,9 +709,9 @@ export default function DocumentsRequest({
                 {!focusProperty && analysisClosed && !isApproved && !awaitingRgpd && (
                     <div className="bg-blue-50 border border-blue-200 rounded-2xl p-8 text-center my-8">
                         <p className="text-3xl mb-4">📁</p>
-                        <h3 className="text-xl font-bold text-blue-800 mb-2">A fase de documentos terminou</h3>
+                        <h3 className="text-xl font-bold text-blue-800 mb-2">{t("phase_ended.title")}</h3>
                         <p className="text-blue-700">
-                            O teu processo já seguiu para a fase seguinte. Se precisares de enviar mais algum documento, fala com a tua gestora.
+                            {t("phase_ended.body")}
                         </p>
                     </div>
                 )}
@@ -667,13 +721,10 @@ export default function DocumentsRequest({
                     <div className="bg-green-50 border border-green-200 rounded-2xl p-8 text-center my-8">
                         <p className="text-3xl mb-4">✅</p>
                         <h3 className="text-xl font-bold text-green-800 mb-2">
-                            Documentação validada
+                            {t("approved.title")}
                         </h3>
                         <p className="text-green-700">
-                            {advancedByTeam
-                                ? <>A nossa equipa validou a tua documentação em</>
-                                : <>A nossa equipa validou a documentação que submeteste em</>}
-                            {' '}<strong>{approvedAtFormatted}</strong>. O teu processo está em análise.
+                            {rich(advancedByTeam ? "approved.by_team" : "approved.submitted", b, { date: approvedAtFormatted })}
                         </p>
                     </div>
                 )}
@@ -686,21 +737,19 @@ export default function DocumentsRequest({
                     <div className={`rounded-2xl p-6 text-center my-6 border ${hasPending ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'}`}>
                         <p className="text-2xl mb-2">{hasPending ? '🕒' : '✅'}</p>
                         <h3 className={`text-lg font-bold mb-1 ${hasPending ? 'text-amber-900' : 'text-blue-800'}`}>
-                            {hasPending ? 'Tens documentos por submeter' : 'Recebido — a nossa equipa já pode começar a analisar'}
+                            {hasPending ? t("submitted.pending_title") : t("submitted.received_title")}
                         </h3>
                         <p className={`text-sm leading-relaxed ${hasPending ? 'text-amber-900' : 'text-blue-700'}`}>
                             {hasPending ? (
-                                <>Carregaste documentos que ainda <strong>não foram enviados</strong> à nossa equipa. Clica em <strong>«Submeter novos documentos»</strong> em baixo para os enviares.</>
+                                rich("submitted.pending_body", b)
                             ) : (
-                                <>Enviámos os teus documentos à equipa em <strong>{submittedAtFormatted}</strong>.{' '}
-                                {missingSlots > 0 ? (
-                                    <>Ainda podes <strong>adicionar os restantes</strong> abaixo e submetê-los quando quiseres.</>
-                                ) : (
+                                <>{rich("submitted.sent_on", b, { date: submittedAtFormatted })}{' '}
+                                {missingSlots > 0
+                                    ? rich("submitted.add_rest", b)
                                     // Don't promise "corrigir": an approved document can no
                                     // longer be removed — adding is what stays possible in
                                     // every state until the documentation is approved.
-                                    <>Já entregaste tudo. Se precisares, ainda podes acrescentar documentos até à validação.</>
-                                )}</>
+                                    : t("submitted.all_done")}</>
                             )}
                         </p>
                     </div>
@@ -732,14 +781,14 @@ export default function DocumentsRequest({
                                 onClick={() => setShowInfo(true)}
                                 className="inline-flex items-center gap-1.5 text-sm font-semibold text-neutral-700 hover:text-accent-ink transition-colors"
                             >
-                                <FaInfoCircle size={15} /> Dicas e informações
+                                <FaInfoCircle size={15} /> {t("edit.tips")}
                             </button>
                         </div>
 
                         <p className="text-center text-neutral-800 mb-6">
-                            Reúne os documentos abaixo para iniciarmos as simulações.
+                            {t("edit.gather")}
                             {' '}<span className="text-sm text-neutral-600">
-                                ({filledSlots} de {totalSlots} carregados)
+                                {t("edit.count", { filled: filledSlots, total: totalSlots })}
                             </span>
                         </p>
 
@@ -755,24 +804,43 @@ export default function DocumentsRequest({
                                         </div>
                                         <div className="flex-1 min-w-0">
                                             <h4 className="font-bold text-black text-base sm:text-lg">
-                                                {req.title}
+                                                {/* LF-1814: a manual request's title is the credit manager's own
+                                                    words: it stays in Portuguese, marked for screen readers. */}
+                                                {req.is_team_written && lang !== "pt" ? <span lang="pt-PT">{req.title}</span> : req.title}
                                                 {req.is_required === false && (
-                                                    <span className="ml-2 align-middle text-xs font-semibold text-neutral-600">(opcional)</span>
+                                                    <span className="ml-2 align-middle text-xs font-semibold text-neutral-600">{t("optional")}</span>
                                                 )}
                                             </h4>
+                                            {req.is_team_written && lang !== "pt" && (
+                                                <p className="mt-0.5 text-xs italic text-neutral-600">{t("team_written")}</p>
+                                            )}
                                             {req.subtitle && (
                                                 <p className="text-sm text-neutral-700 mt-1">{req.subtitle}</p>
+                                            )}
+                                            {/* LF-1792 — o formulário que a gestora anexou: descarregar,
+                                                assinar e carregar aqui mesmo. */}
+                                            {req.template_url && (
+                                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                                    <a
+                                                        href={req.template_url}
+                                                        className="inline-flex items-center gap-1 rounded-full bg-neutral-900 px-4 py-2 text-xs font-semibold text-white hover:bg-neutral-800"
+                                                        title={req.template_name || undefined}
+                                                    >
+                                                        ⬇ {t("template.download")}
+                                                    </a>
+                                                    <span className="text-xs text-neutral-700">{t("template.instructions")}</span>
+                                                </div>
                                             )}
                                             {DOC_INSTRUCTIONS[req.title] && (
                                                 <details className="mt-2 group">
                                                     <summary className="cursor-pointer text-sm font-semibold text-accent-ink hover:underline list-none flex items-center gap-1 select-none">
                                                         <span className="transition-transform group-open:rotate-90">▸</span>
-                                                        Como obter este documento
+                                                        {t("howto.toggle")}
                                                     </summary>
                                                     <div className="mt-2 text-sm text-neutral-800">
                                                         <ol className="list-decimal list-inside space-y-1">
-                                                            {DOC_INSTRUCTIONS[req.title].steps.map((step, i) => (
-                                                                <li key={i}>{step}</li>
+                                                            {HOWTO_STEPS.map((n) => (
+                                                                <li key={n}>{t(`howto.${DOC_INSTRUCTIONS[req.title].id}.${n}`)}</li>
                                                             ))}
                                                         </ol>
                                                         <div className="flex flex-wrap gap-2 mt-3">
@@ -784,7 +852,7 @@ export default function DocumentsRequest({
                                                                     rel="noopener noreferrer"
                                                                     className="inline-flex items-center gap-1 bg-neutral-50 hover:bg-neutral-100 transition-colors rounded-full px-3 py-1.5 text-xs font-semibold text-neutral-900"
                                                                 >
-                                                                    🔗 {link.label}
+                                                                    🔗 {t(link.label)}
                                                                 </a>
                                                             ))}
                                                         </div>
@@ -824,7 +892,7 @@ export default function DocumentsRequest({
                                                                         holderLabel={null}
                                                                         holderName={null}
                                                                         ccSide={side}
-                                                                        sideLabel={label}
+                                                                        sideLabel={targetLabel(side, label)}
                                                                         singleFile={singleFile}
                                                                         uploaded={uploadsForTarget(slot.uploaded, side)}
                                                                         onFile={null}
@@ -845,7 +913,7 @@ export default function DocumentsRequest({
                                                                     holderLabel={slot.holder_label}
                                                                     holderName={slot.holder_name}
                                                                     ccSide={side}
-                                                                    sideLabel={label}
+                                                                    sideLabel={targetLabel(side, label)}
                                                                     singleFile={singleFile}
                                                                     uploaded={uploadsForTarget(slot.uploaded, side)}
                                                                     onFile={null}
@@ -888,39 +956,37 @@ export default function DocumentsRequest({
                                         : 'bg-neutral-100 text-neutral-600 cursor-not-allowed'
                                 }`}
                             >
-                                {isSubmitting ? 'A submeter…' : (isSubmitted ? 'Submeter novos documentos' : 'Submeter documentos')}
+                                {isSubmitting ? t("submit.submitting") : (isSubmitted ? t("submit.again") : t("submit.first"))}
                             </button>
                             {submitError && (
                                 <p role="alert" className="text-sm text-red-600 max-w-md text-center font-semibold">{submitError}</p>
                             )}
                             {ccMissing && (
                                 <p className="text-sm text-red-600 max-w-md text-center font-semibold">
-                                    {identityAllCc(requiredDocuments) ? (
-                                        <>Tens de carregar a <strong>Frente</strong> e o <strong>Verso do Cartão de Cidadão</strong>{hasSecondHolder ? ` de cada ${holderNouns.one}` : ''} para poderes submeter.</>
-                                    ) : (
+                                    {identityAllCc(requiredDocuments)
+                                        ? rich(hasSecondHolder ? "submit.cc_all_each" : "submit.cc_all", b, { holder: noun(holderNouns.one) })
                                         // LF-1104: há titulares com passaporte / título de residência.
-                                        <>Tens de carregar o <strong>documento de identificação</strong>{hasSecondHolder ? ` de cada ${holderNouns.one}` : ''} (do Cartão de Cidadão, a frente e o verso) para poderes submeter.</>
-                                    )}
+                                        : rich(hasSecondHolder ? "submit.id_each" : "submit.id", b, { holder: noun(holderNouns.one) })}
                                 </p>
                             )}
                             {!ccMissing && !canSubmit && filledSlots === 0 && (
                                 <p className="text-sm text-neutral-600">
-                                    Carrega pelo menos <strong>1 documento</strong> para poderes submeter.
+                                    {rich("submit.need_one", b)}
                                 </p>
                             )}
                             {!ccMissing && !canSubmit && filledSlots > 0 && (
                                 <p className="text-sm text-neutral-600 max-w-md text-center">
-                                    Já enviámos estes documentos à nossa equipa. Para enviar mais, carrega novos documentos acima.
+                                    {t("submit.already_sent")}
                                 </p>
                             )}
                             {canSubmit && missingSlots > 0 && (
                                 <p className="text-xs text-neutral-600 max-w-md text-center">
-                                    Já podes submeter. Ainda {missingSlots === 1 ? 'falta' : 'faltam'} <strong>{missingSlots}</strong> {missingSlots === 1 ? 'documento' : 'documentos'} — podes {missingSlots === 1 ? 'enviá-lo' : 'enviá-los'} agora ou voltar mais tarde pelo mesmo link.
+                                    {rich("submit.missing", b, { count: missingSlots })}
                                 </p>
                             )}
                             {canSubmit && missingSlots === 0 && (
                                 <p className="text-xs text-neutral-600 max-w-md text-center">
-                                    Confirma que tens os documentos certos antes de submeter — depois do envio, a nossa equipa vai validá-los.
+                                    {t("submit.check")}
                                 </p>
                             )}
                         </div>
@@ -928,8 +994,7 @@ export default function DocumentsRequest({
                         {/* Help / contacts block */}
                         <div className="text-center text-neutral-800 my-8">
                             <p className="text-sm">
-                                Caso tenhas alguma dúvida na obtenção dos documentos,
-                                a nossa equipa pode ajudar.
+                                {t("help")}
                             </p>
                         </div>
 
@@ -962,8 +1027,8 @@ export default function DocumentsRequest({
                         {/* Closing message */}
                         <div className="bg-neutral-50 rounded-2xl p-6 sm:p-8 text-center">
                             <p className="text-neutral-800 mt-2">
-                                Com os melhores cumprimentos,<br />
-                                <strong>Equipa L&amp;F</strong>
+                                {t("regards")}<br />
+                                <strong>{t("team")}</strong>
                             </p>
                         </div>
                     </>
@@ -986,27 +1051,27 @@ export default function DocumentsRequest({
             >
                         <p className="text-3xl text-center mb-3" aria-hidden="true">📑</p>
                         <h3 id="docs-confirm-title" className="text-lg font-bold text-neutral-900 text-center mb-2">
-                            Ainda {missingSlots === 1 ? 'falta' : 'faltam'} {missingSlots} {missingSlots === 1 ? 'documento' : 'documentos'}
+                            {t("confirm.title", { count: missingSlots })}
                         </h3>
                         <p className="text-sm text-neutral-700 text-center leading-relaxed">
-                            Vais submeter <strong>{filledSlots} de {totalSlots}</strong> documentos. A nossa equipa pode começar a analisar já, e podes voltar pelo mesmo link para enviar os restantes mais tarde.
+                            {rich("confirm.body", b, { filled: filledSlots, total: totalSlots })}
                         </p>
                         <p className="text-sm text-neutral-700 text-center mt-2">
-                            Queres submeter assim?
+                            {t("confirm.question")}
                         </p>
                         <div className="flex flex-col sm:flex-row gap-3 mt-6">
                             <Button variant="secondary" size="lg" className="flex-1"
                                 type="button"
                                 onClick={() => setShowConfirm(false)}
                             >
-                                Continuar a carregar
+                                {t("confirm.keep")}
                             </Button>
                             <Button variant="primary" size="lg" className="flex-1"
                                 type="button"
                                 onClick={postSubmit}
                                 disabled={isSubmitting}
                             >
-                                {isSubmitting ? 'A submeter…' : 'Submeter assim mesmo'}
+                                {isSubmitting ? t("submit.submitting") : t("confirm.submit")}
                             </Button>
                         </div>
             </Modal>
@@ -1020,26 +1085,26 @@ export default function DocumentsRequest({
                 panelClassName="mb-0 p-6 sm:p-8"
             >
                         <h3 id="docs-info-title" className="text-lg font-bold text-neutral-900 text-center mb-4">
-                            Dicas para o envio de documentos
+                            {t("info.title")}
                         </h3>
                         <div className="flex flex-col gap-3 text-sm text-neutral-700">
                             <div className="flex items-start gap-2">
                                 <span className="leading-none" aria-hidden="true">💾</span>
                                 <p>
-                                    Os documentos ficam <strong>guardados automaticamente</strong>. Podes fechar e voltar pelo mesmo link, sem perder nada. Não precisas de ter tudo de uma vez — podes <strong>submeter os que já tens</strong> e voltar mais tarde para adicionar o resto.
+                                    {rich("info.saved", b)}
                                 </p>
                             </div>
                             <div className="flex items-start gap-2">
                                 <span className="leading-none" aria-hidden="true">📎</span>
                                 <p>
-                                    Aceitamos <strong>PDF, JPG ou PNG</strong>. Os PDFs têm de ter até <strong>16MB</strong>; as <strong>fotos</strong> (JPG/PNG) são <strong>otimizadas automaticamente</strong>, por isso podes carregá-las direto do telemóvel sem te preocupares com o tamanho.
+                                    {rich("info.formats", b)}
                                 </p>
                             </div>
                             {hasSecondHolder && (
                                 <div className="flex items-start gap-2">
                                     <span className="leading-none" aria-hidden="true">⚠️</span>
                                     <p>
-                                        Esta proposta tem <strong>{holderCount} {holderNouns.many}</strong> — cada documento tem um espaço para cada {holderNouns.one}. Carrega o de cada um.
+                                        {rich("info.holders", b, { count: holderCount, holders: noun(holderNouns.many), holder: noun(holderNouns.one) })}
                                     </p>
                                 </div>
                             )}
@@ -1048,7 +1113,7 @@ export default function DocumentsRequest({
                             type="button"
                             onClick={() => setShowInfo(false)}
                         >
-                            Entendi
+                            {t("info.ok")}
                         </Button>
             </Modal>
         </div>

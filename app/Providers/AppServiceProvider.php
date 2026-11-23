@@ -169,15 +169,15 @@ class AppServiceProvider extends ServiceProvider
         // Falhar só deixa o formulário a pedir o que falta.
         $this->app->when(\App\Services\Academy\CitizenCardReader::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => match (config('services.mida.provider', 'azure')) {
-                default => new \App\Services\Mida\AzureOpenAIProvider(
-                    maxTokens: 400,
-                    rateLimitMaxAttempts: 1,
-                    temperature: 0.0,
-                    responseFormat: ['type' => 'json_object'],
-                    requestTimeoutSeconds: \App\Services\Academy\CitizenCardReader::REQUEST_TIMEOUT_SECONDS,
-                ),
-            });
+            // LF-1846 (t40 a1 MED) — the same setting as the shared CC reader it
+            // extends: MIDA_VISION_CC_* moves both, never one without the other.
+            ->give(fn () => \App\Services\Mida\MidaProviderFactory::forFeature('vision_cc', [
+                'maxTokens' => 400,
+                'rateLimitMaxAttempts' => 1,
+                'temperature' => 0.0,
+                'responseFormat' => ['type' => 'json_object'],
+                'requestTimeoutSeconds' => \App\Services\Academy\CitizenCardReader::REQUEST_TIMEOUT_SECONDS,
+            ]));
 
         // LF-1556 — o leitor partilhado do CC na emissão de propostas: o mesmo
         // deployment, temperatura 0 e JSON mode, dados sensíveis (nada do pedido
@@ -186,29 +186,28 @@ class AppServiceProvider extends ServiceProvider
         // formulário por preencher à mão.
         $this->app->when(\App\Services\CitizenCard\CitizenCardReader::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => new \App\Services\Mida\AzureOpenAIProvider(
-                maxTokens: 500,
-                rateLimitBudgetSeconds: 0,
-                rateLimitMaxAttempts: 1,
-                temperature: 0.0,
-                responseFormat: ['type' => 'json_object'],
-                requestTimeoutSeconds: 30,
-                sensitiveData: true,
-            ));
+            // LF-1846 — Azure unless MIDA_VISION_CC_PROVIDER/MODEL say otherwise.
+            ->give(fn () => \App\Services\Mida\MidaProviderFactory::forFeature('vision_cc', [
+                'maxTokens' => 500,
+                'rateLimitBudgetSeconds' => 0,
+                'rateLimitMaxAttempts' => 1,
+                'temperature' => 0.0,
+                'responseFormat' => ['type' => 'json_object'],
+                'requestTimeoutSeconds' => 30,
+                'sensitiveData' => true,
+            ]));
 
         // LF-100211 (decisão André, 11/09) — o rascunho do relatório gasta a
         // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
         // aplicá-la), por isso espera pelo 429 com a mesma política longa. O
         // limite de resposta e a temperatura continuam os da Mida.
-        // LF-100059 — também fica no Azure (dados da FINE, fora deste cartão).
+        // LF-100059 — Azure por omissão (dados da FINE); LF-1846: MIDA_FINE_REPORT_*.
         $this->app->when(\App\Services\Fine\FineReportWriter::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => match (config('services.mida.provider', 'azure')) {
-                default => new \App\Services\Mida\AzureOpenAIProvider(
-                    rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
-                    rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
-                ),
-            });
+            ->give(fn () => \App\Services\Mida\MidaProviderFactory::forFeature('fine_report', [
+                'rateLimitBudgetSeconds' => (int) config('services.fine.rate_limit_budget_seconds'),
+                'rateLimitMaxAttempts' => (int) config('services.fine.rate_limit_max_attempts'),
+            ]));
     }
 
     /**
@@ -267,6 +266,22 @@ class AppServiceProvider extends ServiceProvider
         // sem nome que o #1026 trouxe partilhava a chave com os outros sem nome).
         RateLimiter::for('mida-browser-step', fn (Request $request) => Limit::perMinute(60)->by(
             $request->user() ? 'mida-browser-step:'.$request->user()->id : 'mida-browser-step-ip:'.$request->ip()
+        ));
+
+        // LF-1919 — a voz em tempo real: sessões efémeras e as ferramentas que o
+        // modelo chama a meio da conversa. Balde próprio por utilizador, por minuto
+        // MIDA_REALTIME_RATE_PER_MINUTE; o limite diário da Mida (MidaDailyLimit)
+        // aplica-se por cima, como no chat.
+        RateLimiter::for('mida-realtime', fn (Request $request) => Limit::perMinute(\App\Services\Mida\MidaRealtimeSession::ratePerMinute())->by(
+            $request->user() ? 'mida-realtime:'.$request->user()->id : 'mida-realtime-ip:'.$request->ip()
+        ));
+        // LF-1919 — o uso que o browser comunica de cada resposta (response.done).
+        RateLimiter::for('mida-realtime-usage', fn (Request $request) => Limit::perMinute(\App\Services\Mida\MidaRealtimeSession::usageRatePerMinute())->by(
+            $request->user() ? 'mida-realtime-usage:'.$request->user()->id : 'mida-realtime-usage-ip:'.$request->ip()
+        ));
+        // LF-101111 — the spoken turns the browser saves in the history (two per exchange).
+        RateLimiter::for('mida-realtime-turns', fn (Request $request) => Limit::perMinute(\App\Services\Mida\MidaRealtimeSession::turnsRatePerMinute())->by(
+            $request->user() ? 'mida-realtime-turns:'.$request->user()->id : 'mida-realtime-turns-ip:'.$request->ip()
         ));
 
         // LF-100649 — consultas de profissões/perguntas do simulador de
@@ -548,6 +563,23 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
         ]);
 
+        // LF-1843 — a porta de canais da Mida: 20 turnos/10 min por conta externa
+        // (canal + id) e 200/dia por utilizador ligado — só para pedidos com a
+        // assinatura certa, para quem não tem a chave não gastar o balde de uma
+        // conta verdadeira — e um teto por IP para tudo o resto.
+        RateLimiter::for('mida-channel-inbound', function (Request $request) {
+            $limits = [Limit::perMinute(300)->by('mida-channel-ip:'.$request->ip())];
+            $who = \App\Http\Controllers\MidaChannelInboundController::signedAccount($request);
+            if ($who !== null) {
+                $limits[] = Limit::perMinutes(10, 20)->by('mida-channel:'.hash('sha256', $who['channel'].'|'.$who['account']));
+                if ($who['user_id'] !== null) {
+                    $limits[] = Limit::perDay(200)->by('mida-channel-user:'.$who['user_id']);
+                }
+            }
+
+            return $limits;
+        });
+
         // LF-100445 — o worker dos vídeos de formação devolve um resultado por
         // vídeo (poucos por minuto). Mesmo desenho do de cima: por token e por IP.
         RateLimiter::for('academy-video-callback', fn (Request $request) => [
@@ -570,7 +602,7 @@ class AppServiceProvider extends ServiceProvider
         foreach ([
             'microsite-contact' => 10,
             'rgpd-whatsapp-consent' => 10,
-            // LF-252 — retirada do RGPD com confirmação por NIF.
+            // LF-252 / LF-100642 — retirada do RGPD e envio do código que a confirma.
             'rgpd-withdrawal' => 10,
             'mida-assets-upload' => 10,
             'process-whatsapp-save-document' => 30,
@@ -616,6 +648,14 @@ class AppServiceProvider extends ServiceProvider
             'team-whatsapp' => 60,
             // LF-1772 fatia 2 — o cliente dá / retira o consentimento de gravação (página pública).
             'team-recording-consent' => 20,
+            // LF-1113 fase 1b — reenviar o pedido RGPD e corrigir uma pessoa da proposta de
+            // seguro (os 30/minuto do throttle:30,1 de #1451; LF-100482 quer limitadores com nome).
+            'insurance-rgpd-resend' => 30,
+            'insurance-person-edit' => 30,
+            // LF-1773 — the team confirms the RGPD erasure of an insurance proposal.
+            'insurance-rgpd-erase' => 30,
+            // LF-1712 — ler a própria agenda (os 60/minuto que tinha como `throttle:60,1`).
+            'agenda-entries' => 60,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

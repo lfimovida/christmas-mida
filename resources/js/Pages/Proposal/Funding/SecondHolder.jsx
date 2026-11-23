@@ -77,7 +77,7 @@ export default function SecondHolder({ auth, stepData, previousRoute, ccFirst = 
                         value={data.email}
                         title="E-mail"
                         onChange={(e) => setData("email", e.target.value)}
-                        errorMessage={errors.email && "Insira um e-mail válido"}
+                        errorMessage={errors.email}
                     />
 
                     <PhoneNumberInput

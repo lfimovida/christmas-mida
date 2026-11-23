@@ -45,6 +45,9 @@ class WhatsAppUnmatchedController extends Controller
         'unsupported_type' => 'Anexo de número sem titular',
         'unreadable_phone' => 'Número ilegível',
         'holder_without_process' => 'Titular sem processo',
+        // LF-100656
+        'ambiguous_phone' => 'Número em vários processos',
+        'rgpd_refused' => 'Processo recusado (RGPD)',
     ];
 
     public function index()

@@ -96,6 +96,82 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1833 — o imóvel pode ser ligado a um processo novo por quem está
+     * autenticado (a regra de store: attachableHousesQuery), para a Mida
+     * recusar antes de pré-visualizar e sem descrever o imóvel.
+     */
+    public function canAttachHouse(int $houseId): bool
+    {
+        return $this->attachableHousesQuery()->whereKey($houseId)->exists();
+    }
+
+    /**
+     * LF-1832 — quem pode pedir os documentos do imóvel ao proprietário (a
+     * regra de requestPropertyDocuments: canEdit 'property_documents'), para a
+     * Mida recusar antes de pré-visualizar. O chamador já verificou canOpen()
+     * e visibleTo().
+     */
+    public function canRequestPropertyDocuments(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'property_documents');
+    }
+
+    /**
+     * LF-1831 — quem pode enviar o pedido RGPD neste processo (a regra de
+     * sendRgpd: canEdit 'rgpd'), para a Mida recusar antes de pré-visualizar.
+     * O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canSendRgpd(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'rgpd');
+    }
+
+    /**
+     * LF-1836 — quem pode disparar o lembrete ao proprietário neste processo
+     * (a regra de sendReminderNow: canEdit 'reminders'), para a Mida recusar
+     * antes de pré-visualizar. O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canSendOwnerReminder(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'reminders');
+    }
+
+    /**
+     * LF-1839 — quem pode mudar a prioridade / a pendência neste processo (a
+     * regra de updatePriority / updatePendingSide: canEdit), para a Mida
+     * recusar antes de pré-visualizar. O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canSetPriority(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'priority');
+    }
+
+    public function canSetPendingSide(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'pending_side');
+    }
+
+    /**
+     * LF-1830 — quem pode registar uma proposta de compra neste processo (a
+     * regra de storeOffer: canEdit 'offers'), para a Mida recusar antes de
+     * pré-visualizar. O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canManageOffers(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'offers');
+    }
+
+    /**
+     * LF-1828 — quem pode pôr uma nota no processo (a regra do botão e de
+     * addNote), para a Mida recusar antes de pré-visualizar. O chamador já
+     * verificou canOpen() e visibleTo().
+     */
+    public function canAddNote(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'add_note');
+    }
+
+    /**
      * LF-100389 — who may write in the process's team WhatsApp conversation:
      * whoever may add a note to it (the same rule, so the two never diverge).
      * The caller has already checked canOpen() and visibleTo().
@@ -4294,7 +4370,7 @@ class RealEstateProcessController extends Controller
             $choice->sent_at
                 ? 'Propostas enviadas ao proprietário (' . $offers->count() . ').'
                     . ($moved ? ' O processo avançou para «' . end($moved) . '».' : '')
-                : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
+                : 'O email não saiu, por isso nada mudou para o proprietário (a lista que ele já tinha continua válida). Confirma o email do proprietário e o tipo «Imobiliário — Escolha de Proposta pelo Proprietário» nas Definições de Email e tenta de novo.'
         );
     }
 

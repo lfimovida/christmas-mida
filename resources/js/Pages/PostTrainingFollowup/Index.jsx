@@ -155,12 +155,12 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                    <div className="flex justify-between items-center mb-6">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center mb-6">
                         <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">
                             Acompanhamento Pós-Formação
                         </h2>
                         {!isViewer && (
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                                 {questionSet && (
                                     <SecondaryButton onClick={handleCloseQuestionSet} className="text-red-600 border-red-300 hover:bg-red-50">
                                         Fechar Conjunto

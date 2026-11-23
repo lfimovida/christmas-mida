@@ -23,13 +23,22 @@ final class ProcessEmailSummaryInvalidator
 {
     public static function forgetEmail(int $proposalId, ProcessEmail $email): void
     {
+        self::forgetDaySummary($proposalId, $email);
+
+        self::forgetLf100455Summaries($proposalId, (int) $email->id);
+    }
+
+    /**
+     * Só o resumo por dia (#450). LF-100590 (R2): MailboxLinker::unlink chama-o
+     * outra vez dentro da transação, depois de tirar o email do processo.
+     */
+    public static function forgetDaySummary(int $proposalId, ProcessEmail $email): void
+    {
         if ($email->sent_at !== null) {
             ProcessEmailSummary::where('proposal_id', $proposalId)
                 ->whereDate('day', $email->sent_at->toDateString())
                 ->delete();
         }
-
-        self::forgetLf100455Summaries($proposalId, (int) $email->id);
     }
 
     /** Elimina também trabalho pendente e impede escritas tardias no mesmo id. */
