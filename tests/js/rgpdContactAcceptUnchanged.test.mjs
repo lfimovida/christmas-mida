@@ -504,6 +504,7 @@ test('LF-101108 — box unticked while the both-«Não» warning is open: its co
     act(() => warning(tree).props.onConfirm());
     assert.deepEqual(globalThis.__rgpdPosts.map((p) => p.body), [], 'no consent posted with the box unticked on screen');
     assert.ok(byTestId(tree, 'insurance-rgpd-accept-hint'), 'the «Aceito» hint says what is missing');
+    assert.deepEqual(focused, ['terms_accepted'], 'the focus goes to the box, never <body>');
     tree.unmount();
 });
 

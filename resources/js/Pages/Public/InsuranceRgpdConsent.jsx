@@ -74,7 +74,12 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     }, [busy, answerFormShown]);
     const contactResult = contact?.savedAt ? "rgpd-contact-saved" : undefined;
 
-    const acceptBlocked = !form.terms_accepted || (ccRead && form.cc_read_answer === "");
+    const blocksAccept = (values) => !values.terms_accepted || (ccRead && values.cc_read_answer === "");
+    const acceptBlocked = blocksAccept(form);
+    // LF-101108 — the both-«Não» warning keeps «Aceito» waiting until it is confirmed: what is
+    // posted then is the consent form on screen at that moment, never the one at the press.
+    const formNow = useRef(form);
+    formNow.current = form;
     // LF-1925 — the hint names what is missing: the required box first, then the CC question.
     const acceptHint = form.terms_accepted && ccRead && form.cc_read_answer === ""
         ? "Responda à pergunta sobre a leitura do seu Cartão de Cidadão para continuar."
@@ -91,12 +96,21 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         // LF-101105 — a refusal's wrong NIF is no longer the answer: never left on the withdrawal field.
         clearErrors("nif");
         // LF-1923: the unchanged contact choices shown count as the client's answer too.
-        withContact((contactAnswers) => postRgpd("public.insurance-rgpd.accept", {
-            terms_accepted: form.terms_accepted,
-            // LF-1773 (D): after a wizard reading, the person confirms or contests it (required).
-            ...(ccRead ? { cc_read_answer: form.cc_read_answer } : {}),
-            ...(contactAnswers ? { contact: contactAnswers } : {}),
-        }), { recordUnchanged: true });
+        withContact((contactAnswers) => {
+            const current = formNow.current;
+            // Unticked while the warning was open: nothing is signed; the «Aceito» hint says
+            // what is missing and the focus goes to it. (A press already blocked is left to the server, as before.)
+            if (blocksAccept(current) && !blocksAccept(form)) {
+                document.getElementById(current.terms_accepted ? "cc_read_answer_confirm" : "terms_accepted")?.focus();
+                return;
+            }
+            postRgpd("public.insurance-rgpd.accept", {
+                terms_accepted: current.terms_accepted,
+                // LF-1773 (D): after a wizard reading, the person confirms or contests it (required).
+                ...(ccRead ? { cc_read_answer: current.cc_read_answer } : {}),
+                ...(contactAnswers ? { contact: contactAnswers } : {}),
+            });
+        }, { recordUnchanged: true });
     };
 
     // LF-1773 — without a policy, refusing or withdrawing cancels the proposal and erases its data.

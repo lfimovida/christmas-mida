@@ -10,6 +10,8 @@ const REFUSE_ALL = "Tem de escolher pelo menos uma forma de contacto. Se não es
 // When the proposal cannot be cancelled (a policy, a final status): nothing is cancelled.
 const REFUSE_ALL_KEEPS = "Se não escolher nenhuma, deixa de receber por email e WhatsApp os avisos sobre o seu seguro.";
 const MISSING = "Responda às duas perguntas para guardar.";
+// LF-101108 — in the answer form there is no «Guardar»: the answer goes on with «Aceito» / «Não aceito».
+const MISSING_IN_ANSWER_FORM = "Responda às duas perguntas para continuar.";
 
 /**
  * LF-1773 (19/11) — «Como prefere ser contactado?» on the policyholder's RGPD
@@ -50,7 +52,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     const cancellable = contact.proposalState?.cancellable === true;
 
     const missing = data.email === null || data.whatsapp === null;
-    const error = (triedEmpty && missing) || errors.email || errors.whatsapp ? MISSING : null;
+    const error = (triedEmpty && missing) || errors.email || errors.whatsapp ? (consentPending ? MISSING_IN_ANSWER_FORM : MISSING) : null;
     const showWarning = warnNone || !!errors.contact;
     const bothNo = data.email === false && data.whatsapp === false;
     // What is in force (saved) vs the selection on screen.
