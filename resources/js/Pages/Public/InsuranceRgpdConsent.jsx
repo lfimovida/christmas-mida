@@ -10,7 +10,7 @@ import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactS
  * Página pública do consentimento RGPD de uma pessoa (tomador ou pessoa segura)
  * numa proposta de seguro (LF-1113 fase 1b). Telemóvel primeiro, tratamento por
  * «você». Estados: pending (formulário), accepted (recibo + retirar),
- * withdrawn / rejected (resposta registada). LF-1773: no link do tomador, a
+ * rejected (resposta registada), withdrawn (consentimento retirado). LF-1773: no link do tomador, a
  * secção «Como prefere ser contactado?» em todos os estados (com a flag).
  */
 export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadContested = null, ccReadable = true, erasurePending = false, hasPolicy = false, policyActive = false }) {
@@ -132,7 +132,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         e?.preventDefault();
         if (!(await ask({
             title: proposalCancelled && !erased && refusalErases ? "Retirar o consentimento e apagar os seus dados?" : "Retirar o consentimento?",
-            message: refusalErases || (proposalCancelled && !erased) ? erasesOn("retirar") : hasPolicy ? policyKept : "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
+            // LF-101107 — erasure only when it happens: a proposal cancelled with a policy keeps its data.
+            message: refusalErases ? erasesOn("retirar") : hasPolicy ? policyKept : "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
             confirmLabel: proposalCancelled && !erased && refusalErases ? "Retirar e apagar os meus dados" : "Retirar o consentimento",
             cancelLabel: "Voltar",
             tone: "danger",
@@ -277,45 +278,75 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
                 {state === "accepted" && !erased && (
                     <div>
-                        <h1 className="text-2xl font-black text-black sm:text-4xl">Obrigado{clientName ? `, ${clientName.split(" ")[0]}` : ""}</h1>
-                        <p role="status" id="insurance-rgpd-result" tabIndex={-1} aria-describedby={contactResult} className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900 outline-none">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
-                        {/* U8 — cancelled after signing: the H1 first, then the notice; «retirar» said once. */}
+                        {/* U8 / LF-101107 — cancelled after signing: no «Obrigado» nor green box; the notice first,
+                            then the consent on record as a plain line. The result wraps both, so the focus reads
+                            the outcome whole (cancelled, consent kept); «retirar» said once, right above the form. */}
                         {proposalCancelled ? (
-                            <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black" data-testid="insurance-rgpd-proposal-cancelled">
-                                {refusalErases ? "A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode retirar o consentimento aqui:" : "A sua proposta de seguro foi cancelada."}
-                            </p>
-                        ) : hasPolicy ? null : <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>}
+                            <>
+                                <h1 className="text-2xl font-black text-black sm:text-4xl">Proposta cancelada</h1>
+                                <div role="status" id="insurance-rgpd-result" tabIndex={-1} aria-describedby={contactResult} className="outline-none">
+                                    <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm font-bold text-black" data-testid="insurance-rgpd-proposal-cancelled">
+                                        {refusalErases ? "A proposta de seguro foi cancelada." : erasurePending ? "A proposta de seguro foi cancelada e os seus dados vão ser apagados." : "A sua proposta de seguro foi cancelada."}
+                                    </p>
+                                    <p className="mt-3 text-sm text-neutral-700">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
+                                    {/* Nothing to withdraw: the next step, as the refused and withdrawn states say it. */}
+                                    {erasurePending && <p className="mt-3 text-sm text-neutral-700">Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>}
+                                </div>
+                            </>
+                        ) : (
+                            <>
+                                <h1 className="text-2xl font-black text-black sm:text-4xl">Obrigado{clientName ? `, ${clientName.split(" ")[0]}` : ""}</h1>
+                                <p role="status" id="insurance-rgpd-result" tabIndex={-1} aria-describedby={contactResult} className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900 outline-none">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
+                                {hasPolicy ? null : <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>}
+                            </>
+                        )}
                         {ccReadContested && <p role="status" className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm text-neutral-800" data-testid="insurance-rgpd-cc-read-contested">
                             Registámos que não autorizou a leitura do seu Cartão de Cidadão.{" "}
-                            {{ deleted: "A cópia foi apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação.", pending: "A cópia vai ser apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação." }[ccReadContested] ?? "A sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação."}
+                            {/* LF-101107 — a cancelled proposal asks for no document again: only what happens to the copy. */}
+                            {proposalCancelled
+                                ? { deleted: "A cópia foi apagada.", pending: "A cópia vai ser apagada." }[ccReadContested] ?? ""
+                                : { deleted: "A cópia foi apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação.", pending: "A cópia vai ser apagada e a sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação." }[ccReadContested] ?? "A sua consultora ou o seu consultor vai pedir-lhe de novo o documento de identificação."}
                         </p>}
-                        {!(proposalCancelled && refusalErases) && <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>}
-                        <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">
-                            <label htmlFor="withdraw_nif" className="mt-2 block text-sm font-semibold text-neutral-900">O seu NIF, para confirmar</label>
-                            <input
-                                id="withdraw_nif"
-                                name="nif"
-                                inputMode="numeric"
-                                autoComplete="off"
-                                maxLength={20}
-                                value={form.nif}
-                                onChange={(e) => setData("nif", e.target.value)}
-                                aria-invalid={errors.nif ? "true" : undefined}
-                                aria-describedby={errors.nif ? "withdraw_nif_error" : undefined}
-                                className={`mt-1 block w-full rounded-full border px-4 py-2 text-base sm:max-w-xs ${errors.nif ? "border-red-600" : "border-neutral-500"}`}
-                            />
-                            {errors.nif && <p id="withdraw_nif_error" role="alert" className="mt-2 text-xs font-bold text-red-600">{errors.nif}</p>}
-                            <Button className="mt-3 w-full sm:w-auto" variant="secondary" size="lg" type="submit" disabled={processing || busy || form.nif.trim() === ""}>Retirar o consentimento</Button>
-                        </form>
+                        {/* LF-101107 — another person's answer already has the data on its way out: nothing to withdraw. */}
+                        {!(proposalCancelled && erasurePending) && (
+                            <>
+                                <p className="mt-3 text-sm text-neutral-700">{proposalCancelled && refusalErases ? "Se não quiser que guardemos os seus dados, pode retirar o consentimento aqui:" : "Se mudar de ideias, pode retirar o consentimento aqui:"}</p>
+                                <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">
+                                    <label htmlFor="withdraw_nif" className="mt-2 block text-sm font-semibold text-neutral-900">O seu NIF, para confirmar</label>
+                                    <input
+                                        id="withdraw_nif"
+                                        name="nif"
+                                        inputMode="numeric"
+                                        autoComplete="off"
+                                        maxLength={20}
+                                        value={form.nif}
+                                        onChange={(e) => setData("nif", e.target.value)}
+                                        aria-invalid={errors.nif ? "true" : undefined}
+                                        aria-describedby={errors.nif ? "withdraw_nif_error" : undefined}
+                                        className={`mt-1 block w-full rounded-full border px-4 py-2 text-base sm:max-w-xs ${errors.nif ? "border-red-600" : "border-neutral-500"}`}
+                                    />
+                                    {errors.nif && <p id="withdraw_nif_error" role="alert" className="mt-2 text-xs font-bold text-red-600">{errors.nif}</p>}
+                                    <Button className="mt-3 w-full sm:w-auto" variant="secondary" size="lg" type="submit" disabled={processing || busy || form.nif.trim() === ""}>Retirar o consentimento</Button>
+                                </form>
+                            </>
+                        )}
                     </div>
                 )}
 
                 {(state === "rejected" || state === "withdrawn") && (
                     <div role="status" id="insurance-rgpd-result" tabIndex={-1} aria-describedby={contactResult} className="outline-none">
-                        <h1 className="text-2xl font-black text-black sm:text-4xl">Resposta registada</h1>
-                        <p className="mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900">
-                            {state === "withdrawn" ? "Retirou o consentimento" : "Não aceitou o tratamento dos seus dados"}{rejectedAt ? ` (${formatDate(rejectedAt)})` : ""}.
-                        </p>
+                        {/* LF-101107 — a withdrawal is not a refusal: its own heading and a neutral box, no red. */}
+                        {state === "withdrawn" ? (
+                            <>
+                                <h1 className="text-2xl font-black text-black sm:text-4xl">Consentimento retirado</h1>
+                                <p className="mt-3 rounded-lg bg-neutral-100 px-3 py-2 text-sm text-neutral-800">Retirou o consentimento{rejectedAt ? ` a ${formatDate(rejectedAt)}` : ""}.</p>
+                            </>
+                        ) : (
+                            <>
+                                <h1 className="text-2xl font-black text-black sm:text-4xl">Resposta registada</h1>
+                                <p className="mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900">Não aceitou o tratamento dos seus dados{rejectedAt ? ` (${formatDate(rejectedAt)})` : ""}.</p>
+                            </>
+                        )}
                         <p className="mt-3 text-neutral-700">{erased ? "A proposta de seguro foi cancelada e os seus dados foram apagados." : erasurePending ? "A proposta de seguro foi cancelada e os seus dados vão ser apagados." : noMoreReads} Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>
                     </div>
                 )}
