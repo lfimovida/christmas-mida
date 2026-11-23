@@ -304,10 +304,14 @@ class MidaController extends Controller
             'call_id' => 'required|string|max:200',
             // LF-101111: the minted session this call belongs to (its sources are recorded there).
             'session_id' => 'required|string|max:64',
+            // LF-1953 part 3: the person's conversation, where a write preview is shown with «Confirmar».
+            'conversation_id' => 'nullable|integer',
         ]);
         if (! MidaRealtimeSession::knownSession($request->user(), $validated['session_id'])) {
             return response()->json(['message' => 'Sessão de voz desconhecida ou expirada.'], 404);
         }
+        // Someone else's conversation is refused before anything runs (403, as the realtime turns).
+        $conversation = isset($validated['conversation_id']) ? $this->ownedConversation((int) $validated['conversation_id']) : null;
         $arguments = $validated['arguments'] ?? [];
         if (is_string($arguments)) {
             $arguments = trim($arguments) === '' ? [] : json_decode($arguments, true);
@@ -324,7 +328,7 @@ class MidaController extends Controller
         $name = $validated['name'];
         $startedAt = microtime(true);
         try {
-            $result = $realtime->runTool($name, $arguments, $request->user(), $validated['session_id']);
+            $result = $realtime->runTool($name, $arguments, $request->user(), $validated['session_id'], $conversation);
         } catch (\Throwable $e) {
             app(MidaErrorReporter::class)->captureTurnFailure($e, $request->user(), null, 'realtime_tool');
             $result = ['ok' => false, 'output' => json_encode(['error' => 'Não foi possível consultar esta informação.'], JSON_UNESCAPED_UNICODE), 'write_preview' => false];

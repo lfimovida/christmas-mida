@@ -93,6 +93,13 @@ final class MidaRealtimeSession
     public const VOICE_WRITE_NOTICE = 'Pré-visualização apenas: nada foi alterado. Por voz a Mida nunca executa ações. '
         .'Diga à pessoa, numa frase curta, o que ficaria feito e que, para o executar, deve pedi-lo por escrito na conversa da Mida, onde poderá confirmar.';
 
+    /**
+     * LF-1953 part 3 (André 23/11) — the preview is on the person's screen with a «Confirmar»
+     * button (the written path of the conversation executes it); a spoken «sim» never does.
+     */
+    public const VOICE_TAP_NOTICE = 'Pré-visualização apenas: nada foi alterado. A ação %s está no ecrã da pessoa com um botão «Confirmar». '
+        .'Diga-lhe, numa frase curta, o que ficaria feito e que, para o executar, toque em «Confirmar %s» no ecrã (ou escreva «confirmo %s»). Por voz a Mida nunca executa ações: um «sim» falado não confirma.';
+
     /** LF-1953 (André 23/11: «she sounds verbose») — falado é ainda mais curto que escrito. */
     public const VOICE_BREVITY_RULE = 'Fale no máximo 2 frases curtas por resposta: diga primeiro o número ou o dado pedido, sem introdução nem resumo; nunca leia listas inteiras em voz alta (diga o total e os 2 ou 3 primeiros, e pergunte se quer mais); nunca leia links. '
         .'Exceção: o campo «atenção» ou «efeitos» de uma pré-visualização lê-se sempre por inteiro, antes de pedir a confirmação, mesmo que passe das 2 frases. ';
@@ -614,9 +621,14 @@ final class MidaRealtimeSession
      * Run one function call of a voice session through the chat's registry path.
      * Returns what goes back to the model as the function_call_output.
      *
-     * @return array{ok: bool, output: string, write_preview: bool}
+     * LF-1953 part 3: with the person's conversation (and session), a write preview is
+     * registered there like a typed one — the server-rendered block is saved as Mida's
+     * message and presented, so the screen shows «Confirmar M-XXXX» and the tap goes
+     * the written way (MidaWriteGate::authorize). Nothing is ever executed by voice.
+     *
+     * @return array{ok: bool, output: string, write_preview: bool, action?: array{reference: string, message_id: int, content: string}}
      */
-    public function runTool(string $name, #[SensitiveParameter] array $args, User $user, ?string $sid = null): array
+    public function runTool(string $name, #[SensitiveParameter] array $args, User $user, ?string $sid = null, ?MidaConversation $conversation = null): array
     {
         if (in_array($name, self::excludedTools(), true) || ! $this->tools->mayUseTool($name, $user)) {
             // Same sentence as the registry's own refusal: the role is not offered this tool.
@@ -629,7 +641,9 @@ final class MidaRealtimeSession
             $args['dry_run'] = true;
         }
 
-        $this->tools->forConversation(null);
+        // Only a session-bound call can present a preview: its saved message carries the session's sources.
+        $bind = $write && $conversation !== null && $sid !== null && (int) $conversation->user_id === (int) $user->id;
+        $this->tools->forConversation($bind ? (int) $conversation->id : null);
         // voice: the registry's write gate refuses any spoken confirmation (belt and braces:
         // dry_run above already keeps executeForChat on the preview path).
         $this->tools->forTurn(null, ['voice' => true]);
@@ -641,17 +655,47 @@ final class MidaRealtimeSession
             $this->rememberSources($user, $sid, $name, $args, $result);
         }
 
+        $action = null;
+        if ($bind && ($result['ok'] ?? false) && isset($result['write_action_id'], $result['write_action_block'])) {
+            $action = $this->presentPreview($conversation, $user, (string) $sid, (int) $result['write_action_id'], (string) $result['write_action_block']);
+        }
+        $this->tools->forConversation(null);
+
         if ($write && ($result['ok'] ?? false)) {
             $decoded = json_decode($content, true);
             $content = json_encode([
                 'dry_run' => true,
                 'executed' => false,
                 'preview' => is_array($decoded) ? ($decoded['preview'] ?? $decoded) : null,
-                'notice' => self::VOICE_WRITE_NOTICE,
+                'notice' => $action !== null ? sprintf(self::VOICE_TAP_NOTICE, $action['reference'], $action['reference'], $action['reference']) : self::VOICE_WRITE_NOTICE,
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         }
 
-        return ['ok' => (bool) ($result['ok'] ?? false), 'output' => $content, 'write_preview' => $write && ($result['ok'] ?? false)];
+        return ['ok' => (bool) ($result['ok'] ?? false), 'output' => $content, 'write_preview' => $write && ($result['ok'] ?? false)]
+            + ($action !== null ? ['action' => $action] : []);
+    }
+
+    /**
+     * Save the server-rendered block as Mida's message in the conversation (with the
+     * session's sources, like a spoken turn) and mark it presented: only a block that is
+     * persisted and visible to its owner can be confirmed (MidaWriteGate::markPresented).
+     * Null when it could not be saved or presented: the voice then says «peça por escrito».
+     *
+     * @return array{reference: string, message_id: int, content: string}|null
+     */
+    private function presentPreview(MidaConversation $conversation, User $user, string $sid, int $actionId, string $block): ?array
+    {
+        $message = $this->saveTurn($conversation, $user, $sid, 'assistant', $block, trusted: true);
+        if ($message === null) {
+            return null;
+        }
+        $delivered = app(MidaFragmentStore::class)->rendered((int) $message->getKey());
+        $presented = app(MidaWriteGate::class)->markPresented([$actionId => $block], $delivered, (int) $message->getKey(), $user, (int) $conversation->id);
+        if (! in_array($actionId, $presented, true) || ! preg_match('/\*\*Ação por confirmar \((M-[A-Z0-9]{4})\):/u', $block, $m)) {
+            return null;
+        }
+
+        return ['reference' => $m[1], 'message_id' => (int) $message->getKey(), 'content' => $block];
     }
 
     // ------------------------------------------------------------ history --
@@ -793,7 +837,7 @@ final class MidaRealtimeSession
      * when one of those sources is no longer valid for this person (withdrawn,
      * revoked, role changed): returns null.
      */
-    public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content): ?MidaMessage
+    public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content, bool $trusted = false): ?MidaMessage
     {
         $content = trim($content);
         if ($content === '' || ! in_array($role, ['user', 'assistant'], true) || ! self::knownSession($user, $sid)) {
@@ -804,7 +848,7 @@ final class MidaRealtimeSession
 
         try {
             $saved = app(MidaFragmentStore::class)->emitValidated($conversation, $user, $versions, [],
-                function () use ($conversation, $user, $role, $content, $versions, $evidence, $receipts): MidaMessage {
+                function () use ($conversation, $user, $role, $content, $versions, $evidence, $receipts, $trusted): MidaMessage {
                     $fresh = $user->fresh();
                     if ($evidence !== [] && (! $fresh || ! $receipts->valid($evidence, $fresh))) {
                         throw new RuntimeException('O contexto da Mida deixou de estar disponível.');
@@ -814,7 +858,8 @@ final class MidaRealtimeSession
                         'tool_calls' => [
                             'realtime' => true,
                             'source_role' => MidaProvenance::roleFingerprint($user),
-                            'untrusted_content' => $role === 'assistant',
+                            // The model's spoken words are untrusted; a preview block is the server's own text.
+                            'untrusted_content' => $role === 'assistant' && ! $trusted,
                             'tool_evidence' => $evidence,
                             'tool_lead_ids' => $receipts->leadIds($evidence),
                             'tool_real_estate_ids' => $receipts->realEstateIds($evidence),

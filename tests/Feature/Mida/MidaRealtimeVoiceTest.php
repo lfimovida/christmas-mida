@@ -328,6 +328,91 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->assertSame(0, DB::table('mida_write_actions')->where('user_id', $user->id)->count());
     }
 
+    /** LF-1953 part 3: a voice preview inside the person's conversation. @return array{0: User, 1: \App\Models\MidaConversation, 2: array<string, mixed>} */
+    private function voicePreviewInConversation(): array
+    {
+        $user = $this->staff('FinancialDirector', 'rt-tap@synthetic.test');
+        $this->notify($user, 3);
+        $conversation = \App\Models\MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $res = $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
+            'name' => 'mark_notification_read',
+            'arguments' => json_encode(['all' => true, 'dry_run' => false]),
+            'session_id' => MidaRealtimeSession::markSession($user),
+            'call_id' => 'call_tap',
+            'conversation_id' => $conversation->id,
+        ])->assertOk()->assertJsonPath('ok', true)->assertJsonPath('write_preview', true);
+
+        return [$user, $conversation, $res->json()];
+    }
+
+    public function test_a_voice_preview_in_the_persons_conversation_is_shown_with_confirmar_and_executes_nothing(): void
+    {
+        [$user, $conversation, $json] = $this->voicePreviewInConversation();
+
+        $reference = $json['action']['reference'];
+        $this->assertMatchesRegularExpression('/^M-[A-Z0-9]{4}$/', $reference);
+        // The block is the server's, saved as Mida's message in that conversation and presented.
+        $message = \App\Models\MidaMessage::findOrFail($json['action']['message_id']);
+        $this->assertSame((int) $conversation->id, (int) $message->conversation_id);
+        $this->assertSame('assistant', $message->role);
+        $this->assertStringContainsString('**Ação por confirmar ('.$reference.'):', $message->content);
+        $this->assertSame($message->content, $json['action']['content']);
+        $row = DB::table('mida_write_actions')->where('user_id', $user->id)->sole();
+        $this->assertSame($reference, $row->reference);
+        $this->assertNotNull($row->presented_at);
+        $this->assertNull($row->consumed_at);
+        // The model is told to point at the button, never that «sim» works.
+        $output = json_decode($json['output'], true);
+        $this->assertFalse($output['executed']);
+        $this->assertSame(sprintf(MidaRealtimeSession::VOICE_TAP_NOTICE, $reference, $reference, $reference), $output['notice']);
+        $this->assertSame(3, $user->unreadNotifications()->count(), 'voice without the tap writes nothing');
+    }
+
+    public function test_the_tap_confirms_the_written_way_once_and_a_spoken_confirmation_never_does(): void
+    {
+        [$user, $conversation, $json] = $this->voicePreviewInConversation();
+        $reference = $json['action']['reference'];
+        $args = ['all' => true];
+        $gate = app(\App\Services\Mida\MidaWriteGate::class);
+
+        // Spoken: «sim» and even «confirmo M-XXXX» said aloud never execute.
+        $this->assertSame(\App\Services\Mida\MidaWriteGate::REFERENCE_REQUIRED, $gate->authorize('mark_notification_read', $args, $user, (int) $conversation->id, 'sim'));
+        $this->assertSame(\App\Services\Mida\MidaWriteGate::VOICE_NOT_ACCEPTED, $gate->authorize('mark_notification_read', $args, $user, (int) $conversation->id, 'confirmo '.$reference, ['voice' => true]));
+        $this->assertSame(3, $user->unreadNotifications()->count());
+
+        // The tap sends «confirmo M-XXXX» as a written turn: the chat's registry path executes it, once.
+        $this->actingAs($user);
+        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
+        $registry->forConversation((int) $conversation->id);
+        $registry->forTurn('confirmo '.$reference, ['voice' => false]);
+        $done = $registry->executeForChat('mark_notification_read', $args, $user);
+        $this->assertTrue($done['ok'], (string) ($done['content'] ?? ''));
+        $this->assertSame(0, $user->fresh()->unreadNotifications()->count());
+
+        // The same confirmation again is refused (single use).
+        $this->notify($user, 1);
+        $registry->forTurn('confirmo '.$reference, ['voice' => false]);
+        $again = $registry->executeForChat('mark_notification_read', $args, $user);
+        $this->assertStringContainsString(\App\Services\Mida\MidaWriteGate::ALREADY_USED, (string) $again['content']);
+        $this->assertSame(1, $user->fresh()->unreadNotifications()->count());
+    }
+
+    public function test_a_voice_tool_call_into_someone_elses_conversation_is_refused_and_registers_nothing(): void
+    {
+        $user = $this->staff('FinancialDirector', 'rt-tap-a@synthetic.test');
+        $other = $this->staff('FinancialDirector', 'rt-tap-b@synthetic.test');
+        $this->notify($user, 2);
+        $theirs = \App\Models\MidaConversation::create(['user_id' => $other->id, 'title' => 'Nova conversa']);
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
+            'name' => 'mark_notification_read', 'arguments' => json_encode(['all' => true]),
+            'session_id' => MidaRealtimeSession::markSession($user), 'call_id' => 'call_x', 'conversation_id' => $theirs->id,
+        ])->assertForbidden();
+        $this->assertSame(0, DB::table('mida_write_actions')->count());
+        $this->assertSame(0, \App\Models\MidaMessage::where('conversation_id', $theirs->id)->count());
+        $this->assertSame(2, $user->unreadNotifications()->count());
+    }
+
     public function test_a_tool_call_needs_a_session_this_person_minted(): void
     {
         $user = $this->staff('CEO', 'rt-tool-sid@synthetic.test');
