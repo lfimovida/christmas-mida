@@ -41,6 +41,25 @@ class UsersWithoutSupervisorProviderTest extends NeedsYouTestCase
         $this->assertNotNull($this->group($this->user('FinancialDirector'), 'users_without_supervisor'));
     }
 
+    public function test_the_ceo_is_the_root_never_without_supervisor(): void
+    {
+        // LF-1687 — numa empresa só com o CEO (base vazia) não há ninguém «sem
+        // supervisor»: ninguém está acima dele. A árvore e o SQL dizem o mesmo.
+        $ceo = $this->user('CEO');
+        $this->assertSame(0, $this->unlinkedFromTree());
+        $this->assertSame(0, UsersWithoutSupervisorProvider::count());
+        $this->assertNoItem($ceo, 'users_without_supervisor', 'O CEO é a raiz, não um órfão.');
+
+        // Uma Financeira solta conta; o CEO, com ou sem gente abaixo, nunca.
+        $this->user('FinancialDirector');
+        $this->assertSame(1, $this->unlinkedFromTree());
+        $this->assertSame(1, UsersWithoutSupervisorProvider::count());
+
+        $this->user('Consultant', ['supervisor_id' => $ceo->id]);
+        $this->assertSame(1, $this->unlinkedFromTree());
+        $this->assertSame(1, UsersWithoutSupervisorProvider::count());
+    }
+
     public function test_roles_that_cannot_fix_it_for_the_whole_network_get_nothing(): void
     {
         $this->user('Consultant');

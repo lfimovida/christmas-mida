@@ -8,12 +8,14 @@ import { FOCUS_RING } from "./focus";
 // onde a coisa se faz («Apanhar», «Abrir», «Validar»…).
 //
 // `href` → <Link> do Inertia (navega); `onAction` → <button>. Sem nenhum dos
-// dois não há botão (a linha fica só informativa). O nome acessível do botão
+// dois não há botão (a linha fica só informativa). No telemóvel o botão tem
+// 44 px de altura (alvo de toque, LF-1687); a partir de `sm` os 32 px do Figma.
+// O nome acessível do botão
 // junta o rótulo e o título («Apanhar: Nuno Batista · lead nova no centro»),
 // porque numa lista de cinco «Abrir» o rótulo sozinho não diz qual.
 
 const ACTION_CLASS =
-    "inline-flex min-h-8 shrink-0 items-center justify-center rounded-full bg-action-secondary px-3 py-1 text-sm font-semibold text-fg-primary transition-colors duration-150 motion-reduce:transition-none hover:bg-action-secondary-hover";
+    "inline-flex min-h-11 shrink-0 items-center justify-center rounded-full bg-action-secondary px-3 py-1 text-sm font-semibold text-fg-primary transition-colors duration-150 motion-reduce:transition-none hover:bg-action-secondary-hover sm:min-h-8";
 
 const ActionRow = React.forwardRef(
     ({ title, description, actionLabel, actionAriaLabel, href, onAction, as: Comp = "li", className, ...props }, ref) => {

@@ -17,6 +17,7 @@ return [
 
     'providers' => [
         App\Services\NeedsYou\Providers\CommissionCloseStepProvider::class,        // #12
+        App\Services\NeedsYou\Providers\DeedsToRegisterProvider::class,           // C1 §3 linha 2 (LF-1687)
         App\Services\NeedsYou\Providers\RvsSyncStaleProvider::class,              // #18
         App\Services\NeedsYou\Providers\LeadsUnowned24hProvider::class,           // #3
         App\Services\NeedsYou\Providers\UsersWithoutSupervisorProvider::class,    // #16

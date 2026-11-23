@@ -63,6 +63,12 @@ final class CommissionCloseStepProvider extends AbstractProvider
 
         // 1. Real Vida do mês
         if (! RvsSync::where('year', $year)->where('month', $m)->exists()) {
+            // Nunca houve sincronização nem comissões: o fecho nunca começou
+            // nesta instalação, não há nada por fechar — sem linha (LF-1687).
+            if (! RvsSync::query()->exists() && ! Commission::query()->exists()) {
+                return $this->empty();
+            }
+
             return $this->step(1, "Atualizar dados da Real Vida de {$name}", null, 'Atualizar', route('rvs.sync'), $subject);
         }
 

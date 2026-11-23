@@ -4,6 +4,7 @@ import { router } from "@inertiajs/react";
 import { navigationUrl } from "./navigation.js";
 import { midaPageContext } from "./pageContext.js";
 import { stashPrefill } from "./prefill.js";
+import { MIDA_OPEN_EVENT } from "./openEvent.js";
 import { runBrowserTask, browserTaskSummary, sendToExtension } from "./browserTask.js";
 import BrowserOpenConfirm from "./BrowserOpenConfirm.jsx";
 import { getLivePage } from "@/lib/livePageProps";
@@ -182,6 +183,17 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const messagesRef = useRef(messages);
     messagesRef.current = messages;
     const [input, setInput] = useState("");
+    // LF-1687 — o cartão da Mida na página inicial 2.0 abre a conversa com a
+    // pergunta já na caixa (openMida); a pessoa é quem envia.
+    useEffect(() => {
+        const onOpen = (e) => {
+            const text = e?.detail?.text;
+            if (typeof text === "string" && text !== "") setInput(text);
+            handleOpenChange(true);
+        };
+        window.addEventListener(MIDA_OPEN_EVENT, onOpen);
+        return () => window.removeEventListener(MIDA_OPEN_EVENT, onOpen);
+    }, [handleOpenChange]);
     const [loading, setLoading] = useState(false);
     // When on, Mida reads each reply aloud (Tier-1 browser TTS).
     const [speakReplies, setSpeakReplies] = useState(false);

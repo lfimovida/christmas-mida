@@ -116,6 +116,20 @@ return [
     ),
 
     /*
+    | LF-1687 — Plataforma 2.0, C1: a página inicial 2.0 do CEO (indicadores,
+    | «Só tu podes decidir», gráficos de 6 meses, Mida e Top 3). Desligado por
+    | omissão; liga-se com HOME_V2_CEO_ENABLED=true e só faz efeito com a
+    | banda 2.0 ligada (PLATFORM_V2_SHELL_ENABLED: é ela que dá o «Bom dia»).
+    | Desligado, o CEO vê a página inicial de hoje e nada muda para ninguém.
+    | Lê-se App\Support\Features::homeV2Ceo() (ou `features.homeV2Ceo` no
+    | frontend).
+    */
+    'home_v2_ceo' => filter_var(
+        EnvDefault::get('HOME_V2_CEO_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
     | LF-100389 — WhatsApp das equipas de Seguros e Imobiliário (fase 1): a
     | conversa na apólice e no processo de imobiliário e os números por equipa.
     | FASE 1 NÃO ENVIA NADA: cada mensagem fica gravada como «Simulação — não
