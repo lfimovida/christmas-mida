@@ -120,14 +120,42 @@ class ClientContactConsent extends Model
         return $current[self::CHANNEL_EMAIL] === false && $current[self::CHANNEL_WHATSAPP] === false;
     }
 
-    /** Whether the client ever answered on one of the public pages. */
-    public static function clientAnswered(Model $consentable): bool
+    /**
+     * LF-101104 — «the client ever answered»: any answer of theirs on a public
+     * page, even one the team changed later with «Alterar».
+     *
+     * Use it for whether the team still waits for the client at all (the
+     * proposal card and policy page's «Sem resposta do cliente»). For whether
+     * the answers in force are the client's own, use latestClientAnswer().
+     */
+    public static function clientEverAnswered(Model $consentable): bool
     {
         return self::query()
             ->where('consentable_type', $consentable->getMorphClass())
             ->where('consentable_id', $consentable->getKey())
             ->where('source', self::SOURCE_CLIENT_PAGE)
             ->exists();
+    }
+
+    /**
+     * LF-101104 — «the latest answer is the client's»: the newest WhatsApp row
+     * when the client gave it on a public page, or null when there is none or
+     * the consultant (wizard) or the team («Alterar») recorded it.
+     *
+     * Use it for whether the answers in force are the client's own (the client
+     * pages' «already answered» state, its date, and the LF-1923 guard on an
+     * untouched «Aceito»). For whether the client ever answered, use
+     * clientEverAnswered().
+     *
+     * The WhatsApp row is the reference because every writer records WhatsApp
+     * (the wizard asks only that channel) and the client pages record both
+     * channels together, so its newest row always tells who answered last.
+     */
+    public static function latestClientAnswer(Model $consentable): ?self
+    {
+        $latest = self::latestRowsFor($consentable)[self::CHANNEL_WHATSAPP];
+
+        return $latest?->source === self::SOURCE_CLIENT_PAGE ? $latest : null;
     }
 
     /**
