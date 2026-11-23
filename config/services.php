@@ -474,6 +474,8 @@ return [
             // ceiling of any one token count in one response (a larger value is clamped).
             'usage_rate_per_minute' => EnvDefault::get('MIDA_REALTIME_USAGE_RATE_PER_MINUTE', 60),
             'usage_max_tokens' => EnvDefault::get('MIDA_REALTIME_USAGE_MAX_TOKENS', 100000),
+            // LF-101111: spoken turns the browser saves in the Mida history, per user per minute.
+            'turns_rate_per_minute' => EnvDefault::get('MIDA_REALTIME_TURNS_RATE_PER_MINUTE', 60),
             // Seconds after minting a session during which that person may report usage
             // or a WebRTC failure: no session, nothing to report.
             'report_window' => EnvDefault::get('MIDA_REALTIME_REPORT_WINDOW', 7200),

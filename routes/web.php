@@ -558,6 +558,8 @@ Route::middleware('auth')->group(function () {
             Route::post('/conversations', [\App\Http\Controllers\MidaController::class, 'store'])->name('conversations.store');
             Route::get('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'show'])->name('conversations.show');
             Route::post('/conversations/{id}/messages', [\App\Http\Controllers\MidaController::class, 'sendMessage'])->middleware('authz:ownedConversation')->name('conversations.messages');
+            // LF-101111 — the turns of a realtime voice session, saved like typed ones.
+            Route::post('/conversations/{id}/realtime-turns', [\App\Http\Controllers\MidaController::class, 'realtimeTurn'])->middleware(['authz:ownedConversation', 'authz:voiceForUser', 'throttle:mida-realtime-turns'])->name('conversations.realtime-turns');
             // Streaming twin of the line above (SSE: tool / delta / done / error).
             // Same session auth, same persistence — only the latency differs.
             Route::post('/conversations/{id}/messages/stream', [\App\Http\Controllers\MidaController::class, 'streamMessage'])->middleware('authz:ownedConversation')->name('conversations.messages.stream');

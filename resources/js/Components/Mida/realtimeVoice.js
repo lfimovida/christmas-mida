@@ -219,6 +219,70 @@ export function userTurnMessage(itemId, stage, { text = "", transcription = true
     return { id, role: "user", content: USER_FAILED_TEXT, done: true };
 }
 
+// ── History (LF-101111) ─────────────────────────────────────────────────────
+
+/** A bubble with no words of its own (pending, not transcribed, failed): shown, never saved. */
+export function isPlaceholderTurn(m) {
+    return m.role === "user" && [USER_PENDING_TEXT, USER_UNTRANSCRIBED_TEXT, USER_FAILED_TEXT].includes(m.content);
+}
+
+/**
+ * Saves the finished utterances of a voice session in the order the chat shows
+ * them: one per bubble, the person's first. Her transcript can arrive after
+ * Mida's answer, so an entry is saved only once every entry above it is done.
+ * A reply that never finishes because the person talked over it is saved as far
+ * as it got when her next turn opens. `close()` (session over) drops what is
+ * still waiting and saves what is done. `save(m)` runs one at a time, in order;
+ * its failures are swallowed (history is best effort, the chat already shows it).
+ *
+ * Each turn carries the id of the session it was spoken in (`sessionId` on the
+ * bubble → `session_id`), so the server links it to that session's sources.
+ *
+ * @param {(m: { role: "user"|"assistant", content: string, session_id: string }) => Promise<unknown>} save
+ */
+export function createTurnSaver(save) {
+    let queue = [];   // { id, role, content, done }, in first-seen order
+    const finished = new Set();   // ids already saved or dropped: a late event never reopens them
+    let chain = Promise.resolve();
+
+    const send = (entry) => {
+        finished.add(entry.id);
+        // No session id (never minted): nothing to link the turn to, so it is not saved.
+        if (!entry.content.trim() || isPlaceholderTurn(entry) || !entry.sessionId) return;
+        const turn = { role: entry.role, content: entry.content, session_id: entry.sessionId };
+        chain = chain.then(() => save(turn)).catch(() => {});
+    };
+    const flush = () => {
+        while (queue.length && queue[0].done) send(queue.shift());
+    };
+
+    return {
+        track(m) {
+            if (!m || !m.id || (m.role !== "user" && m.role !== "assistant") || finished.has(m.id)) return;
+            const known = queue.find((x) => x.id === m.id);
+            if (known) {
+                known.content = String(m.content ?? "");
+                known.done = known.done || Boolean(m.done);
+            } else {
+                if (m.role === "user") {
+                    // A new turn of hers: a reply still open above it was cut off.
+                    for (const x of queue) if (x.role === "assistant") x.done = true;
+                }
+                queue.push({ id: m.id, role: m.role, content: String(m.content ?? ""), done: Boolean(m.done), sessionId: m.sessionId ?? null });
+            }
+            flush();
+        },
+        close() {
+            for (const x of queue) if (!x.done) finished.add(x.id);
+            queue = queue.filter((x) => x.done);
+            flush();
+            queue = [];
+        },
+        /** Resolves once every save sent so far has settled (tests, unmount). */
+        idle: () => chain,
+    };
+}
+
 // ── Incoming events ─────────────────────────────────────────────────────────
 
 /**
