@@ -228,7 +228,7 @@ test('«Não aceito» after a change sends the new answers, as before', () => {
 test('the page: only «Aceito» asks the section to record unchanged answers', () => {
     const page = readFileSync(join(jsRoot, PAGE), 'utf8');
     const accept = page.match(/const accept = \(e\) => \{[\s\S]*?\n    \};/)?.[0] ?? '';
-    const reject = page.match(/const reject = async \(\) => \{[\s\S]*?\n    \};/)?.[0] ?? '';
+    const reject = page.match(/const reject = async \(e?\) => \{[\s\S]*?\n    \};/)?.[0] ?? '';
     assert.ok(accept && reject, 'accept and reject handlers found');
     assert.match(accept, /recordUnchanged: true/);
     assert.doesNotMatch(reject, /recordUnchanged/);

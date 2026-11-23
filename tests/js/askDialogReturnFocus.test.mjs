@@ -311,3 +311,54 @@ test('insurance page: «Voltar» and Esc on «Não aceito» return to «Não ace
     }
     await page.close();
 });
+
+test('insurance page: a wrong NIF on «Não aceito» brings the focus back to «Não aceito», enabled again', async () => {
+    const page = await insurance('pending');
+    await page.getByRole('button', { name: 'Não aceito' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]');
+    await page.keyboard.type('999999990');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+    assert.equal(await page.evaluate(() => window.__visits.at(-1).url), '/__route__/public.insurance-rgpd.reject', 'premise: the refusal was posted');
+    await page.waitForTimeout(150);
+    await page.evaluate(() => window.__finish({ errors: { nif: 'O NIF não confere com o da pessoa deste consentimento.' } }));
+    await page.waitForSelector('#reject_nif_error');
+    assert.equal(await focusAfterClose(page), 'BUTTON «Não aceito»');
+    assert.equal(await page.getByRole('button', { name: 'Não aceito' }).isEnabled(), true);
+    await page.close();
+});
+
+test('insurance page: a successful withdrawal focuses its result', async () => {
+    const page = await insurance('accepted');
+    await page.fill('#withdraw_nif', '123456789');
+    await page.getByRole('button', { name: 'Retirar o consentimento' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]');
+    await page.locator('[role="dialog"]').getByRole('button', { name: 'Retirar o consentimento' }).click();
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+    assert.equal(await page.evaluate(() => window.__visits.at(-1).url), '/__route__/public.insurance-rgpd.withdraw', 'premise: the withdrawal was posted');
+    await page.waitForTimeout(150);
+    // Inertia swaps the page's props first, then calls onSuccess and onFinish.
+    await page.evaluate(() => window.__setPageProps({ state: 'withdrawn', rejectedAt: '2026-11-23T10:00:00+00:00', data: null }));
+    await page.waitForSelector('#insurance-rgpd-result h1');
+    await page.evaluate(() => window.__finish());
+    assert.equal(await focusAfterClose(page), '#insurance-rgpd-result');
+    assert.match(await page.textContent('#insurance-rgpd-result'), /Resposta registada.*Retirou o consentimento/s);
+    await page.close();
+});
+
+test('insurance page: a wrong NIF on the withdrawal still focuses the NIF field (unchanged)', async () => {
+    const page = await insurance('accepted');
+    await page.fill('#withdraw_nif', '999999990');
+    await page.getByRole('button', { name: 'Retirar o consentimento' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]');
+    await page.locator('[role="dialog"]').getByRole('button', { name: 'Retirar o consentimento' }).click();
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+    await page.waitForTimeout(150);
+    await page.evaluate(() => window.__finish({ errors: { nif: 'O NIF não confere com o da pessoa deste consentimento.' } }));
+    await page.waitForSelector('#withdraw_nif_error');
+    assert.equal(await focusAfterClose(page), '#withdraw_nif');
+    await page.close();
+});
