@@ -80,7 +80,8 @@ class MidaChatService
     /** LF-100390: extra note for a phone-call turn (the answer is spoken by the calls worker). */
     /** LF-1953 — a spoken widget turn: the reply is read aloud, so even shorter than typed. */
     public const VOICE_TURN_NOTE = 'Esta mensagem foi DITA e a resposta vai ser lida em voz alta: responda em no máximo 2 frases curtas, primeiro o número ou o dado pedido. '
-        .'Se houver uma lista, diga o total e os 2 ou 3 primeiros e pergunte se quer o resto. Sem introduções nem resumos.';
+        .'Se houver uma lista, diga o total e os 2 ou 3 primeiros e pergunte se quer o resto. Sem introduções nem resumos. '
+        .'Exceção: o campo «atenção» ou «efeitos» de uma pré-visualização lê-se sempre por inteiro, antes de pedir a confirmação, mesmo que passe das 2 frases.';
 
     public const PHONE_CHANNEL_NOTE = 'Está numa chamada telefónica: a sua resposta vai ser DITA em voz alta. '
         .'Responda em no máximo 3 frases curtas, sem listas, sem markdown, sem URLs e sem tabelas. '

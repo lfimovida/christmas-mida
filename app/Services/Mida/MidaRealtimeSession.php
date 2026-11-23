@@ -85,7 +85,8 @@ final class MidaRealtimeSession
         .'Diga à pessoa, numa frase curta, o que ficaria feito e que, para o executar, deve pedi-lo por escrito na conversa da Mida, onde poderá confirmar.';
 
     /** LF-1953 (André 23/11: «she sounds verbose») — falado é ainda mais curto que escrito. */
-    public const VOICE_BREVITY_RULE = 'Fale no máximo 2 frases curtas por resposta: diga primeiro o número ou o dado pedido, sem introdução nem resumo; nunca leia listas inteiras em voz alta (diga o total e os 2 ou 3 primeiros, e pergunte se quer mais); nunca leia links. ';
+    public const VOICE_BREVITY_RULE = 'Fale no máximo 2 frases curtas por resposta: diga primeiro o número ou o dado pedido, sem introdução nem resumo; nunca leia listas inteiras em voz alta (diga o total e os 2 ou 3 primeiros, e pergunte se quer mais); nunca leia links. '
+        .'Exceção: o campo «atenção» ou «efeitos» de uma pré-visualização lê-se sempre por inteiro, antes de pedir a confirmação, mesmo que passe das 2 frases. ';
 
     public const EUROPEAN_PORTUGUESE_RULE = 'REGRA CRÍTICA — FALA EM PORTUGUÊS EUROPEU: está a FALAR em voz alta, com sotaque e vocabulário de Portugal (PT-PT), nunca do Brasil. '
         .'Diga «telemóvel» (nunca «celular»), «ecrã» (nunca «tela»), «utilizador» (nunca «usuário»), «ficheiro» (nunca «arquivo»), «equipa» (nunca «time»), «autocarro», «pequeno-almoço». '

@@ -1680,8 +1680,12 @@ class MidaToolRegistry
         $status = mb_strtolower(trim((string) ($args['status'] ?? 'pendentes')));
         if (in_array($status, ['', 'pendentes', 'pendente', 'pending'], true)) {
             $query->whereIn('proposals.proposal_status_id', \App\Models\ProposalStatus::insurancePendingIds());
+            $statusFilter = 'pendentes';
         } elseif (! in_array($status, ['todas', 'todos', 'all'], true)) {
             $query->whereHas('status', fn ($sq) => $sq->whereRaw('LOWER(name) = ?', [$status]));
+            $statusFilter = $status;
+        } else {
+            $statusFilter = 'todas';
         }
 
         $total = (clone $query)->count();
@@ -1692,6 +1696,9 @@ class MidaToolRegistry
         $rows = $query->orderByDesc('proposals.created_at')->limit($limit)->get();
 
         return $this->ok([
+            // LF-1953 (Francisco on #1643): «Rever Propostas» abre com todos os
+            // estados; a Mida filtra «pendentes» por omissão, e di-lo.
+            'filtro' => ['estado' => $statusFilter, 'periodo' => $search !== '' ? 'pesquisa' : (($args['period'] ?? 'mes_atual') === 'tudo' ? 'tudo' : 'mes_atual')],
             'total' => $total,
             'por_estado' => $byStatus,
             'returned' => $rows->count(),
@@ -1703,8 +1710,13 @@ class MidaToolRegistry
                 'cliente' => $anonymise ? \App\Support\ClientIdentityScrubber::ANONYMOUS_CLIENT : $p->insuranceProposal?->policyHolder?->name,
             ])->values()->all(),
             'link' => route('proposal.review'),
-            'nota' => 'Responda com o total e as linhas mais relevantes; o link vai no fim, nunca em vez dos dados.',
-        ]);
+            'nota' => 'Responda com o total e as linhas mais relevantes, e diga o filtro usado (ex.: «pendentes, deste mês»): o ecrã abre com todos os estados. O link vai no fim, nunca em vez dos dados.',
+        ]) + [
+            // LF-1953 (Francisco on #1643): server metadata, never sent to the
+            // model. The receipt keeps the proposals listed, so an insurance RGPD
+            // erasure of any of them finds this answer.
+            'insurance_proposal_ids' => $rows->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
+        ];
     }
 
     /** LF-1676 fase 1 — a tarefa no browser da pessoa para uma apólice que ela vê. */
@@ -2517,15 +2529,23 @@ class MidaToolRegistry
         $rows = app(AtRiskPolicyService::class)->forViewer($user)->search($ownerIds, $term, null, null, $showOwner);
 
         $limit = min(max((int) ($args['limit'] ?? 15), 1), 40);
+        $shown = $rows->take($limit);
+        // LF-1953 (Francisco on #1643): a search by policy number or NIF names
+        // the holder without naming them in the arguments. The proposals behind
+        // the policies shown go into the receipt, so their insurance RGPD
+        // erasure finds this answer. Server metadata, never sent to the model.
+        $numbers = $shown->pluck('policy_number')->filter()->map(fn ($n) => (string) $n)->unique()->values()->all();
+        $proposalIds = $numbers === [] ? [] : \App\Models\Policy::whereIn('number', $numbers)->whereNotNull('proposal_id')
+            ->pluck('proposal_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
 
         return $this->ok([
             'returned' => min($rows->count(), $limit),
             'total_matching' => $rows->count(),
-            'results' => $rows->take($limit)->map(fn (array $r) => $this->atRiskRow($r, $showOwner))->values(),
+            'results' => $shown->map(fn (array $r) => $this->atRiskRow($r, $showOwner))->values(),
             'note' => ClientContactVisibility::hidesClientIdentity($user)
                 ? 'Pesquisa sobre o snapshot da Real Vida por número de apólice'.($showOwner ? ' ou consultor' : '').'; por nome do titular ou NIF só na carteira própria do utilizador: o cargo não vê dados dos clientes das outras carteiras (nome, NIF) nem o contacto de nenhum cliente.'
                 : 'Pesquisa sobre o snapshot da Real Vida (nome do titular, NIF ou número de apólice).',
-        ]);
+        ]) + ['insurance_proposal_ids' => $proposalIds];
     }
 
     // -------------------------------------------------- READ: PROCESSOS/DOCS --

@@ -188,6 +188,44 @@ class MidaInsuranceProposalsParityTest extends NeedsYouTestCase
         $this->assertSame([$done], collect($byName['propostas'])->pluck('numero')->all());
     }
 
+    /**
+     * LF-1953 (Francisco on #1643, LOW): parity beyond «todas + tudo». The
+     * default (pendentes, mes_atual) equals the screen's list restricted to
+     * pending statuses and to this month plus older pending; the tool says
+     * which filter it used, as the screen opens with every status.
+     */
+    public function test_the_default_filters_are_the_screen_list_restricted_and_say_so(): void
+    {
+        ['users' => $u, 'proposals' => $p] = $this->network();
+        $approved = new ProposalStatus();
+        $approved->forceFill(['slug' => 'insurance-approved', 'name' => 'Aprovada', 'business_sector_id' => 1])->save();
+        DB::table('proposals')->where('id', $p['outside'])->update(['proposal_status_id' => $approved->id]);
+        $oldPending = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $u['ceo']->id, 'created_at' => now()->subMonths(3)])->id;
+        $oldApproved = Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $u['ceo']->id, 'created_at' => now()->subMonths(3), 'proposal_status_id' => $approved->id])->id;
+
+        $ceo = $u['ceo'];
+        $screen = $this->screenIds($ceo);
+        $this->assertContains($p['outside'], $screen, 'premissa: o ecrã mostra todos os estados');
+        $this->assertContains($oldApproved, $screen);
+        $pendingIds = \App\Models\ProposalStatus::insurancePendingIds();
+        $screenPending = Proposal::whereIn('id', $screen)->whereIn('proposal_status_id', $pendingIds)->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+
+        $default = app(MidaToolRegistry::class)->execute('list_insurance_proposals', ['limit' => 50], $ceo);
+        $out = json_decode($default['content'], true);
+        $this->assertSame(['estado' => 'pendentes', 'periodo' => 'mes_atual'], $out['filtro']);
+        $ids = collect($out['propostas'])->pluck('numero')->map(fn ($id) => (int) $id)->sort()->values()->all();
+        $this->assertSame($screenPending, $ids, 'pendentes = o ecrã só com os estados pendentes (as antigas pendentes incluídas)');
+        $this->assertContains($oldPending, $ids);
+        $this->assertNotContains($p['outside'], $ids);
+
+        $allMonth = json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', ['status' => 'todas', 'limit' => 50], $ceo)['content'], true);
+        $this->assertSame(['estado' => 'todas', 'periodo' => 'mes_atual'], $allMonth['filtro']);
+        $monthIds = collect($allMonth['propostas'])->pluck('numero')->map(fn ($id) => (int) $id)->all();
+        $this->assertContains($p['outside'], $monthIds);
+        $this->assertContains($oldPending, $monthIds, 'mes_atual inclui as pendentes de meses anteriores, como o ecrã');
+        $this->assertNotContains($oldApproved, $monthIds, 'mas não as decididas de meses anteriores');
+    }
+
     public function test_a_proposal_that_already_has_a_policy_is_not_in_emission(): void
     {
         $consultant = $this->user('Consultant');

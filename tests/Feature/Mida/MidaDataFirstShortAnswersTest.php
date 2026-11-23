@@ -100,4 +100,20 @@ class MidaDataFirstShortAnswersTest extends TestCase
         $this->assertStringContainsString(MidaRealtimeSession::VOICE_BREVITY_RULE, $instructions);
         $this->assertStringContainsString(MidaSystemPrompt::BREVITY_RULE, $instructions, 'the shared prompt rule too');
     }
+
+    /**
+     * LF-1953 (Francisco on #1643): the 2-sentence voice limit never cuts the
+     * write protocol's warning, and warnings/counts/sources/«não encontrei»
+     * do not count against the typed limit.
+     */
+    public function test_brevity_never_cuts_a_write_warning(): void
+    {
+        foreach ([MidaChatService::VOICE_TURN_NOTE, MidaRealtimeSession::VOICE_BREVITY_RULE] as $rule) {
+            $this->assertStringContainsString('«atenção» ou «efeitos»', $rule);
+            $this->assertStringContainsString('lê-se sempre por inteiro', $rule);
+        }
+        foreach (['fontes', '«atenção»', 'totais', '«não encontrei»'] as $carved) {
+            $this->assertStringContainsString($carved, MidaSystemPrompt::BREVITY_RULE);
+        }
+    }
 }

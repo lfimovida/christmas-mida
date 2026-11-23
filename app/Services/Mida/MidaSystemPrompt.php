@@ -63,7 +63,8 @@ class MidaSystemPrompt
      * LF-1953 (André 23/11: «she sounds verbose») — curto por omissão.
      */
     public const BREVITY_RULE = 'TAMANHO: responda curto por omissão: 1 a 3 frases e os dados (a tabela, quando há lista). Sem introduções, sem repetir a pergunta, sem resumo final, sem oferecer ajuda adicional. '
-        .'Só dê detalhe, explicação ou passos quando a pessoa os pedir. ';
+        .'Só dê detalhe, explicação ou passos quando a pessoa os pedir. '
+        .'Não contam para este limite: as fontes e citações, os avisos («atenção», «efeitos» de uma pré-visualização), os totais e contagens, e o «não encontrei». ';
 
     public const MANUAL_HOW_TO_RULE = 'Perguntas como «como faço», «como posso», «como mudo», «onde vejo», «onde está» ou «onde encontro» '
         .'(ex.: «como faço para ver os meus processos?») são perguntas de COMO USAR a aplicação: chame search_user_manual PRIMEIRO, antes '

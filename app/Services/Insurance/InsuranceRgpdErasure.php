@@ -418,16 +418,21 @@ final class InsuranceRgpdErasure
                 }
             })->pluck('id')->map(fn ($id) => (int) $id)->all();
 
+            // LF-1953 (Francisco on #1643): answers that LISTED this proposal
+            // (list_insurance_proposals, search_policy_holder) name the client
+            // without any argument naming them; their receipts carry the id.
+            $listedMessageIds = app(MidaToolEvidence::class)->messageIdsForInsuranceProposal((int) $proposal->id);
+
             // LF-101119: a namesake's tool call (another client's NIF/email/phone) stays.
             $arguments = app(MidaToolEvidence::class)->argumentPurgePlan($names, $identifiers);
             // The conversations proven to be about these people (a tool call
             // named them, or touched their lead): where their names are
             // searched in the text, as credit scopes names to the process's
             // conversations (homonyms elsewhere are someone else's work).
-            $scoped = DB::table('mida_messages')->whereIn('id', array_merge($arguments['argument_message_ids'], $leadMessageIds))
+            $scoped = DB::table('mida_messages')->whereIn('id', array_merge($arguments['argument_message_ids'], $leadMessageIds, $listedMessageIds))
                 ->distinct()->pluck('conversation_id')->map(fn ($id) => (int) $id)->all();
 
-            return $arguments + ['lead_ids' => $leadIds, 'lead_message_ids' => $leadMessageIds, 'conversation_ids' => $scoped];
+            return $arguments + ['lead_ids' => $leadIds, 'lead_message_ids' => $leadMessageIds, 'listed_message_ids' => $listedMessageIds, 'conversation_ids' => $scoped];
         });
     }
 
