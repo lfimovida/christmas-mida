@@ -39,6 +39,15 @@ class InsuranceRgpdSendFailureTest extends TestCase
 
     private const RELAY = 'Expected response code "250" but got code "550", with message "550 5.1.1 Recipient address rejected: User unknown".';
 
+    // UX review (23/11): what staff read — never the transport's raw text.
+    private const SAY_RECIPIENT = 'O servidor de email recusou o endereço do cliente. Confirme o email e reenvie.';
+
+    private const SAY_SERVER = 'O servidor de email não respondeu. Tente reenviar mais tarde; se continuar, avise a equipa técnica.';
+
+    private const SAY_AUTH = 'O servidor de email recusou o envio (autenticação). Avise a equipa técnica.';
+
+    private const SAY_OTHER = 'O email não saiu por um erro técnico. Tente reenviar; se continuar, avise a equipa técnica.';
+
     private User $consultant;
 
     /** @var array<string, \Throwable> address => what the relay throws for it */
@@ -105,6 +114,13 @@ class InsuranceRgpdSendFailureTest extends TestCase
     /** Holder ≠ 1st insured: Tiago (holder), Diana (1st insured). */
     private function twoPeople(array $holderExtra = []): Proposal
     {
+        $this->submitTwoPeople($holderExtra);
+
+        return Proposal::query()->latest('id')->first() ?? $this->fail('A proposta não foi criada.');
+    }
+
+    private function submitTwoPeople(array $holderExtra = [])
+    {
         $steps = [
             'proposal.business-sector' => ['business_sector' => 1],
             'proposal.insurance-type' => ['insurance' => 4],
@@ -120,7 +136,7 @@ class InsuranceRgpdSendFailureTest extends TestCase
             ],
         ];
 
-        $this->actingAs($this->consultant)
+        return $this->actingAs($this->consultant)
             ->withSession(['proposal' => [
                 'steps' => $steps,
                 'cc_documents' => [],
@@ -128,8 +144,6 @@ class InsuranceRgpdSendFailureTest extends TestCase
                 'previous_route' => 'proposal.full-life-insurance-step-1',
             ]])
             ->post(route('proposal.insurance-submit'));
-
-        return Proposal::query()->latest('id')->first() ?? $this->fail('A proposta não foi criada.');
     }
 
     private function diana(Proposal $proposal): InsuranceRgpdConsent
@@ -187,7 +201,7 @@ class InsuranceRgpdSendFailureTest extends TestCase
 
         $this->detail($proposal)->assertInertia(fn (AssertableInertia $page) => $page
             ->where('insuranceRgpd.people.1.state', 'send_failed')
-            ->where('insuranceRgpd.people.1.send_failure', fn ($reason) => str_contains((string) $reason, '550 5.1.1 Recipient address rejected'))
+            ->where('insuranceRgpd.people.1.send_failure', self::SAY_RECIPIENT)
             ->where('insuranceRgpd.people.1.can_resend', true)
             ->where('insuranceRgpd.people.0.state', 'sent')
             ->where('insuranceRgpd.people.0.send_failure', null));
@@ -233,11 +247,12 @@ class InsuranceRgpdSendFailureTest extends TestCase
         $bell = json_decode(DB::table('notifications')->where('type', self::BELL)->value('data'), true);
         $this->assertSame($proposal->id, $bell['data']['proposal_id']);
         $this->assertSame('1.ª pessoa segura', $bell['data']['role']);
+        $this->assertSame(self::SAY_RECIPIENT, $bell['data']['reason'], 'the bell says why, in words staff act on');
         $this->assertStringNotContainsString('Diana', json_encode($bell), 'the bell names the role, never the person');
 
         // A second failure of the same request does not ring again; the answer names the reason.
         $this->resend($proposal, $diana)->assertStatus(422)
-            ->assertJsonPath('message', fn ($m) => str_starts_with($m, 'O pedido não saiu. Motivo: ') && str_contains($m, '550 5.1.1 Recipient address rejected'));
+            ->assertJsonPath('message', 'O pedido não saiu. Motivo: '.self::SAY_RECIPIENT);
         $this->assertSame(1, $this->bells($this->consultant));
         $this->assertSame(2, $this->failedRows($proposal)[0]->context['attempts']);
 
@@ -387,7 +402,8 @@ class InsuranceRgpdSendFailureTest extends TestCase
         $tiago = InsuranceRgpdConsent::where('proposal_id', $proposal->id)->whereNotNull('policyholder_id')->sole();
 
         $this->assertSame('send_failed', $tiago->state());
-        $this->assertSame('template variable broke', $tiago->sendFailureReason());
+        $this->assertSame('template variable broke', $tiago->sendFailureRow()->context['error'], 'the raw message stays on the log row');
+        $this->assertSame(self::SAY_OTHER, $tiago->sendFailureReason());
     }
 
     /** Review #3 + #4 — a coordinator creator sees the client anonymised: no relay text to them, the assignee is rung. */
@@ -408,7 +424,7 @@ class InsuranceRgpdSendFailureTest extends TestCase
         $this->assertSame(1, $this->bells($assignee));
         // The assignee's own resend answer carries the reason.
         $this->resend($proposal, $diana, $assignee)->assertStatus(422)
-            ->assertJsonPath('message', fn ($m) => str_starts_with($m, 'O pedido não saiu. Motivo: ') && str_contains($m, '550 5.1.1'));
+            ->assertJsonPath('message', 'O pedido não saiu. Motivo: '.self::SAY_RECIPIENT);
     }
 
     public function test_a_creator_who_cannot_open_the_proposal_is_not_rung(): void
@@ -438,5 +454,56 @@ class InsuranceRgpdSendFailureTest extends TestCase
         $this->resend($proposal, $diana, $assignee)->assertStatus(422);
 
         $this->assertSame(1, $this->bells($assignee));
+    }
+
+    public static function transportFailures(): array
+    {
+        $te = fn (string $m, int $code = 0) => new \Symfony\Component\Mailer\Exception\TransportException($m, $code);
+
+        return [
+            'server unreachable' => [fn () => $te('Connection could not be established with host "127.0.0.1:1": stream_socket_client(): Unable to connect to 127.0.0.1:1 (Connection refused)'), self::SAY_SERVER],
+            'timeout' => [fn () => $te('Connection to "mail.example.invalid:587" timed out.'), self::SAY_SERVER],
+            'circuit breaker open' => [fn () => new \App\Mail\Transport\MailServerUnavailable(now()->addMinute()->toIso8601String()), self::SAY_SERVER],
+            'breaker on refused credentials' => [fn () => new \App\Mail\Transport\MailServerUnavailable(null, \App\Support\MailCircuitBreaker::REASON_AUTH), self::SAY_AUTH],
+            'authentication refused' => [fn () => $te('Failed to authenticate on SMTP server with username "x" using the following authenticators: "LOGIN". Authenticator "LOGIN" returned "Expected response code "235" but got code "535", with message "535 5.7.8 Error: authentication failed".".', 535), self::SAY_AUTH],
+            'recipient refused' => [fn () => new \RuntimeException(self::RELAY), self::SAY_RECIPIENT],
+            'sender refused' => [fn () => new \RuntimeException('Expected response code "250" but got code "550", with message "550 Verification failed for <gc@example.invalid> 550 Sender verify failed".'), self::SAY_OTHER],
+        ];
+    }
+
+    /** UX review #1 — the card, the resend answer and the bell read one pt-PT sentence; the raw text stays on the log row. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('transportFailures')]
+    public function test_staff_read_a_plain_reason_for_each_kind_of_transport_failure(\Closure $failure, string $sentence): void
+    {
+        $this->failures['pessoa.200000002@example.invalid'] = $failure();
+
+        $proposal = $this->twoPeople();
+        $diana = $this->diana($proposal);
+
+        $this->assertSame($sentence, $diana->sendFailureReason());
+        $this->assertSame($this->failures['pessoa.200000002@example.invalid']->getMessage(), $diana->sendFailureRow()->context['error']);
+        $this->resend($proposal, $diana)->assertStatus(422)->assertJsonPath('message', 'O pedido não saiu. Motivo: '.$sentence);
+    }
+
+    /** UX review #2 — the submit does not say only «sucesso» when a request did not go out. */
+    public function test_the_submit_warns_when_an_rgpd_request_did_not_go_out(): void
+    {
+        $this->failDiana();
+
+        $this->submitTwoPeople()->assertSessionHas('warning', 'O pedido de consentimento RGPD NÃO foi enviado (1.ª pessoa segura). Abra a proposta para ver o motivo e reenviar.');
+    }
+
+    public function test_the_submit_warns_for_every_request_switched_off(): void
+    {
+        DB::table('email_notification_settings')
+            ->whereIn('email_notification_type_id', DB::table('email_notification_types')->where('key', 'insurance_rgpd_consent_request')->pluck('id'))
+            ->update(['is_enabled' => false]);
+
+        $this->submitTwoPeople()->assertSessionHas('warning', 'Os pedidos de consentimento RGPD NÃO foram enviados (Tomador, 1.ª pessoa segura). Abra a proposta para ver o motivo e reenviar.');
+    }
+
+    public function test_the_submit_does_not_warn_when_every_request_went_out(): void
+    {
+        $this->submitTwoPeople()->assertSessionMissing('warning');
     }
 }
