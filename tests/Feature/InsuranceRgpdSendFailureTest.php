@@ -51,7 +51,7 @@ class InsuranceRgpdSendFailureTest extends TestCase
         Storage::fake('local');
         Storage::fake('private');
 
-        foreach (['Consultant', 'CEO', 'CreditManager', 'AdministrativeCoordinator', 'TeamDirector', 'Coordinator'] as $role) {
+        foreach (['Consultant', 'CEO', 'CreditManager', 'AdministrativeCoordinator', 'TeamDirector', 'Coordinator', 'NorthCoordinator'] as $role) {
             Role::findOrCreate($role, 'web');
         }
         $this->consultant = User::factory()->create(['can_access_insurance' => true, 'name' => 'Consultora Teste']);
@@ -155,9 +155,9 @@ class InsuranceRgpdSendFailureTest extends TestCase
         return DB::table('notifications')->where('notifiable_id', $user->id)->where('type', self::BELL)->count();
     }
 
-    private function resend(Proposal $proposal, InsuranceRgpdConsent $consent)
+    private function resend(Proposal $proposal, InsuranceRgpdConsent $consent, ?User $as = null)
     {
-        return $this->actingAs($this->consultant)->postJson(route('proposal.insurance-rgpd.resend', [
+        return $this->actingAs($as ?? $this->consultant)->postJson(route('proposal.insurance-rgpd.resend', [
             'id' => $proposal->id, 'type' => 'insured_person', 'personId' => $consent->insured_person_id,
         ]));
     }
@@ -344,5 +344,99 @@ class InsuranceRgpdSendFailureTest extends TestCase
         $this->detail($proposal)->assertInertia(fn (AssertableInertia $page) => $page
             ->has('insuranceRgpd.people', 2)
             ->where('insuranceRgpd.people.1.state', 'sent'));
+    }
+
+    /** Review #1 — the person signs on the old link while staff change the email and resend. */
+    public function test_a_request_answered_between_the_read_and_the_supersede_is_not_superseded(): void
+    {
+        $proposal = $this->twoPeople();
+        $old = $this->diana($proposal);
+        InsuredPerson::whereKey($old->insured_person_id)->update(['email' => 'diana.nova@example.invalid']);
+
+        // Right after dispatchForPerson reads the active row (inside its
+        // transaction, after the proposal lock), the person's «Aceito» lands.
+        $locked = false;
+        $signed = false;
+        DB::listen(function ($query) use (&$locked, &$signed, $old) {
+            if (str_contains($query->sql, 'from `proposals`') && str_contains($query->sql, 'for update')) {
+                $locked = true;
+            } elseif ($locked && ! $signed && str_contains($query->sql, 'from `insurance_rgpd_consents`')) {
+                $signed = true;
+                DB::table('insurance_rgpd_consents')->where('id', $old->id)->update(['signed_at' => now()]);
+            }
+        });
+
+        $response = $this->resend($proposal, $old);
+
+        $this->assertTrue($signed, 'the signature landed mid-dispatch');
+        $this->assertNull($old->fresh()->superseded_at, 'a just-given signature is never superseded');
+        $this->assertSame('signed', $old->fresh()->state());
+        $this->assertSame(1, InsuranceRgpdConsent::where('proposal_id', $proposal->id)->whereNotNull('insured_person_id')->count(), 'no new request to someone who answered');
+        $response->assertStatus(422)
+            ->assertJsonPath('message', 'Esta pessoa já respondeu ao pedido de consentimento: não é possível reenviar.');
+    }
+
+    /** Review #2 — the holder's message breaking before the mailer keeps its own reason. */
+    public function test_an_exception_in_the_holders_send_is_recorded_with_its_message(): void
+    {
+        config(['services.insurance_contact_consent.enabled' => true]);
+        // An \Error escapes EmailNotificationService's catch (\Exception), as a template bug would.
+        $this->failures['pessoa.200000001@example.invalid'] = new \Error('template variable broke');
+
+        $proposal = $this->twoPeople(['contact_consent_whatsapp' => false]);
+        $tiago = InsuranceRgpdConsent::where('proposal_id', $proposal->id)->whereNotNull('policyholder_id')->sole();
+
+        $this->assertSame('send_failed', $tiago->state());
+        $this->assertSame('template variable broke', $tiago->sendFailureReason());
+    }
+
+    /** Review #3 + #4 — a coordinator creator sees the client anonymised: no relay text to them, the assignee is rung. */
+    public function test_an_anonymised_creator_gets_no_reason_and_the_assignee_gets_the_bell(): void
+    {
+        $proposal = $this->twoPeople();
+        $diana = $this->diana($proposal);
+        $assignee = User::factory()->create(['can_access_insurance' => true]);
+        $assignee->assignRole('Consultant');
+        $proposal->forceFill(['assigned_id' => $assignee->id])->save();
+        $this->consultant->syncRoles(['Coordinator']);
+        $this->failDiana();
+
+        $this->resend($proposal, $diana)->assertStatus(422)
+            ->assertJsonPath('message', 'O pedido não saiu. Peça a quem acompanha a proposta para confirmar o motivo.');
+
+        $this->assertSame(0, $this->bells($this->consultant), 'the anonymised creator cannot see the reason nor resend');
+        $this->assertSame(1, $this->bells($assignee));
+        // The assignee's own resend answer carries the reason.
+        $this->resend($proposal, $diana, $assignee)->assertStatus(422)
+            ->assertJsonPath('message', fn ($m) => str_starts_with($m, 'O pedido não saiu. Motivo: ') && str_contains($m, '550 5.1.1'));
+    }
+
+    public function test_a_creator_who_cannot_open_the_proposal_is_not_rung(): void
+    {
+        $proposal = $this->twoPeople();
+        $diana = $this->diana($proposal);
+        $this->consultant->syncRoles(['NorthCoordinator']);
+        $this->failDiana();
+        $ceo = User::factory()->create(['can_access_insurance' => true]);
+        $ceo->assignRole('CEO');
+
+        $this->resend($proposal, $diana, $ceo)->assertStatus(422);
+
+        $this->assertSame(0, $this->bells($this->consultant), 'the bell link would 404 for them');
+        $this->assertSame(0, DB::table('notifications')->where('type', self::BELL)->count(), 'no assignee: nobody');
+    }
+
+    public function test_without_a_creator_the_assignee_is_rung(): void
+    {
+        $proposal = $this->twoPeople();
+        $diana = $this->diana($proposal);
+        $assignee = User::factory()->create(['can_access_insurance' => true]);
+        $assignee->assignRole('Consultant');
+        $proposal->forceFill(['assigned_id' => $assignee->id, 'creator_id' => null])->save();
+        $this->failDiana();
+
+        $this->resend($proposal, $diana, $assignee)->assertStatus(422);
+
+        $this->assertSame(1, $this->bells($assignee));
     }
 }
