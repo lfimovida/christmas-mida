@@ -68,6 +68,12 @@ final class MidaRealtimeSession
 
     public const SPEAKER_REALTIME = 'realtime';
 
+    /** LF-1919 FAIL 1: the browser transcribes the person with the chain's Azure Speech pt-PT recogniser. */
+    public const USER_TRANSCRIPTION_SPEECH = 'speech';
+
+    /** The realtime resource's own transcription deployment (transcription_model). */
+    public const USER_TRANSCRIPTION_REALTIME = 'realtime';
+
     public const DEFAULT_VOICES = ['marin', 'cedar', 'coral', 'shimmer'];
 
     /**
@@ -390,13 +396,14 @@ final class MidaRealtimeSession
      * the row to this consumer (MidaProviderFactory::CONSUMERS). `response` = the
      * realtime deployment's own turn; `transcription` = what the transcription
      * model billed for the person's speech, under THAT model (nothing when no
-     * transcription model is configured: a browser can't invent one).
+     * transcription model is configured, or while the browser transcribes: a browser
+     * can't invent one).
      *
      * @return bool false when there was nothing to record (all zero)
      */
     public function recordUsage(mixed $usage, string $kind = 'response'): bool
     {
-        $model = $kind === 'transcription' ? self::transcriptionModel() : (string) self::cfg('deployment');
+        $model = $kind === 'transcription' ? self::realtimeTranscriptionModel() : (string) self::cfg('deployment');
         $clamped = self::clampUsage($usage);
         if ($model === '' || array_sum($clamped) === 0) {
             return false;
@@ -431,6 +438,33 @@ final class MidaRealtimeSession
         return trim((string) self::cfg('transcription_model', ''));
     }
 
+    /**
+     * LF-1919 FAIL 1 (t34 23/11): who writes down what the person says.
+     *  - `speech`: the browser runs the chain's Azure Speech recogniser (pt-PT, the
+     *    MIDA_SPEECH_KEY resource) on the same microphone; Azure OpenAI is asked for no
+     *    transcription at all. Needs the Speech key; without it this is `realtime`.
+     *  - `realtime`: the realtime resource's transcription deployment
+     *    (MIDA_REALTIME_TRANSCRIPTION_MODEL; blank = nobody transcribes).
+     * Unset, "" or anything else: `speech` where the Speech key exists, else `realtime`.
+     * The DEV case: the transcription deployment never existed on the resource we can
+     * reach, so the person's side of the chat stayed empty.
+     */
+    public static function userTranscription(): string
+    {
+        $value = strtolower(trim((string) self::cfg('user_transcription', '')));
+        if ($value === self::USER_TRANSCRIPTION_REALTIME) {
+            return self::USER_TRANSCRIPTION_REALTIME;
+        }
+
+        return config('services.mida.speech.key') ? self::USER_TRANSCRIPTION_SPEECH : self::USER_TRANSCRIPTION_REALTIME;
+    }
+
+    /** The transcription deployment actually sent to Azure: none while the browser transcribes. */
+    private static function realtimeTranscriptionModel(): string
+    {
+        return self::userTranscription() === self::USER_TRANSCRIPTION_REALTIME ? self::transcriptionModel() : '';
+    }
+
     /** Endpoint and key both present: the engine can mint sessions in this environment. */
     public static function configured(): bool
     {
@@ -460,14 +494,16 @@ final class MidaRealtimeSession
     /**
      * The non-secret values the browser needs, shipped only in the session response.
      *
-     * @return array{turn_detection: string, transcription: bool, connect_timeout_ms: int, tool_timeout_ms: int, fallback: string, lipsync: array}
+     * @return array{turn_detection: string, transcription: bool, user_transcription: string, connect_timeout_ms: int, tool_timeout_ms: int, fallback: string, lipsync: array}
      */
     public static function clientConfig(): array
     {
         return [
             'turn_detection' => self::turnDetectionType(),
-            // LF-1919: whether Azure will send the person's words back (user bubbles in the chat).
-            'transcription' => self::transcriptionModel() !== '',
+            // LF-1919: whether the person's words come back (user bubbles in the chat), and who
+            // writes them: `speech` = the browser's Azure Speech recogniser, `realtime` = Azure OpenAI.
+            'transcription' => self::userTranscription() === self::USER_TRANSCRIPTION_SPEECH || self::transcriptionModel() !== '',
+            'user_transcription' => self::userTranscription(),
             // LF-1919 option 1: who speaks (azure = the browser sends the text to the chain's voice).
             'speech' => self::speaker(),
             'connect_timeout_ms' => self::connectTimeout() * 1000,
@@ -532,7 +568,7 @@ final class MidaRealtimeSession
     public function sessionConfig(User $user): array
     {
         $input = ['turn_detection' => self::turnDetection()];
-        $transcription = self::transcriptionModel();
+        $transcription = self::realtimeTranscriptionModel();
         if ($transcription !== '') {
             $language = trim((string) self::cfg('transcription_language', 'pt'));
             $input['transcription'] = array_filter(['model' => $transcription, 'language' => $language], fn ($v) => $v !== '');

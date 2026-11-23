@@ -146,6 +146,8 @@ class MidaRealtimeHybridTest extends TestCase
     public function test_the_transcription_model_and_accent_instructions_reach_azure_in_hybrid(): void
     {
         config()->set('services.mida.realtime.transcription_model', 'gpt-4o-transcribe-outro');
+        // LF-1919 FAIL 1: with the Speech key the browser transcribes by default; this test pins the Azure OpenAI path.
+        config()->set('services.mida.realtime.user_transcription', 'realtime');
         config()->set('services.mida.realtime.instructions_extra', 'SOTAQUE_DE_LISBOA_TESTE');
 
         $this->mint()->assertJsonPath('transcription', true);

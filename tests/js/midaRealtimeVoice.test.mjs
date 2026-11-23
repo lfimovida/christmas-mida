@@ -175,7 +175,9 @@ test("o hook expõe a mesma superfície que o useMidaAzureVoice", () => {
     const azure = keys(read("resources/js/Components/Mida/useMidaAzureVoice.js"));
     const realtime = keys(read("resources/js/Components/Mida/useMidaRealtimeVoice.js"));
     // LF-1919 option 1: speakerIdle is the realtime hook's only extra (the Azure voice's idle, in hybrid).
-    assert.deepEqual(realtime.filter((k) => k !== "speakerIdle"), azure);
+    // LF-1919 FAIL 1: transcribe is the Azure voice's only extra (it writes the person's turns for the realtime hook).
+    assert.deepEqual(realtime.filter((k) => k !== "speakerIdle"), azure.filter((k) => k !== "transcribe"));
+    assert.ok(azure.includes("transcribe"));
     assert.ok(realtime.includes("speakerIdle"));
 });
 
@@ -339,7 +341,7 @@ test("as três fases da bolha da pessoa, e sem transcrição não fica à espera
 test("o hook lê a flag de transcrição da sessão e abre a bolha no commit", () => {
     const hook = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
     assert.match(hook, /session\.transcription = data\.transcription !== false;/);
-    assert.match(hook, /onUserCommitted: \(id\) => onMessageRef\.current\?\.\(\{ \.\.\.userTurnMessage\(id, "committed", \{ transcription: session\.transcription \}\), sessionId: session\.id \}\)/);
+    assert.match(hook, /onUserCommitted: \(id\) => \{\s*onMessageRef\.current\?\.\(\{ \.\.\.userTurnMessage\(id, "committed", \{ transcription: session\.transcription \}\), sessionId: session\.id \}\);/);
     assert.match(hook, /onUserTranscriptFailed:/);
 });
 
@@ -395,7 +397,7 @@ test("a voz híbrida aquece o Azure ao abrir a sessão, e o token em curso é pa
     const azure = readFileSync(join(here, "../../resources/js/Components/Mida/useMidaAzureVoice.js"), "utf8");
     assert.match(hook, /if \(session\.speech === "azure"\) speakerRef\.current\?\.prewarm\?\.\(\);/);
     assert.match(azure, /const prewarm = useCallback\(\(\) => \{\s*makeConfig\(false\)\.catch\(\(\) => \{\}\);/);
-    assert.match(azure, /\n\s+prewarm,\n\s+\};\n\}/, "o hook expõe prewarm");
+    assert.match(azure, /\n\s+prewarm,\n(\s+transcribe,\n)?\s+\};\n\}/, "o hook expõe prewarm");
     assert.match(azure, /if \(!force && tokenInflightRef\.current\) return tokenInflightRef\.current;/, "o aquecimento e a 1.ª frase partilham o pedido");
     assert.match(azure, /if \(gen === tokenGenRef\.current\) tokenRef\.current = fresh;/, "um pedido anterior a uma mudança de voz não volta a pôr a voz antiga");
     assert.match(azure, /tokenInflightRef\.current = null;[^\n]*\n\s+tokenGenRef\.current \+= 1;/);
