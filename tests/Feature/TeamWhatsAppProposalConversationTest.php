@@ -142,6 +142,35 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertSame(0, WhatsAppMessage::count());
     }
 
+    /**
+     * Review fix 2: the policy page of a proposal whose RGPD erasure waits (or
+     * is done) is the same door: a message there would land in the proposal's
+     * conversation with the client's number after the erasure.
+     */
+    public function test_while_the_rgpd_erasure_waits_nobody_writes_on_the_policy_of_that_proposal_either(): void
+    {
+        config(['services.insurance_rgpd.consent_enabled' => true]);
+        \Illuminate\Support\Carbon::setTestNow('2026-07-01 09:00:00');
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $policy = $this->issue($proposal, $creator);
+        TeamWhatsApp::recordSimulatedInbound(Conversation::forProposal($proposal), null, 'Olá');
+        DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->update(['rgpd_erasure_requested_at' => now()]);
+        $before = WhatsAppMessage::count();
+
+        $panel = $this->policyPanel($creator, $policy);
+        $this->assertFalse($panel['can_write']);
+        $this->assertFalse($panel['can_simulate_inbound']);
+        $this->assertStringContainsString('apagados (RGPD)', (string) $panel['write_blocked_label']);
+        $door = fn (string $route, array $body) => $this->actingAs($creator)->post(route('team-whatsapp.' . $route, ['subject' => 'apolice', 'id' => $policy->id]), $body);
+        $door('send', ['body' => 'Ainda aqui?'])->assertForbidden();
+        $door('simulate-inbound', ['body' => 'x'])->assertForbidden();
+        $door('meeting', ['platform' => 'meet', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'starts_at' => '2026-07-03T15:30'])->assertForbidden();
+        $this->assertSame($before, WhatsAppMessage::count());
+        $this->assertSame(0, TeamMeeting::count());
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
     // ------------------------------------------------------------ one conversation
 
     public function test_the_template_sends_show_in_the_conversation_with_their_status_in_portuguese(): void
@@ -264,7 +293,49 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertSame(['Emitida.'], WhatsAppMessage::pluck('body')->all(), 'a policy without a proposal takes its conversation with it');
     }
 
+    /**
+     * Review fix 3: phase-1 meetings and the recording consent keyed on the
+     * policy show on the proposal; deleting only the policy moves them to the
+     * proposal instead of deleting them.
+     */
+    public function test_deleting_only_the_policy_keeps_its_meetings_and_recording_consent_with_the_proposal(): void
+    {
+        $ceo = $this->insuranceUser('CEO');
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $policy = $this->issue($proposal, $creator);
+        // As phase 1 wrote them: keyed on the policy.
+        $meeting = TeamMeeting::create(['team' => 'seguros', 'subject_type' => 'policy', 'subject_id' => $policy->id, 'platform' => 'meet',
+            'join_url' => 'https://meet.google.com/abc-defg-hij', 'starts_at' => now()->addDay(), 'with_mida' => true, 'created_by' => $creator->id]);
+        \App\Models\TeamRecordingConsent::create(['subject_type' => 'policy', 'subject_id' => $policy->id, 'token' => str_repeat('a', 64)])
+            ->forceFill(['requested_at' => now(), 'accepted_at' => now()])->save();
+        WhatsAppMessage::create(['sector' => 'seguros', 'subject_type' => 'policy', 'subject_id' => $policy->id, 'direction' => 'outbound', 'body' => 'Antes da ligação.', 'status' => 'simulated']);
+        $this->assertSame('given', $this->proposalPanel($creator, $proposal)['meeting']['consent']['state'], 'premise: the proposal shows the policy-keyed consent');
+
+        $this->actingAs($ceo)->delete(route('policy.delete', ['id' => $policy->id]))->assertSessionHasNoErrors();
+
+        $panel = $this->proposalPanel($creator, $proposal);
+        $this->assertSame('given', $panel['meeting']['consent']['state'], 'the client is not asked again');
+        $this->assertSame(['meeting', 'whatsapp'], collect($panel['timeline'])->pluck('channel')->sort()->values()->all());
+        $this->assertSame(['proposal', $proposal->id], [$meeting->fresh()->subject_type, $meeting->fresh()->subject_id]);
+        $this->assertSame([$proposal->id, null], [WhatsAppMessage::sole()->proposal_id, WhatsAppMessage::sole()->subject_type]);
+    }
+
     // ------------------------------------------------------------ migration
+
+    /**
+     * Review fix 1: during a deploy the old container still writes rows without
+     * a sector (no model hook there); they must be stored as credit, not refused.
+     */
+    public function test_a_row_written_without_a_sector_is_stored_as_credit(): void
+    {
+        DB::table('whatsapp_messages')->insert([
+            'direction' => 'inbound', 'wa_message_id' => 'wamid.OLD-CONTAINER', 'phone' => '+351912345678',
+            'body' => 'Olá', 'status' => 'received', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->assertSame('credito', DB::table('whatsapp_messages')->where('wa_message_id', 'wamid.OLD-CONTAINER')->value('sector'));
+    }
 
     public function test_the_migration_gives_insurance_template_rows_the_insurance_sector_and_the_rest_credit(): void
     {

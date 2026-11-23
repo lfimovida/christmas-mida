@@ -12,9 +12,12 @@ use Illuminate\Support\Facades\Schema;
  * template sends («proposta recebida», «apólice emitida»). The team panels of
  * insurance and real estate (phase 1, `team_whatsapp_messages`) move here:
  *
- *  - `sector` (required): credito | seguros | imobiliario. Existing rows are
- *    backfilled from their proposal's business sector (insurance template
- *    sends → seguros); everything else is credit.
+ *  - `sector` (required): credito | seguros | imobiliario, default credito.
+ *    The default is what keeps a deploy safe: the old container, still
+ *    serving while this runs, writes credit rows without a sector (it has no
+ *    model hook), and MariaDB is strict. Existing rows start as credit; the
+ *    insurance template sends are then moved to seguros by their proposal's
+ *    business sector.
  *  - `subject_type` + `subject_id`: the record a message belongs to when it has
  *    no proposal — a policy without a proposal (legacy import) or a real-estate
  *    process. A message with a proposal belongs to it through `proposal_id`,
@@ -37,7 +40,8 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('whatsapp_messages', function (Blueprint $table) {
-            $table->string('sector', 20)->nullable()->after('direction');
+            // NOT NULL from the start, so no row is ever without one.
+            $table->string('sector', 20)->default('credito')->after('direction');
             $table->string('subject_type', 40)->nullable()->after('sector');
             $table->unsignedBigInteger('subject_id')->nullable()->after('subject_type');
             $table->index(['sector', 'subject_type', 'subject_id', 'id'], 'wa_msg_sector_subject_idx');
@@ -46,7 +50,6 @@ return new class extends Migration
         $this->backfillSectors();
 
         Schema::table('whatsapp_messages', function (Blueprint $table) {
-            $table->string('sector', 20)->nullable(false)->change();
             $table->string('phone')->nullable()->change();
         });
 
@@ -55,7 +58,7 @@ return new class extends Migration
         Schema::dropIfExists('team_whatsapp_messages');
     }
 
-    /** Insurance proposal → seguros (the template sends); every other row is credit. */
+    /** Insurance proposal → seguros (the template sends); every other row stays credit (the default). */
     public function backfillSectors(): void
     {
         DB::table('whatsapp_messages')
@@ -64,7 +67,6 @@ return new class extends Migration
                 ->where('business_sectors.slug', 'insurances')
                 ->select('proposals.id'))
             ->update(['sector' => 'seguros']);
-        DB::table('whatsapp_messages')->whereNull('sector')->update(['sector' => 'credito']);
     }
 
     /** The invites pointed at rows of the dropped table: never at a whatsapp_messages row. */

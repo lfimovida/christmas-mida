@@ -233,12 +233,49 @@ final class TeamMeetings
                         'none' => 'Mida: consentimento por pedir',
                         default => 'Mida: à espera do consentimento',
                     },
-                    'join_url' => $m->join_url,
+                    // An erased meeting has no link left to open.
+                    'join_url' => str_starts_with((string) $m->join_url, 'https://') ? $m->join_url : null,
                     'at' => $m->created_at?->toIso8601String(),
                     'at_formatted' => $m->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
                 ];
             })
             ->all();
+    }
+
+    /**
+     * LF-100389 phase 2 — a record's meetings and recording consent move to
+     * another key (a deleted policy's to its proposal). The consent is unique
+     * per record: when the target already has one, that one is the answer the
+     * team was shown (consentFor reads the proposal first) and the moved
+     * record's goes.
+     */
+    public static function handOver(string $fromType, int $fromId, string $toType, int $toId): void
+    {
+        TeamMeeting::where('subject_type', $fromType)->where('subject_id', $fromId)
+            ->update(['subject_type' => $toType, 'subject_id' => $toId]);
+
+        $from = TeamRecordingConsent::where('subject_type', $fromType)->where('subject_id', $fromId);
+        if (TeamRecordingConsent::where('subject_type', $toType)->where('subject_id', $toId)->exists()) {
+            $from->delete();
+        } else {
+            $from->update(['subject_type' => $toType, 'subject_id' => $toId]);
+        }
+    }
+
+    /**
+     * LF-100389 phase 2 — the insurance RGPD erasure of a proposal
+     * (InsuranceRgpdErasure): the meetings stay as the fact that they existed
+     * and when, without the join link (it can name the client) or the invite
+     * address; the recording consent keeps its dates, token and IP as the
+     * proof (as the insurance RGPD consents do) and loses the browser string.
+     */
+    public static function anonymise(string $subjectType, int $subjectId, string $placeholder): void
+    {
+        TeamMeeting::where('subject_type', $subjectType)->where('subject_id', $subjectId)->get()
+            // Through the model: join_url is stored encrypted.
+            ->each(fn (TeamMeeting $m) => $m->forceFill(['join_url' => $placeholder, 'invite_email' => null])->save());
+        TeamRecordingConsent::where('subject_type', $subjectType)->where('subject_id', $subjectId)
+            ->update(['accepted_user_agent' => null, 'updated_at' => now()]);
     }
 
     /** Apaga reuniões e consentimento de um registo que deixou de existir. */

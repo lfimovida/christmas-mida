@@ -264,6 +264,33 @@ class InsuranceRgpdErasureTest extends TestCase
                 ->where('refusalErases', false)->where('data', null)->where('clientName', null)->where('proposalCancelled', false));
     }
 
+    /**
+     * LF-100389 phase 2 (review fix 4): the proposal's Comunicações meetings and
+     * the client's recording consent are reached too — the link and the browser
+     * go, the consent's dates and IP stay as the proof (as the RGPD consents).
+     */
+    public function test_the_erasure_reaches_the_proposals_meetings_and_recording_consent(): void
+    {
+        $proposal = $this->threePeople();
+        $meeting = \App\Models\TeamMeeting::create(['team' => 'seguros', 'subject_type' => 'proposal', 'subject_id' => $proposal->id, 'platform' => 'meet',
+            'join_url' => 'https://meet.google.com/tiago-tomador', 'starts_at' => now()->addDay(), 'with_mida' => true,
+            'created_by' => $this->consultant->id, 'invite_email' => 'pessoa.200000001@example.invalid']);
+        $consent = \App\Models\TeamRecordingConsent::create(['subject_type' => 'proposal', 'subject_id' => $proposal->id, 'token' => str_repeat('t', 64)]);
+        $consent->forceFill(['requested_at' => now(), 'accepted_at' => now(), 'accepted_ip' => '10.0.0.9', 'accepted_user_agent' => 'Firefox do Tiago'])->save();
+
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
+        $this->erase($proposal)->assertOk();
+
+        $meeting = $meeting->fresh();
+        $this->assertNotNull($meeting, 'the meeting row stays (that it existed, when)');
+        $this->assertStringNotContainsString('tiago', strtolower((string) $meeting->join_url));
+        $this->assertNull($meeting->invite_email);
+        $consent = $consent->fresh();
+        $this->assertNull($consent->accepted_user_agent);
+        $this->assertSame('10.0.0.9', $consent->accepted_ip, 'the proof of the consent stays');
+        $this->assertNotNull($consent->accepted_at);
+    }
+
     public function test_an_insured_persons_refusal_also_cancels_and_erases_and_the_others_links_show_the_cancelled_proposal(): void
     {
         $proposal = $this->threePeople();

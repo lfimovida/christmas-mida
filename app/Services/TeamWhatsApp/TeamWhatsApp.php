@@ -150,20 +150,32 @@ final class TeamWhatsApp
      * who sees and who may change the «Autorização de contacto» on that page —
      * coordinators never, the Credit Manager reads only; the owner (creator,
      * then the policy's owner), team heads, Administrative Coordinator and CEO
-     * write. Not while the proposal's RGPD erasure waits or is done: a new
-     * message would bring personal data back (as «Alterar»).
+     * write (ContactConsentController::proposalWritableBy). Nobody writes while
+     * the RGPD erasure waits or is done: see erasureBlocks().
      */
     public static function proposalVisibleTo(?User $user, Proposal $proposal): bool
     {
         return $user !== null && ContactConsentController::proposalShowsConsentTo($user, $proposal);
     }
 
-    public static function proposalWritableBy(?User $user, Proposal $proposal): bool
+    /**
+     * The one rule for both insurance doors (proposal page and the policy page
+     * of that proposal): while the proposal's RGPD erasure waits or once it is
+     * done, nothing is written to the conversation — a message or an invite
+     * would bring the client's number and text back after the erasure (as
+     * «Alterar» on the contact authorisation, a1 MED-2).
+     */
+    public static function erasureBlocks(Conversation $conversation): bool
     {
-        return $user !== null
-            && ContactConsentController::proposalWritableBy($user, $proposal)
-            && ! ContactConsentController::erasureBlocks($proposal);
+        if ($conversation->proposalId === null) {
+            return false;
+        }
+        $proposal = Proposal::find($conversation->proposalId);
+
+        return $proposal !== null && ContactConsentController::erasureBlocks($proposal);
     }
+
+    public const ERASURE_BLOCKED_LABEL = 'Sem mensagens nem convites: os dados desta proposta foram ou vão ser apagados (RGPD).';
 
     public static function proposalHolder(Proposal $proposal): ?Policyholder
     {
@@ -219,6 +231,8 @@ final class TeamWhatsApp
         // The proposal's conversation when the policy has one (proposal phase
         // included), else the policy's own (legacy).
         $conversation = Conversation::forPolicy($policy);
+        $writer = self::policyWritableBy($user, $policy);
+        $erased = $writer && self::erasureBlocks($conversation);
 
         return self::panel(
             conversation: $conversation,
@@ -235,7 +249,7 @@ final class TeamWhatsApp
                 : 'Autorização de WhatsApp por registar: esta apólice não tem tomador emitido na plataforma, onde a pergunta é feita.'),
             // LF-1773: «Não» closes the composer and the meeting invite (the
             // controller refuses them too); «not asked» stays as in phase 1.
-            canWrite: self::policyWritableBy($user, $policy) && $whatsapp !== false,
+            canWrite: $writer && ! $erased && $whatsapp !== false,
             senderName: $user->name,
             // LF-1773: the automatic emails to the client, sent or held back.
             emails: $consentOn ? self::policyEmails($conversation) : [],
@@ -243,9 +257,11 @@ final class TeamWhatsApp
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'apolice', 'id' => $policy->id]),
             // LF-1772 fatia 2: as apólices não têm email do cliente.
             meeting: TeamMeetings::panel($conversation, false, route('team-whatsapp.meeting', ['subject' => 'apolice', 'id' => $policy->id])),
-            writeBlockedLabel: $whatsapp === false && self::policyWritableBy($user, $policy)
-                ? 'Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.'
-                : null,
+            writeBlockedLabel: match (true) {
+                $erased => self::ERASURE_BLOCKED_LABEL,
+                $writer && $whatsapp === false => 'Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.',
+                default => null,
+            },
         );
     }
 
@@ -266,9 +282,9 @@ final class TeamWhatsApp
         $e164 = PhoneNumber::toE164($holder?->phone_number);
         $consentOn = ClientContactConsent::insuranceEnabled();
         $whatsapp = $consentOn ? self::proposalWhatsAppAnswer($proposal) : null;
-        $writer = ContactConsentController::proposalWritableBy($user, $proposal);
-        $erased = $writer && ContactConsentController::erasureBlocks($proposal);
         $conversation = Conversation::forProposal($proposal);
+        $writer = ContactConsentController::proposalWritableBy($user, $proposal);
+        $erased = $writer && self::erasureBlocks($conversation);
 
         return self::panel(
             conversation: $conversation,
@@ -288,7 +304,7 @@ final class TeamWhatsApp
             // No client email is used for insurance invites (as on the policy).
             meeting: TeamMeetings::panel($conversation, false, route('team-whatsapp.meeting', ['subject' => 'proposta', 'id' => $proposal->id])),
             writeBlockedLabel: match (true) {
-                $erased => 'Sem mensagens nem convites: os dados desta proposta foram ou vão ser apagados (RGPD).',
+                $erased => self::ERASURE_BLOCKED_LABEL,
                 $writer && $whatsapp === false => 'Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.',
                 default => null,
             },
@@ -627,6 +643,29 @@ final class TeamWhatsApp
         TeamMeetings::forgetSubject($subjectType, $subjectId);
 
         return WhatsAppMessage::where('subject_type', $subjectType)->where('subject_id', $subjectId)->delete();
+    }
+
+    /**
+     * A policy is deleted. Without a proposal its conversation goes with it.
+     * With one, the conversation is the proposal's and stays (Ricardo,
+     * 23/11/2026): what is still keyed on the policy (phase-1 messages,
+     * meetings, the recording consent) moves to the proposal, so the proposal
+     * page keeps showing it and the client is not asked for consent again.
+     */
+    public static function forgetPolicy(Policy $policy): void
+    {
+        $proposal = $policy->proposal_id
+            ? Proposal::query()->whereKey($policy->proposal_id)->byBusinessSectorSlug('insurances')->first()
+            : null;
+        if ($proposal === null) {
+            self::forgetSubject(self::SUBJECT_POLICY, (int) $policy->id);
+
+            return;
+        }
+
+        WhatsAppMessage::where('subject_type', self::SUBJECT_POLICY)->where('subject_id', $policy->id)
+            ->update(['proposal_id' => $proposal->id, 'subject_type' => null, 'subject_id' => null]);
+        TeamMeetings::handOver(self::SUBJECT_POLICY, (int) $policy->id, self::SUBJECT_PROPOSAL, (int) $proposal->id);
     }
 
     /**

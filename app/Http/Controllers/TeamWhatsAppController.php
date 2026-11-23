@@ -174,11 +174,12 @@ class TeamWhatsAppController extends Controller
             if (! ContactConsentController::proposalWritableBy($user, $proposal)) {
                 abort(403, 'Sem permissão para escrever ao cliente desta proposta.');
             }
-            abort_if(ContactConsentController::erasureBlocks($proposal), 403, 'Os dados desta proposta foram ou vão ser apagados (RGPD): já não é possível escrever ao cliente.');
+            $conversation = Conversation::forProposal($proposal);
+            $this->refuseAfterErasure($conversation);
             $holder = TeamWhatsApp::proposalHolder($proposal);
             $name = trim((string) $holder?->name);
 
-            return ['conversation' => Conversation::forProposal($proposal), 'phone' => $this->usablePhone($holder?->phone_number),
+            return ['conversation' => $conversation, 'phone' => $this->usablePhone($holder?->phone_number),
                 'name' => $name !== '' ? $name : null, 'email' => null, 'related' => $proposal,
                 'whatsapp' => TeamWhatsApp::proposalWhatsAppAnswer($proposal)];
         }
@@ -194,7 +195,11 @@ class TeamWhatsAppController extends Controller
             $contact = ClientContactResolver::for([$policy->taxpayer_number], [$policy->id])
                 ->contact($policy->taxpayer_number, $policy->id, $policy->holder_name);
 
-            return ['conversation' => Conversation::forPolicy($policy), 'phone' => $this->usablePhone($contact['phone'] ?? null),
+            // The policy page of a proposal is the same door (review fix, LF-100389).
+            $conversation = Conversation::forPolicy($policy);
+            $this->refuseAfterErasure($conversation);
+
+            return ['conversation' => $conversation, 'phone' => $this->usablePhone($contact['phone'] ?? null),
                 'name' => TeamWhatsApp::policyClientName($contact, $policy), 'email' => null, 'related' => $policy,
                 'whatsapp' => TeamWhatsApp::policyWhatsAppAnswer($policy)];
         }
@@ -214,6 +219,12 @@ class TeamWhatsAppController extends Controller
         }
 
         abort(404);
+    }
+
+    /** The proposal's RGPD erasure waits or is done: nothing more is written (TeamWhatsApp::erasureBlocks). */
+    private function refuseAfterErasure(Conversation $conversation): void
+    {
+        abort_if(TeamWhatsApp::erasureBlocks($conversation), 403, 'Os dados desta proposta foram ou vão ser apagados (RGPD): já não é possível escrever ao cliente.');
     }
 
     /**

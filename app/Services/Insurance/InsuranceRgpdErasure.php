@@ -294,6 +294,8 @@ final class InsuranceRgpdErasure
         // Before the people: they are what tells a client row from a staff row.
         RgpdConsentWithdrawalService::purgeEmailLogRows($proposal, $emails, RgpdConsentWithdrawalService::EMAIL_LOG_KEEP_CONTEXT_KEYS, self::CLIENT_TYPE_KEYS);
         RgpdConsentWithdrawalService::anonymiseWhatsAppMessages($proposal, $phones, withFiles: false);
+        // LF-100389 phase 2: the proposal's Comunicações meetings and recording consent.
+        \App\Services\TeamWhatsApp\TeamMeetings::anonymise(\App\Services\TeamWhatsApp\Conversation::SUBJECT_PROPOSAL, (int) $proposal->id, self::PLACEHOLDER);
         self::deleteMarketingConsents($proposal, $emails);
 
         // Rows kept (structure: entity type, relationship, the proposal they
