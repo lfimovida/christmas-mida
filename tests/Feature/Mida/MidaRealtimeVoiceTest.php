@@ -372,7 +372,8 @@ class MidaRealtimeVoiceTest extends TestCase
     {
         [$user, $conversation, $json] = $this->voicePreviewInConversation();
         $reference = $json['action']['reference'];
-        $args = ['all' => true];
+        // As the chat model calls it on the confirm turn: the same arguments, dry_run=false.
+        $args = ['all' => true, 'dry_run' => false];
         $gate = app(\App\Services\Mida\MidaWriteGate::class);
 
         // Spoken: «sim» and even «confirmo M-XXXX» said aloud never execute.
