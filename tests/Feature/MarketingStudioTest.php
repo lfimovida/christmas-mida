@@ -1013,7 +1013,7 @@ class MarketingStudioTest extends TestCase
         Http::assertNotSent(fn (HttpRequest $r) => str_contains($r->url(), 'backup.services.ai.azure.com'));
     }
 
-    public function test_lf101136_with_both_providers_down_the_primary_message_reaches_the_screen(): void
+    public function test_lf101136_with_both_providers_down_the_fallback_message_reaches_the_screen(): void
     {
         $this->twoProviders();
         Http::fake([
