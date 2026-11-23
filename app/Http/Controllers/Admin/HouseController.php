@@ -875,7 +875,10 @@ class HouseController extends Controller
             . 'Rejeitado: ' . ($validated['rejection_reason'] ?? 'Sem razão especificada');
 
         // If there are pending changes, clear them and keep house approved
-        if ($house->hasPendingChanges()) {
+        // LF-1819 — rejeitar uma alteração não rejeita a casa: o aviso diz o que
+        // aconteceu de facto (antes «Casa rejeitada.» nos dois casos).
+        $rejectedChangesOnly = $house->hasPendingChanges();
+        if ($rejectedChangesOnly) {
             $house->update([
                 'pending_changes' => null,
                 'status' => 'approved',
@@ -890,7 +893,9 @@ class HouseController extends Controller
             ]);
         }
 
-        return redirect()->back()->with('success', 'Casa rejeitada.');
+        return redirect()->back()->with('success', $rejectedChangesOnly
+            ? 'Alterações rejeitadas. A casa fica como estava.'
+            : 'Casa rejeitada.');
     }
 
     /**

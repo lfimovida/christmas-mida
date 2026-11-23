@@ -254,3 +254,23 @@ test('revisão: TablePager sem pageSize conta páginas e rótulo com o mesmo tam
     assert.equal(ui.rangeLabel(3, 0, 60), '49–60 de 60');
     assert.match(html(h(ui.TablePager, { page: 1, total: 60, onPageChange() {} })), />1–24 de 60</);
 });
+
+// ── revisão t43 (#999 a1): contraste da caixa por marcar (WCAG 1.4.11, ≥ 3:1) ──
+test('SelectBox: a borda da caixa por marcar tem ≥ 3:1 sobre branco, linha selecionada e surface-muted', async () => {
+    const { join, dirname, resolve } = await import('node:path');
+    const { fileURLToPath, pathToFileURL } = await import('node:url');
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const { semantic } = await import(pathToFileURL(join(root, 'design-tokens.js')).href);
+    const out = html(h(ui.SelectBox, { checked: false, onCheckedChange() {}, label: 'X' }));
+    const border = out.match(/<input[^>]*class="[^"]*\bborder-((?:icon|line|fg)-[a-z]+)\b/)?.[1];
+    assert.ok(border, 'a caixa tem uma cor de borda 2.0');
+    const [group, ...rest] = border.split('-');
+    const hex = semantic[group][rest.join('-') || 'DEFAULT'];
+    const lum = (c) => { const [r, g, b] = c.match(/\w\w/g).map((x) => parseInt(x, 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    for (const bg of ['raised', 'accent-subtle', 'muted']) {
+        const r = ratio(hex, semantic.surface[bg]);
+        assert.ok(r >= 3, `border-${border} sobre surface-${bg}: ${r.toFixed(2)}:1`);
+    }
+});
+

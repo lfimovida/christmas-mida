@@ -1,0 +1,154 @@
+import { useState } from "react";
+import { useForm } from "@inertiajs/react";
+import SeoHead from "@/Components/SeoHead";
+import { useAskDialog } from "@/Components/AskDialog";
+import { Button } from "@/Components/ui/button";
+import { displayDateTime, insuranceProposalLabel } from "@/lib/insuranceRgpd";
+
+/**
+ * Página pública do consentimento RGPD de uma pessoa (tomador ou pessoa segura)
+ * numa proposta de seguro (LF-1113 fase 1b). Telemóvel primeiro, tratamento por
+ * «você». Estados: pending (formulário), accepted (recibo + retirar),
+ * withdrawn / rejected (resposta registada).
+ */
+export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt }) {
+    const [ask, askDialog] = useAskDialog();
+    const { data: form, setData, post, processing, errors } = useForm({ terms_accepted: false, nif: "" });
+    const [busy, setBusy] = useState(false);
+
+    // «19/11/2026, 11:54», as on the proposal detail (no seconds).
+    const formatDate = displayDateTime;
+
+    const accept = (e) => {
+        e.preventDefault();
+        post(route("public.insurance-rgpd.accept", { token }));
+    };
+
+    const reject = async () => {
+        if (!(await ask({
+            title: "Tem a certeza de que não aceita?",
+            message: "Não faremos a leitura automática dos seus documentos. Pode pedir esclarecimentos à sua consultora ou ao seu consultor antes de decidir.",
+            confirmLabel: "Não aceito",
+            tone: "danger",
+        }))) return;
+        setBusy(true);
+        post(route("public.insurance-rgpd.reject", { token }), { onFinish: () => setBusy(false) });
+    };
+
+    const withdraw = async (e) => {
+        e?.preventDefault();
+        if (!(await ask({
+            title: "Retirar o consentimento?",
+            message: "A leitura automática do seu Cartão de Cidadão deixa de estar disponível nesta proposta.",
+            confirmLabel: "Retirar o consentimento",
+            tone: "danger",
+        }))) return;
+        setBusy(true);
+        post(route("public.insurance-rgpd.withdraw", { token }), {
+            onFinish: () => setBusy(false),
+            // A wrong NIF: back to the field, so the error is read where it is.
+            onError: () => document.getElementById("withdraw_nif")?.focus(),
+        });
+    };
+
+    const rows = data
+        ? [
+              ["Nome", data.name],
+              ["Data de nascimento", data.birth_date],
+              ["Email", data.email],
+              ["Documentos", data.documents],
+          ].filter(([, value]) => value)
+        : [];
+
+    return (
+        <div className="min-h-screen w-full bg-neutral-100 px-0 py-0 font-sans sm:flex sm:items-start sm:justify-center sm:px-4 sm:py-10">
+            <SeoHead title="Consentimento RGPD — Seguros" noindex />
+            {askDialog}
+            <main className="mx-auto w-full max-w-md overflow-hidden bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:rounded-2xl">
+                <div className="bg-neutral-900 px-5 py-4 font-black tracking-wide text-white">
+                    L<span className="text-accent">&amp;</span>F Seguros
+                </div>
+                <div className="px-5 pb-7 pt-6">
+                    {state === "pending" && (
+                        <form onSubmit={accept} noValidate>
+                            <h1 className="text-2xl font-black text-black">A sua privacidade é importante para nós</h1>
+                            <p className="mt-3 text-neutral-700">{clientName ? `Exmo(a). Senhor(a) ${clientName},` : "Exmo(a). Senhor(a),"}</p>
+                            <p className="mt-2 text-neutral-700">
+                                Para analisarmos e emitirmos a sua <strong>{insuranceProposalLabel(insuranceType)}</strong>
+                                {entity ? <>, o <strong>{entity}</strong></> : ""} precisa da sua autorização para tratar os seus dados pessoais.
+                            </p>
+
+                            <h2 className="mt-5 text-base font-bold text-black">Confira os seus dados</h2>
+                            <div className="mt-2 overflow-hidden rounded-2xl">
+                                {rows.map(([label, value]) => (
+                                    <div key={label} className="flex justify-between gap-3 border-b border-white bg-neutral-200 px-4 py-2.5 text-sm last:border-0">
+                                        <span className="font-bold text-black">{label}</span>
+                                        <span className="break-all text-right text-neutral-600">{value}</span>
+                                    </div>
+                                ))}
+                            </div>
+                            <p className="mt-2 text-xs text-neutral-600">Se algum dado estiver errado, peça a correção à sua consultora ou ao seu consultor antes de responder.</p>
+
+                            <h2 className="mt-5 text-base font-bold text-black">Para que usamos os seus dados</h2>
+                            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-neutral-700">
+                                <li>Analisar e emitir a proposta de seguro junto da seguradora.</li>
+                                <li>Ler automaticamente o seu Cartão de Cidadão para preencher o nome e a data de nascimento, sempre revistos por uma pessoa.</li>
+                            </ul>
+
+                            <label htmlFor="terms_accepted" className="mt-5 flex cursor-pointer items-start gap-3 text-sm text-neutral-700">
+                                <input id="terms_accepted" type="checkbox" checked={form.terms_accepted} onChange={(e) => setData("terms_accepted", e.target.checked)} className="mt-0.5 h-4 w-4 flex-shrink-0 rounded-none border-neutral-400 text-accent-ink focus:ring-2 focus:ring-neutral-800 focus:ring-offset-2" />
+                                <span>
+                                    Li e aceito o tratamento dos meus dados para estas finalidades, de acordo com a{" "}
+                                    <a href={route("privacy-policy")} target="_blank" rel="noopener noreferrer" className="font-bold text-accent-ink underline">Política de Privacidade</a>.
+                                </span>
+                            </label>
+                            {errors.terms_accepted && <p className="mt-2 text-xs font-bold text-red-600">{errors.terms_accepted}</p>}
+
+                            <div className="mt-5 flex flex-col gap-2">
+                                <Button variant="primary" size="lg" type="submit" disabled={processing || busy || !form.terms_accepted}>{processing ? "A registar…" : "Aceito"}</Button>
+                                <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy}>Não aceito</Button>
+                            </div>
+                            <p className="mt-4 text-xs text-neutral-600">Pode retirar o consentimento a qualquer momento neste mesmo link.</p>
+                        </form>
+                    )}
+
+                    {state === "accepted" && (
+                        <div>
+                            <h1 className="text-2xl font-black text-black">Obrigado{clientName ? `, ${clientName.split(" ")[0]}` : ""}</h1>
+                            <p role="status" className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900">Consentimento registado{signedAt ? ` a ${formatDate(signedAt)}` : ""}.</p>
+                            <p className="mt-3 text-neutral-700">A sua consultora ou o seu consultor já pode avançar com a proposta de seguro.</p>
+                            <p className="mt-3 text-sm text-neutral-700">Se mudar de ideias, pode retirar o consentimento aqui:</p>
+                            <form onSubmit={withdraw} data-testid="insurance-rgpd-withdraw">
+                                <label htmlFor="withdraw_nif" className="mt-2 block text-sm font-semibold text-neutral-900">O seu NIF, para confirmar</label>
+                                <input
+                                    id="withdraw_nif"
+                                    name="nif"
+                                    inputMode="numeric"
+                                    autoComplete="off"
+                                    maxLength={20}
+                                    value={form.nif}
+                                    onChange={(e) => setData("nif", e.target.value)}
+                                    aria-invalid={errors.nif ? "true" : undefined}
+                                    aria-describedby={errors.nif ? "withdraw_nif_error" : undefined}
+                                    className={`mt-1 block w-full rounded-full border px-4 py-2 text-base ${errors.nif ? "border-red-600" : "border-neutral-500"}`}
+                                />
+                                {errors.nif && <p id="withdraw_nif_error" role="alert" className="mt-2 text-xs font-bold text-red-600">{errors.nif}</p>}
+                                <Button className="mt-2 w-full" variant="secondary" size="lg" type="submit" disabled={processing || busy || form.nif.trim() === ""}>Retirar o consentimento</Button>
+                            </form>
+                        </div>
+                    )}
+
+                    {(state === "rejected" || state === "withdrawn") && (
+                        <div role="status">
+                            <h1 className="text-2xl font-black text-black">Resposta registada</h1>
+                            <p className="mt-3 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900">
+                                {state === "withdrawn" ? "Retirou o consentimento" : "Não aceitou o tratamento dos seus dados"}{rejectedAt ? ` (${formatDate(rejectedAt)})` : ""}.
+                            </p>
+                            <p className="mt-3 text-neutral-700">Não faremos a leitura automática dos seus documentos. Se tiver dúvidas, peça esclarecimentos à sua consultora ou ao seu consultor.</p>
+                        </div>
+                    )}
+                </div>
+            </main>
+        </div>
+    );
+}

@@ -35,7 +35,7 @@ const SelectBox = React.forwardRef(({ checked = false, indeterminate = false, on
                 checked={checked}
                 onChange={(e) => onCheckedChange?.(e.target.checked)}
                 className={cn(
-                    "peer relative h-5 w-5 cursor-pointer appearance-none rounded-none border border-line-strong bg-surface-raised",
+                    "peer relative h-5 w-5 cursor-pointer appearance-none rounded-none border border-icon-secondary bg-surface-raised",
                     "transition-colors duration-150 motion-reduce:transition-none",
                     "checked:border-action-selected checked:bg-action-selected",
                     "indeterminate:border-action-selected indeterminate:bg-action-selected",

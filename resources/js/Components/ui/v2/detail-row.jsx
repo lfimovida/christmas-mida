@@ -11,12 +11,12 @@ import { cn } from "@/lib/utils";
 // por um traço fino) e cada `DetailRow` é um <div> com <dt> e <dd>, que o
 // HTML permite dentro de <dl>.
 //
-// Sem valor (null, undefined, "") escreve «—», para a linha não desaparecer
+// Sem valor (null, undefined, "", false, NaN) escreve «—», para a linha não desaparecer
 // nem parecer um erro. `numeric` alinha algarismos de largura fixa (montantes,
 // taxas).
 
 const EM_DASH = "—";
-const isBlank = (v) => v === null || v === undefined || v === "" || v === false;
+const isBlank = (v) => v === null || v === undefined || v === "" || v === false || Number.isNaN(v);
 
 const DetailList = React.forwardRef(({ className, children, ...props }, ref) => (
     <dl ref={ref} className={cn("divide-y divide-line-subtle", className)} {...props}>

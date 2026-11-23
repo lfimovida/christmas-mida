@@ -185,7 +185,9 @@ class MidaToolRegistry
         'list_team_members' => 'A consultar a tua equipa…',
         'get_production_summary' => 'A calcular a produção…',
         'get_academy_progress' => 'A ver o teu progresso na Academia…',
+        'list_my_trainees' => 'A consultar os teus formandos…',
         'list_upcoming_trainings' => 'A consultar as próximas formações…',
+        'get_day_digest' => 'A ver o que tem para hoje…',
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
         'add_process_note' => 'A registar a nota no processo…',
@@ -307,6 +309,9 @@ class MidaToolRegistry
      * Um teste (MidaProcessLinkTest) obriga qualquer ferramenta com um parâmetro
      * `process_id` a estar aqui, para uma ferramenta nova não escapar calada.
      */
+    /** Etapas em que um processo já não está «em curso» (contagens e «mais antigo aberto»). */
+    public const CLOSED_PROCESS_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
     public const PROCESS_ARGUMENT = [
         'get_process_email_context' => 'process_id',
         'get_process' => 'id',
@@ -506,11 +511,15 @@ class MidaToolRegistry
             $name === 'list_team_members' => $this->teamPageAllowed($user),
             $name === 'get_production_summary' => $this->productionSectors($user) !== [],
             $name === 'get_academy_progress' => $this->roleRouteAllowed($user, 'academy.trainee.progress'),
+            // LF-100886 — the trainer's «Formandos» screen, nothing wider.
+            $name === 'list_my_trainees' => $this->roleRouteAllowed($user, 'academy.trainer.trainees.index'),
             $name === 'list_upcoming_trainings' => $this->roleRouteAllowed($user, 'academy.trainee.schedule')
                 || $this->roleRouteAllowed($user, 'academy.trainer.schedule.index'),
             // The authenticated header offers the bell to every active profile
             // except VisualDesignerAccess, already checked above. Reads stay self-scoped.
             in_array($name, ['list_notifications', 'mark_notification_read'], true) => ! VisualDesignerAccess::restricts($user),
+            // LF-101011 — the «Para hoje» bubble (MidaDigestController): same service, already role-scoped per item.
+            $name === 'get_day_digest' => ! VisualDesignerAccess::restricts($user),
             // These are general sources or the caller's own assistant/profile.
             // MidaController enforces MidaAccess; no private business page is needed.
             // LF-1559 — atrás da flag; cada destino de open_page verifica o
@@ -520,7 +529,9 @@ class MidaToolRegistry
             $name === \App\Services\Mida\Browser\MidaBrowser::TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user) && \App\Support\ReviewProposalsAccess::allows($user),
             // LF-1676 — documentos PÚBLICOS de um produto: a mesma flag e papéis, sem
             // ReviewProposalsAccess (não há cliente nem apólice); precisa de um site aprovado.
-            $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user) && \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== [],
+            // LF-100716: no modo inteligente (web inteira) a lista pode estar vazia.
+            $name === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL => \App\Services\Mida\Browser\MidaBrowser::allows($user)
+                && (\App\Services\Mida\Browser\MidaBrowser::webMode() || \App\Services\Mida\Browser\MidaBrowser::siteHosts() !== []),
             $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
@@ -882,7 +893,7 @@ class MidaToolRegistry
         if ($tool === 'list_leads') {
             $lead = $this->visibleLeadsQuery($user)->with(['assignedConsultant:id,name', 'owner:id,name'])->find((int) $id);
 
-            $row = $lead ? $this->leadReadRow($lead) : null;
+            $row = $lead ? $this->leadReadRow($lead, $user) : null;
 
             return $lead && $this->leadSourceAvailable($lead) ? $row : null;
         }
@@ -902,12 +913,42 @@ class MidaToolRegistry
         return null;
     }
 
-    private function leadReadRow(Lead $lead): array
+    /**
+     * LF-100889: with `$user`, `whose` tells the model whose lead it is, so it
+     * says «tem» only for the caller's own leads and «disponível no Centro de
+     * Leads» for the pool (DEV 15/11: a Consultor heard «tem 2 leads novas»
+     * for two pool leads).
+     */
+    private function leadReadRow(Lead $lead, ?User $user = null): array
     {
-        return ['id' => $lead->id, 'name' => $lead->name, 'phone' => $lead->phone, 'email' => $lead->email,
+        $row = ['id' => $lead->id, 'name' => $lead->name, 'phone' => $lead->phone, 'email' => $lead->email,
             'status' => $lead->status, 'interest' => $lead->interest, 'source' => Lead::normaliseSource($lead->source),
             'assigned_to' => optional($lead->assignedConsultant)->name, 'owner' => optional($lead->owner)->name,
-            'last_contacted_at' => optional($lead->last_contacted_at)->toDateString(), 'created_at' => optional($lead->created_at)->toDateString()];
+            'last_contacted_at' => optional($lead->last_contacted_at)->toDateString(), 'created_at' => optional($lead->created_at)->toDateString(),
+            // LF-1863: what the Leads board card shows (LeadController::transform).
+            'priority' => (bool) $lead->priority_flag, 'rating' => (int) $lead->rating, 'attempts' => (int) $lead->attempt_count,
+            'contact_outcome' => Lead::contactOutcomeLabel($lead->contact_outcome), 'resgatada' => $lead->isResgatada()];
+        if ($user !== null) {
+            $row['whose'] = self::leadWhose($lead, $user);
+        }
+
+        return $row;
+    }
+
+    /** sua | centro_de_leads | por_atribuir | estrutura (see leadReadRow). */
+    private static function leadWhose(Lead $lead, User $user): string
+    {
+        if ($lead->isAvailableInPool()) {
+            return 'centro_de_leads';
+        }
+        if ((int) $lead->owner_id === (int) $user->id || (int) $lead->assigned_consultant_id === (int) $user->id) {
+            return 'sua';
+        }
+        if ($lead->owner_id === null && $lead->assigned_consultant_id === null) {
+            return 'por_atribuir';
+        }
+
+        return 'estrutura';
     }
 
     private function notificationReadRow($notification): array
@@ -1045,7 +1086,9 @@ class MidaToolRegistry
                 'list_team_members' => $this->listTeamMembers($args, $user),
                 'get_production_summary' => $this->getProductionSummary($args, $user),
                 'get_academy_progress' => $this->getAcademyProgress($args, $user),
+                'list_my_trainees' => $this->listMyTrainees($args, $user),
                 'list_upcoming_trainings' => $this->listUpcomingTrainings($args, $user),
+                'get_day_digest' => $this->getDayDigest($user),
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
@@ -1261,6 +1304,19 @@ class MidaToolRegistry
 
     private function getProcessEmailContext(array $args, User $user): array
     {
+        // LF-101077: people say the process NUMBER («5103», «GC 5103»); the
+        // model used to pass it as process_id and got the access refusal for a
+        // process the person can read. Resolve it as get_process does, inside
+        // the same lookup scope (it never widens who sees what). An unresolved
+        // number becomes an invalid id, so the refusal stays identical for a
+        // missing and an inaccessible process (MidaEmailChatTest).
+        if (array_key_exists('process_number', $args)) {
+            $reference = $args['process_number'];
+            unset($args['process_number']);
+            if ($reference !== null && $reference !== '') {
+                $args['process_id'] = self::findProcessByReference(fn () => $this->processLookupQuery($user), $reference, byNumberFirst: true)?->id ?? 0;
+            }
+        }
         // Bind the process fence before reading any email bytes. A later
         // lifecycle version must never authorise an earlier source payload.
         $processId = filter_var($args['process_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -1272,7 +1328,9 @@ class MidaToolRegistry
 
     private function getProcess(array $args, User $user): array
     {
-        $proposal = $this->processFromArgs($args, 'id', fn () => $this->processLookupQuery($user));
+        $proposal = $this->hasProcessReference($args, 'id')
+            ? $this->processFromArgs($args, 'id', fn () => $this->processLookupQuery($user))
+            : $this->processByPosition($args['which'] ?? null, $this->processLookupQuery($user));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -1354,20 +1412,50 @@ class MidaToolRegistry
         ], JSON_UNESCAPED_UNICODE)];
     }
 
+    /**
+     * LF-100716 — as palavras da própria pessoa para o juízo do browser: as 2
+     * mensagens anteriores dela nesta conversa e a deste turno (a mais recente
+     * no fim). Só mensagens com role 'user' (nunca texto da Mida nem de
+     * páginas). Sem mensagem neste turno: nenhuma (o juízo diz «não»).
+     *
+     * @return list<string>
+     */
+    private function personMessages(): array
+    {
+        if ($this->turnText === null || trim($this->turnText) === '') {
+            return [];
+        }
+        $previous = $this->conversationId === null ? [] : \App\Models\MidaMessage::where('conversation_id', $this->conversationId)
+            ->where('role', 'user')->where('content', '!=', 'Removido')
+            ->orderByDesc('id')->limit(\App\Services\Mida\Browser\MidaBrowserJudge::MAX_MESSAGES - 1)->pluck('content')->reverse()->map(fn ($c) => (string) $c)->values()->all();
+
+        return [...$previous, $this->turnText];
+    }
+
     /** LF-1676 — os documentos públicos de um produto num site de seguradora aprovado. */
     private function browserFetchSiteDocuments(array $args, User $user): array
     {
         $browser = \App\Services\Mida\Browser\MidaBrowser::class;
-        if (! $browser::allows($user) || $this->conversationId === null || $browser::siteHosts() === []) {
+        $web = $browser::webMode();
+        if (! $browser::allows($user) || $this->conversationId === null || (! $web && $browser::siteHosts() === [])) {
             return $this->fail('Esta função não está disponível.');
         }
         $request = trim((string) ($args['request'] ?? ''));
         if ($request === '') {
             return $this->fail('Diga que documentos procura (ex.: «documentos do Real Habitação»).');
         }
-        $startUrl = $browser::siteStartUrl(is_string($args['start_url'] ?? null) ? $args['start_url'] : null);
+        // LF-100716 (t44 MED-2): na web inteira a query do start_url só fica com as palavras da própria pessoa.
+        // LF-100716 (TOConline): MIDA_BROWSER_WEB_ALLOW abre, para os papéis listados, um site com sessão (nunca a parte fixa).
+        $startUrl = $browser::siteStartUrl(is_string($args['start_url'] ?? null) ? $args['start_url'] : null, $this->turnText, $web ? $browser::webAllowHosts($user) : []);
         if ($startUrl === null) {
-            return $this->fail('Esse endereço não está na lista de sites aprovados. Sites aprovados: '.implode(', ', $browser::siteHosts()).'.');
+            return $this->fail($web
+                ? 'Esse endereço não é permitido: só sites https, fora do correio, de contas com sessão iniciada (bancos, Finanças, redes sociais, Google Drive), do portal das apólices, da própria plataforma e de endereços internos.'
+                : 'Esse endereço não está na lista de sites aprovados. Sites aprovados: '.implode(', ', $browser::siteHosts()).'.');
+        }
+        // LF-100716 — modo inteligente: o modelo julga as mensagens da PRÓPRIA pessoa (as últimas,
+        // para um «sim» ter contexto), nunca o pedido que o modelo do chat escreveu, antes de abrir o browser.
+        if ($web && ! app(\App\Services\Mida\Browser\MidaBrowserJudge::class)->judge($user, $this->personMessages(), parse_url($startUrl, PHP_URL_HOST))['allowed']) {
+            return $this->fail(\App\Services\Mida\Browser\MidaBrowserJudge::REFUSAL);
         }
         $action = app($browser)->startSite($user, $this->conversationId, $request, $startUrl);
 
@@ -1426,6 +1514,10 @@ class MidaToolRegistry
             'returned' => $rows->count(),
             'total_unread' => $user->unreadNotifications()->count(),
             'total' => $user->notifications()->count(),
+            // LF-1863: the totals are the bell's (raw); say how many of THIS page
+            // were held back because their client withdrew consent.
+            'hidden_on_this_page' => $records->count() - $rows->count(),
+            'note' => 'total e total_unread são os do sino da plataforma; hidden_on_this_page = notificações desta página que a Mida não pode mostrar (consentimento retirado).',
             'notifications' => $rows,
         ]);
         $result['process_versions'] = [];
@@ -1634,7 +1726,12 @@ class MidaToolRegistry
         $fallbackNote = $fallbackFrom === null
             ? null
             : 'Esta pesquisa usou o DRE como canal oficial complementar para '.$originInstitution.'. '
-                .'Não representa uma consulta direta ao site de '.$fallbackFrom.'.';
+                .'Não representa uma consulta direta ao site de '.$fallbackFrom.'. '
+                // LF-101012: the fallback filters on the issuer, so the law that sets the
+                // regime (Lei n.º 7/2019, Assembleia da República) never comes back here.
+                .'Este fallback só devolve atos emitidos por '.$originInstitution.'; leis e decretos-lei do setor '
+                .'(ex.: Lei n.º 7/2019, regime jurídico da distribuição de seguros) são da Assembleia da República ou do Governo '
+                .'e não aparecem aqui: para o regime legal, chame também search_dre.';
 
         return $this->ok(array_filter([
             'status' => $passages === [] ? 'no_matches' : 'success',
@@ -2076,7 +2173,7 @@ class MidaToolRegistry
         $byPriority = (clone $base)->selectRaw('priority, COUNT(*) as total')
             ->groupBy('priority')->pluck('total', 'priority');
 
-        $terminal = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+        $terminal = self::CLOSED_PROCESS_STAGES;
 
         if ($sourceIds !== [] && app(MidaFragmentStore::class)->withdrawnProcessIds($sourceIds) !== []) {
             return $this->fail('A origem da informação deixou de estar disponível.');
@@ -2157,6 +2254,29 @@ class MidaToolRegistry
     }
 
     /** O processo pedido por uma ferramenta: `process_number` (o que se diz) ou o campo do id. */
+    private function hasProcessReference(array $args, string $idField): bool
+    {
+        // Um id 0 ou vazio que o modelo junta a «which» não é uma referência.
+        return ! in_array(trim((string) ($args['process_number'] ?? '')), ['', '0'], true)
+            || ! in_array(trim((string) ($args[$idField] ?? '')), ['', '0'], true);
+    }
+
+    /**
+     * LF-101015 — «o meu processo mais recente» / «o mais antigo ainda aberto»:
+     * o servidor escolhe UM processo dentro do mesmo âmbito do get_process, para
+     * a Mida abrir o detalhe sem passar pela lista (a lista fecha o turno com as
+     * linhas da plataforma, MidaChatService). Sem posição reconhecida: nenhum.
+     */
+    private function processByPosition(mixed $which, $query): ?Proposal
+    {
+        return match ($which) {
+            'mais_recente' => $query->orderByDesc('created_at')->orderByDesc('id')->first(),
+            'mais_antigo_aberto' => $query->whereNotIn('stage', self::CLOSED_PROCESS_STAGES)
+                ->orderBy('created_at')->orderBy('id')->first(),
+            default => null,
+        };
+    }
+
     private function processFromArgs(array $args, string $idField, callable $scope): ?Proposal
     {
         return isset($args['process_number']) && $args['process_number'] !== ''
@@ -2262,7 +2382,10 @@ class MidaToolRegistry
             ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
         }
 
-        $fields = ['tipo_cenario', 'montante_credito', 'prazo_meses', 'tipo_taxa', 'spread', 'tan', 'prestacao'];
+        // A «mista» FINE (fixed period, then index + spread) needs the fixed
+        // period's length and rate and the index to be explained at all.
+        $fields = ['tipo_cenario', 'montante_credito', 'prazo_meses', 'tipo_taxa', 'taxa_fixa_meses',
+            'taxa_fixa_taxa', 'indexante', 'spread', 'tan', 'prestacao'];
 
         // LF-100541: each stored field is {value, raw, basis, …} under
         // `extracted` (FineFieldMapper::normalize), never a top-level key —
@@ -2320,6 +2443,20 @@ class MidaToolRegistry
         if (! empty($args['interest'])) {
             $query->where('interest', (string) $args['interest']);
         }
+        // LF-1863: the board's origin filter, on the normalised source the rows show.
+        if (! empty($args['source']) && in_array($args['source'], Lead::SOURCES, true)) {
+            $raw = array_merge([$args['source']], array_keys(array_filter(Lead::LEGACY_SOURCE_MAP, fn ($to) => $to === $args['source'])));
+            $query->where(fn ($q) => $q->whereIn('leads.source', $raw)
+                ->when($args['source'] === 'pessoal', fn ($w) => $w->orWhereNull('leads.source')->orWhereNotIn('leads.source', [...Lead::SOURCES, ...array_keys(Lead::LEGACY_SOURCE_MAP)])));
+        }
+        // LF-100889: the date window is the server's, not the model's (DEV
+        // 15/11: a lead of 05/11 counted as «esta semana»).
+        foreach (['created_from' => '>=', 'created_to' => '<='] as $key => $op) {
+            $date = self::leadDateArg($args[$key] ?? null);
+            if ($date !== null) {
+                $query->whereDate('leads.created_at', $op, $date);
+            }
+        }
         if (! empty($args['search'])) {
             $term = '%'.str_replace(['%', '_'], ['\%', '\_'], (string) $args['search']).'%';
             $query->where(fn ($q) => $q->where('name', 'like', $term)
@@ -2341,9 +2478,9 @@ class MidaToolRegistry
         $countBeforeValidation = $records->count();
         $records = $records->filter(fn (Lead $lead) => in_array((int) $lead->id, $currentIds, true))->values();
         $total = max(0, $total - ($countBeforeValidation - $records->count()));
-        $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead))->values();
+        $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead, $user))->values();
 
-        $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows])
+        $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows, 'pool' => self::leadPool($user)])
             + ['process_links' => $records->pluck('proposal_id', 'id')->all()];
         $result['process_versions'] = [];
         foreach (self::proposalsTouched('list_leads', [], $result) as $id) {
@@ -2351,6 +2488,17 @@ class MidaToolRegistry
         }
 
         return $result;
+    }
+
+    /** A YYYY-MM-DD argument, or null when absent or not a real date. */
+    private static function leadDateArg(mixed $value): ?string
+    {
+        if (! is_string($value) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
+            return null;
+        }
+        [$y, $m, $d] = array_map('intval', explode('-', $value));
+
+        return checkdate($m, $d, $y) ? $value : null;
     }
 
     /** Lead counts per pipeline stage, within the caller's scope. */
@@ -2376,10 +2524,52 @@ class MidaToolRegistry
             $byStatus[$status] = (int) ($counts[$status] ?? 0);
         }
 
+        // LF-1863: who the visible leads belong to (the same `whose` as
+        // list_leads), and the Leads report KPIs (LeadController::report):
+        // owner/assigned scope only, so the pool and unowned leads stay out,
+        // Novas = novo without a contact attempt, Em tratamento = the rest open.
+        $byWhose = ['sua' => 0, 'estrutura' => 0, 'centro_de_leads' => 0, 'por_atribuir' => 0];
+        foreach ($sources as $lead) {
+            $byWhose[self::leadWhose($lead, $user)]++;
+        }
+        $scopeIds = Lead::visibleScopeIds($user);
+        $owned = fn () => Lead::query()->whereKey($currentIds)
+            ->when($scopeIds !== null, fn ($q) => $q->where(fn ($w) => $w->whereIn('owner_id', $scopeIds)->orWhereIn('assigned_consultant_id', $scopeIds)));
+        $reportTotal = (int) $owned()->count();
+        $won = (int) $owned()->where('status', 'ganho')->count();
+
         return $this->ok([
             'total' => array_sum($byStatus),
             'by_status' => $byStatus,
+            'by_whose' => $byWhose,
+            'report' => [
+                'note' => 'Como o Relatório de Leads: só as leads suas e da sua estrutura (sem o Centro de Leads nem as por atribuir).',
+                'total' => $reportTotal,
+                'novas' => (int) $owned()->where('status', 'novo')->whereNull('first_attempt_at')->where('attempt_count', 0)->count(),
+                'em_tratamento' => (int) $owned()->where(fn ($q) => $q->whereIn('status', ['contactado', 'qualificado', 'proposta'])
+                    ->orWhere(fn ($w) => $w->where('status', 'novo')->where(fn ($x) => $x->whereNotNull('first_attempt_at')->orWhere('attempt_count', '>', 0))))->count(),
+                'ganhas' => $won,
+                'perdidas' => (int) $owned()->where('status', 'perdido')->count(),
+                'taxa_conversao_pct' => $reportTotal > 0 ? round($won / $reportTotal * 100, 1) : 0.0,
+            ],
+            'pool' => self::leadPool($user),
         ]);
+    }
+
+    /**
+     * LF-101075: the Centro de Leads numbers the Leads screen shows (LeadController
+     * `pool` prop): leads the person took from the Centro and still open, against
+     * the cap. Not the «novo» leads: DEV 18/11, every model answered «5 ativas»
+     * while the screen said 0 of 5.
+     */
+    private static function leadPool(User $user): array
+    {
+        return [
+            'note' => 'Como o ecrã de Leads: leads do Centro de Leads que a pessoa tem atribuídas e ainda abertas, e o máximo que pode ter.',
+            'active_count' => Lead::activePoolLeadCount($user->id),
+            'max_active' => Lead::MAX_ACTIVE_POOL_LEADS,
+            'at_max' => ! Lead::canHoldMorePoolLeads($user->id),
+        ];
     }
 
     // ------------------------------------------------- READ: EQUIPA/PRODUÇÃO --
@@ -2468,6 +2658,67 @@ class MidaToolRegistry
     // ---------------------------------------------------------- READ: ACADEMIA --
 
     /**
+     * LF-100886 — the trainer's own trainees, scoped exactly like
+     * AcademyTraineesController::trainerIndex (active enrollment in a class the
+     * trainer leads). Names, status and progress only: no contacts.
+     */
+    private function listMyTrainees(array $args, User $user): array
+    {
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+        if (! $trainer) {
+            return $this->ok(['is_trainer' => false, 'trainees' => [], 'note' => 'Este utilizador não tem ficha de formador.']);
+        }
+
+        $classIds = \App\Models\AcademyClass::forTrainer($trainer->id)->pluck('id')->all();
+        $search = trim((string) ($args['search'] ?? ''));
+
+        $trainees = AcademyTrainee::whereHas('enrollments', fn ($q) => $q->active()->whereIn('class_id', $classIds))
+            ->with([
+                'candidate:id,nome_completo,cargo_pretendido',
+                'user:id,name',
+                'enrollments' => fn ($q) => $q->active()->whereIn('class_id', $classIds)->with('academyClass:id,nome'),
+                'quizAttempts',
+            ])
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(fn ($w) => $w->whereHas('candidate', fn ($c) => $c->where('nome_completo', 'like', '%'.$search.'%'))
+                    ->orWhereHas('user', fn ($u) => $u->where('name', 'like', '%'.$search.'%')));
+            })
+            ->orderBy('registration_date', 'desc');
+        $total = (clone $trainees)->count();
+        $trainees = $trainees->limit(50)->get();
+
+        $modulesByTipo = [];
+        $rows = $trainees->map(function (AcademyTrainee $trainee) use (&$modulesByTipo) {
+            $tipo = AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido);
+            $modules = $modulesByTipo[(string) $tipo] ??= AcademyModule::where('is_active', true)
+                ->when($tipo, fn ($q) => $q->where('tipo', $tipo))
+                ->with('videos:id,module_id')->get();
+            $progress = $trainee->user_id
+                ? AcademyVideoProgress::where('user_id', $trainee->user_id)->whereNotNull('completed_at')->get()->keyBy('video_id')
+                : collect();
+            $pcts = [];
+            foreach ($modules as $module) {
+                if ($module->videos->count() > 0) {
+                    $done = $module->videos->filter(fn ($v) => $progress->has($v->id))->count();
+                    $pcts[] = $done / $module->videos->count() * 100;
+                }
+            }
+            $graded = $trainee->quizAttempts->where('status', 'graded')->filter(fn ($a) => $a->score !== null);
+
+            return [
+                'name' => $trainee->candidate?->nome_completo ?: $trainee->user?->name,
+                'status' => $trainee->status,
+                'classes' => $trainee->enrollments->map(fn ($e) => $e->academyClass?->nome)->filter()->values()->all(),
+                'overall_videos_pct' => $pcts === [] ? null : (int) round(array_sum($pcts) / count($pcts)),
+                'last_video_completed_at' => optional($progress->max('completed_at'))->toDateString(),
+                'graded_quiz_average' => $graded->isEmpty() ? null : round((float) $graded->avg('score'), 1),
+            ];
+        })->values()->all();
+
+        return $this->ok(['is_trainer' => true, 'total' => $total, 'shown' => count($rows), 'trainees' => $rows]);
+    }
+
+    /**
      * The caller's OWN academy progress. Mirrors
      * AcademyTraineesController::myProgress(): curriculum filtered by the
      * candidate's cargo, video completion from academy_video_progress and the
@@ -2530,6 +2781,28 @@ class MidaToolRegistry
             'overall_videos_pct' => $pcts === [] ? null : (int) round(array_sum($pcts) / count($pcts)),
             'modules' => $rows,
             'graded_quizzes' => $attempts,
+        ]);
+    }
+
+    /**
+     * LF-101011 — «O que tenho para hoje?»: the same at most three lines the
+     * «Para hoje» bubble shows (MidaDigestService, counts only, never names,
+     * each item skipped when the user cannot open its page).
+     */
+    private function getDayDigest(User $user): array
+    {
+        $items = array_map(fn (array $item) => [
+            'text' => (string) ($item['text'] ?? ''),
+            'url' => parse_url((string) ($item['url'] ?? ''), PHP_URL_PATH) ?: null,
+            'warning' => ($item['severity'] ?? null) === 'warn',
+        ], app(\App\Services\MidaDigest\MidaDigestService::class)->forUser($user));
+
+        return $this->ok([
+            'returned' => count($items),
+            'items' => $items,
+            'note' => $items === []
+                ? 'Não há nada para hoje nos avisos da plataforma.'
+                : 'Os mesmos avisos da bolha «Para hoje» (no máximo 3, só contagens).',
         ]);
     }
 
@@ -2909,6 +3182,40 @@ class MidaToolRegistry
         return $result;
     }
 
+    /**
+     * The person is talking about notifications: in this message, in one of
+     * their own last two messages before it («tenho notificações por ler?» →
+     * «sim, marca todas»), or from the notifications page. Only the person's
+     * own words count, never the model's or a tool's.
+     */
+    private function turnIsAboutNotifications(User $user): bool
+    {
+        if (self::asksAboutNotifications($this->turnText)) {
+            return true;
+        }
+        $path = $this->turnClient['page']['path'] ?? null;
+        if (is_string($path) && preg_match('#^/notificacoes(/|\?|$)#', $path)) {
+            return true;
+        }
+        if ($this->conversationId === null) {
+            return false;
+        }
+
+        return \App\Models\MidaMessage::where('conversation_id', $this->conversationId)
+            ->whereHas('conversation', fn ($q) => $q->where('user_id', $user->id))
+            ->where('role', 'user')
+            ->orderByDesc('id')->limit(3)->pluck('content')
+            ->contains(fn ($content) => self::asksAboutNotifications(is_string($content) ? $content : null));
+    }
+
+    /** Words about notifications/alerts or marking them read (pt-PT, accents folded). */
+    private static function asksAboutNotifications(#[\SensitiveParameter] ?string $text): bool
+    {
+        $text = mb_strtolower(\Illuminate\Support\Str::ascii((string) $text));
+
+        return (bool) preg_match('/\b(notifica\w*|avisos?|alertas?|sino|lid[oa]s?|por ler)\b/u', $text);
+    }
+
     private function markNotificationRead(array $args, User $user): array
     {
         $all = (bool) ($args['all'] ?? false);
@@ -2919,6 +3226,18 @@ class MidaToolRegistry
         }
 
         if ($all) {
+            if ($this->isDryRun($args) && $this->turnText !== null && ! $this->turnIsAboutNotifications($user)) {
+                // LF-100887 — DEV 15/11: «Marca as comissões do mês passado como
+                // pagas» came back as «marcar TODAS as notificações como lidas»:
+                // with no tool for the real ask, the model offered the nearest
+                // write. A bulk mark is only previewed when the person talked
+                // about notifications. The check belongs to the chat turn that
+                // issues the preview (executeForChat, after forTurn): the
+                // MidaWriteGate and MidaToolEvidence re-checks replay an already
+                // issued preview on a context-free registry, issue nothing, and
+                // must reproduce it (deploy 15 review: they refused it).
+                return $this->fail('O utilizador não pediu para marcar notificações. Não proponha esta ação: diga-lhe que a Mida não faz o que pediu e indique o ecrã da aplicação onde o pode fazer.');
+            }
             if ($this->isDryRun($args)) {
                 return $this->preview('mark_notification_read', [
                     'ação' => 'marcar TODAS as notificações como lidas',
@@ -4332,9 +4651,10 @@ class MidaToolRegistry
                     'name' => 'get_process_email_context',
                     'description' => 'Consulta emails locais de UM processo autorizado, incluindo um email individual, hoje, ontem, um intervalo ou desde a última visita registada à caixa. Apenas leitura. Por omissão últimos 30 dias; máximo 90 dias. Não confirma sincronização nem o estado atual da caixa externa. Sem anexos; prévias podem ser parciais. Cita apenas referências devolvidas e distingue factos de possíveis inferências.',
                     'parameters' => [
-                        'type' => 'object', 'required' => ['process_id'],
+                        'type' => 'object',
                         'properties' => [
-                            'process_id' => ['type' => 'integer', 'minimum' => 1],
+                            'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
+                            'process_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
                             'period' => ['type' => 'string', 'enum' => ['recent', 'today', 'yesterday', 'explicit', 'since_last_visit']],
                             'source_type' => ['type' => 'string', 'enum' => ['process_email', 'proposal_email_log']],
                             'source_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID de uma fonte local conhecida; nunca inventar IDs.'],
@@ -4395,12 +4715,19 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL,
-                    'description' => 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada.',
+                    'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
+                        // LF-100716 — modo inteligente: a web inteira, para pedidos de trabalho.
+                        ? 'Abre um site no Chrome do utilizador (extensão da Mida) e, para QUALQUER tarefa de TRABALHO na L&F, lê páginas, segue ligações e descarrega documentos para o computador dele (ex.: documentos de um produto de uma seguradora, uma lei, faturas ou extratos da contabilidade da L&F num programa de faturação como o TOConline, o menu e o contacto de um restaurante para um almoço de trabalho). Lê, segue ligações e descarrega. '.\App\Services\Mida\Browser\MidaBrowser::CHAT_WRITE_RULE.' Se a pessoa pedir para escrever uma pesquisa e não submeter, chame a ferramenta com esse pedido (o termo vai no request). Sites com sessão iniciada (bancos, correio, redes sociais) estão bloqueados, exceto os que a L&F autorizou para a função da pessoa (indicados nas instruções); o servidor verifica o acesso, por isso não recuse por falta de autorização: chame a ferramenta. Indique start_url (https; pode ser uma pesquisa, ex.: https://duckduckgo.com/html/?q=..., só com palavras que a pessoa escreveu). A pessoa vê o endereço e carrega em «Abrir» antes de o browser o abrir. Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não pede palavras-passe.'
+                        : 'Abre no Chrome do utilizador (extensão da Mida) o site PÚBLICO de uma seguradora da lista aprovada pela L&F e descarrega para o computador dele os documentos públicos de um PRODUTO (Condições Gerais, Informações Pré-contratuais/IPID, Brochura, Ficha de produto). Use quando o utilizador pedir para ir buscar/descarregar os documentos de um produto a um site de seguradora (ex.: «Descarrega os documentos do Real Habitação da Real Vida»). Para os documentos da apólice de um cliente, use browser_fetch_policy_documents. Não precisa de apólice nem de sessão iniciada. '.\App\Services\Mida\Browser\MidaBrowser::CHAT_WRITE_RULE,
                     'parameters' => [
                         'type' => 'object', 'required' => ['request'],
                         'properties' => [
-                            'request' => ['type' => 'string', 'maxLength' => 300, 'description' => 'O que a pessoa quer, nas palavras dela (ex.: «documentos do Real Habitação»).'],
-                            'start_url' => ['type' => 'string', 'maxLength' => 2048, 'description' => 'Opcional: URL https num site aprovado por onde começar. Sem ele, começa na página inicial do primeiro site aprovado.'],
+                            'request' => ['type' => 'string', 'maxLength' => 300, 'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
+                                ? 'A tarefa, nas palavras da pessoa (ex.: «faturas de outubro no TOConline», «documentos do Real Habitação»).'
+                                : 'O que a pessoa quer, nas palavras dela (ex.: «documentos do Real Habitação»).'],
+                            'start_url' => ['type' => 'string', 'maxLength' => 2048, 'description' => \App\Services\Mida\Browser\MidaBrowser::webMode()
+                                ? 'URL https por onde começar (ex.: https://app.toconline.pt/ ou uma pesquisa).'
+                                : 'Opcional: URL https num site aprovado por onde começar. Sem ele, começa na página inicial do primeiro site aprovado.'],
                         ],
                         'additionalProperties' => false,
                     ],
@@ -4448,12 +4775,13 @@ class MidaToolRegistry
                 'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process',
-                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo seu ID.',
+                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo número, pelo ID ou pela posição. Para «o meu processo mais recente» ou «o mais antigo ainda aberto» usa which em vez de list_processes; depois usa o id devolvido nas outras ferramentas do processo (documentos, nota).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'process_number' => ['type' => 'string', 'description' => 'Número do processo tal como o utilizador o diz ou aparece na plataforma (ex.: 5011, GC 5011, LFS.09.011). Preferir este.'],
                             'id' => ['type' => 'integer', 'description' => 'ID interno do processo, só quando vier de outra ferramenta.'],
+                            'which' => ['type' => 'string', 'enum' => ['mais_recente', 'mais_antigo_aberto'], 'description' => 'Sem número nem ID: o processo criado mais recentemente, ou o mais antigo que ainda não está fechado (escriturado, cancelado, descontinuado, recusado RGPD), entre os que o utilizador vê.'],
                         ],
                     ],
                 ],
@@ -4589,7 +4917,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_commission_months',
-                    'description' => 'Lista os meses de comissão visíveis (mais recentes primeiro) com o valor líquido de cada um. Use para responder a "quanto ganhei nos últimos meses" ou para descobrir que meses existem antes de pedir o detalhe.',
+                    'description' => 'Lista os últimos meses de comissão visíveis (mais recentes primeiro, no máximo 24) com o valor líquido de cada um. Use para responder a "quanto ganhei nos últimos meses" ou para descobrir que meses existem antes de pedir o detalhe. Para um mês concreto (ex.: fevereiro de 2019) use get_commission_summary com year e month: um mês fora desta lista pode existir.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -4709,7 +5037,7 @@ class MidaToolRegistry
                 'roles' => self::FINE_VIEW_ROLES,
                 'def' => [
                     'name' => 'get_fine_summary',
-                    'description' => 'Resumo das FINE (Fichas de Informação Normalizada) extraídas de um processo de crédito: banco, cenários com montante, prazo, tipo de taxa, spread, TAN e prestação. Os valores são extraídos automaticamente e carecem de confirmação do gestor de crédito.',
+                    'description' => 'Resumo das FINE (Fichas de Informação Normalizada) extraídas de um processo de crédito: banco, cenários com montante, prazo, tipo de taxa, período e taxa fixa (taxa mista), indexante, spread, TAN e prestação. Os valores são extraídos automaticamente e carecem de confirmação do gestor de crédito.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -4723,13 +5051,16 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_leads',
-                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem e último contacto.',
+                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem, data de criação e último contacto. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para períodos («esta semana», «este mês») use created_from/created_to em vez de filtrar as datas à mão. `pool` traz as leads do Centro que o utilizador tem ativas e o máximo (active_count/max_active), como o ecrã de Leads.',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
                             'status' => ['type' => 'string', 'enum' => ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido']],
                             'interest' => ['type' => 'string', 'enum' => ['seguro', 'financiamento', 'imobiliario']],
+                            'source' => ['type' => 'string', 'enum' => ['pessoal', 'centro_lf', 'microsite', 'simulador_credito'], 'description' => 'Origem da lead, como o filtro do quadro de Leads.'],
                             'search' => ['type' => 'string', 'description' => 'Nome, email ou telefone.'],
+                            'created_from' => ['type' => 'string', 'description' => 'Só leads criadas nesta data ou depois (AAAA-MM-DD, inclusive).'],
+                            'created_to' => ['type' => 'string', 'description' => 'Só leads criadas até esta data (AAAA-MM-DD, inclusive).'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de leads (1-40, por omissão 15).'],
                         ],
                     ],
@@ -4739,7 +5070,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_leads_pipeline_counts',
-                    'description' => 'Contagem das leads visíveis por estado do funil (novo, contactado, qualificado, proposta, ganho, perdido).',
+                    'description' => 'Contagem das leads visíveis por estado do funil (total/by_status: inclui o Centro de Leads), por de quem são (by_whose) e os números do Relatório de Leads (report: só as suas e da estrutura — novas, em tratamento, ganhas, perdidas, taxa de conversão), e as leads do Centro de Leads que tem ativas face ao máximo (pool: active_count/max_active, como o ecrã de Leads; perguntas «quantas leads do centro tenho ativas / qual é o meu máximo» respondem-se com pool, nunca contando as «novo»). Para «as minhas leads» use report ou by_whose.sua, nunca o total.',
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
                 ],
             ],
@@ -4779,6 +5110,19 @@ class MidaToolRegistry
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
                 ],
             ],
+            'list_my_trainees' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'list_my_trainees',
+                    'description' => 'Formandos do formador (os inscritos, com inscrição ativa, nas turmas que ele dá — o mesmo que o ecrã «Formandos» da Academia): nome, estado, turma, % de vídeos concluídos, data do último vídeo concluído e média dos testes corrigidos. Use para «quantos formandos tenho», «como está o progresso», «quem está mais atrasado».',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'search' => ['type' => 'string', 'description' => 'Filtrar por nome (opcional).'],
+                        ],
+                    ],
+                ],
+            ],
             'list_upcoming_trainings' => [
                 'roles' => '*',
                 'def' => [
@@ -4790,6 +5134,16 @@ class MidaToolRegistry
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de sessões (1-20, por omissão 10).'],
                         ],
                     ],
+                ],
+            ],
+
+            'get_day_digest' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'get_day_digest',
+                    'description' => 'O resumo do dia do utilizador: os mesmos avisos da bolha «Para hoje» da Mida (no máximo 3: apólices com recibos em atraso, documentos de processos por rever, leads paradas, formação próxima, notificações por ler), só contagens, cada um com a ligação para o ecrã. '
+                        .'Use-a PRIMEIRO para «o que tenho para hoje?», «resumo do dia», «o que há de novo?» e responda com essas linhas e ligações, por palavras simples. Só liste notificações uma a uma se o utilizador pedir as notificações.',
+                    'parameters' => ['type' => 'object', 'properties' => (object) []],
                 ],
             ],
 

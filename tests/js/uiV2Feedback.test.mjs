@@ -42,8 +42,19 @@ test('ActionButton: href → <a>, onClick → <button type="button">, nenhum →
 });
 
 // ── Banner ──────────────────────────────────────────────────────────────────
+// o par esperado de cada tom fica escrito aqui (não lido de BANNER_TONES): trocar
+// o fundo de um tom no banner.jsx tem de pôr este teste vermelho (revisão t43)
+const EXPECTED_TONES = {
+    positive: { box: 'bg-surface-positive-subtle', ink: 'text-fg-positive' },
+    caution: { box: 'bg-surface-caution-subtle', ink: 'text-fg-caution' },
+    negative: { box: 'bg-surface-negative-subtle', ink: 'text-fg-negative' },
+    info: { box: 'bg-surface-info-subtle', ink: 'text-fg-info' },
+    accent: { box: 'bg-surface-accent-subtle', ink: 'text-fg-accent' },
+};
+
 test('Banner: cada tom usa fundo suave, ícone e título na cor forte; texto em fg-primary; ícone decorativo', () => {
-    for (const [tone, t] of Object.entries(ui.BANNER_TONES)) {
+    assert.deepEqual(Object.keys(ui.BANNER_TONES).sort(), Object.keys(EXPECTED_TONES).sort(), 'os 5 tons do Figma');
+    for (const [tone, t] of Object.entries(EXPECTED_TONES)) {
         const out = html(h(ui.Banner, { tone, title: 'Consentimento em falta' }, 'O proprietário ainda não assinou.'));
         assert.match(classOf(out, 'div'), new RegExp(`\\b${t.box}\\b`), tone);
         const svg = out.match(/<svg[^>]*>/)[0];
@@ -62,7 +73,7 @@ test('Banner: título e texto de cada tom com ≥ 4,5:1 sobre o fundo (valores d
         return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     };
     const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
-    for (const [tone, t] of Object.entries(ui.BANNER_TONES)) {
+    for (const [tone, t] of Object.entries(EXPECTED_TONES)) {
         const bg = semantic.surface[t.box.replace('bg-surface-', '')];
         const ink = semantic.fg[t.ink.replace('text-fg-', '')];
         assert.ok(bg && ink, `${tone}: tokens resolvidos`);
@@ -163,4 +174,35 @@ test('revisão: ActionButton passa o ref e não perde o onClick num link', () =>
 
 test('revisão: rótulo longo fica com metade da linha no máximo (o valor não encolhe até uma letra)', () => {
     assert.match(html(h(ui.DetailRow, { label: 'Diretor de Distrito Júnior responsável', value: 'Tomás Pereira' })), /<dt class="max-w-\[50%\][^"]*break-words/);
+});
+
+// ── extras trazidos do #1070 (LF-100766), que fecha a favor desta cadeia ──
+test('Banner: tom que não é seu («constructor», «toString», «__proto__») cai em info e não rebenta', () => {
+    const info = classOf(html(h(ui.Banner, { tone: 'info', title: 'T' })), 'div');
+    for (const tone of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+        const cls = classOf(html(h(ui.Banner, { tone, title: 'T' })), 'div');
+        assert.equal(cls, info, tone);
+    }
+});
+
+test('Banner vazio: só a região viva fica no DOM (sem caixa nem ícone), para o texto de depois ser anunciado', () => {
+    const empty = html(h(ui.Banner, { live: 'polite', tone: 'negative' }));
+    assert.equal(empty, '<div role="status" data-empty=""></div>');
+    for (const blank of [null, false, '']) {
+        assert.match(html(h(ui.Banner, { live: 'assertive', title: blank }, blank)), /^<div role="alert" data-empty=""><\/div>$/);
+    }
+    // com ação, mesmo sem texto, continua a ser um aviso desenhado
+    assert.match(html(h(ui.Banner, { actionLabel: 'Ligar', href: '/x' })), /bg-surface-info-subtle/);
+});
+
+test('DetailRow: NaN é vazio («—» em fg-secondary), 0 continua a ser um valor', () => {
+    const nan = html(h(ui.DetailList, null, h(ui.DetailRow, { label: 'Taxa', value: NaN })));
+    assert.match(nan, /<dd class="[^"]*text-fg-secondary[^"]*">—<\/dd>/);
+    assert.match(html(h(ui.DetailList, null, h(ui.DetailRow, { label: 'Taxa', value: 0 }))), /text-fg-primary[^"]*">0<\/dd>/);
+});
+
+test('ui/v2 não usa Object.hasOwn (rebenta o render no iOS < 15.4)', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const dir = join(root, 'resources/js/Components/ui/v2');
+    for (const f of readdirSync(dir)) assert.doesNotMatch(readFileSync(join(dir, f), 'utf8'), /Object\.hasOwn\s*\(/, f);
 });

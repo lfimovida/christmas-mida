@@ -58,6 +58,8 @@ class EmailNotificationType extends Model
         'funding_approved_client',
         'funding_deeded_client',
         'funding_deed_scheduled_client', // LF-1112
+        // Seguros — a pessoa (tomador / pessoa segura) que consente (LF-1113 fase 1b)
+        'insurance_rgpd_consent_request',
         // Apólices — o cliente da apólice
         'policy_created_client',
         // Público — quem preencheu o formulário
@@ -90,6 +92,8 @@ class EmailNotificationType extends Model
         'real_estate_cpcv_signature_request',
         // Simulador de crédito — quem pediu a simulação
         'credit_simulation_sent',
+        // LF-1772 (fatia 2) — convite para reunião ao cliente da apólice / do processo
+        'team_meeting_invite',
     ];
 
     /**
