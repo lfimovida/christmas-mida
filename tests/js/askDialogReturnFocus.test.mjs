@@ -15,11 +15,16 @@
 //      original opener — never on an older dialog's opener.
 //   3. Insurance RGPD page: a wrong NIF on «Não aceito» → focus back on «Não
 //      aceito»; a successful withdrawal → focus on its result, as the refusal.
+//   4. (UX review) A wrong NIF on «Recusar e apagar os meus dados» (cancelled
+//      proposal) → focus back on that button too; after a wrong NIF the button
+//      and its error are both in view (1280×800); the dialog's focus rings
+//      reach 3:1 on white (WCAG 1.4.11) — the dark ring of the page's buttons.
 //
 // Run: `node tests/js/askDialogReturnFocus.test.mjs`
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { bundleDir } from './bundleDir.mjs';
 import { dirname, join, resolve } from 'node:path';
@@ -111,7 +116,15 @@ async function bundleOf(name, pagePath) {
     });
     return readFileSync(out, 'utf8');
 }
-const htmlOf = (js, before = '') => `<!doctype html><html><head><meta charset="utf-8"></head>
+// The app's real CSS: the layout (what is in view) and the focus rings are measured.
+const cssOut = join(dir, 'app.css');
+execFileSync(
+    join(root, 'node_modules', '.bin', 'tailwindcss'),
+    ['-c', join(root, 'tailwind.config.js'), '-i', join(root, 'resources/css/app.css'), '-o', cssOut, '--minify'],
+    { cwd: root, stdio: 'pipe' },
+);
+const css = readFileSync(cssOut, 'utf8');
+const htmlOf = (js, before = '') => `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head>
 <body><div id="app"></div><script>${before}</script><script>${js}</script></body></html>`;
 const fixtureJs = await bundleOf('fixture', join(root, 'tests/js/fixtures/askDialogFocusPage.jsx'));
 const insuranceJs = await bundleOf('insurance', insurancePage);
@@ -127,7 +140,7 @@ if (!browser) {
 test.after(() => browser.close());
 
 async function open(html, ready) {
-    const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.setContent(html, { waitUntil: 'load' });
@@ -422,5 +435,104 @@ test('insurance page: «Não aceito» with both contact answers «Não» ends on
     await page.waitForSelector('[data-testid="contact-refuse-all-warning"]');
     assert.equal(await focusAfterClose(page), 'BUTTON «Escolher uma forma de contacto»');
     assert.deepEqual(await page.evaluate(() => window.__visits.map((v) => v.url)), [], 'nothing posted before the warning is answered');
+    await page.close();
+});
+
+test('insurance page, cancelled proposal: a wrong NIF on «Recusar e apagar os meus dados» brings the focus back to it, error described', async () => {
+    const page = await insurance('pending', { proposalCancelled: true, refusalErases: true });
+    const refuse = page.getByRole('button', { name: 'Recusar e apagar os meus dados' });
+    await refuse.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]');
+    await page.waitForTimeout(100);
+    await page.keyboard.type('999999990');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+    assert.equal(await page.evaluate(() => window.__visits.at(-1).url), '/__route__/public.insurance-rgpd.reject', 'premise: the refusal was posted');
+    await page.waitForTimeout(150);
+    await page.evaluate(() => window.__finish({ errors: { nif: 'O NIF não confere com o da pessoa deste consentimento.' } }));
+    await page.waitForSelector('#reject_nif_error');
+    assert.equal(await focusAfterClose(page), 'BUTTON «Recusar e apagar os meus dados»');
+    assert.equal(await refuse.getAttribute('aria-describedby'), 'reject_nif_error');
+    assert.equal(await page.getAttribute('#reject_nif_error', 'role'), 'alert');
+    await page.close();
+});
+
+test('insurance page, cancelled proposal: a successful refusal still focuses its result', async () => {
+    const page = await insurance('pending', { proposalCancelled: true, refusalErases: true });
+    await page.getByRole('button', { name: 'Recusar e apagar os meus dados' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]');
+    await page.keyboard.type('123456789');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+    await page.waitForTimeout(150);
+    await page.evaluate(() => window.__setPageProps({ state: 'rejected', rejectedAt: '2026-11-23T10:00:00+00:00', data: null, proposalCancelled: false, erasurePending: true, refusalErases: false }));
+    await page.waitForSelector('#insurance-rgpd-result h1');
+    await page.evaluate(() => window.__finish());
+    assert.equal(await focusAfterClose(page), '#insurance-rgpd-result');
+    assert.match(await page.textContent('#insurance-rgpd-result'), /Resposta registada/);
+    await page.close();
+});
+
+// Fully inside the viewport (1280×800).
+const inView = (page, selector) => page.evaluate((sel) => {
+    const r = document.querySelector(sel).getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= window.innerHeight;
+}, selector);
+
+for (const [name, extra, label] of [
+    ['«Não aceito»', {}, 'Não aceito'],
+    ['«Recusar e apagar os meus dados»', { proposalCancelled: true, refusalErases: true }, 'Recusar e apagar os meus dados'],
+]) {
+    test(`insurance page, 1280×800: after a wrong NIF on ${name} the button and its error are both in view`, async () => {
+        // A full page (a wizard CC reading, health data), reached by Tab from above:
+        // the button sits at the bottom edge of the viewport, as in the review.
+        const page = await insurance('pending', { ...extra, healthData: true, ccRead: { date: '20/11/2026', consultant: 'Rui Costa', copyKept: true } });
+        await page.getByRole('button', { name: label }).evaluate((b) => b.scrollIntoView({ block: 'end' }));
+        await page.getByRole('button', { name: label }).focus();
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('[role="dialog"]');
+        await page.keyboard.type('999999990');
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('[role="dialog"]', { state: 'detached' });
+        await page.waitForTimeout(150);
+        await page.evaluate(() => window.__finish({ errors: { nif: 'O NIF não confere com o da pessoa deste consentimento.' } }));
+        await page.waitForSelector('#reject_nif_error');
+        assert.equal(await focusAfterClose(page), `BUTTON «${label}»`);
+        await page.evaluate(() => document.activeElement.setAttribute('data-focused', ''));
+        assert.ok(await inView(page, '[data-focused]'), 'the button is in view');
+        assert.ok(await inView(page, '#reject_nif_error'), 'its error is in view');
+        await page.close();
+    });
+}
+
+// WCAG contrast of an rgb() colour against white.
+const contrastOnWhite = (rgb) => {
+    const lum = rgb.map((v) => v / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 1.05 / (0.2126 * lum[0] + 0.7152 * lum[1] + 0.0722 * lum[2] + 0.05);
+};
+// The ring colour: the last non-transparent, non-white colour of the focus box-shadow.
+const ringColour = (page) => page.evaluate(() => {
+    const colours = [...getComputedStyle(document.activeElement).boxShadow.matchAll(/rgba?\(([^)]+)\)/g)]
+        .map((m) => m[1].split(',').map((v) => parseFloat(v)))
+        .filter((c) => (c[3] ?? 1) > 0 && !(c[0] === 255 && c[1] === 255 && c[2] === 255));
+    return colours.at(-1)?.slice(0, 3) ?? null;
+});
+
+test('the dialog\'s focus rings (buttons by keyboard, the field) reach 3:1 on white', async () => {
+    const page = await fixture();
+    await openFrom(page, '#com-campo');
+    await page.keyboard.type('1');
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+        const what = await page.evaluate(() => document.activeElement.textContent || document.activeElement.id);
+        const ring = await ringColour(page);
+        assert.ok(ring, `${what}: a focus ring is drawn`);
+        seen.push(what);
+        assert.ok(contrastOnWhite(ring) >= 3, `${what}: ring rgb(${ring}) is ${contrastOnWhite(ring).toFixed(2)}:1 on white`);
+        await page.keyboard.press('Tab');
+    }
+    assert.deepEqual(seen, ['ask-dialog-field', 'Cancelar', 'Recusar'], 'premise: field, then both buttons');
     await page.close();
 });

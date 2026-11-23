@@ -53,9 +53,12 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
         answering.current = false;
         const refused = refuser.current;
         refuser.current = null;
-        if (!answerFormShown) document.getElementById("insurance-rgpd-result")?.focus();
-        // LF-101105 — the refusal came back (a wrong NIF, said right below): its button, enabled again.
-        else refused?.focus();
+        // LF-101105 — a refusal the server sent back (a wrong NIF, said right below its button, the
+        // cancelled proposal's too): that button, enabled again, with the error scrolled into view.
+        if (state === "pending" && refused?.isConnected) {
+            refused.focus();
+            document.getElementById("reject_nif_error")?.scrollIntoView({ block: "nearest" });
+        } else if (!answerFormShown) document.getElementById("insurance-rgpd-result")?.focus();
     }, [busy, answerFormShown]);
     const contactResult = contact?.savedAt ? "rgpd-contact-saved" : undefined;
 

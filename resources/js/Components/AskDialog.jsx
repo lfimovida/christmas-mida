@@ -41,7 +41,8 @@ export function useAskDialog() {
     return [ask, element];
 }
 
-const focusRing = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2";
+// LF-101105 — the dark ring of the page's own buttons (Components/ui/button), also on the field below: the gold one was 1.8:1 on white.
+const focusRing = "focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800 focus-visible:ring-offset-2";
 
 export const dialogButtonClass = {
     cancel: `px-4 py-2 rounded-lg border border-neutral-200 text-neutral-800 text-sm font-semibold hover:bg-neutral-50 disabled:opacity-50 ${focusRing}`,
@@ -175,7 +176,7 @@ function AskDialog({ title, message, warning, confirmLabel = "Confirmar", cancel
                             onChange={(e) => setValue(e.target.value)}
                             placeholder={input.placeholder || ""}
                             aria-describedby={input.hint ? "ask-dialog-field-hint" : undefined}
-                            className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-base focus:border-accent focus:ring-2 focus:ring-accent"
+                            className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-base focus:border-neutral-800 focus:ring-2 focus:ring-neutral-800"
                         />
                     ) : (
                         <textarea
@@ -186,7 +187,7 @@ function AskDialog({ title, message, warning, confirmLabel = "Confirmar", cancel
                             value={value}
                             onChange={(e) => setValue(e.target.value)}
                             placeholder={input.placeholder || ""}
-                            className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm focus:border-accent focus:ring-2 focus:ring-accent"
+                            className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm focus:border-neutral-800 focus:ring-2 focus:ring-neutral-800"
                         />
                     )}
                     {input.hint && <p id="ask-dialog-field-hint" className="text-xs text-neutral-600 mt-1">{input.hint}</p>}
