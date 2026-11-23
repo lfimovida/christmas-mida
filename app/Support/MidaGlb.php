@@ -269,6 +269,7 @@ class MidaGlb
         if (! is_array($bufferViews) || ! array_is_list($bufferViews) || ! is_array($accessors) || ! array_is_list($accessors)) {
             throw new InvalidArgumentException('Os dados binários do GLB são inválidos.');
         }
+        $meshoptDecoded = 0;
         foreach ($bufferViews as $index => $view) {
             if (! is_array($view) || ! self::validIndex($view['buffer'] ?? null, count($buffers))
                 || ! is_array($buffers[$view['buffer']] ?? null)
@@ -283,7 +284,13 @@ class MidaGlb
             }
             if (self::isMeshoptFallback($buffers[$view['buffer']]) || isset($view['extensions']['EXT_meshopt_compression'])) {
                 self::validateMeshoptView($view, $buffers);
+                // The viewer allocates every decoded view on its own: overlapping views
+                // on one fallback buffer each cost their full byteLength (t44 on #1660).
+                $meshoptDecoded += $view['byteLength'];
             }
+        }
+        if ($meshoptDecoded > self::MAX_MESHOPT_DECODED_BYTES) {
+            throw new InvalidArgumentException('A geometria comprimida do GLB é demasiado grande depois de descomprimida.');
         }
         foreach ($accessors as $index => $accessor) {
             if (! is_array($accessor) || ! self::nonNegativeInt($accessor['count'] ?? null)
@@ -581,6 +588,7 @@ class MidaGlb
             || $offset + $m['byteLength'] > $buffers[$m['buffer']]['byteLength']
             || ! self::positiveInt($stride) || ! self::positiveInt($count) || $stride * $count !== $view['byteLength']
             || ! in_array($m['filter'] ?? 'NONE', ['NONE', 'OCTAHEDRAL', 'QUATERNION', 'EXPONENTIAL'], true)
+            || (($m['filter'] ?? 'NONE') !== 'NONE' && $mode !== 'ATTRIBUTES')   // the spec: filters only on attributes
             || match ($mode) {
                 'ATTRIBUTES' => $stride % 4 !== 0 || $stride > 256,
                 'TRIANGLES' => $count % 3 !== 0 || ! in_array($stride, [2, 4], true),

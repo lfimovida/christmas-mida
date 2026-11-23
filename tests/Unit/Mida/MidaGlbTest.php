@@ -47,6 +47,16 @@ class MidaGlbTest extends TestCase
             'stride × count diferente do bufferView' => function (&$json) use ($firstMeshopt) { $json['bufferViews'][$firstMeshopt($json)]['extensions']['EXT_meshopt_compression']['count'] += 1; },
             'modo desconhecido' => function (&$json) use ($firstMeshopt) { $json['bufferViews'][$firstMeshopt($json)]['extensions']['EXT_meshopt_compression']['mode'] = 'DRACO'; },
             'filtro desconhecido' => function (&$json) use ($firstMeshopt) { $json['bufferViews'][$firstMeshopt($json)]['extensions']['EXT_meshopt_compression']['filter'] = 'ZIP'; },
+            'filtro fora de ATTRIBUTES' => function (&$json) {
+                foreach ($json['bufferViews'] as &$view) {
+                    if (in_array($view['extensions']['EXT_meshopt_compression']['mode'] ?? null, ['TRIANGLES', 'INDICES'], true)) {
+                        $view['extensions']['EXT_meshopt_compression']['filter'] = 'OCTAHEDRAL';
+
+                        return;
+                    }
+                }
+                $this->fail('fixture sem índices meshopt');
+            },
         ];
         foreach ($cases as $label => $change) {
             $path = $this->mutate($change, self::MESHOPT);
@@ -58,6 +68,33 @@ class MidaGlbTest extends TestCase
             } finally {
                 unlink($path);
             }
+        }
+    }
+
+    /** t44 on #1660: the viewer allocates every decoded view on its own, so overlapping views count in full. */
+    public function test_overlapping_meshopt_views_count_toward_the_decoded_cap(): void
+    {
+        $path = $this->mutate(function (&$json) {
+            foreach ($json['bufferViews'] as $i => $view) {
+                if (isset($view['extensions']['EXT_meshopt_compression'])) {
+                    break;
+                }
+            }
+            $whole = $json['buffers'][1]['byteLength'];   // one view spanning the whole fallback buffer
+            $view = ['buffer' => 1, 'byteOffset' => 0, 'byteLength' => $whole, 'extensions' => ['EXT_meshopt_compression' => [
+                'buffer' => 0, 'byteOffset' => $view['extensions']['EXT_meshopt_compression']['byteOffset'],
+                'byteLength' => $view['extensions']['EXT_meshopt_compression']['byteLength'],
+                'mode' => 'ATTRIBUTES', 'byteStride' => 4, 'count' => intdiv($whole, 4)]]];
+            for ($n = intdiv(MidaGlb::MAX_MESHOPT_DECODED_BYTES, $whole) + 1; $n > 0; $n--) {
+                $json['bufferViews'][] = $view;
+            }
+        }, self::MESHOPT);
+        try {
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('demasiado grande depois de descomprimida');
+            MidaGlb::validate($path, 'bust');
+        } finally {
+            unlink($path);
         }
     }
 
