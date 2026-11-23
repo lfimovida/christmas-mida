@@ -75,6 +75,7 @@ class MidaExternalToolTest extends TestCase
             'NR abbreviation' => ['a NR 13/2020-R da ASF', ['norma:13/2020']],
             'NR n.º' => ['NR n.º 13/2020-R', ['norma:13/2020']],
             'bare -R suffix' => ['o que diz a 13/2020-R?', ['norma:13/2020']],
+            'NR without -R' => ['a NR 13/2020 da ASF', ['norma:13/2020']],
             'bare number/year is not an identifier' => ['o processo 3/2024', []],
             'no identifier' => ['comunicações do setor imobiliário', []],
         ];
@@ -205,10 +206,17 @@ class MidaExternalToolTest extends TestCase
         $this->assertStringContainsString('search_bdp', $content['note']);
     }
 
-    /** LF-101012 — insurance linked to credit is still an ASF question. */
-    public function test_asf_search_still_answers_insurance_linked_to_credit(): void
+    public static function insuranceLinkedToCredit(): array
     {
-        $query = 'seguro de vida do crédito à habitação';
+        return ['with «seguro»' => ['seguro de vida do crédito à habitação'],
+            // a1 (t43): insurance phrased without the word «seguro».
+            'coberturas, no «seguro»' => ['coberturas de vida no crédito habitação']];
+    }
+
+    /** LF-101012 — insurance linked to credit is still an ASF question. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('insuranceLinkedToCredit')]
+    public function test_asf_search_still_answers_insurance_linked_to_credit(string $query): void
+    {
         $external = Mockery::mock(MidaExternalSearchService::class);
         $external->shouldReceive('availability')->once()->with('asf')->andReturn('ready');
         $external->shouldReceive('search')->once()->with('asf', $query, 5)->andReturn([[

@@ -2051,7 +2051,7 @@ class MidaToolRegistry
         $ascii = mb_strtolower(\Illuminate\Support\Str::ascii($query));
         if ($source === 'asf'
             && preg_match('~credito\s+(?:(?:a|ao)\s+)?(?:habitacao|consumo)|credito\s+hipotecari|intermedia(?:cao|rios?)\s+de\s+credito~', $ascii)
-            && ! preg_match('~\b(?:seguros?|segurador\w*|resseguro\w*|apolices?|ramo\s+vida)\b~', $ascii)) {
+            && ! preg_match('~\b(?:seguros?|segurador\w*|resseguro\w*|apolices?|ramo\s+vida|cobertur\w*|premios?|sinistros?|vida)\b~', $ascii)) {
             return $this->ok([
                 'status' => 'out_of_scope',
                 'returned_passages' => 0,
