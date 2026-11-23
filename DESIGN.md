@@ -192,8 +192,11 @@ Só com tokens 2.0 (a guarda recusa cores antigas ou da paleta do Tailwind nesta
 | `EmptyState` (LF-100729) | estado vazio: ícone (lupa por omissão; `icon={null}` tira-o), título, explicação e uma ação («Limpar filtros») | explica porquê e dá o passo seguinte; `headingLevel` 2–6 quando deve ser um título. Na `DataTable`, `empty={<EmptyState …/>}` entra sem a folga da frase simples, dentro de `role="status"` |
 | `DetailList` + `DetailRow` (LF-100729) | pares rótulo → valor de um registo (pré-visualização da lead, intervenientes) | `<dl>` com `<div><dt><dd>`; sem valor escreve «—» (o 0 é valor); `numeric` para montantes e taxas. Não é para campos editáveis |
 | `ActionButton` (LF-100729) | a cápsula secundária pequena partilhada pelo `ActionRow`, `Banner` e `EmptyState` | `href` → Link, `onClick` → button, nenhum → nada |
+| `Sparkline` (LF-100731) | a linha de tendência pequena (saiu do `KpiTile`, que a usa) | decorativa por omissão; com `label` é role="img" com nome; menos de 2 números → nada; tons `positive`/`negative`/`neutral`/`accent` |
+| `ProgressBar` (LF-100731) | barra de 4 px sobre `chart/track`; tons `accent`/`positive`/`negative`/`caution`/`inverse` | role="progressbar" com nome (`label` ou `labelledBy`); valor limitado a 0–100 (`max` converte); sem valor → sem `aria-valuenow`; o número escreve-se sempre ao lado |
+| `BarColumns` (LF-100731) | colunas por mês em CSS, a ativa a dourado (`chart/bar-active`), o valor por cima e o mês por baixo | lista com nome (`caption`), cada item lê «mês: valor»; escala do zero ao maior; sem valor → «—»; gráficos com eixos ou várias séries continuam no chart.js |
 
-Foco por teclado: `FOCUS_RING` (anel escuro de 2 px, `fg-primary`, com folga), como no Design System. Testes: `node tests/js/uiV2Components.test.mjs`, `node tests/js/uiV2DataTable.test.mjs` e `node tests/js/uiV2Feedback.test.mjs`.
+Foco por teclado: `FOCUS_RING` (anel escuro de 2 px, `fg-primary`, com folga), como no Design System. Testes: `node tests/js/uiV2Components.test.mjs`, `node tests/js/uiV2DataTable.test.mjs`, `node tests/js/uiV2Feedback.test.mjs` e `node tests/js/uiV2Charts.test.mjs`.
 
 ## 6. Campos
 
