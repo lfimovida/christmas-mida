@@ -293,6 +293,36 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertNotNull($consent->accepted_at);
     }
 
+    /**
+     * LF-100389 (R2): what the RGPD block needs from THIS viewer, counted on
+     * the server from the same rule as its buttons: a request still to send
+     * counts only with «Enviar/Reenviar»; an erasure only for who confirms it.
+     */
+    public function test_the_pending_actions_count_only_what_this_viewer_can_do(): void
+    {
+        $proposal = $this->threePeople();
+        // One request that never went out («Por enviar»).
+        $second = InsuranceRgpdConsent::where('proposal_id', $proposal->id)->where('client_name', 'Eduardo Segundo')->firstOrFail();
+        $second->forceFill(['sent_at' => null])->save();
+        $actions = fn (User $u) => $this->actingAs($u)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertOk()->viewData('page')['props']['insuranceRgpd']['pending_actions'];
+
+        $this->assertSame(['unsent' => 1, 'erasure' => false, 'erasure_to_confirm' => false, 'count' => 1], $actions($this->consultant));
+        auth()->logout();
+
+        // The holder refuses: the erasure waits; nobody may resend any more, so the «Por enviar» stops counting.
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
+        $this->assertSame(['unsent' => 0, 'erasure' => true, 'erasure_to_confirm' => true, 'count' => 1], $actions($this->consultant));
+        // The Financial Director sees the block but confirms nothing: informed, no count.
+        // As on every real install: the page's role rules name these.
+        foreach (['JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'FinancialDirector'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        $reader = User::factory()->create(['can_access_insurance' => true]);
+        $reader->assignRole('FinancialDirector');
+        $this->assertSame(['unsent' => 0, 'erasure' => true, 'erasure_to_confirm' => false, 'count' => 0], $actions($reader));
+    }
+
     public function test_an_insured_persons_refusal_also_cancels_and_erases_and_the_others_links_show_the_cancelled_proposal(): void
     {
         $proposal = $this->threePeople();

@@ -1448,17 +1448,6 @@ class ProposalsController extends Controller
         };
     }
 
-    /** LF-100389 — the tabs of the insurance proposal page (resources/js/lib/insuranceDetailTabs.js). */
-    public const INSURANCE_DETAIL_TABS = ['resumo', 'pessoas', 'documentos', 'comunicacoes'];
-
-    /** The tab a request came from, as route parameters (`?tab=`); none for Resumo or an unknown one. */
-    private static function insuranceDetailTab(Request $request): array
-    {
-        $tab = (string) $request->query('tab', '');
-
-        return in_array($tab, self::INSURANCE_DETAIL_TABS, true) && $tab !== 'resumo' ? ['tab' => $tab] : [];
-    }
-
     public function reviewInsuranceProposalPost(Request $request, $id)
     {
         $user = Auth::user();
@@ -1709,9 +1698,9 @@ class ProposalsController extends Controller
             \Illuminate\Support\Facades\Log::warning('Failed to send proposal status changed notification: ' . $e->getMessage());
         }
 
-        // LF-100389: the page is in tabs; the form is on Resumo (D1, 23/11)
-        // and the user stays on the tab they were on (sent as ?tab= on the post).
-        $back = ['id' => $proposal->id] + self::insuranceDetailTab($request);
+        // LF-100389: the page is in tabs and this form lives only on Resumo (D1,
+        // 23/11), the page's first tab: the plain URL brings the user back to it.
+        $back = ['id' => $proposal->id];
 
         // For approval, redirect back to the proposal page with success data
         if ($newStatus->slug == 'insurance-approved' && $policy) {
@@ -2821,6 +2810,8 @@ class ProposalsController extends Controller
         // in the network. Strip them from the array that is sent.
         $isCoordinator = self::anonymisesClientData($user_role);
         $policyPayload = $policy->toArray();
+        // LF-100389 (R3): the payment status as the team reads it (Policy::PAYMENT_STATUS_LABELS).
+        $policyPayload['current_payment_status_label'] = $policy->paymentStatusLabel();
         // LF-100916 — the page shows the agent's name, work email and agent code.
         $policyPayload['user'] = self::userForProps($policy->user, ['email', 'agent_code']);
         // LF-100353 — the coordinator who OWNS the policy keeps their client

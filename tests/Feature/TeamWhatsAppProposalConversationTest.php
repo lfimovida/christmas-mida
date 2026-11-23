@@ -405,6 +405,18 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertNull($page($creator)['policyUrl'], 'the creator no longer opens the policy');
     }
 
+    /** R3: the payment status label comes from the server (the values are the model's). */
+    public function test_the_policy_payment_status_is_labelled_by_the_server(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        $policy = $this->policy($owner, null);
+        $policy->forceFill(['current_payment_status' => 'all_paid'])->save();
+
+        $props = $this->actingAs($owner)->get(route('proposal.review-policy', ['id' => $policy->id]))->assertOk()->viewData('page')['props'];
+        $this->assertSame('Tudo pago', $props['policy']['current_payment_status_label']);
+        $this->assertSame(array_keys(Policy::PAYMENT_STATUS_LABELS), ['all_paid', 'in_collection', 'some_overdue', 'cancelled']);
+    }
+
     // ------------------------------------------------------------ deletes
 
     public function test_deleting_the_proposal_deletes_its_whole_conversation_templates_included(): void

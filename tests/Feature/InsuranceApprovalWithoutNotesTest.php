@@ -259,7 +259,8 @@ class InsuranceApprovalWithoutNotesTest extends TestCase
 
         $this->actingAs($this->approver())
             ->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id, 'tab' => 'comunicacoes']), ['new_status' => $review->id])
-            ->assertRedirect(route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'comunicacoes']));
+            // R3 (one list): the form lives only on Resumo, so the redirect never carries a tab.
+            ->assertRedirect(route('proposal.review-insurance-specific', ['id' => $proposal->id]));
 
         foreach (['resumo', 'estado', 'nao-existe'] as $tab) {
             $this->actingAs($this->approver())

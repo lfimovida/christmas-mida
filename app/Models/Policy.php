@@ -24,6 +24,25 @@ class Policy extends Model
 
     use HasFactory;
 
+    /**
+     * LF-100389 (R3) — the values of current_payment_status (set by
+     * refreshPaymentStatus and the imports) and how the team reads them. The
+     * one list: the policy page gets the label from here.
+     */
+    public const PAYMENT_STATUS_LABELS = [
+        'all_paid' => 'Tudo pago',
+        'in_collection' => 'Em cobrança',
+        'some_overdue' => 'Com recibos em atraso',
+        'cancelled' => 'Cancelada',
+    ];
+
+    public function paymentStatusLabel(): ?string
+    {
+        $status = $this->current_payment_status;
+
+        return $status === null ? null : (self::PAYMENT_STATUS_LABELS[$status] ?? $status);
+    }
+
     protected $guarded = [];
 
     protected $casts = [

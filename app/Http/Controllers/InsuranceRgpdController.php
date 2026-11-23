@@ -255,12 +255,32 @@ class InsuranceRgpdController extends Controller
 
         return [
             'consent_enabled' => $consentOn,
+            // LF-100389 (R2): what THIS viewer has to do here, from the same
+            // rule as the buttons (can_resend / can_edit / can_confirm). The
+            // page's tab number and Resumo line only render it.
+            'pending_actions' => self::pendingActions($people, $erasure, $erasedOn !== null),
             'erasure' => $erasure,
             'erased_on' => $erasedOn,
             'edit_enabled' => $editOn,
             'any_rejected' => collect($people)->contains(fn ($p) => in_array($p['state'], ['rejected', 'withdrawn'], true)),
             'people' => $people,
         ];
+    }
+
+    /** Requests that never went out, for who may send them (or fix the email); an erasure for who confirms it. */
+    private const UNSENT_STATES = ['none', 'pending', 'send_failed', 'type_off'];
+
+    /**
+     * @param  array<int, array<string, mixed>>  $people
+     * @return array{unsent: int, erasure: bool, erasure_to_confirm: bool, count: int}
+     */
+    private static function pendingActions(array $people, ?array $erasure, bool $erased): array
+    {
+        $unsent = $erased ? 0 : collect($people)->filter(fn (array $p) => (in_array($p['state'], self::UNSENT_STATES, true) && $p['can_resend'])
+            || ($p['state'] === 'email_invalid' && $p['can_edit']))->count();
+        $toConfirm = $erasure !== null && ! empty($erasure['can_confirm']);
+
+        return ['unsent' => $unsent, 'erasure' => $erasure !== null, 'erasure_to_confirm' => $toConfirm, 'count' => $unsent + ($toConfirm ? 1 : 0)];
     }
 
     // ------------------------------------------------------------------ S3
