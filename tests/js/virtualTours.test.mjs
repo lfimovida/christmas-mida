@@ -6,8 +6,12 @@ import { fileURLToPath } from 'node:url';
 
 import {
     EXTERNAL_TOUR_HOSTS,
+    PANNELLUM_CONTROL_LABELS,
     buildPannellumConfig,
+    enhancePannellumControls,
+    initialTourViewerState,
     isAllowedTourUrl,
+    tourViewerReducer,
     moveItem,
     sceneKey,
     tourHost,
@@ -112,4 +116,154 @@ test('o visualizador vem do npm, sem CDN em runtime, e a página pública monta 
 
     const card = read('resources/js/Components/RealEstateProcesses/MarketingCard.jsx');
     assert.match(card, /Array\.isArray\(marketing\.virtual_tours\) && \(/);
+});
+
+// ------------------------------------------------------------ LF-101088
+
+test('antes de arrancar um 360°, mudar de visita mantém a miniatura e o botão', () => {
+    let state = initialTourViewerState(1);
+    assert.deepEqual(state, { activeId: 1, autoLoad: false, started: false });
+    state = tourViewerReducer(state, { type: 'select', id: 2 });
+    assert.deepEqual(state, { activeId: 2, autoLoad: false, started: false });
+    state = tourViewerReducer(state, { type: 'select', id: 1 });
+    assert.equal(state.autoLoad, false);
+});
+
+test('o primeiro arranque não muda o autoLoad do visualizador ativo; a visita seguinte abre sozinha', () => {
+    const started = tourViewerReducer(initialTourViewerState(1), { type: 'start' });
+    // O visualizador ativo continua com o valor com que foi criado: o efeito
+    // não o destrói e recria a meio do carregamento.
+    assert.deepEqual(started, { activeId: 1, autoLoad: false, started: true });
+    assert.equal(tourViewerReducer(started, { type: 'start' }), started, 'arrancar outra vez não muda nada');
+
+    // Mudar a meio do carregamento inicial (ainda sem «load») já abre sozinha.
+    let state = tourViewerReducer(started, { type: 'select', id: 2 });
+    assert.deepEqual(state, { activeId: 2, autoLoad: true, started: true });
+    state = tourViewerReducer(state, { type: 'select', id: 3 });
+    assert.equal(state.autoLoad, true);
+    state = tourViewerReducer(state, { type: 'select', id: 1 });
+    assert.equal(state.autoLoad, true);
+});
+
+test('escolher a visita que já está aberta não recria o visualizador', () => {
+    const state = tourViewerReducer(initialTourViewerState(1), { type: 'start' });
+    assert.equal(tourViewerReducer(state, { type: 'select', id: 1 }), state);
+    assert.equal(tourViewerReducer(state, { type: 'desconhecida' }), state);
+});
+
+/** Um elemento mínimo, o bastante para o `enhancePannellumControls`. */
+function fakeControl() {
+    const listeners = {};
+    return {
+        attrs: {},
+        clicks: 0,
+        setAttribute(name, value) {
+            this.attrs[name] = value;
+        },
+        addEventListener(type, fn) {
+            listeners[type] = [...(listeners[type] || []), fn];
+        },
+        removeEventListener(type, fn) {
+            listeners[type] = (listeners[type] || []).filter((f) => f !== fn);
+        },
+        click() {
+            this.clicks += 1;
+        },
+        count(type) {
+            return (listeners[type] || []).length;
+        },
+        press(key) {
+            const event = {
+                key,
+                prevented: false,
+                stopped: false,
+                preventDefault() {
+                    this.prevented = true;
+                },
+                stopPropagation() {
+                    this.stopped = true;
+                },
+            };
+            (listeners.keydown || []).forEach((fn) => fn(event));
+            return event;
+        },
+    };
+}
+
+test('os três controlos do Pannellum ficam botões com nome, foco e Enter/Espaço', () => {
+    const controls = {
+        '.pnlm-zoom-in': fakeControl(),
+        '.pnlm-zoom-out': fakeControl(),
+        '.pnlm-fullscreen-toggle-button': fakeControl(),
+    };
+    const release = enhancePannellumControls({ querySelector: (selector) => controls[selector] || null });
+
+    const expected = {
+        '.pnlm-zoom-in': 'Aproximar',
+        '.pnlm-zoom-out': 'Afastar',
+        '.pnlm-fullscreen-toggle-button': 'Ecrã inteiro',
+    };
+    assert.deepEqual(Object.fromEntries(PANNELLUM_CONTROL_LABELS.map((c) => [c.selector, c.label])), expected);
+    for (const [selector, label] of Object.entries(expected)) {
+        const el = controls[selector];
+        assert.deepEqual(el.attrs, { role: 'button', tabindex: '0', 'aria-label': label, title: label }, selector);
+        const enter = el.press('Enter');
+        assert.ok(enter.prevented && enter.stopped, `${selector}: Enter não chega ao Pannellum nem rola a página`);
+        el.press(' ');
+        assert.equal(el.clicks, 2, `${selector}: Enter e Espaço disparam o clique`);
+        el.press('a');
+        el.press('ArrowLeft');
+        assert.equal(el.clicks, 2, `${selector}: as outras teclas ficam para o Pannellum`);
+    }
+
+    release();
+    for (const el of Object.values(controls)) assert.equal(el.count('keydown'), 0, 'listeners tirados no destroy');
+    assert.doesNotThrow(() => release(), 'duas vezes não rebenta');
+});
+
+test('sem ecrã inteiro no browser, só os controlos que o Pannellum pôs são tocados', () => {
+    const zoomIn = fakeControl();
+    const release = enhancePannellumControls({ querySelector: (s) => (s === '.pnlm-zoom-in' ? zoomIn : null) });
+    assert.equal(zoomIn.attrs['aria-label'], 'Aproximar');
+    release();
+    assert.equal(zoomIn.count('keydown'), 0);
+    assert.doesNotThrow(() => enhancePannellumControls(null)());
+});
+
+test('o Pannellum instalado ainda cria os três controlos com estas classes', () => {
+    const src = read('node_modules/pannellum/src/js/pannellum.js');
+    assert.match(src, /className = 'pnlm-zoom-in pnlm-sprite pnlm-control'/);
+    assert.match(src, /className = 'pnlm-zoom-out pnlm-sprite pnlm-control'/);
+    assert.match(src, /className = 'pnlm-fullscreen-toggle-button pnlm-sprite/);
+    assert.match(src, /controls\.load\.className = 'pnlm-load-button'/);
+});
+
+test('a página pública dá ao visualizador o autoLoad memorizado, o onStart e os controlos de 44 px', () => {
+    const tours = read('resources/js/Components/VirtualTours/PropertyVirtualTours.jsx');
+    assert.match(tours, /useReducer\(tourViewerReducer/);
+    assert.match(tours, /autoLoad=\{viewer\.autoLoad\}/);
+    assert.match(tours, /onStart=\{\(\) => dispatch\(\{ type: "start" \}\)\}/);
+    assert.match(tours, /largeControls/);
+    assert.doesNotMatch(tours, /localStorage|sessionStorage/);
+
+    const viewer = read('resources/js/Components/VirtualTours/PanoramaViewer.jsx');
+    assert.match(viewer, /enhancePannellumControls\(container\)/);
+    assert.match(viewer, /cleanupControls\(\);\s*try \{\s*viewerRef\.current\?\.destroy\(\)/);
+    // O efeito só depende das divisões e do autoLoad (não do callback).
+    assert.match(viewer, /\}, \[signature, autoLoad\]\);/);
+
+    // A pré-visualização do backoffice continua com autoLoad e sem os 44 px.
+    const backoffice = read('resources/js/Components/RealEstateProcesses/VirtualToursSection.jsx');
+    assert.match(backoffice, /<PanoramaViewer\s+className="mt-3"\s+autoLoad/);
+    assert.doesNotMatch(backoffice, /largeControls/);
+
+    const css = read('resources/css/app.css');
+    for (const selector of ['.pnlm-zoom-in', '.pnlm-zoom-out', '.pnlm-fullscreen-toggle-button']) {
+        assert.ok(css.includes(`.lf-pano-large-controls ${selector}`), selector);
+    }
+    assert.match(css, /\.lf-pano-large-controls \.pnlm-zoom-controls \{\s*width: 44px;\s*height: 88px;/);
+    assert.match(css, /width: 44px;\s*height: 44px;\s*background-size: 44px 352px;/);
+    // O border-top de 1 px do «Afastar» não pode somar à altura (sobreporia o «Aproximar»).
+    assert.match(css, /\.lf-pano-large-controls \.pnlm-zoom-out \{\s*box-sizing: border-box;/);
+    assert.match(css, /\.pnlm-control:focus-visible/);
 });
