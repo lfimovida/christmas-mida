@@ -477,3 +477,46 @@ test('LF-1925: once signed, no «não autorizou a leitura automática» line', (
     assert.ok(!textOf(tree).includes('Não faremos mais leituras automáticas'));
     tree.unmount();
 });
+
+// ---- LF-101108 review (Ricardo, 23/11/2026): the both-«Não» warning posts what is on screen ----
+// «Aceito» with both «Não» opens the warning and keeps «Aceito» waiting; its confirmation used
+// to replay the consent form as it was at the press. Changed meanwhile, what is posted is the
+// form on screen at confirm time — and nothing when acceptance is now blocked.
+
+const formWithAccept = (tree) => findAll(tree, (n) => n.type === 'form' && acceptButton(n))[0];
+const input = (tree, id) => findAll(tree, (n) => n.type === 'input' && n.props.id === id)[0];
+const warning = (tree) => findAll(tree, (n) => n.type === 'warning')[0];
+function bothNoThenAccept(tree) {
+    globalThis.__rgpdPosts = [];
+    act(() => input(tree, 'terms_accepted').props.onChange({ target: { checked: true } }));
+    choose(tree, 'email', false);
+    choose(tree, 'whatsapp', false);
+    act(() => formWithAccept(tree).props.onSubmit({ preventDefault: () => {} }));
+    assert.ok(warning(tree), 'premise: the warning opened');
+    assert.deepEqual(globalThis.__rgpdPosts, [], 'premise: nothing posted before the confirmation');
+}
+
+test('LF-101108 — box unticked while the both-«Não» warning is open: its confirmation signs nothing', () => {
+    focused = [];
+    const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: true })));
+    bothNoThenAccept(tree);
+    act(() => input(tree, 'terms_accepted').props.onChange({ target: { checked: false } }));
+    act(() => warning(tree).props.onConfirm());
+    assert.deepEqual(globalThis.__rgpdPosts.map((p) => p.body), [], 'no consent posted with the box unticked on screen');
+    assert.ok(byTestId(tree, 'insurance-rgpd-accept-hint'), 'the «Aceito» hint says what is missing');
+    tree.unmount();
+});
+
+test('LF-101108 — CC answer changed while the both-«Não» warning is open: the answer on screen is posted', () => {
+    const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: true }), { ccRead: WIZARD_READ }));
+    act(() => input(tree, 'cc_read_answer_confirm').props.onChange());
+    bothNoThenAccept(tree);
+    act(() => input(tree, 'cc_read_answer_contest').props.onChange());
+    act(() => warning(tree).props.onConfirm());
+    const [post] = globalThis.__rgpdPosts;
+    assert.equal(post?.url, 'public.insurance-rgpd.accept');
+    assert.equal(post.body.cc_read_answer, 'contest', 'the CC answer on screen, not the one at the press');
+    assert.equal(post.body.terms_accepted, true);
+    assert.deepEqual(post.body.contact, { email: false, whatsapp: false, confirm_none: true });
+    tree.unmount();
+});

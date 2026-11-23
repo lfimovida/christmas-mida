@@ -12,7 +12,10 @@
 //   - the sentence «Ao aceitar, confirma também… (pode mudar mais abaixo).» is gone;
 //   - once answered (accepted, rejected, withdrawn) and on a cancelled proposal,
 //     the section shows below the result with «Guardar preferências», as before;
-//   - the insured person's link (no contact) has no section, as before.
+//   - the insured person's link (no contact) has no section, as before;
+//   - (review, 23/11/2026) a missing answer in the answer form says «…para
+//     continuar.» (there is nothing to save there); on its own, with «Guardar
+//     preferências», it keeps «…para guardar.».
 //
 // The page renders in the react-reconciler harness, with Inertia, the button,
 // the toggles, the warning and the dialog replaced by plain stand-ins.
@@ -26,7 +29,7 @@ import { realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bundleDir } from './bundleDir.mjs';
-import { render } from './reactHarness.mjs';
+import { act, render } from './reactHarness.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const jsRoot = join(root, 'resources/js');
@@ -200,4 +203,23 @@ test('the insured person\'s link (no contact): no section, no toggles, «Aceito�
     assert.deepEqual(toggles(tree), []);
     assert.ok(button(tree, 'Aceito'));
     tree.unmount();
+});
+
+const alertText = (tree) => findAll(tree, (n) => n.props?.id === 'rgpd-contact-error').map(textOf);
+
+test('a missing answer: «…para continuar.» in the answer form, «…para guardar.» next to «Guardar preferências»', () => {
+    // Pending: email changed, WhatsApp unanswered, «Aceito» pressed.
+    const pending = render(React.createElement(InsuranceRgpdConsent, props({ contact: contact({ answers: { email: true, whatsapp: null } }) })));
+    act(() => toggles(pending)[0].props.onChange(false));
+    act(() => answerForm(pending).props.onSubmit({ preventDefault: () => {} }));
+    assert.deepEqual(alertText(pending), ['Responda às duas perguntas para continuar.'], 'pending: no «guardar» without a «Guardar» button');
+    pending.unmount();
+
+    // Answered: the same missing answer on «Guardar preferências».
+    const answered = render(React.createElement(InsuranceRgpdConsent, props({ state: 'accepted', signedAt: AT, contact: contact({ answers: { email: true, whatsapp: null } }) })));
+    act(() => toggles(answered)[0].props.onChange(false));
+    const ownForm = findAll(byTestId(answered, 'rgpd-contact-section'), (n) => n.type === 'form')[0];
+    act(() => ownForm.props.onSubmit({ preventDefault: () => {} }));
+    assert.deepEqual(alertText(answered), ['Responda às duas perguntas para guardar.'], 'answered: unchanged');
+    answered.unmount();
 });
