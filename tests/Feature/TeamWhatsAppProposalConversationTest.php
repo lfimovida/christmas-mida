@@ -1,0 +1,380 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\ClientContactConsent;
+use App\Models\InsuranceType;
+use App\Models\Policy;
+use App\Models\Policyholder;
+use App\Models\PolicyStatus;
+use App\Models\Proposal;
+use App\Models\TeamMeeting;
+use App\Models\User;
+use App\Models\WhatsAppMessage;
+use App\Services\Insurance\ProposalReceivedMessage;
+use App\Services\TeamWhatsApp\Conversation;
+use App\Services\TeamWhatsApp\TeamWhatsApp;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
+use Tests\Concerns\MakesRealEstateProcesses;
+use Tests\TestCase;
+
+/**
+ * LF-100389 phase 2, PR 1 (Ricardo, 23/11/2026) — one conversation per
+ * insurance proposal, in `whatsapp_messages`:
+ *
+ *  - it shows on the proposal detail, and after issue whole on the policy
+ *    detail (proposal phase included); a policy without a proposal keeps its
+ *    own conversation;
+ *  - the template sends of the proposal («proposta recebida», «apólice
+ *    emitida») show in it with their status in pt-PT;
+ *  - on the proposal, who sees and who writes = the «Autorização de contacto»
+ *    rule of that page, enforced on the routes too;
+ *  - deleting the proposal deletes all of it (templates included); deleting
+ *    only the policy keeps it with the proposal.
+ */
+class TeamWhatsAppProposalConversationTest extends TestCase
+{
+    use MakesRealEstateProcesses;
+    use RefreshDatabase;
+
+    private InsuranceType $type;
+
+    private PolicyStatus $active;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The app reads insurance as sector id 1 (InsuranceProposalViewAccess,
+        // reviewInsuranceProposal); the seeder then finds it by name.
+        DB::table('business_sectors')->insertOrIgnore(['id' => 1, 'name' => 'Seguros', 'slug' => 'insurances']);
+        $this->seedRealEstateWorld();
+
+        $this->type = InsuranceType::forceCreate([
+            'business_sector_id' => 1, 'name' => 'Vida Conversa', 'slug' => 'vida-conversa', 'rv_code' => 'VC',
+        ]);
+        $this->active = PolicyStatus::firstWhere('slug', 'active')
+            ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
+
+        config(['features.whatsapp_teams' => true, 'services.insurance_contact_consent.enabled' => true]);
+        Http::fake();
+        Notification::fake();
+    }
+
+    // ------------------------------------------------------------ access
+
+    public function test_on_the_proposal_the_contact_authorisation_rule_decides_who_sees_and_who_writes(): void
+    {
+        $coordinator = $this->insuranceUser('Coordinator');
+        $creator = $this->insuranceUser('Consultant', $coordinator);
+        [$proposal] = $this->proposalWithHolder($creator);
+        TeamWhatsApp::recordSimulatedInbound(Conversation::forProposal($proposal), null, 'Olá, tenho uma dúvida.');
+        $send = fn (User $u) => $this->actingAs($u)->post($this->route('send', $proposal), ['body' => 'Bom dia!']);
+
+        // Writers: the creator (owner before issue), the CEO, the Administrative Coordinator.
+        foreach ([$creator, $this->insuranceUser('CEO'), $this->insuranceUser('AdministrativeCoordinator')] as $writer) {
+            $panel = $this->proposalPanel($writer, $proposal);
+            $this->assertNotNull($panel, $writer->getRoleNames()->first());
+            $this->assertTrue($panel['can_write'], $writer->getRoleNames()->first());
+            $send($writer)->assertRedirect()->assertSessionHasNoErrors();
+        }
+
+        // The Credit Manager opens the page and reads the conversation, never writes.
+        $credit = $this->insuranceUser('CreditManager');
+        $panel = $this->proposalPanel($credit, $proposal);
+        $this->assertNotNull($panel);
+        $this->assertFalse($panel['can_write']);
+        $this->assertFalse($panel['can_simulate_inbound']);
+        $this->assertSame('Olá, tenho uma dúvida.', $panel['messages'][0]['body']);
+        $send($credit)->assertForbidden();
+        $this->actingAs($credit)->post($this->route('simulate-inbound', $proposal), ['body' => 'x'])->assertForbidden();
+
+        // A coordinator opens the proposal but never sees its conversation (as the consent section).
+        $this->assertNull($this->proposalPanel($coordinator, $proposal));
+        $send($coordinator)->assertNotFound();
+
+        // Another consultant may not open the proposal: the route answers as if it did not exist.
+        $send($this->insuranceUser('Consultant'))->assertNotFound();
+
+        $this->assertSame(3, WhatsAppMessage::where('proposal_id', $proposal->id)->where('direction', 'outbound')->count());
+        $this->assertSame(0, WhatsAppMessage::credit()->count());
+        Http::assertNothingSent();
+    }
+
+    public function test_the_proposal_panel_and_routes_follow_the_flag(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        config(['features.whatsapp_teams' => false]);
+
+        $this->assertNull($this->proposalPanel($creator, $proposal));
+        $this->actingAs($creator)->post($this->route('send', $proposal), ['body' => 'Olá'])->assertNotFound();
+        $this->actingAs($creator)->post($this->route('simulate-inbound', $proposal), ['body' => 'Olá'])->assertNotFound();
+        $this->assertSame(0, WhatsAppMessage::count());
+    }
+
+    public function test_a_client_who_said_no_to_whatsapp_closes_the_proposal_composer_on_the_server_too(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal, $holder] = $this->proposalWithHolder($creator);
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::CONSULTANT_QUESTIONS, $creator);
+
+        $panel = $this->proposalPanel($creator, $proposal);
+        $this->assertFalse($panel['can_write']);
+        $this->assertSame('Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.', $panel['write_blocked_label']);
+        $this->actingAs($creator)->post($this->route('send', $proposal), ['template' => 'apolice_emitida'])->assertForbidden();
+        $this->assertSame(0, WhatsAppMessage::count());
+    }
+
+    public function test_while_the_rgpd_erasure_waits_nobody_writes_on_the_proposal(): void
+    {
+        config(['services.insurance_rgpd.consent_enabled' => true]);
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->update(['rgpd_erasure_requested_at' => now()]);
+
+        $panel = $this->proposalPanel($this->insuranceUser('CEO'), $proposal);
+        $this->assertFalse($panel['can_write']);
+        $this->assertStringContainsString('apagados (RGPD)', $panel['write_blocked_label']);
+        $this->actingAs($creator)->post($this->route('send', $proposal), ['template' => 'apolice_emitida'])->assertForbidden();
+        $this->assertSame(0, WhatsAppMessage::count());
+    }
+
+    // ------------------------------------------------------------ one conversation
+
+    public function test_the_template_sends_show_in_the_conversation_with_their_status_in_portuguese(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        // As ProposalReceivedMessage::sendWhatsApp records them (no sector given:
+        // the ledger takes it from the proposal).
+        $received = $this->templateRow($proposal, ProposalReceivedMessage::TYPE, 'delivered', 'Olá Tomador, a sua proposta foi submetida. https://exemplo.test/publico/rgpd-seguro/SEGREDO', now()->subDays(3));
+        $this->assertSame(WhatsAppMessage::SECTOR_INSURANCE, $received->sector);
+
+        $panel = $this->proposalPanel($creator, $proposal);
+        $item = $panel['messages'][0];
+        $this->assertSame(['Modelo «Proposta recebida»', 'Entregue', 'ok', 'Envio automático', 'outbound'],
+            [$item['template'], $item['status_label'], $item['status_tone'], $item['author'], $item['direction']]);
+        $this->assertStringNotContainsString('SEGREDO', json_encode($panel), 'a link in a template text never reaches the staff page');
+        $wa = collect($panel['timeline'])->firstWhere('channel', 'whatsapp');
+        $this->assertSame(['Modelo «Proposta recebida»', 'Entregue'], [$wa['template'], $wa['status_label']]);
+
+        // Issued: the policy shows the same conversation, plus the reminder sent after issue.
+        $policy = $this->issue($proposal, $creator);
+        $this->templateRow($proposal, ProposalReceivedMessage::POLICY_TYPE, 'not_sent_test', 'Olá Tomador, a sua apólice já está emitida.', now()->subDay());
+        $this->templateRow($proposal, ProposalReceivedMessage::POLICY_TYPE, 'failed', 'Olá Tomador, a sua apólice já está emitida.', now());
+        $labels = array_column($this->policyPanel($creator, $policy)['messages'], 'status_label');
+        $this->assertSame(['Entregue', 'Não enviado (ambiente de testes)', 'Falhou'], $labels);
+        $this->assertSame($labels, array_column($this->proposalPanel($creator, $proposal)['messages'], 'status_label'));
+    }
+
+    public function test_the_policy_shows_the_proposal_phase_and_both_pages_write_to_one_conversation(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $this->actingAs($creator)->post($this->route('simulate-inbound', $proposal), ['body' => 'Tenho uma dúvida sobre a proposta.'])->assertSessionHasNoErrors();
+        $this->actingAs($creator)->post($this->route('send', $proposal), ['body' => 'Respondo já.'])->assertSessionHasNoErrors();
+        $row = WhatsAppMessage::where('direction', 'outbound')->sole();
+        $this->assertSame(['seguros', $proposal->id, null, null, '+351912345678', 'simulated'],
+            [$row->sector, $row->proposal_id, $row->subject_type, $row->subject_id, $row->phone, $row->status]);
+
+        $policy = $this->issue($proposal, $creator);
+        $panel = $this->policyPanel($creator, $policy);
+        $this->assertSame(['Tenho uma dúvida sobre a proposta.', 'Respondo já.'], array_column($panel['messages'], 'body'));
+        $this->assertTrue($panel['window']['open'], 'the client message of the proposal phase opens the window on the policy');
+
+        $this->actingAs($creator)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'Já está emitida.'])->assertSessionHasNoErrors();
+        $this->assertSame($proposal->id, WhatsAppMessage::latest('id')->first()->proposal_id, 'written on the policy, kept with the proposal');
+        $this->assertSame(['Tenho uma dúvida sobre a proposta.', 'Respondo já.', 'Já está emitida.'],
+            array_column($this->proposalPanel($creator, $proposal)['messages'], 'body'));
+    }
+
+    public function test_a_policy_without_a_proposal_keeps_its_own_conversation(): void
+    {
+        $owner = $this->insuranceUser('Consultant');
+        $legacy = $this->policy($owner, null);
+        [$proposal] = $this->proposalWithHolder($owner);
+        TeamWhatsApp::recordSimulatedInbound(Conversation::forPolicy($legacy), null, 'Olá');
+
+        $this->actingAs($owner)->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $legacy->id]), ['body' => 'Bom dia'])->assertSessionHasNoErrors();
+
+        $row = WhatsAppMessage::where('direction', 'outbound')->sole();
+        $this->assertSame(['seguros', null, 'policy', $legacy->id], [$row->sector, $row->proposal_id, $row->subject_type, $row->subject_id]);
+        $this->assertSame(['Olá', 'Bom dia'], array_column($this->policyPanel($owner, $legacy)['messages'], 'body'));
+        $this->assertSame([], $this->proposalPanel($owner, $proposal)['messages']);
+    }
+
+    public function test_a_meeting_on_the_proposal_links_its_invite_and_follows_the_conversation_to_the_policy(): void
+    {
+        \Illuminate\Support\Carbon::setTestNow('2026-07-01 09:00:00');
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+
+        $this->actingAs($creator)->post($this->route('meeting', $proposal), [
+            'platform' => 'meet', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'starts_at' => '2026-07-03T15:30',
+        ])->assertSessionHasNoErrors();
+
+        $meeting = TeamMeeting::sole();
+        $invite = WhatsAppMessage::sole();
+        $this->assertSame(['seguros', Conversation::SUBJECT_PROPOSAL, $proposal->id, $invite->id],
+            [$meeting->team, $meeting->subject_type, $meeting->subject_id, $meeting->invite_whatsapp_message_id]);
+        $this->assertSame($proposal->id, $invite->proposal_id);
+
+        $policy = $this->issue($proposal, $creator);
+        $this->assertEqualsCanonicalizing(['meeting', 'whatsapp'], array_column($this->policyPanel($creator, $policy)['timeline'], 'channel'));
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    // ------------------------------------------------------------ deletes
+
+    public function test_deleting_the_proposal_deletes_its_whole_conversation_templates_included(): void
+    {
+        $ceo = $this->insuranceUser('CEO');
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        [$other] = $this->proposalWithHolder($creator);
+        $this->templateRow($proposal, ProposalReceivedMessage::TYPE, 'delivered', 'Olá Tomador.', now()->subDay());
+        TeamWhatsApp::recordSimulatedInbound(Conversation::forProposal($proposal), '+351912345678', 'Olá');
+        $policy = $this->issue($proposal, $creator);
+        TeamWhatsApp::recordOutbound($creator, Conversation::forPolicy($policy), '+351912345678', 'Emitida.');
+        $kept = $this->templateRow($other, ProposalReceivedMessage::TYPE, 'delivered', 'Olá outro.', now());
+
+        $this->actingAs($ceo)->delete(route('proposal.delete-insurance', ['id' => $proposal->id]))->assertSessionHasNoErrors();
+
+        $this->assertNull(Proposal::find($proposal->id));
+        $this->assertSame([$kept->id], WhatsAppMessage::pluck('id')->all(), 'only the other proposal\'s message is left');
+    }
+
+    public function test_deleting_only_the_policy_keeps_the_conversation_with_its_proposal(): void
+    {
+        $ceo = $this->insuranceUser('CEO');
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $policy = $this->issue($proposal, $creator);
+        TeamWhatsApp::recordOutbound($creator, Conversation::forPolicy($policy), null, 'Emitida.');
+        $legacy = $this->policy($creator, null);
+        TeamWhatsApp::recordOutbound($creator, Conversation::forPolicy($legacy), null, 'Antiga.');
+
+        $this->actingAs($ceo)->delete(route('policy.delete', ['id' => $policy->id]))->assertSessionHasNoErrors();
+        $this->assertSame(['Emitida.'], array_column($this->proposalPanel($creator, $proposal)['messages'], 'body'));
+
+        $this->actingAs($ceo)->delete(route('policy.delete', ['id' => $legacy->id]))->assertSessionHasNoErrors();
+        $this->assertSame(['Emitida.'], WhatsAppMessage::pluck('body')->all(), 'a policy without a proposal takes its conversation with it');
+    }
+
+    // ------------------------------------------------------------ migration
+
+    public function test_the_migration_gives_insurance_template_rows_the_insurance_sector_and_the_rest_credit(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $fundings = DB::table('business_sectors')->where('slug', 'fundings')->value('id')
+            ?? DB::table('business_sectors')->insertGetId(['name' => 'Crédito', 'slug' => 'fundings']);
+        $credit = Proposal::create(['business_sector_id' => $fundings, 'proposal_status_id' => $proposal->proposal_status_id, 'creator_id' => $creator->id, 'stage' => 'Novo', 'priority' => 'media']);
+        $insuranceRow = $this->templateRow($proposal, ProposalReceivedMessage::TYPE, 'sent', 'Olá', now());
+        $creditRow = WhatsAppMessage::create(['direction' => 'outbound', 'phone' => '+351912345678', 'type_key' => 'docs_request', 'status' => 'sent', 'proposal_id' => $credit->id]);
+        // As every row read before the migration's backfill: no sector told apart.
+        DB::table('whatsapp_messages')->update(['sector' => 'credito']);
+
+        (require base_path('database/migrations/2026_11_24_100000_merge_team_whatsapp_into_whatsapp_messages.php'))->backfillSectors();
+
+        $this->assertSame('seguros', DB::table('whatsapp_messages')->where('id', $insuranceRow->id)->value('sector'));
+        $this->assertSame('credito', DB::table('whatsapp_messages')->where('id', $creditRow->id)->value('sector'));
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    private function route(string $name, Proposal $proposal): string
+    {
+        return route('team-whatsapp.' . $name, ['subject' => 'proposta', 'id' => $proposal->id]);
+    }
+
+    private function insuranceUser(string $role, ?User $supervisor = null): User
+    {
+        return $this->userWithRole($role, $supervisor, ['can_access_insurance' => true]);
+    }
+
+    private function proposalPanel(User $user, Proposal $proposal): ?array
+    {
+        return $this->actingAs($user)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertOk()->viewData('page')['props']['teamWhatsApp'];
+    }
+
+    private function policyPanel(User $user, Policy $policy): ?array
+    {
+        return $this->actingAs($user)->get(route('proposal.review-policy', ['id' => $policy->id]))
+            ->assertOk()->viewData('page')['props']['teamWhatsApp'];
+    }
+
+    private function templateRow(Proposal $proposal, string $typeKey, string $status, string $body, $at): WhatsAppMessage
+    {
+        $row = WhatsAppMessage::create([
+            'direction' => 'outbound', 'phone' => '+351912345678', 'type_key' => $typeKey, 'template_name' => $typeKey,
+            'body' => $body, 'status' => $status, 'proposal_id' => $proposal->id,
+        ]);
+        $row->forceFill(['created_at' => $at])->save();
+
+        return $row;
+    }
+
+    private function issue(Proposal $proposal, User $owner): Policy
+    {
+        return $this->policy($owner, $proposal->id);
+    }
+
+    private function policy(User $owner, ?int $proposalId): Policy
+    {
+        static $n = 0;
+
+        return Policy::create([
+            'number' => '89/' . str_pad((string) ++$n, 6, '0', STR_PAD_LEFT),
+            'start_date' => now()->subMonth()->toDateString(),
+            'is_reactivated' => false,
+            'base_api' => 100,
+            'complementary_api' => 0,
+            'holder_name' => 'Tomador Teste',
+            'taxpayer_number' => '249876543',
+            'insurance_type_id' => $this->type->id,
+            'policy_status_id' => $this->active->id,
+            'user_id' => $owner->id,
+            'proposal_id' => $proposalId,
+        ]);
+    }
+
+    /** @return array{0: Proposal, 1: Policyholder} */
+    private function proposalWithHolder(User $creator): array
+    {
+        $proposal = Proposal::create([
+            'business_sector_id' => 1,
+            'proposal_status_id' => DB::table('proposal_statuses')->insertGetId(['name' => 'Submetida ' . uniqid(), 'slug' => 'submetida-' . uniqid(), 'business_sector_id' => 1]),
+            'creator_id' => $creator->id,
+            'stage' => 'Novo',
+            'priority' => 'media',
+        ]);
+        $detailsId = DB::table('insurance_proposals')->insertGetId([
+            'proposal_id' => $proposal->id,
+            'insurance_type_id' => $this->type->id,
+            'policyholder_first_insured' => true,
+            'iban' => 'PT50000000000000000000000',
+            'payment_splitting_id' => DB::table('payment_splittings')->value('id')
+                ?? DB::table('payment_splittings')->insertGetId(['name' => 'Mensal', 'order' => 0, 'rv_code' => 77]),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $holderId = DB::table('policyholders')->insertGetId([
+            'name' => 'Tomador Teste',
+            'taxpayer_number' => '249876543',
+            'email' => 'tomador@example.invalid',
+            'phone_number' => '912345678',
+            'address' => 'Rua Teste 1',
+            'zip_code' => '1000-001',
+            'insurance_proposal_id' => $detailsId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return [$proposal->fresh(), Policyholder::findOrFail($holderId)];
+    }
+}

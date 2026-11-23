@@ -59,7 +59,7 @@ test.describe('WhatsApp das equipas — CEO', () => {
       await expect(panel).toHaveCount(1);
       // LF-1772 (#1240): o painel passou a «Comunicações <equipa>».
       await expect(panel).toHaveAttribute('aria-label', `Comunicações ${s.team}`);
-      await expect(panel.getByTestId('team-whatsapp-simulation-note')).toContainText('Nada é enviado ao cliente');
+      await expect(panel.getByTestId('team-whatsapp-simulation-note')).toContainText('O que a equipa escreve aqui não é enviado ao cliente');
       await expandPanel(panel);
 
       // LF-1772 (#1240): texto livre só com a janela de 24 h aberta. Os

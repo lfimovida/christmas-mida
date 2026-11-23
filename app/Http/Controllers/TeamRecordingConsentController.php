@@ -34,7 +34,12 @@ class TeamRecordingConsentController extends Controller
             },
             // Only the kind of record, so the text says what the consent covers
             // (one record, not every meeting) without naming the record.
-            'subjectLabel' => $consent->subject_type === \App\Services\TeamWhatsApp\TeamWhatsApp::SUBJECT_POLICY ? 'esta apólice' : 'este processo',
+            'subjectLabel' => match ($consent->subject_type) {
+                \App\Services\TeamWhatsApp\TeamWhatsApp::SUBJECT_POLICY => 'esta apólice',
+                // LF-100389 phase 2: an insurance proposal (and its policy once issued).
+                \App\Services\TeamWhatsApp\TeamWhatsApp::SUBJECT_PROPOSAL => 'este seguro',
+                default => 'este processo',
+            },
             'acceptedAt' => $consent->accepted_at?->toIso8601String(),
             'withdrawnAt' => $consent->withdrawn_at?->toIso8601String(),
         ]);

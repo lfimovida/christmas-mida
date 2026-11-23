@@ -9,7 +9,8 @@ use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\TeamMeeting;
 use App\Models\TeamRecordingConsent;
-use App\Models\TeamWhatsAppMessage;
+use App\Models\WhatsAppMessage;
+use App\Services\TeamWhatsApp\Conversation;
 use App\Models\User;
 use App\Notifications\TeamMeetingInviteNotification;
 use App\Services\MidaMeet\MeetingAuthority;
@@ -106,7 +107,7 @@ class TeamMeetingsTest extends TestCase
         // The link is stored encrypted.
         $this->assertStringNotContainsString('zoom.us', (string) \DB::table('team_meetings')->value('join_url'));
 
-        $wa = TeamWhatsAppMessage::sole();
+        $wa = WhatsAppMessage::sole();
         $this->assertSame([$m->invite_whatsapp_message_id, 'outbound', 'simulated', '+351912345678'], [$wa->id, $wa->direction, $wa->status, $wa->phone]);
         $this->assertSame('Olá Maria! Marcámos uma reunião consigo por Zoom para 03/07/2026 às 15:30 (hora de Portugal continental). Ligação: ' . self::ZOOM . ' ' . $consultant->name . ', Grupo L&F', $wa->body);
 
@@ -141,7 +142,7 @@ class TeamMeetingsTest extends TestCase
         $this->schedule($consultant, $process->id, ['starts_at' => '2026-07-01T09:01'])->assertSessionHasNoErrors();
 
         $this->assertSame(1, TeamMeeting::count());
-        $this->assertSame(1, TeamWhatsAppMessage::count());
+        $this->assertSame(1, WhatsAppMessage::count());
     }
 
     public function test_access_is_that_of_writing_to_the_client(): void
@@ -160,7 +161,7 @@ class TeamMeetingsTest extends TestCase
         $this->schedule($consultant, $process->id)->assertNotFound();
 
         $this->assertSame(0, TeamMeeting::count());
-        $this->assertSame(0, TeamWhatsAppMessage::count());
+        $this->assertSame(0, WhatsAppMessage::count());
         Notification::assertNothingSent();
     }
 
@@ -182,7 +183,7 @@ class TeamMeetingsTest extends TestCase
         $this->assertNull($consent->accepted_at);
         $url = route('public.team-recording-consent.show', ['token' => $consent->token]);
 
-        $wa = TeamWhatsAppMessage::sole();
+        $wa = WhatsAppMessage::sole();
         // #1247 review (t3y MED-1): the stored text, which the panel shows to
         // every colleague on the record, has a placeholder, never the token.
         $this->assertStringContainsString('só o fará com a sua autorização, que pode dar ou recusar aqui: [ligação pessoal do cliente] ' . $consultant->name . ', Grupo L&F', $wa->body);
@@ -200,7 +201,7 @@ class TeamMeetingsTest extends TestCase
         // A second meeting with the Mida: no new ask, same single consent row.
         $this->schedule($consultant, $process->id, ['with_mida' => true, 'authority_confirmed' => true, 'starts_at' => '2026-07-10T10:00'])->assertSessionHasNoErrors();
         $this->assertSame(1, TeamRecordingConsent::count());
-        $second = TeamWhatsAppMessage::latest('id')->first();
+        $second = WhatsAppMessage::latest('id')->first();
         $this->assertStringNotContainsString('/publico/gravacao/', $second->body);
         $this->assertNull($this->inviteEmails()[1]['data']['consent_url']);
         $panel = $this->panel($consultant, $process->id);
@@ -224,7 +225,7 @@ class TeamMeetingsTest extends TestCase
         $this->assertNotNull($consent->fresh()->withdrawn_at);
 
         $this->schedule($consultant, $process->id, ['with_mida' => true, 'authority_confirmed' => true, 'starts_at' => '2026-07-10T10:00'])->assertSessionHasNoErrors();
-        $this->assertStringNotContainsString('/publico/gravacao/', TeamWhatsAppMessage::latest('id')->first()->body);
+        $this->assertStringNotContainsString('/publico/gravacao/', WhatsAppMessage::latest('id')->first()->body);
         $panel = $this->panel($consultant, $process->id);
         $this->assertSame(['refused', 'O cliente recusou a gravação: a Mida não entra.'], [$panel['meeting']['consent']['state'], $panel['meeting']['consent']['label']]);
         $this->assertSame(['Mida: o cliente recusou', 'Mida: o cliente recusou'], collect($panel['timeline'])->where('channel', 'meeting')->pluck('status_label')->values()->all());
@@ -303,7 +304,7 @@ class TeamMeetingsTest extends TestCase
             ->assertSessionHas('success', 'Reunião marcada: o email de convite está desligado nas Definições de Email; WhatsApp registado como simulação.');
         $this->assertSame(TeamMeeting::EMAIL_DISABLED, TeamMeeting::sole()->invite_email_status);
         Notification::assertNothingSent();
-        $this->assertSame(1, TeamWhatsAppMessage::count());
+        $this->assertSame(1, WhatsAppMessage::count());
 
         // #1247 validation: with the email off, a Mida invite asked nobody, so
         // the team must not read «pedido, à espera do cliente».
@@ -412,7 +413,7 @@ class TeamMeetingsTest extends TestCase
 
         $m = TeamMeeting::sole();
         $this->assertSame(['seguros', 'policy', $policy->id, TeamMeeting::EMAIL_NO_ADDRESS], [$m->team, $m->subject_type, $m->subject_id, $m->invite_email_status]);
-        $this->assertStringStartsWith('Olá Joana! Marcámos uma reunião consigo por Google Meet', TeamWhatsAppMessage::sole()->body);
+        $this->assertStringStartsWith('Olá Joana! Marcámos uma reunião consigo por Google Meet', WhatsAppMessage::sole()->body);
         Notification::assertNothingSent();
 
         // #1247 validation: with the Mida, nothing reaches the client of a

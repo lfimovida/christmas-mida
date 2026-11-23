@@ -26,7 +26,7 @@ class ContactConsentController extends Controller
     private const ERASURE_MESSAGE = 'Os dados desta proposta foram ou vão ser apagados (RGPD): a autorização de contacto já não pode ser alterada.';
 
     /** The RGPD erasure of this proposal is waiting for the team or done. */
-    private static function erasureBlocks(Proposal $proposal): bool
+    public static function erasureBlocks(Proposal $proposal): bool
     {
         return InsuranceRgpdErasure::pending($proposal) || InsuranceRgpdErasure::erased($proposal);
     }

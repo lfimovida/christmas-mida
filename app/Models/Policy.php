@@ -10,8 +10,9 @@ class Policy extends Model
 {
     protected static function booted(): void
     {
-        // LF-100389 — a conversa WhatsApp da equipa de Seguros vai com a
-        // apólice (sem FK: a tabela é polimórfica e, no DEV, policies é MyISAM).
+        // LF-100389 — a conversa WhatsApp de uma apólice sem proposta vai com a
+        // apólice (sem FK: o assunto é polimórfico e, no DEV, policies é MyISAM).
+        // With a proposal the conversation is the proposal's and stays with it.
         static::deleted(function (Policy $policy) {
             \App\Services\TeamWhatsApp\TeamWhatsApp::forgetSubject(\App\Services\TeamWhatsApp\TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id);
             // LF-1773 — the log of emails to the client goes with the policy

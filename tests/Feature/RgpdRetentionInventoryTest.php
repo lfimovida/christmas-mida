@@ -558,6 +558,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'whatsapp_messages.type_key' => 'mantida: que notificação foi',
         'whatsapp_messages.template_name' => 'mantida: que modelo aprovado foi usado',
         'whatsapp_messages.status' => 'mantida: se foi entregue/lida',
+        // LF-100389 fase 2 — a conversa das equipas de Seguros e Imobiliário na mesma tabela.
+        'whatsapp_messages.sector' => 'mantida: de que conversa é (credito/seguros/imobiliario), sem a pessoa; as de uma proposta de seguro são expurgadas pelo proposal_id (InsuranceRgpdErasure → anonymiseWhatsAppMessages) e apagadas com ela (TeamWhatsApp::forgetProposal); as de uma apólice sem proposta ou de um processo de imobiliário saem com o registo (TeamWhatsApp::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
+        'whatsapp_messages.subject_type' => 'mantida: o tipo do registo de uma mensagem sem proposta (apólice sem proposta / processo de imobiliário), sem a pessoa',
         'whatsapp_unmatched_messages.phone' => 'expurgada (anonymiseWhatsAppMessages) quando é o número de um titular do processo',
         'whatsapp_unmatched_messages.wa_message_id' => 'mantida: identificador técnico da Meta',
         'whatsapp_unmatched_messages.message_type' => 'mantida: texto/imagem/…',
@@ -844,12 +847,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_social_posts' => self::IMOBILIARIO,
         'real_estate_listing_contract_requests' => self::IMOBILIARIO,
         'real_estate_process_notes' => self::IMOBILIARIO,
-        'team_meetings' => 'reuniões marcadas nas Comunicações de uma apólice ou de um processo de imobiliário (LF-1772 fatia 2): plataforma, ligação (encriptada), hora, email do convite; apagadas com o registo (TeamMeetings::forgetSubject, chamado por TeamWhatsApp::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
+        'team_meetings' => 'reuniões marcadas nas Comunicações de uma proposta de seguro, de uma apólice ou de um processo de imobiliário (LF-1772 fatia 2): plataforma, ligação (encriptada), hora, email do convite; apagadas com o registo (TeamMeetings::forgetSubject, chamado por TeamWhatsApp::forgetSubject e TeamWhatsApp::forgetProposal) — retenção dos seguros e do imobiliário = LF-100135',
         // LF-1773 — autorização de contacto (email/WhatsApp) do cliente de seguros.
         'client_contact_consents' => 'autorização de contacto por email e WhatsApp do tomador de seguros (LF-1773; o imobiliário entra no LF-1774): resposta, texto exato da pergunta, quem registou, nota, IP e user-agent (a prova, art. 7.º, 1); histórico só de acréscimo, apagado com o tomador (Policyholder::booted) — retenção dos seguros = LF-100135, prazo a confirmar pelo DPO',
         'insurance_client_email_logs' => 'emails automáticos ao tomador de seguros (LF-1773): tipo, endereço, enviado/retido/falhado e motivo; apagado com a apólice e com o tomador (Policy::booted, Policyholder::booted) — retenção dos seguros = LF-100135',
         'team_recording_consents' => 'consentimento do cliente para a Mida gravar as reuniões de um registo (LF-1772 fatia 2): token, datas, IP e user-agent da aceitação (a prova, art. 7.º, 1); apagado com o registo (TeamMeetings::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
-        'team_whatsapp_messages' => 'WhatsApp das equipas de Seguros e Imobiliário (LF-100389): conversa de uma apólice ou de um processo de imobiliário, apagada com eles (TeamWhatsApp::forgetSubject); fase 1 só simulação, nada enviado; a retirada de consentimento é do processo de crédito — retenção dos seguros e do imobiliário = LF-100135',
         'real_estate_process_stage_histories' => self::IMOBILIARIO,
         'real_estate_processes' => self::IMOBILIARIO,
         'real_estate_property_docs_requests' => self::IMOBILIARIO,

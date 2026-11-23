@@ -1372,6 +1372,10 @@ class ProposalsController extends Controller
                 : null,
             // LF-1113 fase 1b — consentimento RGPD por pessoa + correção de nome / data (null com as flags desligadas).
             'insuranceRgpd' => \App\Http\Controllers\InsuranceRgpdController::detailPayload($proposal, $user, $isCoordinator, (bool) $policy),
+            // LF-100389 phase 2 — the proposal's WhatsApp conversation (the one
+            // its policy shows whole after issue). null with the flag off or for
+            // who does not see the contact authorisation on this page.
+            'teamWhatsApp' => \App\Services\TeamWhatsApp\TeamWhatsApp::panelForProposal($user, $proposal),
         ]);
     }
 
@@ -2258,6 +2262,10 @@ class ProposalsController extends Controller
             // LF-1113 fase 1b — consentimentos por pessoa e auditoria das correções.
             // Explícito: a dev tem tabelas MyISAM, onde o cascade é um no-op.
             DB::table('insurance_rgpd_consents')->where('proposal_id', $proposal->id)->delete();
+            // LF-100389 phase 2 — the proposal's WhatsApp conversation, template
+            // sends included (the FK alone would orphan them with the client's
+            // number and text), with its meetings and recording consent.
+            \App\Services\TeamWhatsApp\TeamWhatsApp::forgetProposal((int) $proposal->id);
             DB::table('insurance_person_edits')->where('proposal_id', $proposal->id)->delete();
 
             // Delete proposal status history
