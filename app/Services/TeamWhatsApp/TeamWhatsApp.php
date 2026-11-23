@@ -151,7 +151,7 @@ final class TeamWhatsApp
      * coordinators never, the Credit Manager reads only; the owner (creator,
      * then the policy's owner), team heads, Administrative Coordinator and CEO
      * write (ContactConsentController::proposalWritableBy). Nobody writes while
-     * the RGPD erasure waits or is done: see erasureBlocks().
+     * the RGPD erasure waits or is done: see erasureBlocksConversation().
      */
     public static function proposalVisibleTo(?User $user, Proposal $proposal): bool
     {
@@ -159,21 +159,23 @@ final class TeamWhatsApp
     }
 
     /**
-     * The one rule for both insurance doors (proposal page and the policy page
-     * of that proposal): while the proposal's RGPD erasure waits or once it is
-     * done, nothing is written to the conversation — a message or an invite
-     * would bring the client's number and text back after the erasure (as
-     * «Alterar» on the contact authorisation, a1 MED-2).
+     * Both insurance doors (proposal page and the policy page of that
+     * proposal): while the proposal's RGPD erasure waits or once it is done,
+     * nothing is written to the conversation — a message or an invite would
+     * bring the client's number and text back. The rule itself is
+     * InsuranceRgpdErasure::blocksNewData (as for «Alterar», a1 MED-2).
      */
-    public static function erasureBlocks(Conversation $conversation): bool
+    public static function erasureBlocksConversation(Conversation $conversation): bool
     {
         if ($conversation->proposalId === null) {
             return false;
         }
         $proposal = Proposal::find($conversation->proposalId);
 
-        return $proposal !== null && ContactConsentController::erasureBlocks($proposal);
+        return $proposal !== null && \App\Services\Insurance\InsuranceRgpdErasure::blocksNewData($proposal);
     }
+
+    public const READ_ONLY_LABEL = 'Só leitura: pode ler a conversa, mas não escrever ao cliente.';
 
     public const ERASURE_BLOCKED_LABEL = 'Sem mensagens nem convites: os dados desta proposta foram ou vão ser apagados (RGPD).';
 
@@ -231,8 +233,14 @@ final class TeamWhatsApp
         // The proposal's conversation when the policy has one (proposal phase
         // included), else the policy's own (legacy).
         $conversation = Conversation::forPolicy($policy);
-        $writer = self::policyWritableBy($user, $policy);
-        $erased = $writer && self::erasureBlocks($conversation);
+        $access = self::insuranceAccess(
+            writer: self::policyWritableBy($user, $policy),
+            conversation: $conversation,
+            consentOn: $consentOn,
+            whatsapp: $whatsapp,
+            hasHolder: $hasInAppHolder,
+            noHolderLabel: 'Autorização de WhatsApp por registar: esta apólice não tem tomador emitido na plataforma, onde a pergunta é feita.',
+        );
 
         return self::panel(
             conversation: $conversation,
@@ -244,12 +252,8 @@ final class TeamWhatsApp
             // atalho que essa regra fecha.
             clientPhoneLabel: $e164 ? self::masked($e164) : null,
             phoneUsable: $e164 !== null,
-            consent: self::insuranceConsent($consentOn, $whatsapp, $hasInAppHolder
-                ? 'Autorização de WhatsApp por perguntar: pergunta ao cliente e usa «Alterar» na autorização de contacto.'
-                : 'Autorização de WhatsApp por registar: esta apólice não tem tomador emitido na plataforma, onde a pergunta é feita.'),
-            // LF-1773: «Não» closes the composer and the meeting invite (the
-            // controller refuses them too); «not asked» stays as in phase 1.
-            canWrite: $writer && ! $erased && $whatsapp !== false,
+            consent: $access['consent'],
+            canWrite: $access['can_write'],
             senderName: $user->name,
             // LF-1773: the automatic emails to the client, sent or held back.
             emails: $consentOn ? self::policyEmails($conversation) : [],
@@ -257,11 +261,7 @@ final class TeamWhatsApp
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'apolice', 'id' => $policy->id]),
             // LF-1772 fatia 2: as apólices não têm email do cliente.
             meeting: TeamMeetings::panel($conversation, false, route('team-whatsapp.meeting', ['subject' => 'apolice', 'id' => $policy->id])),
-            writeBlockedLabel: match (true) {
-                $erased => self::ERASURE_BLOCKED_LABEL,
-                $writer && $whatsapp === false => 'Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.',
-                default => null,
-            },
+            writeBlockedLabel: $access['blocked'],
         );
     }
 
@@ -283,8 +283,14 @@ final class TeamWhatsApp
         $consentOn = ClientContactConsent::insuranceEnabled();
         $whatsapp = $consentOn ? self::proposalWhatsAppAnswer($proposal) : null;
         $conversation = Conversation::forProposal($proposal);
-        $writer = ContactConsentController::proposalWritableBy($user, $proposal);
-        $erased = $writer && self::erasureBlocks($conversation);
+        $access = self::insuranceAccess(
+            writer: ContactConsentController::proposalWritableBy($user, $proposal),
+            conversation: $conversation,
+            consentOn: $consentOn,
+            whatsapp: $whatsapp,
+            hasHolder: $holder !== null,
+            noHolderLabel: 'Autorização de WhatsApp por registar: esta proposta não tem tomador.',
+        );
 
         return self::panel(
             conversation: $conversation,
@@ -293,36 +299,56 @@ final class TeamWhatsApp
             greetName: $name,
             clientPhoneLabel: $e164 ? self::masked($e164) : null,
             phoneUsable: $e164 !== null,
-            consent: self::insuranceConsent($consentOn, $whatsapp, $holder !== null
-                ? 'Autorização de WhatsApp por perguntar: pergunta ao cliente e usa «Alterar» na autorização de contacto.'
-                : 'Autorização de WhatsApp por registar: esta proposta não tem tomador.'),
-            canWrite: $writer && ! $erased && $whatsapp !== false,
+            consent: $access['consent'],
+            canWrite: $access['can_write'],
             senderName: $user->name,
             emails: $consentOn ? self::policyEmails($conversation) : [],
             sendRoute: route('team-whatsapp.send', ['subject' => 'proposta', 'id' => $proposal->id]),
             injectRoute: route('team-whatsapp.simulate-inbound', ['subject' => 'proposta', 'id' => $proposal->id]),
             // No client email is used for insurance invites (as on the policy).
             meeting: TeamMeetings::panel($conversation, false, route('team-whatsapp.meeting', ['subject' => 'proposta', 'id' => $proposal->id])),
-            writeBlockedLabel: match (true) {
-                $erased => self::ERASURE_BLOCKED_LABEL,
-                $writer && $whatsapp === false => 'Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.',
-                default => null,
-            },
+            writeBlockedLabel: $access['blocked'],
         );
     }
 
-    /** LF-1773 — the client's WhatsApp answer, as the insurance panels say it. */
-    private static function insuranceConsent(bool $consentOn, ?bool $whatsapp, string $notAskedLabel): array
-    {
-        if (! $consentOn) {
-            return ['ok' => false, 'label' => 'Consentimento WhatsApp por registar (os seguros ainda não o recolhem)'];
-        }
+    public const NO_WHATSAPP_LABEL = 'Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.';
 
-        return match ($whatsapp) {
-            true => ['ok' => true, 'label' => 'O cliente autorizou o contacto por WhatsApp.'],
-            false => ['ok' => false, 'label' => 'Sem envio por WhatsApp: o cliente não autorizou este canal (as mensagens abaixo são anteriores). Se o cliente mudar de ideias, usa «Alterar» na autorização de contacto.'],
-            default => ['ok' => false, 'label' => $notAskedLabel],
+    public const ALTERAR_HINT = ' Se o cliente mudar de ideias, usa «Alterar» na autorização de contacto.';
+
+    /**
+     * Who writes on an insurance conversation, and what the panel says about
+     * it (UX review, 23/11/2026): one final blocker, the RGPD erasure over the
+     * client's «Não»; the consent line only when it is not that blocker; and
+     * «Alterar» named only to whom the page shows it (a writer, no erasure,
+     * a policyholder to change it on). Nothing about messages «abaixo».
+     *
+     * @return array{can_write: bool, consent: ?array{ok: bool, label: string}, blocked: ?string}
+     */
+    private static function insuranceAccess(bool $writer, Conversation $conversation, bool $consentOn, ?bool $whatsapp, bool $hasHolder, string $noHolderLabel): array
+    {
+        $erased = $writer && self::erasureBlocksConversation($conversation);
+        $canChange = $writer && ! $erased && $hasHolder && $consentOn;
+        $refused = $writer && ! $erased && $whatsapp === false;
+
+        $blocked = match (true) {
+            $erased => self::ERASURE_BLOCKED_LABEL,
+            $refused => self::NO_WHATSAPP_LABEL . ($canChange ? self::ALTERAR_HINT : ''),
+            default => null,
         };
+
+        $consent = match (true) {
+            $erased || $refused => null,
+            ! $consentOn => ['ok' => false, 'label' => 'Consentimento WhatsApp por registar (os seguros ainda não o recolhem)'],
+            $whatsapp === true => ['ok' => true, 'label' => 'O cliente autorizou o contacto por WhatsApp.'],
+            $whatsapp === false => ['ok' => false, 'label' => 'O cliente não autorizou o contacto por WhatsApp.'],
+            ! $hasHolder => ['ok' => false, 'label' => $noHolderLabel],
+            $canChange => ['ok' => false, 'label' => 'Autorização de WhatsApp por perguntar: pergunta ao cliente e usa «Alterar» na autorização de contacto.'],
+            default => ['ok' => false, 'label' => 'Autorização de WhatsApp por perguntar.'],
+        };
+
+        // LF-1773: «Não» closes the composer and the meeting invite (the
+        // controller refuses them too); «not asked» stays as in phase 1.
+        return ['can_write' => $writer && ! $erased && $whatsapp !== false, 'consent' => $consent, 'blocked' => $blocked];
     }
 
     public static function panelForRealEstate(?User $user, RealEstateProcess $process, bool $canWrite): ?array
@@ -359,7 +385,7 @@ final class TeamWhatsApp
 
     private static function panel(
         Conversation $conversation, string $clientName, string $clientRole, ?string $greetName,
-        ?string $clientPhoneLabel, bool $phoneUsable, array $consent, bool $canWrite,
+        ?string $clientPhoneLabel, bool $phoneUsable, ?array $consent, bool $canWrite,
         ?string $senderName, array $emails, string $sendRoute, string $injectRoute,
         ?array $meeting = null,
         ?string $writeBlockedLabel = null,
@@ -384,6 +410,11 @@ final class TeamWhatsApp
                     'direction' => $m->direction,
                     'body' => $template !== null ? ProcessManagementController::withoutLinks($m->body) : $m->body,
                     'template' => $template,
+                    // To whom an automatic send went, as the credit conversation
+                    // says it: the client and the end of the number, masked.
+                    'recipient' => $template !== null ? self::recipientLabel($clientName, $m->phone) : null,
+                    // Why it did not go, in credit's words («Não foi enviado: …»).
+                    'failure' => $m->direction === 'outbound' && $m->status === 'failed' ? self::failureLabel($m->error) : null,
                     'status' => $m->status,
                     'status_label' => self::statusLabel($m),
                     'status_tone' => self::statusTone($m),
@@ -416,10 +447,14 @@ final class TeamWhatsApp
             // LF-1772 fatia 2: + as reuniões marcadas.
             'timeline' => self::timeline($messages, array_merge($emails, TeamMeetings::timelineItems($conversation))),
             'window' => self::window($conversation),
-            'templates' => TeamWhatsAppTemplates::forTeam($team, $greetName, $senderName),
+            // U1: only the templates that are true at this point (no «Apólice
+            // emitida» before the policy exists).
+            'templates' => TeamWhatsAppTemplates::forConversation($conversation, $greetName, $senderName),
             'routes' => ['send' => $sendRoute, 'simulate_inbound' => $injectRoute],
             'meeting' => $meeting,
-            'write_blocked_label' => $writeBlockedLabel,
+            // Shown at the top for everyone who cannot write: the final
+            // blocker, or plainly that this viewer only reads.
+            'write_blocked_label' => $canWrite ? null : ($writeBlockedLabel ?? self::READ_ONLY_LABEL),
         ];
     }
 
@@ -541,6 +576,8 @@ final class TeamWhatsApp
             'author' => $m['author'],
             'body' => $m['body'],
             'template' => $m['template'],
+            'recipient' => $m['recipient'],
+            'failure' => $m['failure'],
             'status_label' => $m['status_label'],
             'status_tone' => $m['status_tone'],
             'at' => $m['at'],
@@ -576,14 +613,38 @@ final class TeamWhatsApp
     /** neutral | info | ok | danger | warning — the chip's colour by meaning. */
     public static function statusTone(WhatsAppMessage $m): string
     {
+        // The phase-1 tone of a simulation, its own (not a warning).
         if ($m->status === WhatsAppMessage::STATUS_SIMULATED) {
-            return 'warning';
+            return 'simulated';
         }
         if ($m->direction === 'inbound') {
             return 'neutral';
         }
 
         return (WhatsAppMessage::STATUS_LABELS[$m->status] ?? WhatsAppMessage::STATUS_LABELS['queued'])[1];
+    }
+
+    /** «para Joana Silva · •••678»: the client and the last digits of the number. */
+    public static function recipientLabel(string $clientName, ?string $phone): string
+    {
+        $digits = preg_replace('/\D/', '', (string) $phone);
+
+        return 'para ' . $clientName . (strlen($digits) >= 3 ? ' · •••' . substr($digits, -3) : '');
+    }
+
+    /**
+     * «Não foi enviado: <motivo>» (the credit conversation's wording): Meta's
+     * message for the failure, without any phone number it quotes.
+     */
+    public static function failureLabel(?string $error): ?string
+    {
+        $json = json_decode((string) $error, true);
+        $reason = is_array($json)
+            ? (data_get($json, 'error.message') ?? data_get($json, 'error.title') ?? data_get($json, 'title'))
+            : $error;
+        $reason = trim(preg_replace('/\+?\d[\d\s]{7,}\d/', '•••', (string) $reason));
+
+        return $reason === '' ? null : 'Não foi enviado: ' . \Illuminate\Support\Str::limit($reason, 160);
     }
 
     /** The name of an automatic send in the conversation. */

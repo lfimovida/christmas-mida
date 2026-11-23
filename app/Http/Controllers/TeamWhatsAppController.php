@@ -55,6 +55,8 @@ class TeamWhatsAppController extends Controller
             if ($body === null) {
                 return back()->withErrors(['template' => 'Modelo desconhecido para esta equipa.']);
             }
+            // U1: the panel does not offer it; a hand-made request is refused.
+            abort_unless(TeamWhatsAppTemplates::appliesTo($validated['template'], $conversation), 422, 'Este modelo só se envia depois de a apólice ser emitida.');
         } else {
             $body = trim((string) $validated['body']);
             if ($body === '') {
@@ -221,10 +223,10 @@ class TeamWhatsAppController extends Controller
         abort(404);
     }
 
-    /** The proposal's RGPD erasure waits or is done: nothing more is written (TeamWhatsApp::erasureBlocks). */
+    /** The proposal's RGPD erasure waits or is done: nothing more is written (TeamWhatsApp::erasureBlocksConversation). */
     private function refuseAfterErasure(Conversation $conversation): void
     {
-        abort_if(TeamWhatsApp::erasureBlocks($conversation), 403, 'Os dados desta proposta foram ou vão ser apagados (RGPD): já não é possível escrever ao cliente.');
+        abort_if(TeamWhatsApp::erasureBlocksConversation($conversation), 403, 'Os dados desta proposta foram ou vão ser apagados (RGPD): já não é possível escrever ao cliente.');
     }
 
     /**

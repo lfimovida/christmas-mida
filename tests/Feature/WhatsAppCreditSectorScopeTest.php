@@ -155,6 +155,27 @@ class WhatsAppCreditSectorScopeTest extends TestCase
         $this->assertFalse(\Illuminate\Support\Facades\Storage::disk('private')->exists($mine->media_path), 'without a transaction they go at once');
     }
 
+    /**
+     * C1: an insurance template written by the old container during a deploy
+     * is stored as `credito` (column default). It still never shows on a
+     * credit process, and a reply quoting it is not routed by it.
+     */
+    public function test_an_insurance_template_stored_as_credit_never_reaches_a_credit_process(): void
+    {
+        [$credit, $holder] = $this->makeWaProcess();
+        $insurance = $this->insuranceProposal($credit);
+        DB::table('whatsapp_messages')->insert(['direction' => 'outbound', 'wa_message_id' => 'wamid.OLDTPL', 'phone' => self::E164,
+            'type_key' => 'insurance_proposal_received_client', 'body' => 'Olá', 'status' => 'delivered', 'proposal_id' => $insurance->id,
+            'created_at' => now(), 'updated_at' => now()]);
+
+        $this->assertSame([], WhatsAppMessage::where('proposal_id', $credit->id)->pluck('id')->all(), 'not on the credit process conversation');
+
+        $this->deliverWa(['id' => 'wamid.RE', 'from' => self::FROM, 'timestamp' => (string) now()->timestamp,
+            'type' => 'text', 'text' => ['body' => 'Respondo ao seguro'], 'context' => ['id' => 'wamid.OLDTPL']]);
+        $reply = WhatsAppMessage::allSectors()->where('wa_message_id', 'wamid.RE')->first();
+        $this->assertNotSame($insurance->id, $reply?->proposal_id, 'a credit reply is never filed on the insurance proposal');
+    }
+
     private function insuranceProposal(Proposal $like): Proposal
     {
         $sector = DB::table('business_sectors')->where('slug', 'insurances')->value('id')

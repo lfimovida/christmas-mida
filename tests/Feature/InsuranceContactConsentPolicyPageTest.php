@@ -286,9 +286,9 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
 
         $panel = $this->props($owner, $policy)['teamWhatsApp'];
         $this->assertFalse($panel['can_write']);
-        $this->assertFalse($panel['consent']['ok']);
-        $this->assertStringContainsString('o cliente não autorizou este canal', $panel['consent']['label']);
-        $this->assertSame('Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.', $panel['write_blocked_label']);
+        // LF-100389 UX review (U2): one final blocker, with the «Alterar» the owner has on this page.
+        $this->assertNull($panel['consent']);
+        $this->assertSame(TeamWhatsApp::NO_WHATSAPP_LABEL . TeamWhatsApp::ALTERAR_HINT, $panel['write_blocked_label']);
 
         $this->actingAs($owner)
             ->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'Olá de volta'])

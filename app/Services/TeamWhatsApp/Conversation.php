@@ -111,22 +111,35 @@ final class Conversation
         return $this->subjectType === WhatsAppMessage::SUBJECT_POLICY ? [$this->subjectId] : $this->policyIds;
     }
 
-    /** Every message of this conversation: panel rows and, on insurance, the template sends. */
+    /**
+     * Every message of this conversation: panel rows and, on insurance, the
+     * template sends. A proposal's are read by proposal_id across all sectors:
+     * the proposal already says it is insurance (ids are unique), and a send
+     * the old container wrote during a deploy carries the column default
+     * `credito` (C1, review 23/11/2026). Subject rows are read in the sector.
+     */
     public function messages(): Builder
     {
-        return WhatsAppMessage::ofSector($this->sector)
-            ->where(function (Builder $q) {
-                if ($this->proposalId !== null) {
-                    $q->where('whatsapp_messages.proposal_id', $this->proposalId);
-                } else {
-                    $q->where('whatsapp_messages.subject_type', $this->subjectType)
-                        ->where('whatsapp_messages.subject_id', $this->subjectId);
-                }
-                if ($this->policyIds !== []) {
-                    $q->orWhere(fn (Builder $p) => $p->where('whatsapp_messages.subject_type', WhatsAppMessage::SUBJECT_POLICY)
-                        ->whereIn('whatsapp_messages.subject_id', $this->policyIds));
-                }
-            });
+        if ($this->proposalId === null) {
+            return WhatsAppMessage::ofSector($this->sector)
+                ->where('whatsapp_messages.subject_type', $this->subjectType)
+                ->where('whatsapp_messages.subject_id', $this->subjectId);
+        }
+
+        return WhatsAppMessage::allSectors()->where(function (Builder $q) {
+            $q->where('whatsapp_messages.proposal_id', $this->proposalId);
+            if ($this->policyIds !== []) {
+                $q->orWhere(fn (Builder $p) => $p->where('whatsapp_messages.sector', $this->sector)
+                    ->where('whatsapp_messages.subject_type', WhatsAppMessage::SUBJECT_POLICY)
+                    ->whereIn('whatsapp_messages.subject_id', $this->policyIds));
+            }
+        });
+    }
+
+    /** An issued policy is part of this conversation (the record is a policy, or the proposal has one). */
+    public function hasPolicy(): bool
+    {
+        return $this->subjectType === WhatsAppMessage::SUBJECT_POLICY || $this->policyIds !== [];
     }
 
     /** The columns a new message of this conversation is written with. */

@@ -39,6 +39,8 @@ final class TeamWhatsAppTemplates
         'seguros' => [
             // policy_created_client
             'apolice_emitida' => [
+                // U1: true only once the policy exists (not on a pending proposal).
+                'requires_policy' => true,
                 'label' => 'Apólice emitida',
                 'from_email' => 'Apólice emitida (pedido de feedback)',
                 'text' => 'Olá {nome}! A sua apólice foi emitida. Obrigado pela confiança no Grupo L&F. Se tiver alguma dúvida sobre a apólice, responda a esta mensagem. {consultor}, Grupo L&F',
@@ -61,6 +63,21 @@ final class TeamWhatsAppTemplates
         }
 
         return $out;
+    }
+
+    /** The templates true for this conversation now (LF-100389 phase 2, U1). */
+    public static function forConversation(Conversation $conversation, ?string $clientName, ?string $consultantName): array
+    {
+        return array_values(array_filter(
+            self::forTeam($conversation->team(), $clientName, $consultantName),
+            fn (array $t) => self::appliesTo($t['key'], $conversation),
+        ));
+    }
+
+    /** A template that needs an issued policy is refused before there is one. */
+    public static function appliesTo(string $key, Conversation $conversation): bool
+    {
+        return empty(self::TEMPLATES[$conversation->team()][$key]['requires_policy']) || $conversation->hasPolicy();
     }
 
     /** O texto final de um modelo; null quando a chave não é desta equipa. */

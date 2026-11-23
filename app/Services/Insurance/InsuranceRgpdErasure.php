@@ -93,6 +93,17 @@ final class InsuranceRgpdErasure
             ->update(['rgpd_erasure_requested_at' => now()]);
     }
 
+    /**
+     * The erasure waits for the team or is done: nothing new about the person
+     * is written for this proposal (contact authorisation, WhatsApp messages
+     * and invites). The one rule, used by ContactConsentController and the
+     * team WhatsApp (TeamWhatsApp::erasureBlocksConversation).
+     */
+    public static function blocksNewData(Proposal $proposal): bool
+    {
+        return self::pending($proposal) || self::erased($proposal);
+    }
+
     /** Requested and not yet completed (flag on). */
     public static function pending(Proposal $proposal): bool
     {

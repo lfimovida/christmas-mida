@@ -123,8 +123,8 @@ class TeamWhatsAppProposalConversationTest extends TestCase
 
         $panel = $this->proposalPanel($creator, $proposal);
         $this->assertFalse($panel['can_write']);
-        $this->assertSame('Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.', $panel['write_blocked_label']);
-        $this->actingAs($creator)->post($this->route('send', $proposal), ['template' => 'apolice_emitida'])->assertForbidden();
+        $this->assertSame(TeamWhatsApp::NO_WHATSAPP_LABEL . TeamWhatsApp::ALTERAR_HINT, $panel['write_blocked_label']);
+        $this->actingAs($creator)->post($this->route('send', $proposal), ['body' => 'Olá'])->assertForbidden();
         $this->assertSame(0, WhatsAppMessage::allSectors()->count());
     }
 
@@ -254,6 +254,93 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $policy = $this->issue($proposal, $creator);
         $this->assertEqualsCanonicalizing(['meeting', 'whatsapp'], array_column($this->policyPanel($creator, $policy)['timeline'], 'channel'));
         \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    /**
+     * C1 (deploy window): a template send written by the old container gets the
+     * column default `credito`; the proposal's conversation still shows it.
+     */
+    public function test_a_template_row_stored_as_credit_during_the_deploy_still_shows_on_the_proposal_and_its_policy(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $row = $this->templateRow($proposal, ProposalReceivedMessage::TYPE, 'sent', 'Olá Tomador.', now()->subHour());
+        DB::table('whatsapp_messages')->where('id', $row->id)->update(['sector' => 'credito']);
+
+        $this->assertSame(['Modelo «Proposta recebida»'], array_column($this->proposalPanel($creator, $proposal)['messages'], 'template'));
+        $policy = $this->issue($proposal, $creator);
+        $this->assertSame(['Modelo «Proposta recebida»'], array_column($this->policyPanel($creator, $policy)['messages'], 'template'));
+    }
+
+    /** U1: «Apólice emitida» only once the proposal has a policy — offered and accepted. */
+    public function test_the_policy_issued_template_waits_for_the_policy(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+
+        $panel = $this->proposalPanel($creator, $proposal);
+        $this->assertSame([], array_column($panel['templates'], 'key'), 'no policy yet: nothing would be true');
+        $this->actingAs($creator)->post($this->route('send', $proposal), ['template' => 'apolice_emitida'])->assertStatus(422);
+        $this->assertSame(0, WhatsAppMessage::allSectors()->count());
+
+        $this->issue($proposal, $creator);
+        $this->assertSame(['apolice_emitida'], array_column($this->proposalPanel($creator, $proposal)['templates'], 'key'));
+        $this->actingAs($creator)->post($this->route('send', $proposal), ['template' => 'apolice_emitida'])->assertSessionHasNoErrors();
+        $this->assertSame(1, WhatsAppMessage::allSectors()->count());
+    }
+
+    /** U2: one final blocker (RGPD over «Não»), no «abaixo» without messages, no «Alterar» that is not on screen. */
+    public function test_only_the_final_blocker_shows_and_it_never_points_at_what_is_not_there(): void
+    {
+        config(['services.insurance_rgpd.consent_enabled' => true]);
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal, $holder] = $this->proposalWithHolder($creator);
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::CONSULTANT_QUESTIONS, $creator);
+
+        // «Não» only: the writer gets one line, with the «Alterar» that is on the page.
+        $panel = $this->proposalPanel($creator, $proposal);
+        $this->assertNull($panel['consent'], 'the blocker says it; no second line');
+        $this->assertSame('Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal. Se o cliente mudar de ideias, usa «Alterar» na autorização de contacto.', $panel['write_blocked_label']);
+        $this->assertStringNotContainsString('abaixo', json_encode($panel, JSON_UNESCAPED_UNICODE));
+
+        // RGPD erasure pending as well: only the RGPD blocker, no «Alterar» (it is hidden then).
+        DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->update(['rgpd_erasure_requested_at' => now()]);
+        $panel = $this->proposalPanel($creator, $proposal);
+        $this->assertNull($panel['consent']);
+        $this->assertSame(TeamWhatsApp::ERASURE_BLOCKED_LABEL, $panel['write_blocked_label']);
+        $this->assertStringNotContainsString('Alterar', json_encode($panel, JSON_UNESCAPED_UNICODE));
+    }
+
+    /** U3: a read-only viewer gets a clear read-only line and no writer hints. */
+    public function test_a_read_only_viewer_gets_a_read_only_line_and_no_writer_hints(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+
+        $panel = $this->proposalPanel($this->insuranceUser('CreditManager'), $proposal);
+        $this->assertFalse($panel['can_write']);
+        $this->assertSame('Só leitura: pode ler a conversa, mas não escrever ao cliente.', $panel['write_blocked_label']);
+        $json = json_encode($panel, JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('Alterar', $json);
+        $this->assertStringNotContainsString('pergunta ao cliente', $json);
+        $this->assertSame('Autorização de WhatsApp por perguntar.', $panel['consent']['label']);
+    }
+
+    /** U4 + U7 + U5: a template card says to whom (masked) and why it failed; a simulation keeps its own tone. */
+    public function test_a_template_card_says_to_whom_and_why_it_failed(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $row = $this->templateRow($proposal, ProposalReceivedMessage::TYPE, 'failed', 'Olá Tomador.', now()->subHour());
+        $row->forceFill(['error' => '{"error":{"message":"(#131030) Recipient phone number not in allowed list","code":131030,"error_data":{"details":"Recipient +351912345678 (Tomador Teste) not in allowed list"}}}'])->save();
+        TeamWhatsApp::recordSimulatedInbound(Conversation::forProposal($proposal), null, 'Olá');
+
+        [$template, $simulated] = $this->proposalPanel($creator, $proposal)['messages'];
+        $this->assertSame('Não foi enviado: (#131030) Recipient phone number not in allowed list', $template['failure']);
+        $this->assertSame('para Tomador Teste · •••678', $template['recipient']);
+        $this->assertSame([null, null, 'simulated'], [$simulated['failure'], $simulated['recipient'], $simulated['status_tone']]);
+        $wa = collect($this->proposalPanel($creator, $proposal)['timeline'])->firstWhere('template', 'Modelo «Proposta recebida»');
+        $this->assertSame(['Não foi enviado: (#131030) Recipient phone number not in allowed list', 'para Tomador Teste · •••678'], [$wa['failure'], $wa['recipient']]);
     }
 
     // ------------------------------------------------------------ deletes
