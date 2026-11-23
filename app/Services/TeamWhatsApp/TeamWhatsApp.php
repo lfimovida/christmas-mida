@@ -447,6 +447,8 @@ final class TeamWhatsApp
             // LF-1772 fatia 2: + as reuniões marcadas.
             'timeline' => self::timeline($messages, array_merge($emails, TeamMeetings::timelineItems($conversation))),
             'window' => self::window($conversation),
+            // LF-100389: the «Comunicações» tab's number — client messages since the team's last message.
+            'awaiting_reply' => self::awaitingReply($conversation),
             // U1: only the templates that are true at this point (no «Apólice
             // emitida» before the policy exists).
             'templates' => TeamWhatsAppTemplates::forConversation($conversation, $greetName, $senderName),
@@ -481,6 +483,17 @@ final class TeamWhatsApp
             'until' => $until->toIso8601String(),
             'until_formatted' => $until->copy()->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
         ];
+    }
+
+    /** Client messages after the team's last outbound one (an automatic send counts as ours). */
+    public static function awaitingReply(Conversation $conversation): int
+    {
+        $lastOut = $conversation->messages()->where('whatsapp_messages.direction', 'outbound')->max('whatsapp_messages.id');
+
+        return $conversation->messages()
+            ->where('whatsapp_messages.direction', 'inbound')
+            ->when($lastOut !== null, fn ($q) => $q->where('whatsapp_messages.id', '>', $lastOut))
+            ->count();
     }
 
     /**

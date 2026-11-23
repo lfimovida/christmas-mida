@@ -321,7 +321,7 @@ final class ContactPreferences
                 'cancelled' => $cancelled,
                 'policy_number' => $policyNumber,
                 'at_formatted' => now()->timezone('Europe/Lisbon')->format('d-m-Y H:i'),
-                'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
+                'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'comunicacoes']),
             ], $proposal);
         } catch (\Throwable $e) {
             Log::warning('insurance_contact_refused_all não enviado', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);

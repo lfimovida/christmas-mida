@@ -1445,6 +1445,17 @@ class ProposalsController extends Controller
         };
     }
 
+    /** LF-100389 — the tabs of the insurance proposal page (resources/js/lib/insuranceDetailTabs.js). */
+    public const INSURANCE_DETAIL_TABS = ['resumo', 'pessoas', 'documentos', 'estado', 'comunicacoes'];
+
+    /** The tab a request came from, as route parameters (`?tab=`); none for Resumo or an unknown one. */
+    private static function insuranceDetailTab(Request $request): array
+    {
+        $tab = (string) $request->query('tab', '');
+
+        return in_array($tab, self::INSURANCE_DETAIL_TABS, true) && $tab !== 'resumo' ? ['tab' => $tab] : [];
+    }
+
     public function reviewInsuranceProposalPost(Request $request, $id)
     {
         $user = Auth::user();
@@ -1695,15 +1706,19 @@ class ProposalsController extends Controller
             \Illuminate\Support\Facades\Log::warning('Failed to send proposal status changed notification: ' . $e->getMessage());
         }
 
+        // LF-100389: the page is in tabs; the form is on «Estado e notas» and
+        // the user stays on the tab they were on (sent as ?tab= on the post).
+        $back = ['id' => $proposal->id] + self::insuranceDetailTab($request);
+
         // For approval, redirect back to the proposal page with success data
         if ($newStatus->slug == 'insurance-approved' && $policy) {
-            return redirect()->route('proposal.review-insurance-specific', ['id' => $proposal->id])
+            return redirect()->route('proposal.review-insurance-specific', $back)
                 ->with('approval_success', true)
                 ->with('policy', $policy);
         }
 
         // Stay on the proposal page so the user keeps context (updated status + history)
-        return redirect()->route('proposal.review-insurance-specific', ['id' => $proposal->id]);
+        return redirect()->route('proposal.review-insurance-specific', $back);
     }
 
     /**

@@ -343,6 +343,26 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertSame(['Não foi enviado: (#131030) Recipient phone number not in allowed list', 'para Tomador Teste · •••678'], [$wa['failure'], $wa['recipient']]);
     }
 
+    /** Tabs: «Comunicações» counts the client's messages since the team's last one. */
+    public function test_the_communications_tab_counts_the_client_messages_awaiting_a_reply(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $conversation = Conversation::forProposal($proposal);
+        $this->assertSame(0, $this->proposalPanel($creator, $proposal)['awaiting_reply']);
+
+        TeamWhatsApp::recordSimulatedInbound($conversation, null, 'Olá');
+        TeamWhatsApp::recordSimulatedInbound($conversation, null, 'Está aí?');
+        $this->assertSame(2, $this->proposalPanel($creator, $proposal)['awaiting_reply']);
+
+        TeamWhatsApp::recordOutbound($creator, $conversation, null, 'Bom dia!');
+        $this->assertSame(0, $this->proposalPanel($creator, $proposal)['awaiting_reply']);
+
+        TeamWhatsApp::recordSimulatedInbound($conversation, null, 'Obrigado');
+        $policy = $this->issue($proposal, $creator);
+        $this->assertSame(1, $this->policyPanel($creator, $policy)['awaiting_reply'], 'the policy shows the same count');
+    }
+
     // ------------------------------------------------------------ deletes
 
     public function test_deleting_the_proposal_deletes_its_whole_conversation_templates_included(): void

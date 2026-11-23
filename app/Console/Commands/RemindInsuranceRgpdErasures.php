@@ -51,7 +51,7 @@ class RemindInsuranceRgpdErasures extends Command
                     'role' => $summary['role'] ?? 'Uma pessoa',
                     'withdrawn' => (bool) ($summary['withdrawn'] ?? false),
                     'date' => $summary['date'] ?? null,
-                    'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
+                    'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'pessoas']),
                 ], $proposal);
             } catch (\Throwable $e) {
                 Log::warning('insurance_rgpd_erasure_reminder não enviado', ['proposal_id' => $proposalId, 'error' => $e->getMessage()]);

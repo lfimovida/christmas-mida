@@ -244,4 +244,33 @@ class InsuranceApprovalWithoutNotesTest extends TestCase
 
         $this->assertSame($review->id, $proposal->fresh()->proposal_status_id);
     }
+
+    /**
+     * LF-100389 (tabs): the status form lives on «Estado e notas»; after saving,
+     * the page opens on the tab it was posted from (sent as ?tab=), for a
+     * status change and for the approval; an unknown tab or Resumo adds none.
+     */
+    public function test_the_status_form_comes_back_to_the_tab_it_was_sent_from(): void
+    {
+        Notification::fake();
+        $proposal = $this->insuranceProposal();
+        $review = $this->makeStatus('Pedido de informação', 'insurance-info-requested');
+
+        $this->actingAs($this->approver())
+            ->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id, 'tab' => 'estado']), ['new_status' => $review->id])
+            ->assertRedirect(route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'estado']));
+
+        foreach (['resumo', 'nao-existe'] as $tab) {
+            $this->actingAs($this->approver())
+                ->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id, 'tab' => $tab]), ['new_status' => $review->id])
+                ->assertRedirect(route('proposal.review-insurance-specific', ['id' => $proposal->id]));
+        }
+
+        $this->actingAs($this->approver())
+            ->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id, 'tab' => 'estado']), [
+                'new_status' => $this->approvedStatus()->id, 'number' => '123458', 'base_api' => 100, 'complementary_api' => 0,
+            ])
+            ->assertRedirect(route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'estado']))
+            ->assertSessionHas('approval_success', true);
+    }
 }

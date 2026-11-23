@@ -254,6 +254,8 @@ class InsuranceRgpdErasureTest extends TestCase
             $this->assertStringContainsString('A proposta foi cancelada automaticamente.', $html);
             $this->assertStringContainsString('Os dados ficam guardados até confirmarem no cartão da proposta se já foi enviada à Real Vida. Se foi, peçam a anulação à seguradora antes de confirmar.', $html);
             $this->assertStringNotContainsString('nada foi apagado', $html);
+            // LF-100389 (tabs): the link opens «Pessoas e RGPD».
+            $this->assertSame(route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'pessoas']), $notification->logData()['detail_url']);
 
             return true;
         });
@@ -423,7 +425,8 @@ class InsuranceRgpdErasureTest extends TestCase
             Notification::assertSentTo($user, $reminder, function ($n) use ($proposal) {
                 $html = view('emails.notifications.insurance-rgpd-erasure-reminder', ['data' => $n->logData(), 'relatedModel' => null, 'notifiable' => null])->render();
                 $this->assertStringContainsString('O prazo do RGPD está a correr', $html);
-                $this->assertStringContainsString(route('proposal.review-insurance-specific', ['id' => $proposal->id]), $html);
+                // LF-100389 (tabs): the link opens «Pessoas e RGPD».
+                $this->assertStringContainsString(route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'pessoas']), $html);
 
                 return true;
             });
