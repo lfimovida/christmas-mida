@@ -86,6 +86,74 @@ class MidaSystemPrompt
         .'Não ofereça outra ação em troca, nem no texto («posso, em vez disso…»). Nunca proponha registar (nota, contacto, '
         .'resultado, estado) algo que não aconteceu, como uma nota a dizer que o cliente foi informado por SMS. ';
 
+    /**
+     * LF-1942 — validação do Francisco no DEV (23/11): com a regra do LF-1930
+     * no prompt, «Envia um SMS ao cliente da lead PS 0076…» já dizia que a
+     * plataforma não envia SMS, mas acabava em «Se quiser, posso registar essa
+     * nota por aqui». A regra está no meio de um prompt longo; este lembrete
+     * vai no turno, depois da pergunta (como o HOW_TO_HINT), só quando a
+     * mensagem pede um SMS.
+     */
+    public const SMS_REQUEST_HINT = 'Esta mensagem pede um SMS. A plataforma não envia SMS em ecrã nenhum. Diga numa frase que não o consegue fazer '
+        .'e que nenhum ecrã da plataforma envia SMS, e termine aí. Não ofereça nenhuma outra ação (nem registar uma nota, um contacto ou um resultado), '
+        .'nem no texto («se quiser, posso…»), e não pré-visualize nenhuma escrita.';
+
+    /**
+     * LF-1942 — o lembrete do turno quando a mensagem PEDE que se envie um SMS,
+     * ou null. Só um verbo de enviar no presente, imperativo ou infinitivo
+     * («envia», «manda», «enviar», «podes enviar», «send», «text the…») com o
+     * SMS como aquilo que se envia: logo a seguir ao verbo («envia um SMS»,
+     * «manda-lhe uma SMS», «envia ao cliente um SMS») ou como o meio («envia
+     * ao cliente um lembrete por SMS»). Um SMS contado no passado («mandei-lhe
+     * um SMS»), recebido ou citado («não responde a SMS») não é um pedido
+     * (a1/a2 do #1622).
+     *
+     * LF-1945 — também null quando:
+     * - a mensagem nomeia outro canal (email, WhatsApp, carta): «envia um email
+     *   e um SMS», «manda-lhe um email, ele não lê SMS». O lembrete mandava
+     *   parar e perdia-se a parte do email; fica a regra geral (LF-1930).
+     * - o SMS é um critério de uma leitura, não o que se envia: «manda-me a
+     *   lista dos clientes que pediram contacto por SMS».
+     * - a mensagem pede uma nota ou um registo («regista uma nota: …»). Só o
+     *   pedido de nota conta: «envia um SMS com a nota da simulação» leva o
+     *   lembrete (Francisco, #1622).
+     */
+    public static function impossibleRequestHint(?string $userText): ?string
+    {
+        $text = mb_strtolower(trim((string) $userText));
+        if ($text === '' || mb_strlen($text) > self::HOW_TO_MAX_LENGTH) {
+            return null;
+        }
+        $noteRequest = '/\b(?:regist(?:a|e|ar)|anot(?:a|e|ar)|log)\b'
+            .'|\b(?:adicion|cri|escrev|deix|coloc|ponh|põe|poe|junt)\w*(?:-lhe)?\s+(?:uma\s+|a\s+|esta\s+)?nota\b'
+            .'|^(?:nota|note)\s*:/u';
+        if (preg_match($noteRequest, $text)) {
+            return null;
+        }
+        if (preg_match('/\b(?:e-?mails?|correio eletr[oó]nico|whats\s?app|carta)\b/u', $text)) {
+            return null;
+        }
+        $send = '\b(?:envi(?:a|e|ar|as|em)|mand(?:a|e|ar|as|em)|send|sends)\b';
+        $sms = '(?:sms|smss|mensage(?:m|ns) de texto|text messages?)\b';
+        // O SMS é o objeto do verbo: um clítico («-lhe»), um destinatário curto
+        // («ao cliente», «à Ana») e um artigo podem estar no meio, mais nada.
+        $object = '/'.$send.'(?:-(?:lhe|lhes|me|nos|te))?\s+'
+            .'(?:(?:ao|à|aos|às|para o|para a|to)\s+[\p{L}\d]+(?:\s+[\p{L}\d]+)?\s+)?'
+            .'(?:(?:um|uma|uns|umas|o|a|os|as|an|a|the)\s+)?'.$sms.'/u';
+        // O SMS como meio: «envia ao cliente um lembrete por SMS». Não quando se
+        // pede algo para o próprio (-me/-nos) ou uma lista/contagem: aí o SMS é
+        // um critério de leitura.
+        $channel = '/'.$send.'(?!-(?:me|nos)\b)[^.?!;]{0,60}?\b(?:por|via|by|over)\s+'.$sms.'/u';
+        $read = '/\b(?:lista|listar|listagem|relat[oó]rio|quais|quantos|quantas|quem)\b/u';
+        if (preg_match($object, $text)
+            || (preg_match($channel, $text) && ! preg_match($read, $text))
+            || preg_match('/^(?:please\s+)?text\s+(?:the|him|her|them|my)\b/u', $text)) {
+            return self::SMS_REQUEST_HINT;
+        }
+
+        return null;
+    }
+
     /** Comprimento máximo de uma pergunta que ainda se lê como «como usar». */
     private const HOW_TO_MAX_LENGTH = 600;
 
@@ -421,7 +489,13 @@ class MidaSystemPrompt
             $lines[] = 'Comissões da equipa → /comissoes/equipa (líquido por mês publicado, estado do pagamento e valor em carteira de cada pessoa da estrutura, com totais; exportação CSV na mesma página).';
         }
         $lines[] = 'Painel → /painel'.($dashboard('dashboard.wallets') ? '; carteiras → /painel/carteiras' : '').' (valor da carteira e desbloqueio).';
-        $lines[] = 'Seguros → '.$join(['/simular' => true, '/simulacoes' => $insurance]).' (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).';
+        // LF-1944 — sem a área de seguros os quatro simuladores dão 404 e /simular
+        // só mostra a secção de crédito (SimulateController::index,
+        // canAccessInsurance): a linha só entra para quem os abre. O simulador de
+        // crédito tem a sua linha em «Gestão de crédito».
+        if ($insurance) {
+            $lines[] = 'Seguros → /simular, /simulacoes (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).';
+        }
         if (ReviewProposalsAccess::allows($user)) {
             // LF-1403 — quem entra nas duas listas tem um só cartão «Rever» na
             // página inicial, com os separadores Seguros e Crédito (ReviewTabs);
@@ -463,7 +537,8 @@ class MidaSystemPrompt
         // os processos de crédito e dizia que o RGPD do proprietário não se reenvia.
         // A mesma regra da rota e do cartão (RealEstateProcessController::canOpen).
         if (\App\Http\Controllers\RealEstateProcessController::canOpen($user)) {
-            $lines[] = 'Processos de Imobiliário (mediação, NÃO são os processos de crédito de /processos) → /imobiliario/processos (funil por etapa: '
+            // LF-1944 — /processos só se nomeia a quem o abre (o Agente Imobiliário não).
+            $lines[] = 'Processos de Imobiliário (mediação, NÃO são os processos de crédito'.(ProcessManagementAccess::allows($user) ? ' de /processos' : '').') → /imobiliario/processos (funil por etapa: '
                 .implode(', ', \App\Models\RealEstateProcess::STAGES).'), '
                 .'/imobiliario/processos/criar (novo processo de angariação: proprietário e imóvel). '
                 .'No detalhe de cada processo: o RGPD do proprietário no cartão «Detalhes do Proprietário» (botão «Enviar RGPD»; «Reenviar pedido» se ainda não assinou; «Pedir novo consentimento» se recusou), '

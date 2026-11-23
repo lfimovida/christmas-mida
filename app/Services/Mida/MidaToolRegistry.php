@@ -1391,12 +1391,74 @@ class MidaToolRegistry
                 ->orWhereIn($q->getModel()->qualifyColumn('id'), $holderProcesses));
         }
 
+        // LF-1943: what get_process/canReadProcess refuse to read is not listed
+        // either. On DEV 42 «Recusado RGPD» processes were counted and took places
+        // among the N newest, then the snapshot dropped them («334; mostra-se 1»).
+        // They are still counted apart (t40/t34 #1623): /processos shows them in
+        // «Recusados RGPD», so Mida must not answer 0 for a count the screen shows.
+        $stageColumn = $query->getModel()->qualifyColumn('stage');
+        $rgpdRefusedQuery = (clone $query)->where($stageColumn, 'Recusado RGPD');
+        $query->where($stageColumn, '!=', 'Recusado RGPD');
+
+        if (filter_var($args['mine'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            // LF-1943: «os meus processos» = the /processos person filter with the
+            // user's own id (ProcessManagementController::applyConsultantNarrowing):
+            // assigned to them, or unassigned and created by them.
+            $mine = (int) $user->id;
+            foreach ([$query, $rgpdRefusedQuery] as $scoped) {
+                $scoped->where(fn ($q) => $q->where($q->getModel()->qualifyColumn('assigned_id'), $mine)
+                    ->orWhere(fn ($sub) => $sub->whereNull($sub->getModel()->qualifyColumn('assigned_id'))
+                        ->where($sub->getModel()->qualifyColumn('creator_id'), $mine)));
+            }
+        }
+
         $total = (clone $query)->count();
+        $rgpdRefused = $rgpdRefusedQuery->count();
         $limit = min(max((int) ($args['limit'] ?? 20), 1), 50);
-        $discovered = (clone $query)->orderByDesc('updated_at')->limit($limit)->get(['id']);
-        $versions = $discovered->isEmpty() ? [] : app(MidaFragmentStore::class)->snapshot($discovered->modelKeys(), $user);
-        $rows = $this->withoutWithdrawnProcesses(clone $query)->whereKey(array_keys(array_filter($versions, fn ($version) => (int) $version > 0)))
-            ->orderByDesc('updated_at')->limit($limit)->get();
+        // LF-1943: the newest first, until $limit rows pass the fragment-store
+        // snapshot and the withdrawal fence. Cutting to $limit BEFORE those
+        // filters gave «334 found; 1 shown» for «my 3 latest». Bounded scan.
+        // LF-101128: keyset paging on (updated_at, id), not an offset. A process
+        // written between two page queries moves to the top; with an offset the
+        // last row of a page slid into the next one and was listed twice (or one
+        // was skipped). Each page now starts strictly after the last row read
+        // (NULL updated_at sorts last on MySQL/MariaDB, then by id).
+        $rows = collect();
+        $versions = [];
+        $scanned = 0;
+        $page = max($limit, 20);
+        $updatedColumn = $query->getModel()->qualifyColumn('updated_at');
+        $idColumn = $query->getModel()->qualifyColumn('id');
+        $after = null;
+        while ($rows->count() < $limit && $scanned < 500) {
+            $pageQuery = (clone $query)->orderByDesc($updatedColumn)->orderByDesc($idColumn)->limit($page);
+            if ($after !== null) {
+                [$afterUpdated, $afterId] = $after;
+                $pageQuery->where(fn ($q) => $afterUpdated === null
+                    ? $q->whereNull($updatedColumn)->where($idColumn, '<', $afterId)
+                    : $q->where($updatedColumn, '<', $afterUpdated)
+                        ->orWhereNull($updatedColumn)
+                        ->orWhere(fn ($same) => $same->where($updatedColumn, $afterUpdated)->where($idColumn, '<', $afterId)));
+            }
+            $discovered = $pageQuery->get([$idColumn, $updatedColumn]);
+            if ($discovered->isEmpty()) {
+                break;
+            }
+            $scanned += $discovered->count();
+            $last = $discovered->last();
+            $after = [$last->getRawOriginal('updated_at'), (int) $last->getKey()];
+            $snapshot = app(MidaFragmentStore::class)->snapshot($discovered->modelKeys(), $user);
+            $versions += $snapshot;
+            $readable = array_keys(array_filter($snapshot, fn ($version) => (int) $version > 0));
+            if ($readable !== []) {
+                $kept = $this->withoutWithdrawnProcesses(clone $query)->whereKey($readable)
+                    ->orderByDesc($updatedColumn)->orderByDesc($idColumn)->limit($limit - $rows->count())->get();
+                $rows = $rows->concat($kept);
+            }
+            if ($discovered->count() < $page) {
+                break;
+            }
+        }
 
         $userNames = $this->userNameMap($rows);
         $screen = $this->processScreenFields($rows, $user);
@@ -1421,8 +1483,16 @@ class MidaToolRegistry
             $processVersions[$row->id] = $versions[$row->id] ?? 0;
         }
 
-        return $this->ok(['returned' => $data->count(), 'total_matching' => $total, 'processes' => $data])
-            + ['process_versions' => $processVersions];
+        $result = ['returned' => $data->count(), 'total_matching' => $total, 'processes' => $data];
+        if ($rgpdRefused > 0) {
+            // LF-1943: counted, never listed or read (canReadProcess refuses them).
+            $result['rgpd_refused_not_listed'] = $rgpdRefused;
+            $result['rgpd_refused_note'] = $rgpdRefused.' processo(s) em «Recusado RGPD» também correspondem a este pedido: '
+                .'contam no /processos (separador «Recusados RGPD»), mas a Mida não lê nem lista os dados deles. '
+                .'Se perguntarem quantos são, diga este número e indique o separador.';
+        }
+
+        return $this->ok($result) + ['process_versions' => $processVersions];
     }
 
     /**
@@ -6352,7 +6422,9 @@ class MidaToolRegistry
                             'stage' => ['type' => 'string', 'description' => 'Filtrar por etapa exata (ex.: "Documentos em validação").'],
                             'priority' => ['type' => 'string', 'enum' => ['alta', 'media', 'baixa'], 'description' => 'Filtrar por prioridade.'],
                             'search' => ['type' => 'string', 'description' => 'Procurar pelo nome de um titular ou pelo número do processo (como a pesquisa de /processos).'],
-                            'limit' => ['type' => 'integer', 'description' => 'Máx. de resultados (1-50, por omissão 20).'],
+                            'limit' => ['type' => 'integer', 'description' => 'Máx. de resultados (1-50, por omissão 20). «Os 3 mais recentes» = limit 3: a lista vem do mais recente para o mais antigo.'],
+                            // LF-1943
+                            'mine' => ['type' => 'boolean', 'description' => 'true quando o utilizador pede os SEUS processos («os meus processos»): só os atribuídos a ele, ou sem atribuição e criados por ele (o filtro de pessoa do /processos com o próprio).'],
                         ],
                     ],
                 ],
