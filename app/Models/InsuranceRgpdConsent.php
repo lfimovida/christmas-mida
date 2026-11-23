@@ -289,10 +289,23 @@ class InsuranceRgpdConsent extends Model
         return $this->send_failure_log_id === null ? null : $this->loadMissing('sendFailure')->sendFailure;
     }
 
-    /** LF-101093 — why the last send failed (the relay's message), or null when it did not fail. */
+    /**
+     * LF-101093 — why the last send failed, in the pt-PT sentence staff read
+     * (card, resend answer, bell), or null when it did not fail. The raw
+     * message stays on the log row; our own «sem destinatário» sentence is
+     * already written for staff.
+     */
     public function sendFailureReason(): ?string
     {
-        return $this->state() === 'send_failed' ? ($this->sendFailureRow()->context['error'] ?? null) : null;
+        if ($this->state() !== 'send_failed') {
+            return null;
+        }
+        $row = $this->sendFailureRow();
+        $raw = (string) ($row->context['error'] ?? '');
+
+        return $raw === self::noRecipientReason((string) ($row->context['attempted_type_key'] ?? ''))
+            ? $raw
+            : \App\Support\MailFailureReason::forStaff($raw);
     }
 
     /** LF-101093 — what a switched-off type records (and the resend answers), naming the type. */
@@ -673,6 +686,8 @@ class InsuranceRgpdConsent extends Model
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
                 'role' => self::roleOf($proposal, $consent),
+                // UX review #3: the reason as staff read it (never the raw text).
+                'reason' => $consent->sendFailureReason(),
             ], $proposal));
         } catch (\Throwable $e) {
             report($e);

@@ -1220,8 +1220,14 @@ class InsuranceProposalEmissionController extends Controller
      * é ignorado). Nunca bloqueia a submissão: o que falhar fica no histórico
      * de emails e no cartão da proposta («Reenviar pedido»).
      */
-    private function dispatchRgpdConsents(Proposal $proposal): void
+    /**
+     * LF-101093 (UX review): returns the warning for the submit toast when a
+     * request did not go out (failed, or its type switched off), else null —
+     * the submit must not read only «sucesso». Roles, never names.
+     */
+    private function dispatchRgpdConsents(Proposal $proposal): ?string
     {
+        $notSent = [];
         try {
             $proposal->unsetRelations();
             $sent = 0;
@@ -1229,6 +1235,8 @@ class InsuranceProposalEmissionController extends Controller
                 $consent = InsuranceRgpdConsent::dispatchForPerson($proposal, $person, Auth::id());
                 if ($consent->sent_at !== null) {
                     $sent++;
+                } elseif (in_array($consent->state(), ['send_failed', 'type_off'], true)) {
+                    $notSent[] = $person['role'];
                 }
             }
             if ($sent > 0) {
@@ -1239,6 +1247,12 @@ class InsuranceProposalEmissionController extends Controller
             // LF-101093: never blocks the submit, but the error tracker hears of it.
             report($e);
         }
+
+        return match (count($notSent)) {
+            0 => null,
+            1 => 'O pedido de consentimento RGPD NÃO foi enviado ('.$notSent[0].'). Abra a proposta para ver o motivo e reenviar.',
+            default => 'Os pedidos de consentimento RGPD NÃO foram enviados ('.implode(', ', $notSent).'). Abra a proposta para ver o motivo e reenviar.',
+        };
     }
 
     /**
@@ -1372,8 +1386,9 @@ class InsuranceProposalEmissionController extends Controller
             $proposalDB = $this->storeProposalInformationOnDatabase();
 
             // LF-1113 fase 1b — com a flag desligada nada disto corre (0 linhas, 0 emails).
+            $rgpdWarning = null;
             if (InsuranceRgpdConsent::enabled()) {
-                $this->dispatchRgpdConsents($proposalDB);
+                $rgpdWarning = $this->dispatchRgpdConsents($proposalDB);
                 $this->recordEmissionCcReads($proposalDB, $proposal);
             }
             // LF-1773 — the holder without an RGPD request (off with its flag).
@@ -1392,12 +1407,17 @@ class InsuranceProposalEmissionController extends Controller
                 session()->flash('proposal_submitted', true);
                 session()->flash('proposal_id', $proposalDB->id);
                 session()->flash('success', 'Proposta de seguro emitida com sucesso!');
+                // LF-101093: the global toast puts the warning first, «sucesso» below it (lib/flashToast.js).
+                if ($rgpdWarning !== null) {
+                    session()->flash('warning', $rgpdWarning);
+                }
 
                 return $this->afterIssueRedirect();
             }
 
             // For non-Inertia requests, redirect normally
-            return redirect()->route('proposal.business-sector')->with('success', 'Proposta de seguro emitida com sucesso!');
+            return redirect()->route('proposal.business-sector')->with('success', 'Proposta de seguro emitida com sucesso!')
+                ->with($rgpdWarning !== null ? ['warning' => $rgpdWarning] : []);
         } catch (\Exception $e) {
             \Log::error('Insurance proposal submission error: ' . $e->getMessage());
 
