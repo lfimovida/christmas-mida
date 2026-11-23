@@ -39,6 +39,12 @@ class MidaSmsRequestHintTest extends TestCase
             ['Send an SMS to the client of lead PS 0076'],
             ['Podes mandar-lhe uma SMS a lembrar a escritura?'],
             ['Text the client that the proposal is ready'],
+            // LF-1945: t43's probe and Francisco (#1622).
+            ['envia-lhe um sms'],
+            ['Manda SMS à Ana a confirmar'],
+            ['Envia ao cliente um lembrete por SMS'],
+            ['Envia um SMS ao cliente com a nota da simulação'],
+            ['Envia ao cliente um SMS a lembrar a escritura'],
         ];
     }
 
@@ -57,6 +63,20 @@ class MidaSmsRequestHintTest extends TestCase
             ['O cliente disse que não recebeu o SMS da Real Vida'],
             ['Regista uma nota: o cliente pediu para lhe mandar um SMS'],
             ['O SMS foi enviado?'],
+            // LF-1945: another channel named (t44, t43 #1622): the general rule handles it, the email half survives.
+            ['Envia um email e um SMS ao cliente'],
+            ['manda-lhe um email, ele não lê SMS'],
+            ['Podes mandar um email em vez de sms ao titular?'],
+            ['Envia uma mensagem por WhatsApp ao cliente, ele não lê SMS'],
+            ['Envia um e-mail ao cliente a confirmar o SMS que recebeu'],
+            // LF-1945: SMS as a read criterion, not the thing sent (Francisco #1622).
+            ['Manda-me a lista dos clientes que pediram contacto por SMS'],
+            ['Envia-me quantos clientes preferem contacto por SMS'],
+            ['Quais os clientes que pediram para ser contactados por SMS?'],
+            // t43 probe: told / note.
+            ['Enviei um SMS ao cliente ontem, regista'],
+            ['Regista uma nota: liguei e mandei SMS'],
+            ['Adiciona uma nota à lead: enviar SMS amanhã'],
         ];
     }
 
