@@ -1,6 +1,7 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import MeetingCosts from "@/Components/Mida/MeetingCosts";
 import MeetingNavigation from "@/Components/Mida/MeetingNavigation";
+import MonthlyLimit from "@/Components/Mida/MonthlyLimit";
 import { Head, router } from "@inertiajs/react";
 
 export default function MidaFinanceiroIndex({ auth, finance }) {
@@ -21,6 +22,7 @@ export default function MidaFinanceiroIndex({ auth, finance }) {
                             value={finance.from.slice(0, 7)}
                             onChange={(e) => e.target.value && router.get(route("mida-meetings.finance"), { month: e.target.value }, { preserveScroll: true })} />
                     </label>
+                    <MonthlyLimit finance={finance} />
                     <MeetingCosts finance={finance} dashboard title="Estimativa mensal de custos" />
                 </div>
             </AuthenticatedLayout>
