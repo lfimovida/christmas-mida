@@ -43,9 +43,6 @@ class InsuranceRgpdController extends Controller
     /** O grupo que gere os CCs hoje (ProposalsController::reviewInsuranceProposal → canEditCC). */
     private const MANAGE_ROLES = ['CEO', 'CreditManager', 'AdministrativeCoordinator'];
 
-    /** Quem reenvia o pedido, além do criador e do responsável (spec §4). */
-    private const RESEND_ROLES = ['CEO', 'AdministrativeCoordinator'];
-
     private const TYPES = [InsuranceRgpdConsent::PERSON_POLICYHOLDER, InsuranceRgpdConsent::PERSON_INSURED];
 
     /** Quem vê a proposta de seguro: 404/403 como o detalhe. */
@@ -67,9 +64,7 @@ class InsuranceRgpdController extends Controller
         $proposal = $this->viewableProposal($id);
         $user = Auth::user();
         abort_unless(
-            in_array($user->getRoleNames()->first(), self::RESEND_ROLES, true)
-                || (int) $proposal->creator_id === (int) $user->id
-                || (int) $proposal->assigned_id === (int) $user->id,
+            \App\Support\InsuranceRgpdResendAccess::roleAllows($user, $proposal),
             403,
             'Não tem permissão para reenviar este pedido.'
         );
@@ -179,7 +174,7 @@ class InsuranceRgpdController extends Controller
         $erasureBlocks = $consentOn && (\App\Services\Insurance\InsuranceRgpdErasure::pending($proposal) || \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal));
         $canManage = ! $hasPolicy && ! $anonymised && ! $erasureBlocks
             && (in_array($role, self::MANAGE_ROLES, true) || $isCreator);
-        $canResendRole = in_array($role, self::RESEND_ROLES, true) || $isCreator || (int) $proposal->assigned_id === (int) $user->id;
+        $canResendRole = \App\Support\InsuranceRgpdResendAccess::roleAllows($user, $proposal);
         $ocrReady = $consentOn && $editOn && $canManage && CitizenCardExtractionService::enabled();
 
         $proposal->unsetRelations();
@@ -289,12 +284,19 @@ class InsuranceRgpdController extends Controller
         }
 
         $consent = InsuranceRgpdConsent::dispatchForPerson($proposal, $person, Auth::id());
+        // Review #1: the person answered while this resend ran: nothing was sent.
+        if ($consent->signed_at !== null || $consent->rejected_at !== null) {
+            return $this->reply($request, 'Esta pessoa já respondeu ao pedido de consentimento: não é possível reenviar.', 422);
+        }
         if ($consent->sent_at === null) {
             // LF-101093: the real case, not always «confirme as Configurações».
             return $this->reply($request, match ($consent->state()) {
                 'email_invalid' => 'O pedido não saiu: o email da pessoa é inválido. Corrija o email da pessoa e reenvie.',
                 'type_off' => 'O pedido não saiu: '.lcfirst((string) ($consent->sendFailureRow()->context['error'] ?? 'o tipo de email está desligado em Admin → Definições de Email.')),
-                'send_failed' => 'O pedido não saiu. Motivo: '.$consent->sendFailureReason(),
+                // Review #3: the relay's text may quote the client's address — never to an anonymised profile.
+                'send_failed' => \App\Support\InsuranceRgpdResendAccess::anonymised(Auth::user())
+                    ? 'O pedido não saiu. Peça a quem acompanha a proposta para confirmar o motivo.'
+                    : 'O pedido não saiu. Motivo: '.$consent->sendFailureReason(),
                 default => 'O pedido não saiu: confirme as Configurações de Email.',
             }, 422);
         }

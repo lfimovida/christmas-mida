@@ -502,20 +502,32 @@ class InsuranceRgpdConsent extends Model
                 ->whereNull('superseded_at')
                 ->where($column, $person['id'])
                 ->latest('id')
+                // Review #1: accept/reject lock the consent row; locking it here
+                // too makes an answer and a resend wait for each other.
+                ->lockForUpdate()
                 ->first();
 
             if ($active && ($active->signed_at !== null || $active->rejected_at !== null)) {
                 return [$active, true];
             }
 
+            // And every write is conditional on the row still being unanswered:
+            // an answer that landed anyway is returned as it is — never
+            // superseded, never asked again.
+            $unanswered = fn () => self::whereKey($active->id)->whereNull('signed_at')->whereNull('rejected_at')->whereNull('superseded_at');
+
             if ($active && mb_strtolower(trim((string) $active->client_email)) === mb_strtolower($email)) {
-                $active->update([
+                // MySQL counts changed rows, not matched ones (same second, same
+                // values = 0): the answer is read back instead of counted.
+                $unanswered()->update([
                     'sent_at' => now(),
                     'client_email' => $email,
                     'client_name' => $person['name'],
+                    'updated_at' => now(),
                 ]);
+                $fresh = $active->fresh();
 
-                return [$active->fresh(), false];
+                return [$fresh, $fresh->signed_at !== null || $fresh->rejected_at !== null];
             }
 
             // LF-101093: the person's email changed — the request sent to the
@@ -523,7 +535,9 @@ class InsuranceRgpdConsent extends Model
             // token) and a new one goes to the new address, as credit and real
             // estate do. The wizard's CC reading is about the person, not the
             // request: it follows.
-            $active?->update(['superseded_at' => now()]);
+            if ($active && $unanswered()->update(['superseded_at' => now(), 'updated_at' => now()]) === 0) {
+                return [$active->fresh(), true];
+            }
 
             return [self::create([
                 'proposal_id' => $proposal->id,
@@ -586,7 +600,7 @@ class InsuranceRgpdConsent extends Model
         $thrown = null;
         try {
             $sent = $holder
-                ? \App\Services\Insurance\ProposalReceivedMessage::sendEmail($proposal, $holder, $consent->publicUrl(), true, $consent->client_email)
+                ? \App\Services\Insurance\ProposalReceivedMessage::sendEmailOrThrow($proposal, $holder, $consent->publicUrl(), true, $consent->client_email)
                 : EmailNotificationService::send(
                     'insurance_rgpd_consent_request',
                     [
@@ -637,7 +651,7 @@ class InsuranceRgpdConsent extends Model
             // No personal data: the relay's message may quote the address.
             report(new \RuntimeException("Insurance RGPD consent request did not go out ({$typeKey}, consent {$consent->id}, proposal {$proposal->id})"));
             if (! $wasFailing) {
-                self::notifyCreatorOfFailure($proposal, $consent->fresh());
+                self::notifyFollowUpOfFailure($proposal, $consent->fresh());
             }
         }
 
@@ -645,15 +659,17 @@ class InsuranceRgpdConsent extends Model
     }
 
     /**
-     * LF-101093 — the bell to the consultant who created the proposal when a
-     * request stops going out. Bell only (no email type: the email is what
-     * failed); names the person's role, never the person.
+     * LF-101093 — the bell when a request stops going out: to the creator if
+     * they can follow it up (open the proposal with the client's data and
+     * resend), else to the assigned user, else nobody (InsuranceRgpdResendAccess).
+     * Bell only (no email type: the email is what failed); names the person's
+     * role, never the person.
      */
-    private static function notifyCreatorOfFailure(Proposal $proposal, self $consent): void
+    private static function notifyFollowUpOfFailure(Proposal $proposal, self $consent): void
     {
         try {
-            $creator = User::find($proposal->creator_id);
-            $creator?->notify(new \App\Notifications\InsuranceRgpdRequestFailedNotification([
+            $recipient = \App\Support\InsuranceRgpdResendAccess::followUpRecipient(Proposal::find($proposal->id) ?? $proposal);
+            $recipient?->notify(new \App\Notifications\InsuranceRgpdRequestFailedNotification([
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
                 'role' => self::roleOf($proposal, $consent),

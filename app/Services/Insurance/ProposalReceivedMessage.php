@@ -102,21 +102,31 @@ final class ProposalReceivedMessage
     public static function sendEmail(Proposal $proposal, Policyholder $holder, string $url, bool $withRgpd, string $email): bool
     {
         try {
-            $data = self::data($proposal, $holder, $url, $withRgpd);
-
-            return $data['policy_issued']
-                ? EmailNotificationService::send('insurance_policy_issued_client', $data, $proposal, $email)
-                : EmailNotificationService::send(
-                    'insurance_proposal_received_client',
-                    $data,
-                    $proposal,
-                    $email
-                );
+            return self::sendEmailOrThrow($proposal, $holder, $url, $withRgpd, $email);
         } catch (\Throwable $e) {
             Log::warning('Seguro: o email «proposta recebida» falhou', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);
 
             return false;
         }
+    }
+
+    /**
+     * LF-101093 — the same send, letting an exception before the mailer (data,
+     * template) through, so InsuranceRgpdConsent::dispatchForPerson records its
+     * message as the reason, as it does for the insured persons' request.
+     */
+    public static function sendEmailOrThrow(Proposal $proposal, Policyholder $holder, string $url, bool $withRgpd, string $email): bool
+    {
+        $data = self::data($proposal, $holder, $url, $withRgpd);
+
+        return $data['policy_issued']
+            ? EmailNotificationService::send('insurance_policy_issued_client', $data, $proposal, $email)
+            : EmailNotificationService::send(
+                'insurance_proposal_received_client',
+                $data,
+                $proposal,
+                $email
+            );
     }
 
     /**
