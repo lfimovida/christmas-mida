@@ -159,7 +159,7 @@ class MidaListProcessesLatestTest extends TestCase
         $revoked = false;
         DB::listen(function ($query) use (&$pages, &$revoked, $gate, $hidden) {
             if ($revoked || $query->connectionName === 'mida_lifecycle_gate'
-                || ! preg_match('/^select (?:[`"]?proposals[`"]?\.)?[`"]?id[`"]? from [`"]?proposals[`"]?/i', $query->sql)
+                || ! preg_match('/^select (?:[`"]?proposals[`"]?\.)?[`"]?id[`"]?(?:,\s*(?:[`"]?proposals[`"]?\.)?[`"]?updated_at[`"]?)? from [`"]?proposals[`"]?/i', $query->sql)
                 || ! str_contains($query->sql, 'limit 20')) {
                 return;
             }
@@ -194,6 +194,117 @@ class MidaListProcessesLatestTest extends TestCase
         } finally {
             $gate->table('mida_process_lifecycles')->whereIn('proposal_id', $withdrawn)->delete();
         }
+    }
+
+    /**
+     * LF-101128 (Francisco + t41 on #1623): a process written between two page queries moves to the
+     * top. With offset paging the last row of page one slid into page two and was listed twice. Here
+     * page one is 20 newer processes; right after it is read 19 of them are withdrawn (so the scan goes
+     * on) and an old one is written. Keyset paging continues strictly after the last row read.
+     */
+    public function test_a_write_between_pages_does_not_list_a_process_twice(): void
+    {
+        $p = $this->fixture();
+        $newer = [];
+        foreach (range(1, 20) as $i) {
+            $newer[$i] = $this->process(sprintf('LFS.11.8%02d', $i), now()->subMinutes($i)->toDateTimeString(),
+                ['assigned_id' => $this->ceo->id, 'creator_id' => $this->ceo->id])->id;
+        }
+        $revoke = array_values(array_slice($newer, 0, 19)); // LFS.11.801..819; 820 stays readable
+        app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds(); // configures the gate connection
+        $gate = DB::connection('mida_lifecycle_gate');
+        $fired = false;
+        DB::listen(function ($query) use (&$fired, $gate, $revoke, $p) {
+            if ($fired || $query->connectionName === 'mida_lifecycle_gate'
+                || ! preg_match('/^select .* from [`"]?proposals[`"]? .*limit 20/i', $query->sql)) {
+                return;
+            }
+            $fired = true;
+            foreach ($revoke as $id) {
+                $gate->table('mida_process_lifecycles')->insert(['proposal_id' => $id, 'version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+            }
+            DB::table('proposals')->where('id', $p['mine5']->id)->update(['updated_at' => now()->addMinute()]);
+        });
+        try {
+            $data = $this->list(['mine' => true, 'limit' => 3]);
+        } finally {
+            $gate->table('mida_process_lifecycles')->whereIn('proposal_id', $revoke)->delete();
+        }
+
+        $this->assertTrue($fired, 'the write landed between the pages');
+        $numbers = array_column($data['processes'], 'number');
+        $this->assertSame($numbers, array_values(array_unique($numbers)), 'no process twice');
+        $this->assertSame(['LFS.11.820', 'LFS.11.001', 'LFS.11.002'], $numbers);
+    }
+
+    /** LF-101128: rows with no updated_at (the column is nullable) are still reached on a later page, by id. */
+    public function test_a_later_page_reaches_rows_without_updated_at(): void
+    {
+        $p = $this->fixture();
+        DB::table('proposals')->whereIn('id', array_map(fn ($k) => $p["mine{$k}"]->id, [1, 2, 3, 4, 5]))->update(['updated_at' => null]);
+        $newer = [];
+        foreach (range(1, 20) as $i) {
+            $newer[] = $this->process(sprintf('LFS.11.7%02d', $i), now()->subMinutes($i)->toDateTimeString(),
+                ['assigned_id' => $this->ceo->id, 'creator_id' => $this->ceo->id])->id;
+        }
+        app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds(); // configures the gate connection
+        $gate = DB::connection('mida_lifecycle_gate');
+        $fired = false;
+        DB::listen(function ($query) use (&$fired, $gate, $newer) {
+            if ($fired || $query->connectionName === 'mida_lifecycle_gate'
+                || ! preg_match('/^select .* from [`"]?proposals[`"]? .*limit 20/i', $query->sql)) {
+                return;
+            }
+            $fired = true;
+            foreach ($newer as $id) {
+                $gate->table('mida_process_lifecycles')->insert(['proposal_id' => $id, 'version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+            }
+        });
+        try {
+            $data = $this->list(['mine' => true, 'limit' => 3]);
+        } finally {
+            $gate->table('mida_process_lifecycles')->whereIn('proposal_id', $newer)->delete();
+        }
+
+        $this->assertTrue($fired);
+        $this->assertSame(['LFS.11.005', 'LFS.11.004', 'LFS.11.003'], array_column($data['processes'], 'number'), 'NULL last, then newest id first');
+    }
+
+    /**
+     * t40 LOW-1 #1627: a page that ENDS on a NULL updated_at row. The next page must continue by id
+     * inside the NULLs; without the id bound it re-reads the same NULL rows and the list comes back empty.
+     */
+    public function test_a_page_ending_inside_the_null_rows_continues_by_id(): void
+    {
+        $p = $this->fixture();
+        $hidden = [];
+        foreach (range(1, 25) as $i) {
+            $hidden[] = $this->process(sprintf('LFS.11.6%02d', $i), now()->toDateTimeString(),
+                ['assigned_id' => $this->ceo->id, 'creator_id' => $this->ceo->id])->id;
+        }
+        // Everything NULL: the order is id desc, so the 25 newer ids fill page one and five more of page two.
+        DB::table('proposals')->whereIn('id', [...$hidden, ...array_map(fn ($k) => $p["mine{$k}"]->id, [1, 2, 3, 4, 5])])->update(['updated_at' => null]);
+        app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds(); // configures the gate connection
+        $gate = DB::connection('mida_lifecycle_gate');
+        $fired = false;
+        DB::listen(function ($query) use (&$fired, $gate, $hidden) {
+            if ($fired || $query->connectionName === 'mida_lifecycle_gate'
+                || ! preg_match('/^select .* from [`"]?proposals[`"]? .*limit 20/i', $query->sql)) {
+                return;
+            }
+            $fired = true;
+            foreach ($hidden as $id) {
+                $gate->table('mida_process_lifecycles')->insert(['proposal_id' => $id, 'version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+            }
+        });
+        try {
+            $data = $this->list(['mine' => true, 'limit' => 3]);
+        } finally {
+            $gate->table('mida_process_lifecycles')->whereIn('proposal_id', $hidden)->delete();
+        }
+
+        $this->assertTrue($fired);
+        $this->assertSame(['LFS.11.005', 'LFS.11.004', 'LFS.11.003'], array_column($data['processes'], 'number'));
     }
 
     public function test_the_schema_offers_mine_and_says_how_to_ask_for_the_latest(): void

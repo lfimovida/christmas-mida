@@ -1418,22 +1418,43 @@ class MidaToolRegistry
         // LF-1943: the newest first, until $limit rows pass the fragment-store
         // snapshot and the withdrawal fence. Cutting to $limit BEFORE those
         // filters gave «334 found; 1 shown» for «my 3 latest». Bounded scan.
+        // LF-101128: keyset paging on (updated_at, id), not an offset. A process
+        // written between two page queries moves to the top; with an offset the
+        // last row of a page slid into the next one and was listed twice (or one
+        // was skipped). Each page now starts strictly after the last row read
+        // (NULL updated_at sorts last on MySQL/MariaDB, then by id).
         $rows = collect();
         $versions = [];
-        $offset = 0;
+        $scanned = 0;
         $page = max($limit, 20);
-        while ($rows->count() < $limit && $offset < 500) {
-            $discovered = (clone $query)->orderByDesc('updated_at')->orderByDesc($query->getModel()->qualifyColumn('id'))
-                ->offset($offset)->limit($page)->get(['id']);
+        $updatedColumn = $query->getModel()->qualifyColumn('updated_at');
+        $idColumn = $query->getModel()->qualifyColumn('id');
+        $after = null;
+        while ($rows->count() < $limit && $scanned < 500) {
+            $pageQuery = (clone $query)->orderByDesc($updatedColumn)->orderByDesc($idColumn)->limit($page);
+            if ($after !== null) {
+                [$afterUpdated, $afterId] = $after;
+                $pageQuery->where(fn ($q) => $afterUpdated === null
+                    ? $q->whereNull($updatedColumn)->where($idColumn, '<', $afterId)
+                    : $q->where($updatedColumn, '<', $afterUpdated)
+                        ->orWhereNull($updatedColumn)
+                        ->orWhere(fn ($same) => $same->where($updatedColumn, $afterUpdated)->where($idColumn, '<', $afterId)));
+            }
+            $discovered = $pageQuery->get([$idColumn, $updatedColumn]);
             if ($discovered->isEmpty()) {
                 break;
             }
-            $offset += $page;
+            $scanned += $discovered->count();
+            $last = $discovered->last();
+            $after = [$last->getRawOriginal('updated_at'), (int) $last->getKey()];
             $snapshot = app(MidaFragmentStore::class)->snapshot($discovered->modelKeys(), $user);
             $versions += $snapshot;
-            $kept = $this->withoutWithdrawnProcesses(clone $query)->whereKey(array_keys(array_filter($snapshot, fn ($version) => (int) $version > 0)))
-                ->orderByDesc('updated_at')->orderByDesc($query->getModel()->qualifyColumn('id'))->limit($limit - $rows->count())->get();
-            $rows = $rows->concat($kept);
+            $readable = array_keys(array_filter($snapshot, fn ($version) => (int) $version > 0));
+            if ($readable !== []) {
+                $kept = $this->withoutWithdrawnProcesses(clone $query)->whereKey($readable)
+                    ->orderByDesc($updatedColumn)->orderByDesc($idColumn)->limit($limit - $rows->count())->get();
+                $rows = $rows->concat($kept);
+            }
             if ($discovered->count() < $page) {
                 break;
             }
