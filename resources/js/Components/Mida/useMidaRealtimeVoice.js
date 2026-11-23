@@ -231,6 +231,17 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             // LF-101111: the server's id for this session (tool sources + saved turns).
             id: null,
         };
+        // LF-1919 (t34): a failed transcription said nothing about why (the DEV case was a
+        // missing deployment). The code and Azure's message go to the console and, once per
+        // session, to the server log; never the audio or any words of the person.
+        const reportTranscriptionFailure = (failure) => {
+            const code = String(failure?.code ?? "").slice(0, 100);
+            const message = String(failure?.message ?? "").slice(0, 300);
+            console.warn("[Mida voz] transcrição falhou", code || "(sem código)", message);
+            if (session.transcriptionReported) return;
+            session.transcriptionReported = true;
+            window.axios.post(apiUrl(REPORT_URL), { kind: "transcription_failed", code, message }, { timeout: SESSION_REQUEST_TIMEOUT_MS }).catch(() => {});
+        };
         // MIDA_REALTIME_FALLBACK=speech: hand over to today's speech chain instead of failing.
         // WebRTC never came up after a good mint: tell the server's breaker (it counts
         // one report per person per cooldown), whatever the fallback setting.
@@ -267,6 +278,9 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             session.manual = data.turn_detection === "none";
             session.transcription = data.transcription !== false;
             session.speech = data.speech === "azure" && speakerRef.current?.speakNext ? "azure" : "realtime";
+            // LF-1919: the Azure voice fetches its token and SDK now, while the person is
+            // still speaking, not when the first sentence of the answer is already waiting.
+            if (session.speech === "azure") speakerRef.current?.prewarm?.();
             session.hybrid = createHybridSpeech((sentence) => {
                 if (sessionRef.current !== session) return false;
                 if (speakerRef.current?.speakNext?.(sentence) === false) return false;
@@ -348,7 +362,10 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                     const body = transcriptionUsagePayload(usage);
                     if (body) window.axios.post(apiUrl(USAGE_URL), body, { timeout: session.toolTimeoutMs }).catch(() => {});
                 },
-                onUserTranscriptFailed: (id) => onMessageRef.current?.({ ...userTurnMessage(id, "failed"), sessionId: session.id }),
+                onUserTranscriptFailed: (id, failure) => {
+                    onMessageRef.current?.({ ...userTurnMessage(id, "failed"), sessionId: session.id });
+                    reportTranscriptionFailure(failure);
+                },
                 // Barge-in: the person talks over her.
                 onSpeechStarted: () => {
                     if (speakingRef.current || session.turn.responseActive) cancelSpeech();
@@ -447,6 +464,8 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
     // Typed answers are not re-voiced by the realtime model (see the header).
     const speak = useCallback(() => {}, []);
     const speakNext = useCallback(() => {}, []);
+    // Same surface as the Azure voice: there is nothing to warm up here.
+    const prewarm = useCallback(() => {}, []);
 
     // Unmount: release the microphone and the peer.
     useEffect(() => () => closeSession(), [closeSession]);
@@ -463,6 +482,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         speak,
         speakNext,
         cancelSpeech,
+        prewarm,
         speakerIdle,
     };
 }

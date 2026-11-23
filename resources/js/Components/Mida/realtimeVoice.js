@@ -390,7 +390,7 @@ export function createTurnSaver(save) {
  * events are ignored (the API sends many more than we use).
  *
  * @param {object} h handlers: onResponseCreated, onResponseDone(id, usage), onAssistantDelta(id, delta),
- *   onAssistantDone(id, text), onUserCommitted(id), onUserTranscript(id, text), onUserTranscriptFailed(id),
+ *   onAssistantDone(id, text), onUserCommitted(id), onUserTranscript(id, text), onUserTranscriptFailed(id, { code, message }),
  *   onSpeechStarted, onSpeechStopped,
  *   onAudioStarted, onAudioStopped, onFunctionCall({ callId, name, arguments }), onError(message)
  */
@@ -422,7 +422,7 @@ export function createRealtimeDispatcher(h) {
                 call("onUserTranscript", evt.item_id ?? "u", String(evt.transcript ?? "").trim(), evt.usage ?? null);
                 break;
             case "conversation.item.input_audio_transcription.failed":
-                call("onUserTranscriptFailed", evt.item_id ?? "u");
+                call("onUserTranscriptFailed", evt.item_id ?? "u", { code: evt.error?.code ?? evt.error?.type ?? null, message: evt.error?.message ?? null });
                 break;
             case "input_audio_buffer.speech_started":
                 call("onSpeechStarted");

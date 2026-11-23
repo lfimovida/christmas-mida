@@ -257,7 +257,24 @@ class MidaController extends Controller
         if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
             return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
         }
-        $request->validate(['kind' => 'required|string|in:webrtc_failed']);
+        $validated = $request->validate([
+            'kind' => 'required|string|in:webrtc_failed,transcription_failed',
+            'code' => 'nullable|string|max:100',
+            'message' => 'nullable|string|max:300',
+        ]);
+
+        // LF-1919 (t34 23/11): the person's words were not transcribed. Azure's code and
+        // message say why (a missing deployment on DEV); they carry no audio and no words
+        // of the person. Logged only: a transcription failure is not a broken session, so
+        // it never counts toward the breaker that switches the realtime voice off.
+        if ($validated['kind'] === 'transcription_failed') {
+            Log::warning('Mida realtime transcription failed', [
+                'code' => $validated['code'] ?? null,
+                'message' => $validated['message'] ?? null,
+            ]);
+
+            return response()->json(['counted' => false]);
+        }
 
         $counted = app(MidaRealtimeBreaker::class)->reportClientFailure((int) $request->user()->id);
         Log::info('Mida realtime client failure', ['kind' => 'webrtc_failed', 'counted' => $counted]);
