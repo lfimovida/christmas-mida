@@ -193,6 +193,9 @@ class InsuranceRgpdController extends Controller
                 'id' => $person['id'],
                 'role' => $person['role'],
                 'state' => $state,
+                // LF-101093: why the last send failed (the relay's message, which
+                // may quote the address): never to the anonymised view.
+                'send_failure' => $anonymised ? null : $consent?->sendFailureReason(),
                 'sent_at' => $anonymised ? null : $consent?->sent_at?->format('d/m/Y, H:i'),
                 'signed_at' => $anonymised ? null : $consent?->signed_at?->format('d/m/Y, H:i'),
                 'rejected_at' => $anonymised ? null : $consent?->rejected_at?->format('d/m/Y, H:i'),
@@ -215,7 +218,7 @@ class InsuranceRgpdController extends Controller
                         $anonymised ? null : $consent->emissionCcRead()['date'] ?? null,
                         $consent->contestCopyState(),
                     ) : null,
-                'can_resend' => $consentOn && $canResendRole && ! $anonymised && ! $erasureBlocks && in_array($state, ['none', 'pending', 'sent'], true),
+                'can_resend' => $consentOn && $canResendRole && ! $anonymised && ! $erasureBlocks && in_array($state, ['none', 'pending', 'sent', 'send_failed', 'type_off'], true),
                 'can_edit' => $editOn && $canManage,
                 'cc_document_id' => null,
                 'can_read_cc' => false,
@@ -287,9 +290,13 @@ class InsuranceRgpdController extends Controller
 
         $consent = InsuranceRgpdConsent::dispatchForPerson($proposal, $person, Auth::id());
         if ($consent->sent_at === null) {
-            return $this->reply($request, $consent->hasValidEmail()
-                ? 'O pedido não saiu: confirme as Configurações de Email.'
-                : 'O pedido não saiu: o email da pessoa é inválido. Corrija o email da pessoa e reenvie.', 422);
+            // LF-101093: the real case, not always «confirme as Configurações».
+            return $this->reply($request, match ($consent->state()) {
+                'email_invalid' => 'O pedido não saiu: o email da pessoa é inválido. Corrija o email da pessoa e reenvie.',
+                'type_off' => 'O pedido não saiu: '.lcfirst((string) ($consent->sendFailureRow()->context['error'] ?? 'o tipo de email está desligado em Admin → Definições de Email.')),
+                'send_failed' => 'O pedido não saiu. Motivo: '.$consent->sendFailureReason(),
+                default => 'O pedido não saiu: confirme as Configurações de Email.',
+            }, 422);
         }
         InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD reenviado: '.($person['role'] ?? 'uma pessoa'));
 

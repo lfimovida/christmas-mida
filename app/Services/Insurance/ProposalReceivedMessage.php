@@ -73,17 +73,12 @@ final class ProposalReceivedMessage
     /** The pending failure row of this type for this address, as «id:attempts» (null = none). */
     private static function failureMark(Proposal $proposal, string $email): ?string
     {
-        $row = ProposalEmailLog::pendingFor($proposal)->first(
-            fn (ProposalEmailLog $r) => ($r->context['attempted_type_key'] ?? null) === self::TYPE
-                && mb_strtolower((string) $r->recipient_email) === mb_strtolower($email)
-        );
+        $row = ProposalEmailLog::openFailure($proposal, self::TYPE, $email);
 
         return $row ? $row->id . ':' . ($row->context['attempts'] ?? 1) : null;
     }
 
     public const TYPE_OFF_REASON = 'O email «proposta recebida» não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.';
-
-    public const POLICY_TYPE_OFF_REASON = 'O email «apólice emitida» não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.';
 
     /**
      * LF-101106 — the policy behind the variant: only the RGPD variant (the one
@@ -98,12 +93,6 @@ final class ProposalReceivedMessage
     public static function typeFor(Proposal $proposal, bool $withRgpd): string
     {
         return self::policy($proposal, $withRgpd) ? self::POLICY_TYPE : self::TYPE;
-    }
-
-    /** What a send of this type that did not go out (type off, no recipient) records. */
-    public static function offReason(string $type): string
-    {
-        return $type === self::POLICY_TYPE ? self::POLICY_TYPE_OFF_REASON : self::TYPE_OFF_REASON;
     }
 
     /**

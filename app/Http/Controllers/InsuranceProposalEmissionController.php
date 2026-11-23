@@ -1236,6 +1236,8 @@ class InsuranceProposalEmissionController extends Controller
             }
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Pedidos de consentimento RGPD do seguro não enviados (não bloqueia): '.$e->getMessage());
+            // LF-101093: never blocks the submit, but the error tracker hears of it.
+            report($e);
         }
     }
 
