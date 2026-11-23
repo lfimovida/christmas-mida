@@ -105,6 +105,21 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email',
                 ],
             ],
+            // LF-101106 — its policy variant («Reenviar pedido» after issue); also in migration 2026_11_23_120000.
+            [
+                'key' => 'insurance_policy_issued_client',
+                'name' => 'Seguros — Apólice Emitida: Falta um Passo (Cliente)',
+                'description' => 'Email (e WhatsApp, com o modelo aprovado na Meta) ao tomador quando o pedido é reenviado depois de emitida a apólice: um só link para confirmar os dados e autorizar o seu tratamento, e escolher como prefere ser contactado.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
             [
                 'key' => 'insurance_contact_refused_all',
                 'name' => 'Seguros — Cliente Recusou Todas as Formas de Contacto (Notificação ao Consultor)',

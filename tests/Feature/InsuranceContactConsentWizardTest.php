@@ -30,6 +30,10 @@ class InsuranceContactConsentWizardTest extends TestCase
 
     private User $consultant;
 
+    /** LF-101106 — the policy variant's type, and its notification (a string: it may not exist yet). */
+    private const POLICY_TYPE = 'insurance_policy_issued_client';
+    private const POLICY_NOTIFICATION = 'App\\Notifications\\InsurancePolicyIssuedClientNotification';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -417,8 +421,10 @@ class InsuranceContactConsentWizardTest extends TestCase
                 ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
                 ->assertOk();
 
-            Notification::assertSentOnDemandTimes(InsuranceProposalReceivedClientNotification::class, 1);
-            Notification::assertSentOnDemand(InsuranceProposalReceivedClientNotification::class, function ($n, $c, $notifiable) use ($consent, $case) {
+            // Its own type (Admin → Definições de Email), never the «proposta recebida» one.
+            Notification::assertNotSentTo(new \Illuminate\Notifications\AnonymousNotifiable, InsuranceProposalReceivedClientNotification::class);
+            Notification::assertSentOnDemandTimes(self::POLICY_NOTIFICATION, 1);
+            Notification::assertSentOnDemand(self::POLICY_NOTIFICATION, function ($n, $c, $notifiable) use ($consent, $case) {
                 $mail = $n->toMail($notifiable);
                 $text = $this->mailText($n, $notifiable);
                 $this->assertSame('A tua apólice de seguro — falta um passo', $mail->subject, $case);
@@ -430,6 +436,111 @@ class InsuranceContactConsentWizardTest extends TestCase
                 return $notifiable->routes['mail'] === $consent->client_email;
             });
         }
+    }
+
+    /** LF-101106 — the policy variant's own Email Settings row: on, to the client, «Email» only until Meta approves the template. */
+    public function test_the_policy_variant_has_its_own_email_settings_row_on_and_email_only(): void
+    {
+        $type = \App\Models\EmailNotificationType::where('key', self::POLICY_TYPE)->first();
+        $this->assertNotNull($type, 'the type exists after the migrations');
+        $this->assertTrue((bool) $type->is_active);
+        $this->assertSame('Seguros — Apólice Emitida: Falta um Passo (Cliente)', $type->name);
+        $this->assertSame('proposals', $type->category);
+        $this->assertTrue((bool) $type->setting->is_enabled, 'the resend after issue still goes out by email');
+        $this->assertSame('user_related', $type->setting->recipient_type);
+        $this->assertSame('form_email', $type->setting->user_related_field);
+        $this->assertSame('email', $type->setting->channel);
+        $this->assertContains(self::POLICY_TYPE, \App\Models\EmailNotificationType::CLIENT_FACING_KEYS);
+        $this->assertSame(self::POLICY_TYPE, config('services.whatsapp.templates.' . self::POLICY_TYPE), 'listed for Meta, mapped by its own name');
+    }
+
+    /** LF-101106 — the resend after issue sends the policy template, from the insurance sender, with the policy number. */
+    public function test_reenviar_pedido_after_issue_sends_the_policy_whatsapp_template(): void
+    {
+        $this->rgpdOn();
+        $this->whatsAppOn();
+        $this->policyWhatsAppOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        $this->makePolicyFor($consent->proposal_id, 'RV04/123456');
+        // The faked Meta answers every send with the same id: the submit's row gives it up (ids are unique).
+        WhatsAppMessage::query()->update(['wa_message_id' => 'wamid.submit']);
+
+        $this->actingAs($this->consultant)
+            ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
+            ->assertOk();
+
+        Http::assertSentCount(2);
+        $sent = Http::recorded()->map(fn ($pair) => $pair[0])->last();
+        $components = collect($sent['template']['components']);
+        $this->assertStringContainsString('/insurance-sender-id/messages', $sent->url());
+        $this->assertSame('lf_insurance_policy_issued', $sent['template']['name']);
+        $this->assertSame([
+            ['type' => 'text', 'text' => 'Diana'],
+            ['type' => 'text', 'text' => 'Seguro de Vida Pleno'],
+            ['type' => 'text', 'text' => 'Nº RV04/123456'],
+        ], $components->firstWhere('type', 'body')['parameters']);
+        $this->assertSame([
+            'type' => 'button', 'sub_type' => 'url', 'index' => '0',
+            'parameters' => [['type' => 'text', 'text' => 'rgpd-seguro/' . $consent->token]],
+        ], $components->firstWhere('type', 'button'));
+
+        $row = WhatsAppMessage::latest('id')->first();
+        $this->assertSame(self::POLICY_TYPE, $row->type_key);
+        $this->assertSame('sent', $row->status);
+        // The history keeps the template text exactly as L&F submits it to Meta (the holder email's text).
+        $this->assertSame('Olá Diana, a tua apólice de Seguro de Vida Pleno (Nº RV04/123456) já está emitida. Para a gerirmos junto da seguradora, confirma os teus dados e diz-nos como preferes ser contactado.', $row->body);
+    }
+
+    /** LF-101106 — until the policy template is approved and routed: no WhatsApp at all (never the proposal one), the email still goes. */
+    public function test_while_the_policy_template_is_not_routed_only_the_email_goes(): void
+    {
+        $this->rgpdOn();
+        $this->whatsAppOn(); // «proposta recebida» routed through WhatsApp; the policy row keeps its default «Email»
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => true]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        $this->makePolicyFor($consent->proposal_id, 'RV04/123456');
+        $resend = fn () => $this->actingAs($this->consultant)
+            ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
+            ->assertOk();
+
+        $resend();
+        Http::assertSentCount(1); // the submit's only
+        $this->assertSame(1, WhatsAppMessage::count());
+        Notification::assertSentOnDemandTimes(self::POLICY_NOTIFICATION, 1);
+
+        // Routed through WhatsApp but no template mapped: refused before Meta, nothing on the ledger.
+        $this->policyWhatsAppOn();
+        config(['services.whatsapp.templates.' . self::POLICY_TYPE => null]);
+        $resend();
+        Http::assertSentCount(1);
+        $this->assertSame(1, WhatsAppMessage::count());
+        Notification::assertSentOnDemandTimes(self::POLICY_NOTIFICATION, 2);
+    }
+
+    /** LF-101106 — the policy row switched off: the resend says the request did not go out, recorded with its own reason. */
+    public function test_the_policy_type_switched_off_fails_the_resend_with_its_reason(): void
+    {
+        $this->rgpdOn();
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $this->consultant->forceFill(['can_access_insurance' => true])->save();
+        $this->makePolicyFor($consent->proposal_id, 'RV04/123456');
+        \App\Models\EmailNotificationSetting::whereHas('notificationType', fn ($q) => $q->where('key', self::POLICY_TYPE))->update(['is_enabled' => false]);
+
+        $this->actingAs($this->consultant)
+            ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $consent->proposal_id, 'type' => 'policyholder', 'personId' => $consent->policyholder_id]))
+            ->assertStatus(422)->assertJsonFragment(['message' => 'O pedido não saiu: confirme as Configurações de Email.']);
+
+        $rows = \App\Models\ProposalEmailLog::where('email_type_key', \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->get()
+            ->filter(fn ($r) => ($r->context['attempted_type_key'] ?? null) === self::POLICY_TYPE);
+        $this->assertCount(1, $rows);
+        $this->assertSame('O email «apólice emitida» não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.', $rows->first()->context['error']);
     }
 
     // ---- «Carregar CC» block (§2) -------------------------------------------
@@ -868,6 +979,14 @@ class InsuranceContactConsentWizardTest extends TestCase
     private function rgpdOn(): void
     {
         config(['services.insurance_rgpd.consent_enabled' => true]);
+    }
+
+    /** LF-101106 — the policy variant's template mapped and its row routed through WhatsApp. */
+    private function policyWhatsAppOn(): void
+    {
+        config(['services.whatsapp.templates.' . self::POLICY_TYPE => 'lf_insurance_policy_issued']);
+        \App\Models\EmailNotificationSetting::whereHas('notificationType', fn ($q) => $q->where('key', self::POLICY_TYPE))
+            ->update(['channel' => 'both']);
     }
 
     /** WhatsApp on, the type routed through it, Meta faked; the insurance sender is its own id. */

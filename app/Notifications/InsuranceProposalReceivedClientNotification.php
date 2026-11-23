@@ -11,10 +11,7 @@ class InsuranceProposalReceivedClientNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        // LF-101106 — «Reenviar pedido» after the policy was issued.
-        return ! empty($this->data['policy_issued'])
-            ? 'A tua apólice de seguro — falta um passo'
-            : 'A tua proposta de seguro foi recebida — falta um passo';
+        return 'A tua proposta de seguro foi recebida — falta um passo';
     }
 
     protected function getView(): string

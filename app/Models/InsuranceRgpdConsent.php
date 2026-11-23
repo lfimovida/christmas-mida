@@ -494,11 +494,12 @@ class InsuranceRgpdConsent extends Model
         $holder = $person['type'] === self::PERSON_POLICYHOLDER && ClientContactConsent::insuranceEnabled()
             ? Policyholder::find($person['id'])
             : null;
-        $typeKey = $holder ? \App\Services\Insurance\ProposalReceivedMessage::TYPE : 'insurance_rgpd_consent_request';
+        // LF-101106: after issue, the holder's message is the policy variant (its own type).
+        $typeKey = $holder ? \App\Services\Insurance\ProposalReceivedMessage::typeFor($proposal, true) : 'insurance_rgpd_consent_request';
         if ($holder) {
             // Independent of the email: a holder whose email fails can still
             // be reached on WhatsApp when they said «Sim».
-            \App\Services\Insurance\ProposalReceivedMessage::sendWhatsApp($proposal, $holder, $consent->publicUrl());
+            \App\Services\Insurance\ProposalReceivedMessage::sendWhatsApp($proposal, $holder, $consent->publicUrl(), true);
         }
 
         if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -551,7 +552,7 @@ class InsuranceRgpdConsent extends Model
                 $consent->client_email,
                 $consent->client_name,
                 $holder
-                    ? \App\Services\Insurance\ProposalReceivedMessage::TYPE_OFF_REASON
+                    ? \App\Services\Insurance\ProposalReceivedMessage::offReason($typeKey)
                     : 'O pedido de consentimento RGPD não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.'
             );
         }
