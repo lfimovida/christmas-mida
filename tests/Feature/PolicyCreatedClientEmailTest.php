@@ -389,4 +389,79 @@ class PolicyCreatedClientEmailTest extends TestCase
         $this->assertTrue(EmailNotificationService::isEnabled('policy_created_client'));
         $this->assertFalse(EmailNotificationService::isEnabled('funding_deeded_client'));
     }
+
+    // ---- LF-101130: the staff «Proposta Aprovada» email ------------------
+
+    private function approve(\App\Models\Proposal $proposal, \App\Models\ProposalStatus $approved, string $number): void
+    {
+        $this->actingAs($this->reviewer())
+            ->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id]), [
+                'new_status'        => $approved->id,
+                'base_api'          => 100,
+                'complementary_api' => 0,
+                'number'            => $number,
+                'notes'             => 'Aprovada em teste.',
+            ])
+            ->assertRedirect();
+    }
+
+    private function seedApprovedType(): void
+    {
+        $type = EmailNotificationType::updateOrCreate(
+            ['key' => 'proposal_approved'],
+            ['name' => 'Proposta Aprovada', 'description' => 'teste', 'category' => 'proposals', 'is_active' => true]
+        );
+        EmailNotificationSetting::updateOrCreate(
+            ['email_notification_type_id' => $type->id],
+            [
+                'is_enabled'         => true,
+                'recipient_type'     => 'emails',
+                'recipient_roles'    => [],
+                'recipient_emails'   => ['equipa.teste@example.invalid'],
+                'include_supervisor' => false,
+                'include_assigned'   => false,
+            ]
+        );
+    }
+
+    /**
+     * On an insurance approval the policy is issued in the same click, yet the
+     * staff email said «Os próximos passos (emissão da apólice e agendamento)
+     * seguem na plataforma.».
+     */
+    public function test_insurance_approval_email_says_the_policy_was_issued(): void
+    {
+        Notification::fake();
+        $this->seedType();
+        $this->seedApprovedType();
+        [$proposal, $approved] = $this->makeInsuranceProposalReadyForApproval();
+
+        $this->approve($proposal, $approved, '700004');
+
+        $html = null;
+        Notification::assertSentOnDemand(
+            \App\Notifications\ProposalApprovedNotification::class,
+            function ($notification, $channels, $notifiable) use (&$html) {
+                $html = (string) $notification->toMail($notifiable)->render();
+
+                return $notifiable->routes['mail'] === 'equipa.teste@example.invalid';
+            }
+        );
+
+        $this->assertStringContainsString('A apólice <strong>RV01/700004</strong> já foi emitida.', $html);
+        $this->assertStringNotContainsString('Os próximos passos', $html);
+    }
+
+    /** Financing approvals send the same email without a policy: unchanged. */
+    public function test_approval_email_without_a_policy_keeps_the_next_steps_sentence(): void
+    {
+        $html = view('emails.notifications.proposal-approved', [
+            'data'         => ['proposal_id' => 1, 'proposal_number' => '#1', 'status' => 'Aprovada'],
+            'relatedModel' => null,
+            'notifiable'   => null,
+        ])->render();
+
+        $this->assertStringContainsString('Os próximos passos (emissão da apólice e agendamento) seguem na plataforma.', $html);
+        $this->assertStringNotContainsString('já foi emitida', $html);
+    }
 }
