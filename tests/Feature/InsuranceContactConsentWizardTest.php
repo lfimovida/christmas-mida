@@ -698,6 +698,36 @@ class InsuranceContactConsentWizardTest extends TestCase
     }
 
     /**
+     * LF-101108 × LF-101116 — «Aceito» continued from the both-«Não» warning (the warning sits in the
+     * answer form): a missing or wrong NIF records nothing and signs nothing; the right one cancels the
+     * proposal, and the consent is not signed on a cancelled proposal.
+     */
+    public function test_aceito_with_both_no_needs_the_holders_nif_and_never_signs(): void
+    {
+        $this->rgpdOn();
+        \App\Models\ProposalStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'insurance-cancelled', 'business_sector_id' => 1]);
+        $this->startWizard(firstInsured: true, upTo: 'proposal.insurance-cc-upload', holderConsent: ['contact_consent_whatsapp' => false]);
+        $this->post(route('proposal.insurance-submit'))->assertRedirect();
+        $consent = InsuranceRgpdConsent::sole();
+        $holder = Policyholder::sole();
+        $rows = ClientContactConsent::count();
+        $none = ['email' => false, 'whatsapp' => false, 'confirm_none' => true];
+
+        foreach (['missing' => [], 'mismatch' => ['nif' => '999999990']] as $outcome => $nif) {
+            $this->postJson(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => $none + $nif])
+                ->assertStatus(422)->assertJsonPath('errors.contact_nif.0', \App\Services\Insurance\ContactPreferences::NIF_MESSAGES['formal'][$outcome]);
+            $this->assertTrue($consent->fresh()->isPending(), "{$outcome}: nothing signed");
+            $this->assertSame($rows, ClientContactConsent::count(), "{$outcome}: nothing recorded");
+            $this->assertFalse(\App\Services\Insurance\ContactPreferences::isCancelled(\App\Models\Proposal::find($consent->proposal_id)), "{$outcome}: not cancelled");
+        }
+
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true, 'contact' => $none + ['nif' => (string) $holder->taxpayer_number]])
+            ->assertRedirect(route('public.insurance-rgpd.show', ['token' => $consent->token]));
+        $this->assertTrue(\App\Services\Insurance\ContactPreferences::isCancelled(\App\Models\Proposal::find($consent->proposal_id)), 'the right NIF cancels the proposal');
+        $this->assertFalse($consent->fresh()->isSigned(), 'and signs nothing on the cancelled proposal');
+    }
+
+    /**
      * LF-1923 — «Aceito» with the section untouched sends the starting answers:
      * they are recorded as the client's own, and the proposal card stops saying
      * «Sem resposta do cliente».
