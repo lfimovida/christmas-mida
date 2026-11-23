@@ -291,6 +291,21 @@ class MidaUnanchoredArgumentsPurgeTest extends TestCase
         }
     }
 
+    /** LF-101144 (a2 t41) — a consent of nobody on the process now (holder removed) without a NIF: no proof for anyone. */
+    public function test_an_orphan_consent_without_a_nif_leaves_the_namesake_unproven(): void
+    {
+        $user = $this->staff('CEO', 'credit-orphan@synthetic.test');
+        $service = app(MidaToolEvidence::class);
+        [$proposal] = $this->creditProcess($user, 'LF-CREDIT-ORPHAN', 'Synthetic Orphan Holder', '245678913');
+        (new \App\Models\ProposalRgpdConsent())->forceFill(['proposal_id' => $proposal->id, 'client_name' => 'Synthetic Removed Second', 'client_email' => 'removed.second@cliente.test',
+            'client_nif' => null, 'token' => bin2hex(random_bytes(16)), 'sent_at' => now()->subDay()])->save();
+        $receipt = $service->capture('search_user_manual', ['name' => 'Synthetic Orphan Holder', 'nif' => '298765432'], ['ok' => true, 'content' => '{"passages":[]}'], $user, $service->manualStamp());
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $id = $chat->messages()->create(['role' => 'assistant', 'content' => 'DERIVED', 'tool_calls' => ['tool_evidence' => [$receipt]]])->id;
+
+        $this->assertContains($id, RgpdConsentWithdrawalService::midaPurgePlan($proposal->fresh())['argument_message_ids']);
+    }
+
     /**
      * LF-101119 (a2 MED-1) — proof is per field group: another person's
      * identifier elsewhere in the call, a number in free text, or a group with

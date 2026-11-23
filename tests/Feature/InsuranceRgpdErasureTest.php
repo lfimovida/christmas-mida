@@ -542,6 +542,23 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertNull(DB::table('mida_messages')->where('id', $call->id)->value('tool_calls'));
     }
 
+    /** LF-101144 (a2 t41) — a consent name that matches no person on the proposal is a person without a NIF: no proof. */
+    public function test_a_consent_name_matching_no_person_leaves_the_namesake_unproven(): void
+    {
+        $proposal = $this->threePeople();
+        $chat = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Nova conversa']);
+        $receipt = Crypt::encryptString(json_encode(['tool' => 'start_insurance_proposal', 'kind' => 'preview', 'owner' => $this->consultant->id,
+            'args' => ['name' => 'Tiago Tomador', 'taxpayer_number' => '299999999'], 'process_ids' => [], 'lead_ids' => []]));
+        $call = $chat->messages()->create(['role' => 'assistant', 'content' => 'Talvez dele.', 'tool_calls' => ['tool_evidence' => [$receipt]]]);
+
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
+        // The record was renamed since the consent: the consent's name is nobody's now.
+        $this->assertSame(1, \App\Models\Policyholder::where('name', 'Tiago Tomador')->update(['name' => 'Tiago Renomeado']));
+        $this->erase($proposal)->assertOk();
+
+        $this->assertSame('Removido', DB::table('mida_messages')->where('id', $call->id)->value('content'));
+    }
+
     /** LF-1953: the real tool's answer and its receipt, as the chat stores them. */
     private function midaInsuranceList(): array
     {
