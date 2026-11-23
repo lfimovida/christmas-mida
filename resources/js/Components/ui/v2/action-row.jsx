@@ -7,7 +7,9 @@ import { ActionButton } from "./action-button";
 // onde a coisa se faz («Apanhar», «Abrir», «Validar»…).
 //
 // `href` → <Link> do Inertia (navega); `onAction` → <button>. Sem nenhum dos
-// dois não há botão (a linha fica só informativa). O nome acessível do botão
+// dois não há botão (a linha fica só informativa). No telemóvel o botão tem
+// 44 px de altura (alvo de toque, LF-1687); a partir de `sm` os 32 px do Figma.
+// O nome acessível do botão
 // junta o rótulo e o título («Apanhar: Nuno Batista · lead nova no centro»),
 // porque numa lista de cinco «Abrir» o rótulo sozinho não diz qual.
 

@@ -41,6 +41,9 @@ yarn-error.log
 /test-results/
 /blob-report/
 
+# macOS Finder metadata (Vitor 20/10: storage/framework/.DS_Store kept showing up)
+.DS_Store
+
 # App móvel (LF-100395): chaves de assinatura nunca entram no repositório
 *.keystore
 *.jks

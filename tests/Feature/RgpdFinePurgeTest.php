@@ -152,6 +152,52 @@ class RgpdFinePurgeTest extends TestCase
     }
 
     /**
+     * LF-1712 — as entradas de agenda do processo (o título é escrito pela
+     * equipa e pode nomear o cliente) saem com a retirada; as de outros
+     * registos ficam.
+     */
+    public function test_withdrawal_deletes_the_agenda_entries_of_the_process_only(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $owner = $proposal->creator_id;
+        $base = ['owner_user_id' => $owner, 'type' => 'reuniao', 'starts_at' => now(), 'source' => 'manual', 'status' => 'confirmada'];
+        \App\Models\AgendaEntry::create($base + ['title' => 'Reunião com a Joana Martins', 'subject_type' => 'processo', 'subject_id' => $proposal->id]);
+        $otherProcess = \App\Models\AgendaEntry::create($base + ['title' => 'Outro processo', 'subject_type' => 'processo', 'subject_id' => $proposal->id + 1000]);
+        $sameIdLead = \App\Models\AgendaEntry::create($base + ['title' => 'Lead com o mesmo id', 'subject_type' => 'lead', 'subject_id' => $proposal->id]);
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        $this->assertEqualsCanonicalizing(
+            [$otherProcess->id, $sameIdLead->id],
+            \App\Models\AgendaEntry::pluck('id')->all(),
+            'as entradas de agenda do processo não podem sobreviver à retirada de consentimento',
+        );
+    }
+
+    /**
+     * LF-1712 (t44 a2 on #1540) — a lead que originou o processo é anonimizada
+     * na retirada; as entradas de agenda dessa lead (o título pode nomear a
+     * pessoa) saem também. As de uma lead de outro processo ficam.
+     */
+    public function test_withdrawal_deletes_the_agenda_entries_of_the_originating_lead(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        [$neighbour] = $this->makeConsentedProcess();
+        $lead = \App\Models\Lead::create(['source' => 'simulador_credito', 'name' => 'Joana Martins', 'email' => 'joana@teste.pt', 'interest' => 'financiamento', 'proposal_id' => $proposal->id]);
+        $other = \App\Models\Lead::create(['source' => 'simulador_credito', 'name' => 'Rui Costa', 'email' => 'rui@teste.pt', 'interest' => 'financiamento', 'proposal_id' => $neighbour->id]);
+        $base = ['owner_user_id' => $proposal->creator_id, 'type' => 'chamada', 'starts_at' => now(), 'source' => 'manual', 'status' => 'confirmada'];
+        \App\Models\AgendaEntry::create($base + ['title' => 'Ligar à Joana Martins', 'subject_type' => 'lead', 'subject_id' => $lead->id]);
+        $kept = \App\Models\AgendaEntry::create($base + ['title' => 'Ligar ao Rui Costa', 'subject_type' => 'lead', 'subject_id' => $other->id]);
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        $this->assertSame([$kept->id], \App\Models\AgendaEntry::pluck('id')->all(),
+            'as entradas de agenda da lead que originou o processo não podem sobreviver à retirada');
+    }
+
+    /**
      * `scheduled_bank_sends.attachments` guarda [{path, name, mime}] dos
      * ficheiros anexados — o `name` é o nome do ficheiro do cliente e o `path`
      * aponta para bytes que o purgeBankEmailAttachments() já apagou. A linha

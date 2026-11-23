@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use App\Support\NoStore;
 
 class LeadController extends Controller
 {
@@ -44,7 +45,7 @@ class LeadController extends Controller
      * duas decisões, e fundi-las faria uma alteração à visibilidade mudar em
      * silêncio quem distribui.
      */
-    private const DISTRIBUTOR_ROLES = [
+    public const DISTRIBUTOR_ROLES = [
         'CEO',
         'AdministrativeCoordinator',
         'Coordinator',
@@ -344,6 +345,16 @@ class LeadController extends Controller
      * Decide pela UNIÃO dos papéis (o `assignRole` acumula), não pelo primeiro.
      */
     private function canDistribute(User $user): bool
+    {
+        return self::distributes($user);
+    }
+
+    /**
+     * LF-1710 — a mesma regra, acessível ao motor «Precisa de ti»: quem
+     * distribui recebe «leads sem dono há mais de 24 h» em vez de «lead nova
+     * no centro». Uma só lista (DISTRIBUTOR_ROLES) para as duas pontas.
+     */
+    public static function distributes(User $user): bool
     {
         return $user->hasAnyRole(self::DISTRIBUTOR_ROLES);
     }
@@ -1463,7 +1474,7 @@ class LeadController extends Controller
             });
         }
 
-        return response()->streamDownload(function () use ($query, $columns, $withSimulation, $user) {
+        return NoStore::apply(response()->streamDownload(function () use ($query, $columns, $withSimulation, $user) {
             $handle = fopen('php://output', 'w');
             // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
             fwrite($handle, "\xEF\xBB\xBF");
@@ -1515,7 +1526,7 @@ class LeadController extends Controller
             });
 
             fclose($handle);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']));
     }
 
     /** Números no CSV com vírgula decimal (convenção PT do Excel). */
@@ -1813,9 +1824,10 @@ class LeadController extends Controller
         return Lead::sourceLabel($source);
     }
 
-    private function interestLabel(string $interest): string
+    /** pt-PT do interesse da lead; estática para o motor «Precisa de ti» (LF-1710). */
+    public static function interestLabel(?string $interest): string
     {
-        return match ($interest) {
+        return match ((string) $interest) {
             'seguro' => 'Seguro',
             'financiamento' => 'Financiamento',
             'imobiliario' => 'Imobiliário',

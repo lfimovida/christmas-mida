@@ -9,7 +9,7 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import MonetaryInput from "@/Components/MonetaryInput";
 import { useForm, Link } from "@inertiajs/react";
 import TitleWithErrorInput from "@/Components/TitleWithErrorInput";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistoryModal";
 import ApprovalSuccessModal from "@/Components/Proposals/Review/Modal/ApprovalSuccessModal";
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
@@ -21,10 +21,12 @@ import Modal from "@/Components/Modal";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { FaSpinner } from "react-icons/fa";
+import { MdRemoveCircleOutline, MdOutlineFileUpload } from "react-icons/md";
 import { handleToast } from "@/Components/toast";
 import AssignmentCard from "@/Components/AssignmentCard";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
+import ContactConsentSection from "@/Components/ContactConsent/ContactConsentSection";
 import InsurancePeopleRgpd from "@/Components/Proposals/Review/InsurancePeopleRgpd";
 
 export default function ReviewInsuranceProposal({
@@ -40,12 +42,14 @@ export default function ReviewInsuranceProposal({
     ccDocuments = [],
     titularsForCC = [],
     importantDocuments = [],
+    ccPurgedLocked = false,
     insuranceRgpd = null,
     isCoordinator = false,
     isMock = false,
     flash,
     canReassign = false,
     assignableUsers = [],
+    contactConsent = null,
 }) {
     // Safety check - ensure proposal exists
     if (!proposal) {
@@ -53,6 +57,20 @@ export default function ReviewInsuranceProposal({
     }
 
     const [isModalOpen, setIsModalOpen] = useState(false);
+    // LF-101110: «Carregar Cartão de Cidadão» opened for a person whose document is not a CC
+    // (keyed `${type}_${id}`), and where keyboard focus goes after opening or cancelling it.
+    const [addingCc, setAddingCc] = useState({});
+    const [ccFocus, setCcFocus] = useState(null);
+    const addCcRefs = useRef({});
+    useEffect(() => {
+        if (!ccFocus) return;
+        const region = addCcRefs.current[ccFocus.key];
+        const target = ccFocus.to === "upload"
+            ? region?.querySelector('[tabindex="0"]')
+            : region?.querySelector("[data-add-cc-button]");
+        target?.focus();
+        setCcFocus(null);
+    }, [ccFocus]);
     const [isApprovalSuccessModalOpen, setIsApprovalSuccessModalOpen] = useState(false);
     const [approvedPolicy, setApprovedPolicy] = useState(null);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -225,10 +243,11 @@ export default function ReviewInsuranceProposal({
                     reset('notes');
                 }
             },
-            onError: () => {
+            onError: (errors) => {
+                // LF-1773 (a2 F1): a refusal-cancelled proposal says why, not «campos em falta».
                 handleToast({
                     message: 'Não foi possível atualizar a proposta',
-                    description: 'Preencha os campos obrigatórios em falta.',
+                    description: errors?.error || 'Preencha os campos obrigatórios em falta.',
                     type: 'error',
                 });
             },
@@ -702,7 +721,7 @@ export default function ReviewInsuranceProposal({
                     </h2>
                     {!isMock && (
                         <div className="flex items-center gap-2">
-                            {canEdit && !policy && (
+                            {canEdit && !policy && !(insuranceRgpd?.erasure || insuranceRgpd?.erased_on) && (
                                 !isCancelled ? (
                                     <Button variant="dark" className="flex"
                                         type="button"
@@ -769,26 +788,156 @@ export default function ReviewInsuranceProposal({
                                 {canEditCC ? (
                                     titularsForCC.length > 0 ? (
                                         <div className="space-y-4">
-                                            {titularsForCC.map((titular, index) => (
+                                            {titularsForCC.map((titular, index) => {
+                                                const titularKey = `${titular?.type}_${titular?.id}`;
+                                                // LF-101110: a CC uploaded next to a passport (or another non-CC document).
+                                                const ccNext = titular?.cc || null;
+                                                // LF-1773 (W2): a purged side shows as removed; on a cancelled or erased
+                                                // proposal nothing else, on an active one (a contested CC) the upload stays.
+                                                const slots = [
+                                                    [titular?.front, titular?.identity_document_type === "cc" ? "Frente do CC" : "Documento"],
+                                                    [titular?.back, "Verso do CC"],
+                                                    [ccNext?.front, "Frente do CC"],
+                                                    [ccNext?.back, "Verso do CC"],
+                                                ];
+                                                const purged = slots.filter(([doc]) => doc?.purged);
+                                                const live = (doc) => (doc?.purged ? null : doc || null);
+                                                const reloadDocuments = () => router.reload({ only: ['ccDocuments', 'titularsForCC'] });
+                                                // LF-101110: a person whose document is not a CC can be given one; the
+                                                // existing document stays, the CC (front and back) is added below it.
+                                                const offersCc = titular?.identity_document_type !== "cc";
+                                                const showsCc = offersCc && (ccNext || addingCc[titularKey]);
+                                                const ccHasFile = !!(ccNext?.front || ccNext?.back);
+                                                const currentDocument = {
+                                                    passport: "O passaporte",
+                                                    titulo_residencia: "O título de residência",
+                                                }[titular?.identity_document_type] || "O documento atual";
+                                                // Its real name, as the sub-heading of the existing document's part of the box.
+                                                const currentHeading = {
+                                                    passport: "Passaporte",
+                                                    titulo_residencia: "Título de Residência",
+                                                }[titular?.identity_document_type] || "Outro documento de identificação";
+                                                const ccRegionId = `insurance-add-cc-${titularKey}`;
+                                                // «Ler dados do CC» is offered on the «Consentimento RGPD» card: the same rule
+                                                // as the card (signed, not contested, a CC front), read from its payload.
+                                                const rgpdRow = (insuranceRgpd?.people || []).find((p) => p.type === titular?.type && Number(p.id) === Number(titular?.id));
+                                                const pointsToReading = !!(live(ccNext?.front) && rgpdRow?.can_read_cc);
+                                                const addCcSection = offersCc ? (
+                                                    <div
+                                                        ref={(el) => { addCcRefs.current[titularKey] = el; }}
+                                                        id={ccRegionId}
+                                                        className="flex flex-col gap-3 border-t border-neutral-100 pt-4"
+                                                        data-testid="insurance-add-cc"
+                                                    >
+                                                        {showsCc ? (
+                                                            <>
+                                                                <CCUploader
+                                                                    key={`${titularKey}_cc`}
+                                                                    embedded
+                                                                    keepPageState
+                                                                    heading="Cartão de Cidadão (adicionado)"
+                                                                    headingNote={`${ccNext?.front && ccNext?.back ? "" : "Carregue a frente e o verso. "}${currentDocument} mantém-se guardado.`}
+                                                                    titularName={titular?.name || 'N/A'}
+                                                                    titularType={titular?.type}
+                                                                    titularIndex={index}
+                                                                    proposalId={proposal.id}
+                                                                    titularId={titular.id}
+                                                                    documentType="cc"
+                                                                    existingFront={live(ccNext?.front)}
+                                                                    existingBack={live(ccNext?.back)}
+                                                                    purgedFront={ccNext?.front?.purged || null}
+                                                                    purgedBack={ccNext?.back?.purged || null}
+                                                                    canDelete={canEditCC && !policy}
+                                                                    onUploadSuccess={reloadDocuments}
+                                                                    onRemove={reloadDocuments}
+                                                                />
+                                                                {pointsToReading && (
+                                                                    <p className="text-xs text-neutral-700" data-testid="insurance-cc-read-pointer">
+                                                                        Pode ler o nome e a data de nascimento em «Ler dados do CC», na secção «Consentimento RGPD».
+                                                                    </p>
+                                                                )}
+                                                                {!ccHasFile && (
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="ghost"
+                                                                        className="min-h-11 self-start"
+                                                                        onClick={() => {
+                                                                            setAddingCc((prev) => ({ ...prev, [titularKey]: false }));
+                                                                            setCcFocus({ key: titularKey, to: "button" });
+                                                                        }}
+                                                                    >
+                                                                        Cancelar
+                                                                    </Button>
+                                                                )}
+                                                            </>
+                                                        ) : (
+                                                            <div className="flex flex-col items-start gap-3">
+                                                                <p className="text-xs text-neutral-700">
+                                                                    Se a pessoa entregou o Cartão de Cidadão, carregue a frente e o verso. {currentDocument} mantém-se guardado.
+                                                                </p>
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="secondary"
+                                                                    className="min-h-11"
+                                                                    data-add-cc-button
+                                                                    aria-expanded={false}
+                                                                    aria-controls={ccRegionId}
+                                                                    onClick={() => {
+                                                                        setAddingCc((prev) => ({ ...prev, [titularKey]: true }));
+                                                                        setCcFocus({ key: titularKey, to: "upload" });
+                                                                    }}
+                                                                >
+                                                                    <MdOutlineFileUpload size={16} aria-hidden="true" />
+                                                                    Carregar Cartão de Cidadão
+                                                                </Button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                ) : null;
+                                                return (
+                                                <div key={titularKey} className="space-y-2">
+                                                {/* Cancelled or erased: the person's block with each removed side, nothing to do. */}
+                                                {ccPurgedLocked && purged.length > 0 && (
+                                                    <div className="rounded-2xl border border-neutral-200 bg-white p-4" data-testid="insurance-cc-purged">
+                                                        <div className="mb-2 text-sm font-bold text-neutral-900">{titular?.name || 'N/A'}</div>
+                                                        <div className="grid gap-2 sm:grid-cols-2">
+                                                            {purged.map(([doc, label]) => (
+                                                                <div key={doc.id} className="flex flex-col gap-2">
+                                                                    <span className="text-xs font-semibold uppercase text-neutral-800">{label}</span>
+                                                                    <div className="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">
+                                                                        <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={16} aria-hidden="true" />
+                                                                        <span>Apagado (RGPD) a {doc.purged}</span>
+                                                                    </div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                )}
+                                                {!(ccPurgedLocked && purged.length > 0) && (
                                                 <CCUploader
-                                                    key={`${titular?.type}_${titular?.id}`}
+                                                    key={titularKey}
+                                                    keepPageState
+                                                    heading={offersCc ? currentHeading : null}
                                                     titularName={titular?.name || 'N/A'}
                                                     titularType={titular?.type}
                                                     titularIndex={index}
                                                     proposalId={proposal.id}
                                                     titularId={titular.id}
                                                     documentType={titular.identity_document_type}
-                                                    existingFront={titular.front || null}
-                                                    existingBack={titular.back || null}
+                                                    existingFront={live(titular.front)}
+                                                    existingBack={live(titular.back)}
+                                                    purgedFront={titular.front?.purged || null}
+                                                    purgedBack={titular.back?.purged || null}
                                                     canDelete={canEditCC && !policy}
-                                                    onUploadSuccess={() => {
-                                                        router.reload({ only: ['ccDocuments', 'titularsForCC'] });
-                                                    }}
-                                                    onRemove={() => {
-                                                        router.reload({ only: ['ccDocuments', 'titularsForCC'] });
-                                                    }}
-                                                />
-                                            ))}
+                                                    onUploadSuccess={reloadDocuments}
+                                                    onRemove={reloadDocuments}
+                                                >
+                                                    {addCcSection}
+                                                </CCUploader>
+                                                )}
+                                                </div>
+                                                );
+                                            })}
                                         </div>
                                     ) : (
                                         <p className="text-neutral-600">A carregar dados...</p>
@@ -797,14 +946,38 @@ export default function ReviewInsuranceProposal({
                                     // Show display only if user can't edit
                                     <div className="space-y-4">
                                         {ccDocuments.map((ccDocGroup, index) => (
-                                            <CCDocumentDisplay
-                                                key={index}
-                                                documents={ccDocGroup.documents}
-                                                titularName={ccDocGroup.titular_name}
-                                                titularType={ccDocGroup.titular_type}
-                                                canDelete={false}
-                                                proposalId={proposal.id}
-                                            />
+                                            <React.Fragment key={index}>
+                                            {/* LF-1773 (W2): purged files are listed as removed, never as files. */}
+                                            {ccDocGroup.documents.some((doc) => doc.purged) && (
+                                                <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2" data-testid="insurance-cc-purged">
+                                                    <div className="text-sm font-bold text-neutral-900">{ccDocGroup.titular_name}</div>
+                                                    {ccDocGroup.documents.filter((doc) => doc.purged).map((doc) => (
+                                                        <div key={doc.id} className="flex items-center gap-2 text-sm text-neutral-700">
+                                                            <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={18} aria-hidden="true" />
+                                                            <span>Apagado (RGPD) a {doc.purged}</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            {ccDocGroup.documents.some((doc) => !doc.purged) && (() => {
+                                                // LF-101110: a passport (or another non-CC document) and a CC added next to it
+                                                // share the person's one box, each under its own sub-heading, passport first.
+                                                const liveDocs = ccDocGroup.documents.filter((doc) => !doc.purged);
+                                                const nonCc = liveDocs.filter((doc) => doc.identity_document_type !== "cc");
+                                                const cc = liveDocs.filter((doc) => doc.identity_document_type === "cc");
+                                                const both = nonCc.length > 0 && cc.length > 0;
+                                                return (
+                                                    <CCDocumentDisplay
+                                                        documents={both ? nonCc : liveDocs}
+                                                        addedCcDocuments={both ? cc : []}
+                                                        titularName={ccDocGroup.titular_name}
+                                                        titularType={ccDocGroup.titular_type}
+                                                        canDelete={false}
+                                                        proposalId={proposal.id}
+                                                    />
+                                                );
+                                            })()}
+                                            </React.Fragment>
                                         ))}
                                     </div>
                                 ) : (
@@ -827,6 +1000,12 @@ export default function ReviewInsuranceProposal({
                                             key={doc.id}
                                             className="flex items-center gap-3 rounded-2xl border border-neutral-50 px-4 py-3"
                                         >
+                                            {doc.purged ? (
+                                                <span className="flex flex-1 items-center gap-2 text-sm text-neutral-700">
+                                                    <MdRemoveCircleOutline className="flex-shrink-0 text-neutral-500" size={18} aria-hidden="true" />
+                                                    Apagado (RGPD) a {doc.purged}
+                                                </span>
+                                            ) : (<>
                                             <span className="flex-1 min-w-0 truncate text-sm text-neutral-800" title={doc.name}>
                                                 {doc.name}
                                             </span>
@@ -844,6 +1023,7 @@ export default function ReviewInsuranceProposal({
                                             >
                                                 Descarregar
                                             </a>
+                                            </>)}
                                         </div>
                                     ))}
                                 </div>
@@ -867,7 +1047,11 @@ export default function ReviewInsuranceProposal({
                         )}
                     </div>
 
-                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
+                    {/* LF-1773: the right column holds separate cards — the policy,
+                        notes and status, then the client's contact authorisation. */}
+                    <div className="w-full lg:w-1/2 flex flex-col gap-4">
+                    {policy && (
+                    <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         {/* Policy Information Section - Show on right side when policy exists */}
                         {policy && (
                             <div className="mb-6">
@@ -986,7 +1170,7 @@ export default function ReviewInsuranceProposal({
 
                         {/* Cancel/Reactivate Policy Buttons - AdministrativeCoordinator and CEO only */}
                         {policy && canManagePolicy && (
-                            <div className="mt-6 p-4 bg-neutral-50 rounded-lg">
+                            <div className="mt-6 p-4 bg-white rounded-lg">
                                 <div className="flex flex-col sm:flex-row gap-3 justify-end">
                                     {!policy.cancel_date ? (
                                         <Button variant="danger"
@@ -1009,6 +1193,10 @@ export default function ReviewInsuranceProposal({
                             </div>
                         )}
 
+                    </div>
+                    )}
+
+                    <div className="p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         <form onSubmit={submit}>
                             <div className="flex flex-col">
                                 <button
@@ -1227,6 +1415,10 @@ export default function ReviewInsuranceProposal({
                                     )}
                             </div>
                         </form>
+                    </div>
+
+                    {/* LF-1773 — autorização de contacto do cliente (email / WhatsApp), debaixo das notas. */}
+                    <ContactConsentSection consent={contactConsent} look="proposal" />
                     </div>
                 </div>
             </div>

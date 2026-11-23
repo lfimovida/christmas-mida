@@ -58,6 +58,9 @@ class InsuranceRgpdConsentTest extends TestCase
         config([
             'services.insurance_rgpd.consent_enabled' => true,
             'services.insurance_rgpd.person_edit_enabled' => true,
+            // LF-1113 alone: with LF-1773 on, the holder's request becomes the
+            // «proposta recebida» message (InsuranceProposalReceivedTest).
+            'services.insurance_contact_consent.enabled' => false,
         ]);
     }
 
@@ -136,6 +139,7 @@ class InsuranceRgpdConsentTest extends TestCase
 
     private function sign(InsuranceRgpdConsent $consent): void
     {
+        // LF-1925: «Aceito» covers the automatic CC reading (InsuranceRgpdCcReadingChoiceTest).
         $this->post(route('public.insurance-rgpd.accept', ['token' => $consent->token]), ['terms_accepted' => true])
             ->assertRedirect(route('public.insurance-rgpd.show', ['token' => $consent->token]));
     }
@@ -190,31 +194,27 @@ class InsuranceRgpdConsentTest extends TestCase
             ->withSession(['proposal' => ['steps' => $steps, 'current_route' => 'proposal.full-life-insurance-step-1']])
             ->get(route('proposal.insurance-cc-upload'));
 
-        $visit()->assertInertia(fn (AssertableInertia $page) => $page->has('rgpdConsent.people', 1)->where('rgpdConsent.people.0.role', 'Tomador e 1.ª pessoa segura'));
+        $visit()->assertInertia(fn (AssertableInertia $page) => $page->has('rgpdConsent.people', 1)->where('rgpdConsent.people.0.role', 'Tomador e 1.ª pessoa segura')
+            ->where('rgpdConsent.contact', false)->where('contactPreferencesNotice', false));
 
         config(['services.insurance_rgpd.consent_enabled' => false]);
         $visit()->assertInertia(fn (AssertableInertia $page) => $page->where('rgpdConsent', null));
     }
 
-    // Visto desligado exige motivo
-    public function test_turning_a_request_off_needs_a_reason_and_is_logged(): void
+    // LF-1773 (19/11): the request always goes out — a «não enviar» in the payload is ignored.
+    public function test_a_request_turned_off_in_the_payload_is_sent_anyway(): void
     {
         $steps = [
             'proposal.policyholder-question' => ['is_first_insured' => false],
             'proposal.policyholder' => $this->person('Tiago Tomador', '200000001') + ['entity_type' => 'singular'],
             'proposal.first-insured-person' => $this->person('Diana Primeira', '200000002'),
         ];
-        $before = Proposal::count();
-        try {
-            $this->submit($steps, [0 => ['send' => false, 'reason' => ''], 1 => ['send' => true]]);
-        } catch (\Throwable) {
-            // sem proposta nova: o submit recusou
-        }
-        $this->assertSame($before, Proposal::count());
 
-        $proposal = $this->submit($steps, [0 => ['send' => false, 'reason' => 'assina na loja'], 1 => ['send' => true]]);
-        $this->assertSame(1, InsuranceRgpdConsent::where('proposal_id', $proposal->id)->count());
-        $this->assertTrue(DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', '%assina na loja%')->exists());
+        $proposal = $this->submit($steps, [0 => ['send' => false, 'reason' => ''], 1 => ['send' => false, 'reason' => 'assina na loja']]);
+
+        $this->assertSame(2, InsuranceRgpdConsent::where('proposal_id', $proposal->id)->whereNotNull('sent_at')->count());
+        Notification::assertSentOnDemandTimes(InsuranceRgpdConsentRequestNotification::class, 2);
+        $this->assertFalse(DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', '%não enviado%')->exists());
     }
 
     // T4
@@ -236,6 +236,8 @@ class InsuranceRgpdConsentTest extends TestCase
     public function test_the_client_accepts_refuses_and_withdraws_with_proof_and_an_internal_notice(): void
     {
         $proposal = $this->threePeople();
+        // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
+        $this->makePolicyFor($proposal);
         $accepts = $this->consentOf($proposal, 'Diana Primeira');
         $refuses = $this->consentOf($proposal, 'Eduardo Segundo');
         $withdraws = $this->consentOf($proposal, 'Tiago Tomador');
@@ -248,7 +250,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->assertNotNull($accepts->signed_at);
         $this->assertNotNull($accepts->signed_ip);
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $refuses->token]))->assertRedirect();
+        $this->postRefusal($refuses->token)->assertRedirect();
         $refuses->refresh();
         $this->assertNotNull($refuses->rejected_at);
         $this->assertNotNull($refuses->rejected_ip);
@@ -274,7 +276,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->assertArrayNotHasKey('signed_ip', $accepts->toArray());
 
         // Repetir não duplica o aviso (idempotente).
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $refuses->token]));
+        $this->postRefusal($refuses->token);
         Notification::assertSentTimes(InsuranceRgpdConsentRejectedNotification::class, 2);
     }
 
@@ -282,10 +284,12 @@ class InsuranceRgpdConsentTest extends TestCase
     public function test_resend_is_refused_to_someone_who_already_signed_or_refused(): void
     {
         $proposal = $this->threePeople();
+        // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
+        $this->makePolicyFor($proposal);
         $signed = $this->consentOf($proposal, 'Diana Primeira');
         $refused = $this->consentOf($proposal, 'Eduardo Segundo');
         $this->sign($signed);
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $refused->token]));
+        $this->postRefusal($refused->token);
         Notification::fake();
 
         $this->actingAs($this->consultant);
@@ -328,7 +332,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->assertNull(InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
 
         // Outra pessoa recusa: a leitura fecha para todas (P3).
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $eduardo->token]));
+        $this->postRefusal($eduardo->token);
         $this->assertStringContainsString('recusado ou retirado', InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
 
         // Pessoa que não pertence à proposta: falha fechada.
@@ -473,14 +477,16 @@ class InsuranceRgpdConsentTest extends TestCase
     // revisão #1451 (t40 a2, HIGH): o histórico chega ao Coordenador sem os nomes das pessoas
     public function test_the_status_history_names_roles_never_people(): void
     {
-        // «não enviado» na emissão (o motivo é da equipa) + assinou + recusou + reenviado
-        $proposal = $this->threePeople([0 => ['send' => false, 'reason' => 'assina na loja'], 1 => ['send' => true], 2 => ['send' => true]]);
+        // enviados na emissão (sempre, LF-1773) + assinou + recusou + reenviado
+        $proposal = $this->threePeople();
+        // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
+        $this->makePolicyFor($proposal);
         $this->sign($this->consentOf($proposal, 'Diana Primeira'));
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Eduardo Segundo')->token)->assertRedirect();
         $this->actingAs($this->consultant)->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => 'policyholder', 'personId' => Policyholder::firstOrFail()->id]))->assertOk();
 
         $lines = DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->pluck('description')->implode("\n");
-        $this->assertStringContainsString('Pedido de consentimento RGPD não enviado (Tomador): assina na loja', $lines);
+        $this->assertStringContainsString('Pedidos de consentimento RGPD enviados (3)', $lines);
         $this->assertStringContainsString('1.ª pessoa segura assinou o consentimento RGPD', $lines);
         $this->assertStringContainsString('2.ª pessoa segura recusou o consentimento RGPD', $lines);
         $this->assertStringContainsString('Pedido de consentimento RGPD reenviado: Tomador', $lines);
@@ -527,7 +533,7 @@ class InsuranceRgpdConsentTest extends TestCase
         $assigned->assignRole('Consultant');
         $proposal->forceFill(['assigned_id' => $assigned->id])->save();
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Eduardo Segundo')->token)->assertRedirect();
 
         Notification::assertSentTo($this->consultant, InsuranceRgpdConsentRejectedNotification::class);
         Notification::assertSentTo($assigned, InsuranceRgpdConsentRejectedNotification::class);
@@ -546,7 +552,7 @@ class InsuranceRgpdConsentTest extends TestCase
     }
 
     // validação #1451 (2): um email que o assistente deixa passar mas que não é válido
-    public function test_a_person_with_an_invalid_email_needs_no_reason_and_reads_email_invalid_on_the_detail(): void
+    public function test_a_person_with_an_invalid_email_reads_email_invalid_on_the_detail(): void
     {
         $steps = [
             'proposal.policyholder-question' => ['is_first_insured' => false],
@@ -554,8 +560,7 @@ class InsuranceRgpdConsentTest extends TestCase
             'proposal.first-insured-person' => ['email' => 'cliente@exemplo'] + $this->person('Diana Primeira', '200000002'),
         ];
 
-        // O visto dela está desligado no assistente: chega «não enviar» sem motivo.
-        $proposal = $this->submit($steps, [0 => ['send' => true], 1 => ['send' => false, 'reason' => '']]);
+        $proposal = $this->submit($steps);
 
         $consent = $this->consentOf($proposal, 'Diana Primeira');
         $this->assertNull($consent->sent_at);
@@ -619,9 +624,11 @@ class InsuranceRgpdConsentTest extends TestCase
     public function test_the_refusal_notice_names_the_proposal_by_its_id_when_it_has_no_number(): void
     {
         $proposal = $this->threePeople();
+        // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
+        $this->makePolicyFor($proposal);
         $proposal->forceFill(['number' => null])->save();
 
-        $this->post(route('public.insurance-rgpd.reject', ['token' => $this->consentOf($proposal, 'Eduardo Segundo')->token]))->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Eduardo Segundo')->token)->assertRedirect();
 
         Notification::assertSentTo($this->consultant, InsuranceRgpdConsentRejectedNotification::class, function ($notification) use ($proposal) {
             $this->assertSame('Seguros: Eduardo Segundo recusou o consentimento RGPD — Proposta Nº '.$proposal->id, $notification->logSubject());
@@ -680,6 +687,133 @@ class InsuranceRgpdConsentTest extends TestCase
         $this->post(route('proposal.first-insured-person-post'), $insured)->assertSessionHasNoErrors();
     }
 
+    // ---- LF-1773 addendum: the emission wizard's CC reading on the page, card and email ----
+
+    private function markCcRead(InsuranceRgpdConsent $consent): void
+    {
+        $consent->forceFill(['emission_cc_read_at' => \Carbon\Carbon::create(2026, 11, 19, 10, 0, 0, 'Europe/Lisbon'), 'emission_cc_read_by' => $this->consultant->id])->save();
+    }
+
+    public function test_the_page_of_a_person_whose_cc_was_read_says_so_and_the_others_stay_as_before(): void
+    {
+        $this->consultant->forceFill(['name' => 'Rui Consultor'])->save();
+        $proposal = $this->threePeople();
+        $holder = $this->consentOf($proposal, 'Tiago Tomador');
+        $this->markCcRead($holder);
+
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead', ['date' => '19/11/2026', 'consultant' => 'Rui Consultor', 'copyKept' => false]));
+        // A CC copy uploaded in the wizard for this person: the page says it stays with the proposal.
+        DB::table('documents')->insert(['name' => 'cc.jpg', 'path' => 'documents/cc/x.jpg', 'size' => 1, 'proposal_id' => $proposal->id, 'policyholder_id' => $holder->policyholder_id, 'document_type' => 'cc', 'created_at' => now(), 'updated_at' => now()]);
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead.copyKept', true));
+        $this->get(route('public.insurance-rgpd.show', ['token' => $this->consentOf($proposal, 'Diana Primeira')->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('ccRead', null));
+
+        // Refused: the page keeps the date (for «a leitura feita a …»), never the consultant.
+        $this->postRefusal($holder->token)->assertRedirect();
+        $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'rejected')->where('ccRead.date', '19/11/2026')->where('ccRead.consultant', null));
+    }
+
+    public function test_the_refusal_email_adds_the_read_line_only_for_a_person_whose_cc_was_read(): void
+    {
+        $this->consultant->forceFill(['name' => 'Rui Consultor'])->save();
+        $proposal = $this->threePeople();
+        // LF-1773: with a policy a refusal keeps today's behaviour (no cancellation, no erasure: InsuranceRgpdErasureTest).
+        $this->makePolicyFor($proposal);
+        $holder = $this->consentOf($proposal, 'Tiago Tomador');
+        $this->markCcRead($holder);
+
+        $this->postRefusal($holder->token)->assertRedirect();
+        $this->postRefusal($this->consentOf($proposal, 'Diana Primeira')->token)->assertRedirect();
+
+        $sent = Notification::sent($this->consultant, InsuranceRgpdConsentRejectedNotification::class)->map(fn ($n) => $n->logData());
+        $render = fn (array $data) => view('emails.notifications.insurance-rgpd-consent-rejected', ['data' => $data, 'relatedModel' => null, 'notifiable' => null])->render();
+        $tiago = $sent->firstWhere('client_name', 'Tiago Tomador');
+        $diana = $sent->firstWhere('client_name', 'Diana Primeira');
+        $this->assertStringContainsString('O CC desta pessoa foi lido automaticamente na emissão a 19/11/2026 (autorização declarada por Rui Consultor).', $render($tiago));
+        $this->assertNull($diana['emission_cc_read']);
+        $this->assertStringNotContainsString('lido automaticamente na emissão', $render($diana));
+    }
+
+    public function test_the_staff_card_shows_the_read_and_the_coordinator_sees_no_names(): void
+    {
+        $this->consultant->forceFill(['name' => 'Rui Consultor'])->save();
+        $proposal = $this->threePeople();
+        $this->markCcRead($this->consentOf($proposal, 'Tiago Tomador'));
+
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('insuranceRgpd.people.0.emission_cc_read', ['date' => '19/11/2026', 'consultant' => 'Rui Consultor'])
+            ->where('insuranceRgpd.people.1.emission_cc_read', null));
+
+        Role::findOrCreate('Coordinator', 'web');
+        $coordinator = User::factory()->create(['can_access_insurance' => true]);
+        $coordinator->assignRole('Coordinator');
+        $this->actingAs($coordinator)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('insuranceRgpd.people.0.emission_cc_read', ['date' => null, 'consultant' => null]));
+    }
+
+    // LF-101106 — the page learns whether the policy is in force; `hasPolicy` stays «any policy row».
+    public function test_the_page_tells_an_active_policy_from_an_annulled_one(): void
+    {
+        $proposal = $this->threePeople();
+        $token = $this->consentOf($proposal, 'Diana Primeira')->token;
+        $props = fn (bool $has, bool $active) => $this->get(route('public.insurance-rgpd.show', ['token' => $token]))->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('hasPolicy', $has)->where('policyActive', $active));
+
+        $props(false, false);
+        $this->makePolicyFor($proposal);
+        $props(true, true);
+        DB::table('policies')->where('proposal_id', $proposal->id)->update(['cancel_date' => '2026-11-20']);
+        $props(true, false);
+    }
+
+    // LF-101106 — «Reenviar pedido» after issue: the insured person reads about managing the policy.
+    public function test_the_insured_persons_request_speaks_of_the_policy_once_it_is_issued(): void
+    {
+        $proposal = $this->threePeople();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $proposalText = 'Para analisarmos e emitirmos a sua proposta de seguro (Seguro de Vida Pleno), precisamos da sua autorização para tratar os seus dados pessoais.';
+        $policyText = 'Para gerirmos a sua apólice de seguro (Seguro de Vida Pleno) junto da seguradora, precisamos da sua autorização para tratar os seus dados pessoais.';
+
+        // On submit, no policy yet: as before.
+        Notification::assertSentOnDemand(InsuranceRgpdConsentRequestNotification::class, fn ($n, $c, $notifiable) => $notifiable->routes['mail'] === $diana->client_email
+            && str_contains($this->mailText($n, $notifiable), $proposalText)
+            && ! str_contains($this->mailText($n, $notifiable), 'apólice'));
+
+        foreach (['active' => null, 'annulled' => '2026-11-20'] as $case => $cancelDate) {
+            DB::table('policies')->where('proposal_id', $proposal->id)->delete();
+            $this->makePolicyFor($proposal);
+            DB::table('policies')->where('proposal_id', $proposal->id)->update(['cancel_date' => $cancelDate]);
+            Notification::fake();
+
+            $this->actingAs($this->consultant)
+                ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => 'insured_person', 'personId' => $diana->insured_person_id]))
+                ->assertOk();
+
+            Notification::assertSentOnDemandTimes(InsuranceRgpdConsentRequestNotification::class, 1);
+            Notification::assertSentOnDemand(InsuranceRgpdConsentRequestNotification::class, function ($n, $c, $notifiable) use ($diana, $policyText, $case) {
+                $text = $this->mailText($n, $notifiable);
+                $this->assertStringContainsString($policyText, $text, $case);
+                $this->assertStringNotContainsString('proposta', $text, $case);
+                $this->assertStringContainsString('Precisamos da sua autorização para tratar os seus dados na apólice de seguro.', $text, "{$case}: the preheader");
+
+                return $notifiable->routes['mail'] === $diana->client_email;
+            });
+        }
+    }
+
+    /** The rendered email as one line of text (tags dropped, spaces collapsed). */
+    private function mailText($notification, $notifiable): string
+    {
+        $html = (string) $notification->toMail($notifiable)->render();
+
+        return trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    }
+
     private function makePolicyFor(Proposal $proposal): void
     {
         $proposal->loadProposalDetails();
@@ -691,5 +825,19 @@ class InsuranceRgpdConsentTest extends TestCase
             'taxpayer_number' => '200000001', 'insurance_type_id' => 4, 'policy_status_id' => 1,
         ]);
         \App\Models\Policy::reguard();
+    }
+
+    /**
+     * MED-1 (20/11): the refusal asks for the NIF of the consent's person, as
+     * the withdrawal does. Posts the refusal with that person's NIF.
+     */
+    private function postRefusal(string $token, array $body = [])
+    {
+        $consent = \App\Models\InsuranceRgpdConsent::where('token', $token)->first();
+        $person = $consent?->policyholder_id
+            ? \App\Models\Policyholder::find($consent->policyholder_id)
+            : ($consent?->insured_person_id ? \App\Models\InsuredPerson::find($consent->insured_person_id) : null);
+
+        return $this->post(route('public.insurance-rgpd.reject', ['token' => $token]), $body + ['nif' => (string) $person?->taxpayer_number]);
     }
 }

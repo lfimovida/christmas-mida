@@ -126,6 +126,25 @@ Regras que continuam:
 
 Valores escritos à mão fora das classes (não migrados no A1, diferença invisível): `Components/Chart.jsx`, os ícones `IoMdArrowDropdown` dos seletores de datas, os PDF (`pdfGenerator.jsx`, `InsurancePdfGenerator.jsx`), `lib/socialPost.js` e o e-mail `gold-email.blade.php`.
 
+### 1.3 Cores de estado: por significado, não por tonalidade (LF-101048)
+
+Vermelho, âmbar, verde, azul… do Tailwind (`text-red-700`, `bg-green-50`, `border-amber-300`) não entram em código novo: a guarda recusa-os (`cor-do-tailwind-fora-dos-tokens`) fora de `Components/ui/` e de `lib/statusStyles.js`. Escolhe a cor pelo que ela **diz**:
+
+| Significado | Texto | Fundo suave | Ponto / barra | Botão | Nome antigo (ainda válido) | Substitui |
+|---|---|---|---|---|---|---|
+| Erro, recusado, em atraso, apagar | `fg-negative` | `surface-negative-subtle` | `status-negative` | `action-danger` | `danger` / `error` (+ `-light`) | `red-*`, `rose-*` |
+| Aviso, pendente, a aguardar | `fg-caution` | `surface-caution-subtle` | `status-caution` | não há | `warning` (+ `-light`) | `amber-*`, `orange-*`, `yellow-*` com sentido de aviso |
+| Certo, pago, concluído | `fg-positive` | `surface-positive-subtle` | `status-positive` | não há | `success` (+ `-light`) | `green-*`, `emerald-*`, `lime-*`, `teal-*` |
+| Informação, em curso | `fg-info` | `surface-info-subtle` | `status-info` | não há | `info` (+ `-light`) | `blue-*`, `sky-*`, `cyan-*` |
+| Destaque, dourado da marca | `fg-accent` | `surface-accent-subtle` | `status-accent` | `action-primary` | `accent` (+ `-light`, `-ink`) | `yellow-*` com sentido de destaque |
+| Sem significado (decorativo) | `fg-secondary` | `surface-muted` | `status-neutral` | não há | `neutral-*` | `purple-*`, `indigo-*`, `violet-*`, `fuchsia-*`, `pink-*`: cada uso é uma decisão (quase sempre neutro ou dourado) |
+| Gráficos | não há | `chart-track` | `chart-bar`, `chart-bar-active` | não há | não há | cores de séries: `chart-*` novos se faltarem (um token, nunca um tom do Tailwind) |
+
+- O mesmo significado tem sempre a mesma cor em toda a plataforma: um «pago» não é `green-600` num ecrã e `emerald-700` noutro.
+- Texto de estado sempre `fg-*` sobre `surface-*-subtle` (≥ 4,5:1). O `status-*` serve só para pontos e barras.
+- Badges de estado de uma entidade (comissão, lead, apólice) passam pelo `lib/statusStyles.js` (`statusBadge`, `TONES`), não por classes soltas.
+- O que já existe está na baseline da guarda e sai lote a lote (LF-101048: badges e alertas, depois botões e links, depois os decorativos). Cada lote mostra antes e depois a 1440 e 390 px.
+
 ## 2. Tipografia
 
 Hoje: **BwModelica** (`font-sans`), pesos 400 / 500 / 700 (`font-semibold` = 700: não há ficheiro 600). Tamanhos da escala do Tailwind (`text-xs` 12 … `text-6xl` 60); nada de `text-[10px]` e afins.
@@ -190,6 +209,6 @@ Não existe na plataforma: a guarda recusa `dark:`. O Figma 2.0 define-o (valore
 
 ## 9. A guarda
 
-`tests/js/designTokensGuard.test.mjs` lê cada ficheiro de `resources/js` com o parser do babel e só olha para literais (onde vivem as classes). Recusa: cinzentos fora da escala, `[#hex]` em classes, raios fora dos 4, sombras fora das 2, `dark:`, overlays feitos à mão, variantes do `Button` que não existem; e confirma que este ficheiro lista os tokens 2.0 do `design-tokens.js`, que os aliases antigos continuam lá e que os neutros são da escala quente.
+`tests/js/designTokensGuard.test.mjs` lê cada ficheiro de `resources/js` com o parser do babel e só olha para literais (onde vivem as classes). Recusa: cinzentos fora da escala, cores do Tailwind no lugar dos tokens de estado (§1.3), `[#hex]` em classes, raios fora dos 4, sombras fora das 2, `dark:`, overlays feitos à mão, variantes do `Button` que não existem; e confirma que este ficheiro lista os tokens 2.0 do `design-tokens.js`, que os aliases antigos continuam lá e que os neutros são da escala quente.
 
 Código antigo que ainda não cumpre está em `tests/js/fixtures/designTokensGuard.main-baseline.json` (por ficheiro + regra + texto). A baseline só encolhe: ao corrigir uma entrada, apaga-a (a guarda avisa quando uma entrada já não existe); nunca acrescentes uma.

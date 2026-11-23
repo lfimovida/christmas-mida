@@ -109,15 +109,79 @@ final class EmissionCitizenCard
         $enabled = self::enabled() && self::stepBelongs($step, $proposal);
         $pending = $enabled ? ($proposal['cc_first'][$step] ?? []) : [];
 
+        $lastStep = $enabled ? self::lastStepCard($step, $proposal) : [];
         $files = [];
         foreach (['front', 'back'] as $side) {
             $entry = $pending[$side] ?? null;
-            $files[$side] = is_array($entry) && WizardTempUpload::usable($entry, WizardTempUpload::CC_DIRECTORY)
+            if (! (is_array($entry) && WizardTempUpload::usable($entry, WizardTempUpload::CC_DIRECTORY))) {
+                $entry = $lastStep[$side] ?? null;
+            }
+            $files[$side] = is_array($entry)
                 ? ['name' => $entry['original_name'] ?? null, 'size' => $entry['size'] ?? null]
                 : null;
         }
 
         return ['enabled' => $enabled, 'step' => $step, 'files' => $files, 'suggested' => $enabled && ! empty($pending['suggested']), 'stored' => isset($proposal['steps'][$step])];
+    }
+
+    /**
+     * LF-1934 (3) — o CC desta pessoa carregado no último passo da emissão
+     * (cc_documents, «pode carregá-lo no último passo»): voltar ao passo da
+     * pessoa dizia «ainda não carregado» com a frente e o verso lá. A ligação
+     * ficheiro → passo é a do CCDocumentController::titularStep (os dois
+     * assistentes). Só Cartão de Cidadão, com o ficheiro ainda no disco.
+     *
+     * @return array{front?: array, back?: array}
+     */
+    private static function lastStepCard(string $step, ?array $proposal): array
+    {
+        $found = [];
+        foreach (WizardTempUpload::usableCcDocuments($proposal['cc_documents'] ?? []) as $entry) {
+            $side = $entry['side'] ?? null;
+            if (($entry['document_type'] ?? null) !== 'cc' || ! in_array($side, ['front', 'back'], true)
+                || ! isset($entry['titular_type'], $entry['titular_index'])) {
+                continue;
+            }
+            if (\App\Http\Controllers\CCDocumentController::titularStep((string) $entry['titular_type'], (int) $entry['titular_index'], $proposal['steps'] ?? []) === $step
+                && self::uploadedForThisPerson($entry, $step, $proposal['steps'][$step] ?? null)) {
+                $found[$side] = $entry;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * LF-1934 (3, a2 t3z LOW-1) — o ficheiro do último passo é desta PESSOA,
+     * não só deste lugar: mudar as pessoas antes de submeter não pode pôr no
+     * resumo o nome do ficheiro de outra. A mesma prova dos reconciliadores
+     * (CCDocumentController): o passo para que foi carregado e a impressão
+     * da pessoa (financiamento: os campos do LF-1591, ou a impressão antiga;
+     * seguros: insuranceTitularToken). Um ficheiro à espera de confirmação
+     * (unconfirmed/held) ainda não conta.
+     */
+    private static function uploadedForThisPerson(array $entry, string $step, ?array $stepData): bool
+    {
+        $cc = \App\Http\Controllers\CCDocumentController::class;
+        if (! empty($entry['unconfirmed']) || ! empty($entry['held']) || ($entry['titular_step'] ?? null) !== $step || ! is_array($stepData)) {
+            return false;
+        }
+        if (in_array($step, ['proposal.first-holder', 'proposal.second-holder'], true)) {
+            if (is_array($entry['titular_holder'] ?? null)) {
+                $now = $cc::fundingHolderFields($stepData);
+                foreach ($now as $field => $hash) {
+                    if (! is_string($entry['titular_holder'][$field] ?? null) || ! hash_equals($hash, $entry['titular_holder'][$field])) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            return hash_equals((string) ($entry['titular_fingerprint'] ?? ''), $cc::fundingTitularToken($step, $stepData));
+        }
+
+        return hash_equals((string) ($entry['titular_fingerprint'] ?? ''), $cc::insuranceTitularToken($step, $stepData));
     }
 
     /**
@@ -169,6 +233,9 @@ final class EmissionCitizenCard
      */
     public static function bindToStep(array $proposal, string $step): array
     {
+        if ((self::STEPS[$step] ?? null) === 1) {
+            $proposal = self::bindRead($proposal, $step);
+        }
         $pending = $proposal['cc_first'][$step] ?? null;
         unset($proposal['cc_first'][$step]);
         if (! is_array($pending)) {
@@ -242,6 +309,67 @@ final class EmissionCitizenCard
         }
 
         return $proposal;
+    }
+
+    /**
+     * LF-1773 (addendum 19/11) — a reading of this insurance person's CC is
+     * about to go to the model, on the consultant's declaration and before
+     * any RGPD consent exists. Kept in the session: WHEN and WHO, never what
+     * was read. The earliest pending read of the step stays. Insurance only
+     * and only with INSURANCE_RGPD_CONSENT_ENABLED (it ends on the person's
+     * consent row).
+     */
+    public static function noteRead(array $proposal, string $step, ?int $userId): array
+    {
+        if ((self::STEPS[$step] ?? null) !== 1 || ! \App\Models\InsuranceRgpdConsent::enabled()) {
+            return $proposal;
+        }
+        $proposal['cc_reads_pending'][$step] ??= ['at' => now()->toIso8601String(), 'by' => $userId];
+
+        return $proposal;
+    }
+
+    /**
+     * LF-1773 — the person's form was submitted: the pending read now belongs
+     * to that person, by the LF-100554 fingerprint (document + NIF). A later
+     * change of person in the same step no longer matches it. Same person
+     * read again: the earliest read stays.
+     */
+    private static function bindRead(array $proposal, string $step): array
+    {
+        $pending = $proposal['cc_reads_pending'][$step] ?? null;
+        unset($proposal['cc_reads_pending'][$step]);
+        if (! is_array($pending)) {
+            return $proposal;
+        }
+        $fingerprint = CCDocumentController::insuranceTitularToken($step, $proposal['steps'][$step] ?? []);
+        $existing = $proposal['cc_reads'][$step] ?? null;
+        if (is_array($existing) && ($existing['fingerprint'] ?? null) === $fingerprint && ($existing['at'] ?? '') <= $pending['at']) {
+            return $proposal;
+        }
+        $proposal['cc_reads'][$step] = $pending + ['fingerprint' => $fingerprint];
+
+        return $proposal;
+    }
+
+    /**
+     * LF-1773 — the reads that still belong to the person now in each step
+     * (fingerprint unchanged), for the submit.
+     *
+     * @return array<string, array{at: string, by: ?int}>
+     */
+    public static function boundReads(array $proposal): array
+    {
+        $reads = [];
+        foreach ((array) ($proposal['cc_reads'] ?? []) as $step => $read) {
+            $data = $proposal['steps'][$step] ?? null;
+            if (is_array($read) && is_array($data)
+                && ($read['fingerprint'] ?? null) === CCDocumentController::insuranceTitularToken($step, $data)) {
+                $reads[$step] = ['at' => $read['at'], 'by' => $read['by'] ?? null];
+            }
+        }
+
+        return $reads;
     }
 
     /** Apaga os ficheiros do passo do CC de uma pessoa (o consultor recomeçou ou removeu). */

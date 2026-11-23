@@ -116,7 +116,7 @@ test.describe('Super Gestora de Crédito — cria, esbarra no RGPD, atribui', ()
     await expect(page.getByRole('textbox', { name: 'Nome completo' })).toHaveValue(client);
     await expect(page.getByRole('textbox', { name: 'cliente@email.pt' })).toHaveValue(clientEmail);
     await openDetailTab(page, 'Resumo');
-    await expect(page.getByText('180000.00€')).toBeVisible();
+    await expect(page.getByText('180 000,00 €')).toBeVisible();
     // Criador = responsável = o agente escolhido: um só cartão com os dois papéis.
     await expect(card(page, 'Responsável / Submetido por').getByText(agentName, { exact: true })).toBeVisible();
     // A criação pela equipa dispara logo o pedido de RGPD (dispatchForProposal):

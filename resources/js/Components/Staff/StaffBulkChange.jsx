@@ -83,11 +83,11 @@ export default function StaffBulkChange({ show, onClose, ids, bulkChange, onDone
                     <legend className="text-sm text-neutral-700">
                         {roleId ? "Confirme o supervisor" : "Supervisor"}
                     </legend>
-                    <label className="flex items-center gap-2 text-sm text-neutral-800">
+                    <label className="flex min-h-11 sm:min-h-0 items-center gap-2 text-sm text-neutral-800">
                         <input type="radio" name="bulk-supervisor-mode" checked={supervisorMode === KEEP} onChange={() => setSupervisorMode(KEEP)} />
                         Cada pessoa mantém o supervisor atual
                     </label>
-                    <label className="flex items-center gap-2 text-sm text-neutral-800">
+                    <label className="flex min-h-11 sm:min-h-0 items-center gap-2 text-sm text-neutral-800">
                         <input type="radio" name="bulk-supervisor-mode" checked={supervisorMode === CHANGE} onChange={() => setSupervisorMode(CHANGE)} />
                         Todas passam para o supervisor:
                     </label>

@@ -8,6 +8,7 @@ use App\Models\PostTrainingQuestion;
 use App\Models\PostTrainingFormSubmission;
 use App\Models\PostTrainingFormAnswer;
 use App\Models\User;
+use App\Support\PostTrainingFollowupAccess;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -16,15 +17,17 @@ use Inertia\Inertia;
 
 class PostTrainingFollowupController extends Controller
 {
-    private const ADMIN_ROLES = ['CEO', 'SuperAdmin', 'AcademyDirector'];
+    // LF-1710: as listas vivem em PostTrainingFollowupAccess, partilhadas com
+    // o fornecedor «chamada dos 30 dias» do motor «Precisa de ti».
+    private const ADMIN_ROLES = PostTrainingFollowupAccess::ADMIN_ROLES;
 
-    private const VIEWER_ROLES = [
-        'TeamDirector',
-        'JuniorDistrictDirector',
-        'Coordinator',
-        'NorthCoordinator',
-        'SouthCoordinator',
-    ];
+    private const VIEWER_ROLES = PostTrainingFollowupAccess::VIEWER_ROLES;
+
+    /**
+     * LF-100921 — the people on a submission, as the pages read them
+     * (Index.jsx: user.name/email; ShowSubmission: filled_by.name, note.user.name).
+     */
+    private const SUBMISSION_PEOPLE = ['user:id,name,email', 'filledBy:id,name', 'notes.user:id,name'];
 
     /**
      * Roles with full write access (create/send/review/notes).
@@ -114,7 +117,10 @@ class PostTrainingFollowupController extends Controller
 
         // Submissions tab: filterable by any question set, defaults to the active one
         $filterQuestionSetId = request('question_set_id', $questionSet?->id);
-        $submissions = PostTrainingFormSubmission::with(['user', 'filledBy', 'version.questionSet', 'answers.question', 'notes.user'])
+        // LF-100921: only the columns the list reads. A whole User row carries IBAN,
+        // NIF, CC and birth date (User::$hidden leaves them out on purpose), and
+        // viewers would get them for subordinates, form fillers and note authors.
+        $submissions = PostTrainingFormSubmission::with([...self::SUBMISSION_PEOPLE, 'version.questionSet', 'answers.question'])
             ->when($filterQuestionSetId, function ($query) use ($filterQuestionSetId) {
                 $query->whereHas('version', function ($q) use ($filterQuestionSetId) {
                     $q->where('question_set_id', $filterQuestionSetId);
@@ -155,7 +161,7 @@ class PostTrainingFollowupController extends Controller
         // accidental sends.
         $today = now()->startOfDay();
         $windowStart = $today->copy()->subDays(30);
-        $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+        $users = User::role(PostTrainingFollowupAccess::FOLLOWED_ROLES)
             ->whereHas('academyTrainee', function ($q) use ($today, $windowStart) {
                 $q->whereNotNull('training_end_date')
                   ->where('training_end_date', '<=', $today)
@@ -447,7 +453,7 @@ class PostTrainingFollowupController extends Controller
                 ->with('error', 'Crie primeiro o conjunto de perguntas do formulário de acompanhamento.');
         }
 
-        $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+        $users = User::role(PostTrainingFollowupAccess::FOLLOWED_ROLES)
             ->orderBy('name')
             ->get(['id', 'name', 'email'])
             ->map(fn ($u) => ['id' => $u->id, 'name' => $u->name, 'email' => $u->email]);
@@ -558,7 +564,7 @@ class PostTrainingFollowupController extends Controller
     public function getUsers()
     {
         $this->checkAdminAccess();
-        $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+        $users = User::role(PostTrainingFollowupAccess::FOLLOWED_ROLES)
             ->with(['roles'])
             ->orderBy('name')
             ->get()
@@ -583,7 +589,7 @@ class PostTrainingFollowupController extends Controller
     {
         $this->checkAdminAccess();
 
-        $query = PostTrainingFormSubmission::with(['user', 'version.questionSet', 'answers.question', 'notes.user']);
+        $query = PostTrainingFormSubmission::with([...self::SUBMISSION_PEOPLE, 'version.questionSet', 'answers.question']); // LF-100921
 
         // Apply filters
         if ($request->has('status') && $request->status) {
