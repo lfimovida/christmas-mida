@@ -31,9 +31,12 @@ use Illuminate\Support\Facades\Schema;
  * table; from now on it holds a `whatsapp_messages` id. The four
  * `general_settings` team keys of the phase-1 migration stay.
  *
- * down(): recreates the phase-1 table empty, removes the panel rows
- * (status `simulated`, which nothing else writes) so `phone` can be NOT NULL
- * again, and drops the new columns.
+ * up() writes nothing to existing whatsapp_messages rows except their sector
+ * (the insurance template sends → seguros); it deletes none.
+ * down(): recreates the phase-1 table empty, removes the team-panel rows only
+ * (status `simulated` AND a sector other than credit) so `phone` can be NOT
+ * NULL again, and drops the new columns; credit and template rows stay as
+ * they were (WhatsAppLedgerMigrationSafetyTest).
  */
 return new class extends Migration
 {
@@ -99,7 +102,8 @@ return new class extends Migration
             });
         }
 
-        $panelIds = DB::table('whatsapp_messages')->where('status', 'simulated')->pluck('id');
+        // Only team-panel simulations: never a credit row, whatever its status.
+        $panelIds = DB::table('whatsapp_messages')->where('status', 'simulated')->where('sector', '<>', 'credito')->pluck('id');
         if ($panelIds->isNotEmpty()) {
             DB::table('team_meetings')->whereIn('invite_whatsapp_message_id', $panelIds)->update(['invite_whatsapp_message_id' => null]);
             DB::table('whatsapp_messages')->whereIn('id', $panelIds)->delete();
