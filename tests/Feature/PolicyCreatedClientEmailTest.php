@@ -453,6 +453,12 @@ class PolicyCreatedClientEmailTest extends TestCase
         $this->assertActiveWording(now('Europe/Lisbon')->toDateString(), '700002');
     }
 
+    /** Started before the approval (cover already running): the email stays as it was. */
+    public function test_an_earlier_start_date_keeps_the_active_wording(): void
+    {
+        $this->assertActiveWording(now('Europe/Lisbon')->subDays(3)->toDateString(), '700005');
+    }
+
     /** No start date recorded (older proposals): the email stays as it was. */
     public function test_a_missing_start_date_keeps_the_active_wording(): void
     {
