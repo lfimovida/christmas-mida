@@ -31,12 +31,29 @@ final class MidaToolEvidence
         'get_day_digest',
     ];
 
+    /** LF-1954 — the stamp version new manual receipts carry (see manualStamp()). */
+    public const MANUAL_STAMP_VERSION = 2;
+
+    /** LF-1954 — what a manual answer depends on: what the articles say and who may read them. */
+    public const MANUAL_STAMP_COLUMNS = ['id', 'slug', 'title', 'category', 'feature_key', 'summary', 'body', 'is_general', 'include_in_mida', 'status'];
+
+    /**
+     * LF-1954 (André 23/11) — the manual as the user was shown it. Before, the
+     * hash covered whole rows, chunks included: every deploy runs
+     * `mida:ingest-manual` (docker/entrypoint.sh), which recreates every chunk
+     * (new ids, embeddings, timestamps), so after each deploy every turn
+     * answered from the manual failed its receipt on the next read and was
+     * erased for good («Removido»: reopening a conversation lost its
+     * messages). Chunks are derived from the articles, and timestamps, order
+     * and authorship change nothing the user read. Article content, status
+     * and roles still invalidate: those are what the receipt protects.
+     */
     public function manualStamp(): string
     {
         return hash('sha256', json_encode([
-            DB::table('manual_articles')->orderBy('id')->get()->all(),
-            DB::table('manual_article_chunks')->orderBy('id')->get()->all(),
-            DB::table('manual_article_role')->orderBy('article_id')->orderBy('role_id')->get()->all(),
+            'v' => self::MANUAL_STAMP_VERSION,
+            DB::table('manual_articles')->orderBy('id')->get(self::MANUAL_STAMP_COLUMNS)->all(),
+            DB::table('manual_article_role')->orderBy('article_id')->orderBy('role_id')->get(['article_id', 'role_id'])->all(),
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -81,6 +98,9 @@ final class MidaToolEvidence
         // LF-1913: real-estate processes have no process lifecycle; the tool
         // names the ones it read or touched so a withdrawal can find this receipt.
         $payload['real_estate_ids'] = self::realEstateIdsOf($result);
+        if ($kind === 'manual') {
+            $payload['stamp'] = self::MANUAL_STAMP_VERSION;
+        }
         $payload['digest'] = match (true) {
             $kind === 'read', $kind === 'preview' && $wasPreview => $this->digest($result),
             $kind === 'manual' => $manualStamp ?? throw new \RuntimeException('O contexto da Mida deixou de estar disponível.'),
@@ -611,6 +631,16 @@ final class MidaToolEvidence
             return hash('sha256', json_encode(app(MidaToolRegistry::class)->evidenceReadRow($tool, $payload['row_id'], $user), JSON_THROW_ON_ERROR));
         }
         if ($payload['kind'] === 'manual' && $tool === 'search_user_manual') {
+            // LF-1954 — a receipt from before the stamp v2 hashed the chunks,
+            // which the deploy that ships v2 recreates anyway: it could never
+            // match again, and failing it would erase that history on its
+            // next read. Owner, role fingerprint, tool permission and
+            // withdrawals were checked before this; only the article
+            // content/roles comparison is skipped for those old receipts.
+            if ((int) ($payload['stamp'] ?? 1) < self::MANUAL_STAMP_VERSION) {
+                return $payload['digest'];
+            }
+
             // Invalidation is database-only: never call the paid embedder again.
             return $this->manualStamp();
         }
