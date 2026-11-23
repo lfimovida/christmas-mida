@@ -137,7 +137,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         switch (type) {
             // LF-101093 — the role, never the person (the bell outlives an RGPD erasure).
             case 'insurance_rgpd_request_failed':
-                return `Proposta ${data.proposal_number || `#${data.proposal_id}`}: o pedido de consentimento RGPD (${data.role || 'uma pessoa'}) não saiu. Abra a proposta e use «Reenviar pedido».`;
+                // UX review: the reason (already in words staff act on) replaces the generic next step.
+                return `Proposta ${data.proposal_number || `#${data.proposal_id}`}: o pedido de consentimento RGPD (${data.role || 'uma pessoa'}) não saiu. ${data.reason || 'Abra a proposta e use «Reenviar pedido».'}`;
             case 'dynamic_financial_setting': {
                 const variable = { 'rates.euribor_6m': 'Euribor 6 meses', 'rates.euribor_12m': 'Euribor 12 meses', vh_default_euribor: 'Euribor padrão — Vida Habitação', imt_hpp_continente: 'IMT', selo: 'Imposto do Selo' }[data.variable_key] || 'Variável';
                 const change = data.provider === 'dre' ? 'revisão legislativa necessária' : `${data.current_value ?? '—'}% → ${data.proposed_value ?? '—'}%`;
@@ -440,6 +441,13 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         router.post(route('notifications.mark-all-read'), {}, {
             preserveScroll: true,
         });
+    };
+
+    // LF-101093 (UX review) — Enter or Space on a focused entry does what a click does.
+    const openByKey = (event, notification) => {
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        handleNotificationClick(notification);
     };
 
     const handleNotificationClick = (notification) => {
@@ -783,7 +791,11 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                             id={`notification-${notification.id}`}
                                             data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
-                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 ${
+                                            // LF-101093 (UX review): reachable and openable by keyboard, as a click.
+                                            role="link"
+                                            tabIndex={0}
+                                            onKeyDown={(event) => openByKey(event, notification)}
+                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${
                                                 notification.id === highlightId ? 'ring-2 ring-inset ring-primary ' : ''
                                             }${
                                                 !notification.read_at
@@ -846,7 +858,11 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                             id={`notification-${notification.id}`}
                                             data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
-                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-neutral-50 hover:border-neutral-100${
+                                            // LF-101093 (UX review): reachable and openable by keyboard, as a click.
+                                            role="link"
+                                            tabIndex={0}
+                                            onKeyDown={(event) => openByKey(event, notification)}
+                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary bg-white border-transparent hover:bg-neutral-50 hover:border-neutral-100${
                                                 notification.id === highlightId ? ' ring-2 ring-inset ring-primary' : ''
                                             }`}
                                         >
