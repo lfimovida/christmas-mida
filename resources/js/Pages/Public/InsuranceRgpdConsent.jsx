@@ -26,6 +26,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     // LF-101108 — «Aceito» / «Não aceito» went out from this page: the contact section that
     // mounts below the result reads its saved box through that result (no second live region).
     const [answeredHere, setAnsweredHere] = useState(false);
+    // LF-101108 — the both-«Não» warning open in the answer form: its two buttons are the only way on.
+    const [contactWarning, setContactWarning] = useState(false);
     // LF-101105 — the button of a refusal on its way: a refused NIF brings the focus back to it.
     const refuser = useRef(null);
     const postRgpd = (routeName, body) => router.post(route(routeName, { token }), body, {
@@ -224,7 +226,7 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             {rows.map(([label, value]) => (
                                 <div key={label} className="flex items-center justify-between gap-4 border-b border-white bg-neutral-100 px-5 py-3 text-sm last:border-0">
                                     <span className="font-bold text-black">{label}</span>
-                                    <span className="min-w-0 break-all text-right text-neutral-700">{value}</span>
+                                    <span className="min-w-0 break-words text-right text-neutral-700">{value}</span>
                                 </div>
                             ))}
                         </div>
@@ -277,17 +279,21 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
 
                         {/* LF-101108 — the contact choices right above the answer: «Aceito» records them
                             (LF-1923), so no «Guardar preferências» and no sentence pointing further down. */}
-                        {contact && <RgpdPageContactSection ref={contactRef} token={token} contact={contact} consentPending />}
-                        {/* Side by side from sm, stacked on a phone: refusing stays as visible as accepting. */}
-                        <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-                            <Button variant="primary" size="lg" type="submit" disabled={processing || busy || acceptBlocked} aria-describedby={acceptBlocked ? "insurance_rgpd_accept_hint" : undefined}>{processing || busy ? "A registar…" : "Aceito"}</Button>
-                            <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy} aria-describedby={[policyKeptHint, errors.nif && "reject_nif_error"].filter(Boolean).join(" ") || undefined}>Não aceito</Button>
+                        {contact && <RgpdPageContactSection ref={contactRef} token={token} contact={contact} consentPending onWarningChange={setContactWarning} />}
+                        {/* LF-101108 — hidden, not unmounted, while the warning is open: the same «Não aceito»
+                            node takes the focus back after a refused NIF. */}
+                        <div hidden={contactWarning} data-testid="insurance-rgpd-answer-row">
+                            {/* Side by side from sm, stacked on a phone: refusing stays as visible as accepting. */}
+                            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                                <Button variant="primary" size="lg" type="submit" disabled={processing || busy || acceptBlocked} aria-describedby={acceptBlocked ? "insurance_rgpd_accept_hint" : undefined}>{processing || busy ? "A registar…" : "Aceito"}</Button>
+                                <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy} aria-describedby={[policyKeptHint, errors.nif && "reject_nif_error"].filter(Boolean).join(" ") || undefined}>Não aceito</Button>
+                            </div>
+                            {policyKeptHint && <p id={policyKeptHint} className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-policy-kept">Se não aceitar, a sua apólice mantém-se em vigor.</p>}
+                            {rejectNifError}
+                            {acceptBlocked && (
+                                <p id="insurance_rgpd_accept_hint" className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-accept-hint">{acceptHint}</p>
+                            )}
                         </div>
-                        {policyKeptHint && <p id={policyKeptHint} className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-policy-kept">Se não aceitar, a sua apólice mantém-se em vigor.</p>}
-                        {rejectNifError}
-                        {acceptBlocked && (
-                            <p id="insurance_rgpd_accept_hint" className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-accept-hint">{acceptHint}</p>
-                        )}
                         <p className="mt-4 text-xs text-neutral-600">Pode retirar o consentimento a qualquer momento neste mesmo link.</p>
                     </form>
                 )}

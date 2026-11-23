@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { router, useForm } from "@inertiajs/react";
 import { Button } from "@/Components/ui/button";
 import YesNoToggle from "@/Components/ContactConsent/YesNoToggle";
@@ -24,6 +24,7 @@ const MISSING_IN_ANSWER_FORM = "Responda às duas perguntas para continuar.";
  * answered it sits below the result and is saved on its own («Guardar preferências»).
  * `withConsentAnswer`: this instance mounted with the result of the page's own
  * «Aceito» / «Não aceito», so its saved box is read through that result.
+ * `onWarningChange` (answer form only): the both-«Não» warning opened / closed.
  *
  * The page's «Aceito» / «Não aceito» call `prepare(onReady)` through the ref,
  * so a changed answer is not lost: onReady gets the answers to send along
@@ -31,7 +32,7 @@ const MISSING_IN_ANSWER_FORM = "Responda às duas perguntas para continuar.";
  * unchanged choices shown). Both «Não» go through the warning first; a missing
  * answer stops here. `showServerErrors` shows what the server refused.
  */
-const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ token, contact, consentPending = false, withConsentAnswer = false }, ref) {
+const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ token, contact, consentPending = false, withConsentAnswer = false, onWarningChange }, ref) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         email: contact.answers?.email ?? null,
         whatsapp: contact.answers?.whatsapp ?? null,
@@ -57,6 +58,12 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     const bothNo = data.email === false && data.whatsapp === false;
     // What is in force (saved) vs the selection on screen.
     const matchesSaved = data.email === (contact.answers?.email ?? null) && data.whatsapp === (contact.answers?.whatsapp ?? null);
+
+    // LF-101108 — in the answer form the page hides «Aceito» / «Não aceito» while the warning is open
+    // (before paint: the row never shows next to the open warning).
+    useLayoutEffect(() => {
+        if (consentPending) onWarningChange?.(showWarning);
+    }, [consentPending, showWarning]);
 
     // After a save the result message takes the focus (never <body>).
     useEffect(() => {
