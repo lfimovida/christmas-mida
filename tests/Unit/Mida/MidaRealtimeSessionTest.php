@@ -16,6 +16,8 @@ class MidaRealtimeSessionTest extends TestCase
     /** Every LF-1919 variable → [its key in services.mida.realtime, a non-default value]. */
     private const OVERRIDES = [
         'MIDA_VOICE_ENGINE' => ['engine', 'realtime'],
+        'MIDA_REALTIME_SPEECH' => ['speech', 'realtime'],
+        'MIDA_HYBRID_AZURE_VOICE' => ['hybrid_azure_voice', 'pt-PT-FernandaNeural'],
         'MIDA_REALTIME_ENDPOINT' => ['endpoint', 'https://rt-res.openai.azure.com'],
         'MIDA_REALTIME_API_KEY' => ['api_key', 'rt-key'],
         'MIDA_REALTIME_DEPLOYMENT' => ['deployment', 'gpt-realtime-x'],
@@ -85,6 +87,8 @@ class MidaRealtimeSessionTest extends TestCase
     {
         $this->assertSame([
             'engine' => 'speech',
+            'speech' => 'azure',
+            'hybrid_azure_voice' => '',
             'endpoint' => null,
             'api_key' => null,
             'deployment' => 'gpt-realtime-2.1',
@@ -367,7 +371,7 @@ class MidaRealtimeSessionTest extends TestCase
         config()->set('services.mida.realtime.api_key', 'SEGREDO');
         config()->set('services.mida.realtime.endpoint', 'https://lf-res.openai.azure.com');
         $client = MidaRealtimeSession::clientConfig();
-        $this->assertSame(['turn_detection', 'transcription', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($client));
+        $this->assertSame(['turn_detection', 'transcription', 'speech', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($client));
         $this->assertStringNotContainsString('SEGREDO', json_encode($client));
         $this->assertStringNotContainsString('lf-res', json_encode($client));
     }

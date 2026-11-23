@@ -184,12 +184,13 @@ class MidaRealtimeVoiceTest extends TestCase
             'voice' => 'cedar',
             'turn_detection' => 'server_vad',
             'transcription' => false,
+            'speech' => 'realtime',
             'connect_timeout_ms' => 15000,
             'tool_timeout_ms' => 60000,
             'fallback' => 'speech',
             'lipsync' => ['silence' => 0.015, 'low' => 0.04, 'mid' => 0.08, 'high' => 0.14],
         ], $json);
-        $this->assertSame(['client_secret', 'expires_at', 'expires_in', 'calls_url', 'voice', 'session_id', 'turn_detection', 'transcription', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($response->json()));
+        $this->assertSame(['client_secret', 'expires_at', 'expires_in', 'calls_url', 'voice', 'session_id', 'turn_detection', 'transcription', 'speech', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($response->json()));
         $this->assertStringNotContainsString(self::RESOURCE_KEY, $response->getContent());
     }
 

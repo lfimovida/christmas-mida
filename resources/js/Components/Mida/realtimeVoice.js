@@ -219,6 +219,106 @@ export function userTurnMessage(itemId, stage, { text = "", transcription = true
     return { id, role: "user", content: USER_FAILED_TEXT, done: true };
 }
 
+// ── Hybrid speech (LF-1919 option 1) ────────────────────────────────────────
+
+/**
+ * Cuts the streamed text of an answer into sentences for the Azure voice, so she
+ * starts speaking after the first sentence instead of after the whole answer. A
+ * sentence ends at . ! ? … : ; or a newline FOLLOWED by a space (so «1.500 €» and
+ * «14:30» are not cut); `end()` speaks whatever is left. Empty pieces are dropped.
+ *
+ * @param {(sentence: string) => void} emit
+ */
+// A dot that does not end a sentence: a title or abbreviation («Sr. Silva», «Dra.»,
+// «n.º», «p.ex.») or a list number at the start of a line («1. Pedir a FINE»).
+// Francisco's review 23/11: the voice paused after «Sr.» and read «1.» alone.
+const NOT_A_SENTENCE_END = /(?:^|[\s(«"])(?:sr|sra|srs|sras|dr|dra|drs|dras|eng|enga|engª|prof|profa|profª|av|exmo|exma|sto|sta|n\.º|nº|art|arts|aprox|p\.ex|ex|cf|pág|págs|tel|telm)\.$|(?:^|\n)\s*\d{1,2}\.$/i;
+
+export function createSentenceStream(emit) {
+    let buffer = "";
+    const cut = /[.!?…:;\n](?=\s)/g;
+    return {
+        push(delta) {
+            buffer += String(delta ?? "");
+            let end = -1;
+            cut.lastIndex = 0;
+            for (let m = cut.exec(buffer); m; m = cut.exec(buffer)) {
+                if (m[0] === "." && NOT_A_SENTENCE_END.test(buffer.slice(0, m.index + 1))) continue;
+                end = m.index + 1;
+            }
+            if (end <= 0) return;
+            const sentence = buffer.slice(0, end).trim();
+            buffer = buffer.slice(end);
+            if (sentence) emit(sentence);
+        },
+        end() {
+            const rest = buffer.trim();
+            buffer = "";
+            if (rest) emit(rest);
+        },
+        reset() {
+            buffer = "";
+        },
+    };
+}
+
+/**
+ * LF-1919 hybrid: the model's text → the Azure voice, one response at a time.
+ * Francisco's review 23/11 (barge-in leak): there was one sentence stream per
+ * session with no response id, so after a barge-in the cancelled response's
+ * late deltas were still spoken, or glued onto the next answer. Here text is
+ * accepted only from the response that `started()` last and was not cancelled;
+ * a new response starts from an empty buffer.
+ *
+ * `speak(sentence)` returns false when the voice dropped it (nothing speakable
+ * after cleaning, e.g. a table rule): then nothing is awaited, so the turn can
+ * end (the stuck-mic LOW: speakerIdle never came for a dropped sentence).
+ */
+export function createHybridSpeech(speak) {
+    let active = null;
+    const cancelled = new Set();
+    let awaiting = false;
+    const stream = createSentenceStream((sentence) => {
+        if (speak(sentence) !== false) awaiting = true;
+    });
+    const live = (id) => id != null && id === active && !cancelled.has(id);
+    return {
+        /** response.created: from now on only this response's text is spoken. */
+        started(id) {
+            if (id !== active) stream.reset();
+            active = id ?? null;
+        },
+        /** @returns {boolean} whether the delta was taken */
+        delta(id, text) {
+            if (!live(id)) return false;
+            stream.push(text);
+            return true;
+        },
+        done(id) {
+            if (live(id)) stream.end();
+        },
+        /** Barge-in: the current response is dropped, late text of it included. */
+        cancel() {
+            if (active != null) cancelled.add(active);
+            active = null;
+            stream.reset();
+            awaiting = false;
+        },
+        /** The voice has nothing left to say. */
+        idle() {
+            awaiting = false;
+        },
+        get awaiting() {
+            return awaiting;
+        },
+    };
+}
+
+/** Barge-in when the Azure voice speaks: only the model's generation is cancelled (there is no WebRTC audio to clear). */
+export function hybridBargeInEvents({ responseActive }) {
+    return responseActive ? [{ type: "response.cancel" }] : [];
+}
+
 // ── History (LF-101111) ─────────────────────────────────────────────────────
 
 /** A bubble with no words of its own (pending, not transcribed, failed): shown, never saved. */
@@ -306,10 +406,14 @@ export function createRealtimeDispatcher(h) {
                 call("onResponseDone", evt.response?.id ?? null, evt.response?.usage ?? null);
                 break;
             case "response.output_audio_transcript.delta":
+            case "response.output_text.delta":   // hybrid: text-only output (LF-1919 option 1)
                 call("onAssistantDelta", evt.response_id ?? evt.item_id ?? "rt", String(evt.delta ?? ""));
                 break;
             case "response.output_audio_transcript.done":
                 call("onAssistantDone", evt.response_id ?? evt.item_id ?? "rt", String(evt.transcript ?? ""));
+                break;
+            case "response.output_text.done":
+                call("onAssistantDone", evt.response_id ?? evt.item_id ?? "rt", String(evt.text ?? ""));
                 break;
             case "input_audio_buffer.committed":
                 call("onUserCommitted", evt.item_id ?? "u");

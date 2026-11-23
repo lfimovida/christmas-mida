@@ -174,7 +174,9 @@ test("o hook expõe a mesma superfície que o useMidaAzureVoice", () => {
     };
     const azure = keys(read("resources/js/Components/Mida/useMidaAzureVoice.js"));
     const realtime = keys(read("resources/js/Components/Mida/useMidaRealtimeVoice.js"));
-    assert.deepEqual(realtime, azure);
+    // LF-1919 option 1: speakerIdle is the realtime hook's only extra (the Azure voice's idle, in hybrid).
+    assert.deepEqual(realtime.filter((k) => k !== "speakerIdle"), azure);
+    assert.ok(realtime.includes("speakerIdle"));
 });
 
 test("o widget escolhe o realtime só com a prop midaRealtime, e larga-o como os outros", () => {
