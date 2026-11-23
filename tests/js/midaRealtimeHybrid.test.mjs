@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import {
     createRealtimeDispatcher,
+    createHybridSpeech,
     createSentenceStream,
     hybridBargeInEvents,
 } from "../../resources/js/Components/Mida/realtimeVoice.js";
@@ -80,8 +81,12 @@ test("the hook hands sentences to the speaker, and stops it on barge-in and clos
     assert.match(hook, /session\.speech = data\.speech === "azure" && speakerRef\.current\?\.speakNext \? "azure" : "realtime"/,
         "azure only when the server says so AND a speaker exists");
     assert.ok((hook.match(/speakerRef\.current\?\.cancelSpeech\?\.\(\)/g) || []).length >= 2, "barge-in and close both silence it");
-    assert.match(hook, /if \(session\.speech === "azure"\) session\.stream\.push\(delta\)/);
-    assert.match(hook, /if \(session\.speech === "azure"\) session\.stream\.end\(\)/);
+    assert.match(hook, /if \(session\.speech === "azure"\) session\.hybrid\.delta\(id, delta\)/);
+    assert.match(hook, /if \(session\.speech === "azure"\) session\.hybrid\.done\(id\)/);
+    assert.match(hook, /if \(session\.speech === "azure"\) session\.hybrid\.started\(id\)/, "each response is announced by its id");
+    assert.match(hook, /session\.hybrid\?\.cancel\(\);\s*speakerRef\.current\?\.cancelSpeech\?\.\(\)/, "barge-in drops the response, then silences the voice");
+    assert.match(hook, /if \(speakerRef\.current\?\.speakNext\?\.\(sentence\) === false\) return false;/, "a dropped sentence is not awaited");
+    assert.match(hook, /!session\.hybrid\.awaiting\) finishSpeech\(session\)/);
 });
 
 test("the widget lends the Azure voice to the realtime hook only where Azure Speech exists, and forwards its idle", () => {
@@ -89,3 +94,72 @@ test("the widget lends the Azure voice to the realtime hook only where Azure Spe
     assert.match(widget, /speaker: speech \? azureVoice : null,/);
     assert.match(widget, /realtimeVoiceRef\.current\?\.speakerIdle\?\.\(\)/);
 });
+
+// ── Francisco's review 23/11 (#1587) ────────────────────────────────────────
+
+function hybrid({ drop = () => false } = {}) {
+    const said = [];
+    const h = createHybridSpeech((sentence) => {
+        if (drop(sentence)) return false;
+        said.push(sentence);
+        return true;
+    });
+    return { said, h };
+}
+
+test("barge-in: the cancelled response's late text is never spoken nor glued onto the next answer", () => {
+    const { said, h } = hybrid();
+    h.started("r1");
+    h.delta("r1", "O processo da Ana está em simulação. A FINE do");
+    assert.deepEqual(said, ["O processo da Ana está em simulação."]);
+    h.cancel();                                   // the person talks over her
+    assert.equal(h.delta("r1", " Santander chegou ontem. "), false, "late delta of r1 dropped");
+    h.done("r1");                                 // late done of r1: nothing flushed
+    assert.deepEqual(said, ["O processo da Ana está em simulação."]);
+    h.started("r2");
+    h.delta("r2", "Claro, diga.");
+    h.done("r2");
+    assert.deepEqual(said, ["O processo da Ana está em simulação.", "Claro, diga."], "r2 starts clean: no «A FINE do» in front");
+});
+
+test("text from a response that was never announced, or from an older one, is not spoken", () => {
+    const { said, h } = hybrid();
+    assert.equal(h.delta("rX", "Olá. "), false, "nothing before response.created");
+    h.started("r1");
+    h.delta("r1", "Primeira parte");
+    h.started("r2");                              // a new response supersedes r1's half sentence
+    assert.equal(h.delta("r1", " fim. "), false);
+    h.delta("r2", "Segunda.");
+    h.done("r2");
+    assert.deepEqual(said, ["Segunda."]);
+});
+
+test("stuck mic: a sentence the voice drops is not awaited, so the turn can end", () => {
+    const { said, h } = hybrid({ drop: (x) => /^\|[-| ]+\|$/.test(x) });
+    h.started("r1");
+    h.delta("r1", "|---|---|\n");
+    h.done("r1");
+    assert.deepEqual(said, []);
+    assert.equal(h.awaiting, false, "nothing queued → nothing to wait for (speakerIdle would never come)");
+    h.started("r2");
+    h.delta("r2", "Tem dois processos.");
+    h.done("r2");
+    assert.equal(h.awaiting, true);
+    h.idle();
+    assert.equal(h.awaiting, false);
+});
+
+test("«Sr.», «Dra.», «n.º» and a list number do not end a sentence; a real end still does", () => {
+    const { out, s } = stream();
+    s.push("O Sr. Silva e a Dra. Ana assinaram o contrato n.º 12. ");
+    assert.deepEqual(out, ["O Sr. Silva e a Dra. Ana assinaram o contrato n.º 12."]);
+    s.push("Passos:\n1.");
+    s.push(" Pedir");
+    assert.deepEqual(out.slice(1), ["Passos:"], "«1.» at the start of a line is not a sentence of its own");
+    s.push(" a FINE. ");
+    assert.deepEqual(out.slice(2), ["1. Pedir a FINE."]);
+    s.push("São 12.");
+    s.push(" Depois");
+    assert.deepEqual(out.slice(3), ["São 12."], "a number that ends a sentence mid-line still cuts");
+});
+

@@ -4,7 +4,7 @@ import {
     userTurnMessage,
     amplitudeToViseme,
     bargeInEvents,
-    createSentenceStream,
+    createHybridSpeech,
     hybridBargeInEvents,
     createRealtimeDispatcher,
     createToolTurn,
@@ -143,8 +143,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         const session = sessionRef.current;
         if (session?.speech === "azure") {
             hybridBargeInEvents({ responseActive: session.turn.responseActive }).forEach((event) => send(session, event));
-            session.stream?.reset();
-            session.awaitingSpeech = false;
+            session.hybrid?.cancel();
             speakerRef.current?.cancelSpeech?.();
             stopMouth(session);
         } else if (session) {
@@ -177,7 +176,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
     const speakerIdle = useCallback(() => {
         const session = sessionRef.current;
         if (!session || session.speech !== "azure") return;
-        session.awaitingSpeech = false;
+        session.hybrid?.idle();
         if (session.turn.responseActive || session.turn.pending > 0) {
             if (speakingRef.current) setSpeakingBoth(false);
             return;
@@ -228,7 +227,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             lipsync: lipsyncThresholds(null), toolTimeoutMs: 60000, manual: false, fallback: null, connected: false,
             transcription: true,
             // hybrid: who speaks, the sentence stream and whether a sentence is still being spoken.
-            speech: "realtime", stream: null, awaitingSpeech: false,
+            speech: "realtime", hybrid: null,
             // LF-101111: the server's id for this session (tool sources + saved turns).
             id: null,
         };
@@ -268,11 +267,11 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             session.manual = data.turn_detection === "none";
             session.transcription = data.transcription !== false;
             session.speech = data.speech === "azure" && speakerRef.current?.speakNext ? "azure" : "realtime";
-            session.stream = createSentenceStream((sentence) => {
-                if (sessionRef.current !== session) return;
-                session.awaitingSpeech = true;
+            session.hybrid = createHybridSpeech((sentence) => {
+                if (sessionRef.current !== session) return false;
+                if (speakerRef.current?.speakNext?.(sentence) === false) return false;
                 if (!speakingRef.current) setSpeakingBoth(true);
-                speakerRef.current?.speakNext?.(sentence);
+                return true;
             });
             session.id = typeof data.session_id === "string" ? data.session_id : null;
             session.fallback = data.fallback ?? null;
@@ -316,24 +315,27 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             const channel = pc.createDataChannel(DATA_CHANNEL);
             session.channel = channel;
             const dispatch = createRealtimeDispatcher({
-                onResponseCreated: () => session.turn.responseStarted(),
+                onResponseCreated: (id) => {
+                    session.turn.responseStarted();
+                    if (session.speech === "azure") session.hybrid.started(id);
+                },
                 onResponseDone: (_id, usage) => {
                     session.turn.responseDone();
                     // hybrid: the answer's text is complete; if the voice already finished it, the turn is over.
-                    if (session.speech === "azure" && !session.awaitingSpeech) finishSpeech(session);
+                    if (session.speech === "azure" && !session.hybrid.awaiting) finishSpeech(session);
                     // The audio goes browser → Azure, so only the browser sees the usage:
                     // it is reported (fire and forget) and recorded as client-reported.
                     const body = usagePayload(usage);
                     if (body) window.axios.post(apiUrl(USAGE_URL), body, { timeout: session.toolTimeoutMs }).catch(() => {});
                 },
                 onAssistantDelta: (id, delta) => {
-                    if (session.speech === "azure") session.stream.push(delta);
+                    if (session.speech === "azure") session.hybrid.delta(id, delta);
                     const text = (transcriptsRef.current.get(id) || "") + delta;
                     transcriptsRef.current.set(id, text);
                     onMessageRef.current?.({ id: `rt-${id}`, role: "assistant", content: text, done: false, sessionId: session.id });
                 },
                 onAssistantDone: (id, text) => {
-                    if (session.speech === "azure") session.stream.end();
+                    if (session.speech === "azure") session.hybrid.done(id);
                     const final = text || transcriptsRef.current.get(id) || "";
                     transcriptsRef.current.delete(id);
                     if (final) onMessageRef.current?.({ id: `rt-${id}`, role: "assistant", content: final, done: true, sessionId: session.id });
