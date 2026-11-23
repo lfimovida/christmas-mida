@@ -473,6 +473,35 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->assertSame(170, (int) $row->cached_tokens, 'cached text capped at its input (120) + 50 audio');
     }
 
+    /** Francisco 23/11 (#1580): the transcription model's tokens were never counted. */
+    public function test_transcription_usage_is_recorded_under_the_transcription_model(): void
+    {
+        config()->set('services.mida.realtime.transcription_model', 'gpt-4o-transcribe-lf');
+        $this->fakeAzure();
+        $user = $this->staff('CEO', 'rt-usage-transcribe@synthetic.test');
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk();
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', ['kind' => 'transcription', 'usage' => [
+            'input_token_details' => ['text_tokens' => 0, 'audio_tokens' => 120],
+            'output_token_details' => ['text_tokens' => 14],
+        ]])->assertOk()->assertJsonPath('recorded', true);
+
+        $row = DB::table('mida_ai_usage')->where('kind', 'realtime')->sole();
+        $this->assertSame('gpt-4o-transcribe-lf', $row->model, 'never under the realtime deployment');
+        $this->assertSame([120, 14], [(int) $row->input_audio_tokens, (int) $row->output_text_tokens]);
+        $this->assertSame(1, (int) $row->client_reported);
+
+        // No transcription model configured: nothing to attribute it to, nothing recorded.
+        config()->set('services.mida.realtime.transcription_model', '');
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', ['kind' => 'transcription', 'usage' => [
+            'input_token_details' => ['audio_tokens' => 50],
+        ]])->assertOk()->assertJsonPath('recorded', false);
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/usage', ['kind' => 'other', 'usage' => [
+            'input_token_details' => ['audio_tokens' => 50],
+        ]])->assertStatus(422);
+        $this->assertSame(1, DB::table('mida_ai_usage')->where('kind', 'realtime')->count());
+    }
+
     public function test_empty_or_invalid_usage_records_nothing(): void
     {
         $this->fakeAzure();

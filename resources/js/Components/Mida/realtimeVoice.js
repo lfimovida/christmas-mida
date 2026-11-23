@@ -30,6 +30,24 @@ export function usagePayload(usage) {
 }
 
 /**
+ * The body POSTed to USAGE_URL for one finished transcription of what the person
+ * said (`conversation.item.input_audio_transcription.completed`), or null. The
+ * transcription model bills its own tokens apart from the response (Francisco's
+ * review 23/11: they were never counted). Token usage only: a `duration` usage
+ * (whisper-style, billed per second) carries no tokens to record.
+ */
+export function transcriptionUsagePayload(usage) {
+    if (!usage || typeof usage !== "object" || usage.type === "duration") return null;
+    const details = usage.input_token_details && typeof usage.input_token_details === "object" ? usage.input_token_details : null;
+    const input = details
+        ? { text_tokens: details.text_tokens ?? 0, audio_tokens: details.audio_tokens ?? 0 }
+        : { audio_tokens: usage.input_tokens ?? 0 };
+    const output = { text_tokens: usage.output_tokens ?? 0 };
+    if (!details && usage.input_tokens == null && usage.output_tokens == null) return null;
+    return { kind: "transcription", usage: { input_token_details: input, output_token_details: output } };
+}
+
+/**
  * The one wait that cannot come from the server: the session request itself
  * (every other timeout arrives IN its response, from MIDA_REALTIME_*).
  */
@@ -233,7 +251,7 @@ export function createRealtimeDispatcher(h) {
                 call("onUserCommitted", evt.item_id ?? "u");
                 break;
             case "conversation.item.input_audio_transcription.completed":
-                call("onUserTranscript", evt.item_id ?? "u", String(evt.transcript ?? "").trim());
+                call("onUserTranscript", evt.item_id ?? "u", String(evt.transcript ?? "").trim(), evt.usage ?? null);
                 break;
             case "conversation.item.input_audio_transcription.failed":
                 call("onUserTranscriptFailed", evt.item_id ?? "u");
