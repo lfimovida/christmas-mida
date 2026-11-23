@@ -182,6 +182,35 @@ class MidaForgetForRealTest extends TestCase
         $this->assertStringNotContainsString('Vou esquecer', implode('', $deltas));
     }
 
+    /** t41 LOW on #1359: a channel «esquece X» costs no extra round and no «diga-me qual» (forget is not offered there). */
+    public function test_a_channel_forget_gets_no_extra_round_and_points_to_the_platform(): void
+    {
+        [$user, $chat] = $this->fixture('channel');
+        $provider = $this->provider()->alwaysAnswers('Vou esquecer a preferência por respostas curtas em tópicos.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, self::ASK, ['channel' => 'discord']);
+
+        $this->assertSame(1, $provider->turns());
+        $this->assertSame(MidaMemoryClaims::CHANNEL_UNDONE, $reply->content);
+        $this->assertSame(1, MidaMemory::where('user_id', $user->id)->count(), 'nothing was forgotten');
+        $this->assertNotContains('forget', array_column(array_column($provider->request(0)['tools'], 'function'), 'name'), 'forget is not offered in a channel');
+    }
+
+    /** A channel «não te esqueças» claim is not left as «Memorizei»: it points to the platform. */
+    public function test_a_channel_remember_claim_points_to_the_platform(): void
+    {
+        $user = $this->staff('CEO', 'channel-remember@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $provider = $this->provider()->alwaysAnswers('Memorizei que prefere respostas curtas.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Não te esqueças de que prefiro respostas curtas.', ['channel' => 'discord']);
+
+        $this->assertSame(1, $provider->turns());
+        $this->assertSame(MidaMemoryClaims::CHANNEL_UNDONE, $reply->content);
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
+    }
+
     /**
      * LF-101081 F2 (DEV deepseek 18/11): remember ran and the model wrote
      * nothing; the user saw «Não consegui gerar uma resposta».
@@ -270,6 +299,79 @@ class MidaForgetForRealTest extends TestCase
 
         $this->assertSame('Tratar por tu.', MidaMemory::where('user_id', $user->id)->value('value'));
         $this->assertSame('Fica memorizado: «Tratar por tu».'."\n\n".MidaChatService::REST_UNANSWERED, $reply->content);
+    }
+
+    /**
+     * A1b (#979 x #1359): #979 streams text live once a tool with receipts ran. A
+     * memory turn must still stay off the live stream: with no stored preference
+     * (so no memory fence) and a receipts tool in the turn, the model's own «Vou
+     * esquecer…» used to go out live, before the server could replace it.
+     */
+    public function test_a_memory_turn_with_tool_receipts_streams_no_unverified_text(): void
+    {
+        $user = $this->staff('CEO', 'live-forget-receipts@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()
+            ->willCallTool('get_wallet_status', [], 'call_w')
+            ->willAnswer('Vou esquecer essa preferência. A sua carteira está em dia.');
+        $deltas = [];
+
+        $reply = app(MidaChatService::class)->stream($chat, $user, 'Esquece isso e diz-me como está a minha carteira.', function ($event, $data) use (&$deltas) {
+            if ($event === 'delta') {
+                $deltas[] = $data['text'];
+            }
+        });
+
+        $this->assertNotEmpty($reply->tool_calls['tool_evidence'] ?? [], 'Fixture: the turn really ran on tool receipts (the #979 live path).');
+        $this->assertStringNotContainsString('Vou esquecer', implode('', $deltas), 'No unverified memory claim reaches the browser.');
+        $this->assertStringNotContainsString('Vou esquecer', (string) $reply->content);
+        $this->assertStringContainsString(MidaMemoryClaims::FORGET_NOTHING_STORED, (string) $reply->content);
+    }
+
+    /** Same, with a stored preference and a process in the turn (the memory fence is open then). */
+    public function test_a_forget_turn_with_a_process_and_receipts_streams_only_the_server_line(): void
+    {
+        [$user, $chat] = $this->fixture('live-process');
+        [$process] = $this->creditProcess($user, 'LF-LIVE-FORGET', 'Synthetic Forget Holder');
+        $this->provider()
+            ->willCallTool('get_process', ['id' => $process->id], 'call_p')
+            ->willCallTool('get_wallet_status', [], 'call_w')
+            ->willCallTool('forget', ['key' => 'detalhe_resposta'], 'call_f')
+            ->willAnswer('Vou esquecer a preferência por respostas curtas.');
+        $deltas = [];
+
+        $reply = app(MidaChatService::class)->stream($chat, $user, self::ASK, function ($event, $data) use (&$deltas) {
+            if ($event === 'delta') {
+                $deltas[] = $data['text'];
+            }
+        });
+
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count(), 'The preference is really gone.');
+        $this->assertStringNotContainsString('Vou esquecer', implode('', $deltas));
+        $this->assertSame('Esqueci essa preferência.', $reply->content);
+        $this->assertSame('Esqueci essa preferência.', implode('', $deltas), 'Only the server line was streamed.');
+    }
+
+    /** The other side: a normal question after tools still gets the model's text, unchanged. */
+    public function test_a_normal_turn_after_tools_keeps_the_models_answer(): void
+    {
+        $user = $this->staff('CEO', 'live-normal@synthetic.test');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()
+            ->willCallTool('get_wallet_status', [], 'call_w')
+            ->willAnswer('A sua carteira está em dia.');
+        $deltas = [];
+
+        $reply = app(MidaChatService::class)->stream($chat, $user, 'Como está a minha carteira?', function ($event, $data) use (&$deltas) {
+            if ($event === 'delta') {
+                $deltas[] = $data['text'];
+            }
+        });
+
+        $this->assertSame('A sua carteira está em dia.', $reply->content);
+        $this->assertSame('A sua carteira está em dia.', implode('', $deltas));
     }
 
     private function fixture(string $tag): array
