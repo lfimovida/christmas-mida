@@ -603,6 +603,9 @@ final class MidaRealtimeSession
 
     private const SOURCES = 'mida.realtime.sources.';
 
+    /** The fragment store's message when a turn's source is no longer valid (MidaFragmentStore::emitValidated). */
+    private const CONTEXT_GONE = 'O contexto da Mida deixou de estar disponível.';
+
     /** Minimum life of one voice session's sources (refreshed at each tool call); see sourcesTtl(). */
     private const SOURCES_TTL = 7200;
 
@@ -674,7 +677,7 @@ final class MidaRealtimeSession
                     function () use ($user, $groupIds, $versions, $evidence, $receipts): void {
                         $fresh = $user->fresh();
                         if ($evidence !== [] && (! $fresh || ! $receipts->valid($evidence, $fresh))) {
-                            throw new RuntimeException('O contexto da Mida deixou de estar disponível.');
+                            throw new RuntimeException(self::CONTEXT_GONE);
                         }
                         foreach (MidaMessage::query()->whereIn('id', $groupIds)->where('content', '!=', 'Removido')->lockForUpdate()->get() as $message) {
                             foreach (array_keys($versions) as $id) {
@@ -687,8 +690,15 @@ final class MidaRealtimeSession
                             $message->forceFill(['tool_calls' => $meta])->saveQuietly();
                         }
                     });
-            } catch (RuntimeException) {
-                MidaMessage::query()->whereIn('id', $groupIds)->update(['content' => 'Removido', 'tool_calls' => null]);
+            } catch (RuntimeException $e) {
+                // Only a source that stopped being valid redacts (t44 a1 LOW): a lock
+                // timeout or a DB error leaves the turns as they are, and the next
+                // tool call of the session tries the link again.
+                if ($e->getMessage() === self::CONTEXT_GONE) {
+                    MidaMessage::query()->whereIn('id', $groupIds)->update(['content' => 'Removido', 'tool_calls' => null]);
+                } else {
+                    Log::warning('Mida realtime: saved voice turns not re-linked yet', ['messages' => count($groupIds), 'error' => $e::class]);
+                }
             }
         }
     }
