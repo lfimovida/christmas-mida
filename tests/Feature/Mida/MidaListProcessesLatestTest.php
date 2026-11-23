@@ -113,7 +113,53 @@ class MidaListProcessesLatestTest extends TestCase
 
         $this->assertSame(['LFS.11.003', 'LFS.11.004', 'LFS.11.005'], array_column($data['processes'], 'number'));
         $this->assertSame(3, $data['returned']);
-        $this->assertSame(3, $data['total_matching'], 'the refused two are not counted either');
+        $this->assertSame(3, $data['total_matching'], 'the refused two are not counted among the listable');
+        $this->assertSame(2, $data['rgpd_refused_not_listed'], 'but counted apart: /processos shows them in «Recusados RGPD»');
+        $this->assertStringContainsString('Recusados RGPD', $data['rgpd_refused_note']);
+    }
+
+    /** t40 LOW-1 #1623: «quantos recusados RGPD tenho?» must not answer 0 while /processos shows the count. */
+    public function test_asking_for_the_rgpd_refused_stage_gives_their_count_and_no_rows(): void
+    {
+        $p = $this->fixture();
+        Proposal::whereKey([$p['mine1']->id, $p['mine2']->id, $p['other1']->id])->update(['stage' => 'Recusado RGPD']);
+
+        $data = $this->list(['stage' => 'Recusado RGPD', 'mine' => true]);
+
+        $this->assertSame([], $data['processes'], 'their data is never listed');
+        $this->assertSame(0, $data['total_matching']);
+        $this->assertSame(2, $data['rgpd_refused_not_listed'], 'mine only: the other user\'s refused one is not mine');
+    }
+
+    public function test_no_rgpd_count_when_none_match(): void
+    {
+        $this->fixture();
+
+        $this->assertArrayNotHasKey('rgpd_refused_not_listed', $this->list(['mine' => true, 'limit' => 3]));
+    }
+
+    /**
+     * t40 LOW-2 #1623: more than one page (20) of newer processes the fence drops ahead of the
+     * visible ones; the scan must reach page two. A first-page-only scan returns nothing here.
+     */
+    public function test_the_scan_goes_past_a_first_page_of_withdrawn_processes(): void
+    {
+        $this->fixture();
+        $hidden = [];
+        foreach (range(1, 25) as $i) {
+            $hidden[] = $this->process(sprintf('LFS.11.9%02d', $i), now()->subMinutes($i)->toDateTimeString(),
+                ['assigned_id' => $this->ceo->id, 'creator_id' => $this->ceo->id])->id;
+        }
+        app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds(); // configures the gate connection
+        $gate = DB::connection('mida_lifecycle_gate');
+        foreach ($hidden as $id) {
+            $gate->table('mida_process_lifecycles')->insert(['proposal_id' => $id, 'version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        try {
+            $this->assertSame(['LFS.11.001', 'LFS.11.002', 'LFS.11.003'], array_column($this->list(['mine' => true, 'limit' => 3])['processes'], 'number'));
+        } finally {
+            $gate->table('mida_process_lifecycles')->whereIn('proposal_id', $hidden)->delete();
+        }
     }
 
     /** A process withdrawn from Mida stays out, and the list still fills up to the limit. */

@@ -1394,19 +1394,26 @@ class MidaToolRegistry
         // LF-1943: what get_process/canReadProcess refuse to read is not listed
         // either. On DEV 42 «Recusado RGPD» processes were counted and took places
         // among the N newest, then the snapshot dropped them («334; mostra-se 1»).
-        $query->where($query->getModel()->qualifyColumn('stage'), '!=', 'Recusado RGPD');
+        // They are still counted apart (t40/t34 #1623): /processos shows them in
+        // «Recusados RGPD», so Mida must not answer 0 for a count the screen shows.
+        $stageColumn = $query->getModel()->qualifyColumn('stage');
+        $rgpdRefusedQuery = (clone $query)->where($stageColumn, 'Recusado RGPD');
+        $query->where($stageColumn, '!=', 'Recusado RGPD');
 
         if (filter_var($args['mine'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
             // LF-1943: «os meus processos» = the /processos person filter with the
             // user's own id (ProcessManagementController::applyConsultantNarrowing):
             // assigned to them, or unassigned and created by them.
             $mine = (int) $user->id;
-            $query->where(fn ($q) => $q->where($q->getModel()->qualifyColumn('assigned_id'), $mine)
-                ->orWhere(fn ($sub) => $sub->whereNull($sub->getModel()->qualifyColumn('assigned_id'))
-                    ->where($sub->getModel()->qualifyColumn('creator_id'), $mine)));
+            foreach ([$query, $rgpdRefusedQuery] as $scoped) {
+                $scoped->where(fn ($q) => $q->where($q->getModel()->qualifyColumn('assigned_id'), $mine)
+                    ->orWhere(fn ($sub) => $sub->whereNull($sub->getModel()->qualifyColumn('assigned_id'))
+                        ->where($sub->getModel()->qualifyColumn('creator_id'), $mine)));
+            }
         }
 
         $total = (clone $query)->count();
+        $rgpdRefused = $rgpdRefusedQuery->count();
         $limit = min(max((int) ($args['limit'] ?? 20), 1), 50);
         // LF-1943: the newest first, until $limit rows pass the fragment-store
         // snapshot and the withdrawal fence. Cutting to $limit BEFORE those
@@ -1455,8 +1462,16 @@ class MidaToolRegistry
             $processVersions[$row->id] = $versions[$row->id] ?? 0;
         }
 
-        return $this->ok(['returned' => $data->count(), 'total_matching' => $total, 'processes' => $data])
-            + ['process_versions' => $processVersions];
+        $result = ['returned' => $data->count(), 'total_matching' => $total, 'processes' => $data];
+        if ($rgpdRefused > 0) {
+            // LF-1943: counted, never listed or read (canReadProcess refuses them).
+            $result['rgpd_refused_not_listed'] = $rgpdRefused;
+            $result['rgpd_refused_note'] = $rgpdRefused.' processo(s) em «Recusado RGPD» também correspondem a este pedido: '
+                .'contam no /processos (separador «Recusados RGPD»), mas a Mida não lê nem lista os dados deles. '
+                .'Se perguntarem quantos são, diga este número e indique o separador.';
+        }
+
+        return $this->ok($result) + ['process_versions' => $processVersions];
     }
 
     /**
