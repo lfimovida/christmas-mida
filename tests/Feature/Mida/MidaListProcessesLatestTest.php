@@ -1,0 +1,133 @@
+<?php
+
+namespace Tests\Feature\Mida;
+
+use App\Models\BusinessSector;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\Mida\MidaToolRegistry;
+use Database\Seeders\RolesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-1943 — validação do Francisco no DEV (23/11): «Lista os meus 3 processos
+ * mais recentes» → «Foram encontrados 334 processos; mostra-se 1.» Duas
+ * causas: list_processes cortava aos N mais recentes ANTES de tirar os
+ * retirados da Mida (ficava 1 de 3), e não tinha como pedir «os meus».
+ */
+class MidaListProcessesLatestTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $ceo;
+
+    private User $other;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(RolesSeeder::class);
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $this->ceo = $this->user('CEO');
+        $this->other = $this->user('Consultant');
+    }
+
+    private function user(string $role): User
+    {
+        Role::findOrCreate($role, 'web');
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function process(string $number, string $updatedAt, array $attributes): Proposal
+    {
+        $status = ProposalStatus::where('slug', 'mida-latest')->first()
+            ?? ProposalStatus::forceCreate(['slug' => 'mida-latest', 'name' => 'Recentes', 'business_sector_id' => 2]);
+        $proposal = Proposal::create($attributes + ['business_sector_id' => 2, 'proposal_status_id' => $status->id,
+            'number' => $number, 'stage' => 'Documentos Aprovados', 'priority' => 'media']);
+        FundingProposal::create(['proposal_id' => $proposal->id, 'financing_type' => 'TestLatest', 'requested_capital' => 100000]);
+        DB::table('proposals')->where('id', $proposal->id)->update(['updated_at' => $updatedAt]);
+
+        return $proposal;
+    }
+
+    private function list(array $args): array
+    {
+        $result = app(MidaToolRegistry::class)->execute('list_processes', $args, $this->ceo);
+        $this->assertTrue($result['ok'], $result['content'] ?? '');
+
+        return json_decode($result['content'], true);
+    }
+
+    /** @return array<string, Proposal> five of the CEO's (two forms of «mine») and three newer of someone else's */
+    private function fixture(): array
+    {
+        $p = [];
+        foreach ([1, 2, 3, 4, 5] as $i) {
+            // 1 is the newest. Odd: assigned to the CEO; even: unassigned and created by the CEO.
+            $mine = $i % 2 ? ['assigned_id' => $this->ceo->id, 'creator_id' => $this->other->id] : ['assigned_id' => null, 'creator_id' => $this->ceo->id];
+            $p["mine{$i}"] = $this->process("LFS.11.00{$i}", now()->subDays($i)->toDateTimeString(), $mine);
+        }
+        foreach ([1, 2, 3] as $i) {
+            $p["other{$i}"] = $this->process("LFS.11.10{$i}", now()->subHours($i)->toDateTimeString(), ['assigned_id' => $this->other->id, 'creator_id' => $this->ceo->id]);
+        }
+
+        return $p;
+    }
+
+    public function test_my_three_latest_are_three_of_mine_newest_first(): void
+    {
+        $this->fixture();
+
+        $data = $this->list(['mine' => true, 'limit' => 3]);
+
+        $this->assertSame(['LFS.11.001', 'LFS.11.002', 'LFS.11.003'], array_column($data['processes'], 'number'));
+        $this->assertSame(5, $data['total_matching'], 'only mine are counted: created by me but assigned to someone else is theirs');
+    }
+
+    public function test_without_mine_the_three_latest_of_everything_the_ceo_sees(): void
+    {
+        $this->fixture();
+
+        $this->assertSame(['LFS.11.101', 'LFS.11.102', 'LFS.11.103'], array_column($this->list(['limit' => 3])['processes'], 'number'));
+    }
+
+    /** Francisco's «mostra-se 1»: the two newest withdrawn from Mida no longer eat two of the three places. */
+    public function test_withdrawn_processes_do_not_shrink_the_list_below_the_limit(): void
+    {
+        $p = $this->fixture();
+        app(\App\Services\Mida\MidaFragmentStore::class)->withdrawnProcessIds(); // configures the gate connection
+        $gate = DB::connection('mida_lifecycle_gate');
+        $withdrawn = [$p['mine1']->id, $p['mine2']->id];
+        foreach ($withdrawn as $id) {
+            $gate->table('mida_process_lifecycles')->insert(['proposal_id' => $id, 'version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        try {
+            $data = $this->list(['mine' => true, 'limit' => 3]);
+
+            $this->assertSame(['LFS.11.003', 'LFS.11.004', 'LFS.11.005'], array_column($data['processes'], 'number'));
+            $this->assertSame(3, $data['returned']);
+        } finally {
+            $gate->table('mida_process_lifecycles')->whereIn('proposal_id', $withdrawn)->delete();
+        }
+    }
+
+    public function test_the_schema_offers_mine_and_says_how_to_ask_for_the_latest(): void
+    {
+        $defs = app(MidaToolRegistry::class)->definitionsForUser($this->ceo);
+        $def = collect($defs)->first(fn ($d) => ($d['name'] ?? $d['function']['name'] ?? null) === 'list_processes');
+        $this->assertNotNull($def, 'list_processes is offered to the CEO');
+        $json = json_encode($def, JSON_UNESCAPED_UNICODE);
+
+        $this->assertStringContainsString('"mine"', $json);
+        $this->assertStringContainsString('os meus processos', $json);
+        $this->assertStringContainsString('limit 3', $json);
+    }
+}

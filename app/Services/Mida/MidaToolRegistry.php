@@ -1391,12 +1391,41 @@ class MidaToolRegistry
                 ->orWhereIn($q->getModel()->qualifyColumn('id'), $holderProcesses));
         }
 
+        if (filter_var($args['mine'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            // LF-1943: «os meus processos» = the /processos person filter with the
+            // user's own id (ProcessManagementController::applyConsultantNarrowing):
+            // assigned to them, or unassigned and created by them.
+            $mine = (int) $user->id;
+            $query->where(fn ($q) => $q->where($q->getModel()->qualifyColumn('assigned_id'), $mine)
+                ->orWhere(fn ($sub) => $sub->whereNull($sub->getModel()->qualifyColumn('assigned_id'))
+                    ->where($sub->getModel()->qualifyColumn('creator_id'), $mine)));
+        }
+
         $total = (clone $query)->count();
         $limit = min(max((int) ($args['limit'] ?? 20), 1), 50);
-        $discovered = (clone $query)->orderByDesc('updated_at')->limit($limit)->get(['id']);
-        $versions = $discovered->isEmpty() ? [] : app(MidaFragmentStore::class)->snapshot($discovered->modelKeys(), $user);
-        $rows = $this->withoutWithdrawnProcesses(clone $query)->whereKey(array_keys(array_filter($versions, fn ($version) => (int) $version > 0)))
-            ->orderByDesc('updated_at')->limit($limit)->get();
+        // LF-1943: the newest first, until $limit rows pass the fragment-store
+        // snapshot and the withdrawal fence. Cutting to $limit BEFORE those
+        // filters gave «334 found; 1 shown» for «my 3 latest». Bounded scan.
+        $rows = collect();
+        $versions = [];
+        $offset = 0;
+        $page = max($limit, 20);
+        while ($rows->count() < $limit && $offset < 500) {
+            $discovered = (clone $query)->orderByDesc('updated_at')->orderByDesc($query->getModel()->qualifyColumn('id'))
+                ->offset($offset)->limit($page)->get(['id']);
+            if ($discovered->isEmpty()) {
+                break;
+            }
+            $offset += $page;
+            $snapshot = app(MidaFragmentStore::class)->snapshot($discovered->modelKeys(), $user);
+            $versions += $snapshot;
+            $kept = $this->withoutWithdrawnProcesses(clone $query)->whereKey(array_keys(array_filter($snapshot, fn ($version) => (int) $version > 0)))
+                ->orderByDesc('updated_at')->orderByDesc($query->getModel()->qualifyColumn('id'))->limit($limit - $rows->count())->get();
+            $rows = $rows->concat($kept);
+            if ($discovered->count() < $page) {
+                break;
+            }
+        }
 
         $userNames = $this->userNameMap($rows);
         $screen = $this->processScreenFields($rows, $user);
@@ -6352,7 +6381,9 @@ class MidaToolRegistry
                             'stage' => ['type' => 'string', 'description' => 'Filtrar por etapa exata (ex.: "Documentos em validação").'],
                             'priority' => ['type' => 'string', 'enum' => ['alta', 'media', 'baixa'], 'description' => 'Filtrar por prioridade.'],
                             'search' => ['type' => 'string', 'description' => 'Procurar pelo nome de um titular ou pelo número do processo (como a pesquisa de /processos).'],
-                            'limit' => ['type' => 'integer', 'description' => 'Máx. de resultados (1-50, por omissão 20).'],
+                            'limit' => ['type' => 'integer', 'description' => 'Máx. de resultados (1-50, por omissão 20). «Os 3 mais recentes» = limit 3: a lista vem do mais recente para o mais antigo.'],
+                            // LF-1943
+                            'mine' => ['type' => 'boolean', 'description' => 'true quando o utilizador pede os SEUS processos («os meus processos»): só os atribuídos a ele, ou sem atribuição e criados por ele (o filtro de pessoa do /processos com o próprio).'],
                         ],
                     ],
                 ],
