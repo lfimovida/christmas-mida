@@ -60,7 +60,8 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
     const [confirming, setConfirming] = useState(false);
     // The server's one rule (ContactPreferences::proposalState).
     const cancellable = proposalState?.cancellable === true;
-    // LF-101116 (a1 LOW, t3y): a stale page that the server says now cancels still gets the NIF field.
+    // LF-101116 (a1 LOW, t3y): a stale page that the server says now cancels still gets the NIF field,
+    // and the warning sentence follows it (LOW-3): the cancel sentence whenever the NIF is asked.
     const askNif = cancellable || !!errors.contact_nif || !!pageErrors?.contact_nif;
     const alreadyCancelled = proposalState?.cancelled === true;
     const processing = posting || confirming;
@@ -202,7 +203,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                             {showWarning && (
                                 <RefuseAllWarning
                                     id="contact-refuse-all"
-                                    message={cancellable ? REFUSE_ALL : REFUSE_ALL_KEEPS}
+                                    message={askNif ? REFUSE_ALL : REFUSE_ALL_KEEPS}
                                     confirmLabel={askNif ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
                                     onBack={backToChoose}
                                     onConfirm={confirmNone}
