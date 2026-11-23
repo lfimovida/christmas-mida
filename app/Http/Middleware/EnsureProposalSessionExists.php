@@ -39,6 +39,11 @@ class EnsureProposalSessionExists
             return $next($request);
         }
 
+        // LF-1694 — flag off: the 2.0 pages are 404 (controller), never a redirect.
+        if (str_starts_with((string) $request->route()->getName(), 'proposal.insurance.') && ! \App\Support\Features::insuranceProposal2()) {
+            return $next($request);
+        }
+
         // Check if the proposal session exists
         if (!$request->session()->has('proposal')) {
             return redirect()->route('proposal.business-sector')

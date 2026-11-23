@@ -129,6 +129,33 @@ class InsuranceProposal2EntryStepsTest extends TestCase
         $this->withSteps(self::withType())->{$method}(route($route))->assertNotFound();
     }
 
+    public function test_flag_off_the_new_get_routes_are_404_without_a_redirect_and_leave_the_classic_session_alone(): void
+    {
+        config(['features.insurance_proposal_2' => false]);
+
+        $later = self::withType() + [
+            'proposal.policyholder-question' => ['is_first_insured' => false],
+            'proposal.policyholder' => ['name' => 'Maria da Silva Sintética'],
+            'proposal.first-insured-person' => ['name' => 'X'],
+            'proposal.full-life-insurance-step-1' => ['capital' => '150000'],
+        ];
+
+        foreach (['proposal.insurance.type', 'proposal.insurance.holder'] as $route) {
+            // Sessão clássica adiantada: o GET não pode limpar os passos seguintes.
+            $this->withSteps($later)->get(route($route))->assertNotFound();
+            $this->assertSame($later, session('proposal.steps'), $route);
+
+            // Sessão sem o passo anterior (ou de financiamento): 404 direto, sem redirect.
+            $this->withSteps([])->get(route($route))->assertNotFound();
+            $this->withSteps(self::sector(2))->get(route($route))->assertNotFound();
+
+            // Sem sessão `proposal` nenhuma: 404, não o redirect «sessão expirou».
+            $this->flushSession();
+            $this->actingAs($this->consultant)->get(route($route))->assertNotFound();
+            $this->assertNull(session('proposal'));
+        }
+    }
+
     public function test_flag_off_the_classic_wizard_is_unchanged_and_the_shared_prop_is_false(): void
     {
         config(['features.insurance_proposal_2' => false]);

@@ -74,6 +74,12 @@ class EnsureInsuranceStepPrerequisites
     public function handle(Request $request, Closure $next): Response
     {
         $route = (string) $request->route()?->getName();
+
+        // LF-1694 — flag off: the 2.0 pages are 404 (controller), never a redirect.
+        if (str_starts_with($route, 'proposal.insurance.') && ! \App\Support\Features::insuranceProposal2()) {
+            return $next($request);
+        }
+
         $proposal = $request->session()->get('proposal');
 
         if (! is_array($proposal)) {
