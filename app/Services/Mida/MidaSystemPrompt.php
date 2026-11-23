@@ -421,7 +421,13 @@ class MidaSystemPrompt
             $lines[] = 'Comissões da equipa → /comissoes/equipa (líquido por mês publicado, estado do pagamento e valor em carteira de cada pessoa da estrutura, com totais; exportação CSV na mesma página).';
         }
         $lines[] = 'Painel → /painel'.($dashboard('dashboard.wallets') ? '; carteiras → /painel/carteiras' : '').' (valor da carteira e desbloqueio).';
-        $lines[] = 'Seguros → '.$join(['/simular' => true, '/simulacoes' => $insurance]).' (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).';
+        // LF-1944 — sem a área de seguros os quatro simuladores dão 404 e /simular
+        // só mostra a secção de crédito (SimulateController::index,
+        // canAccessInsurance): a linha só entra para quem os abre. O simulador de
+        // crédito tem a sua linha em «Gestão de crédito».
+        if ($insurance) {
+            $lines[] = 'Seguros → /simular, /simulacoes (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).';
+        }
         if (ReviewProposalsAccess::allows($user)) {
             // LF-1403 — quem entra nas duas listas tem um só cartão «Rever» na
             // página inicial, com os separadores Seguros e Crédito (ReviewTabs);
@@ -463,7 +469,8 @@ class MidaSystemPrompt
         // os processos de crédito e dizia que o RGPD do proprietário não se reenvia.
         // A mesma regra da rota e do cartão (RealEstateProcessController::canOpen).
         if (\App\Http\Controllers\RealEstateProcessController::canOpen($user)) {
-            $lines[] = 'Processos de Imobiliário (mediação, NÃO são os processos de crédito de /processos) → /imobiliario/processos (funil por etapa: '
+            // LF-1944 — /processos só se nomeia a quem o abre (o Agente Imobiliário não).
+            $lines[] = 'Processos de Imobiliário (mediação, NÃO são os processos de crédito'.(ProcessManagementAccess::allows($user) ? ' de /processos' : '').') → /imobiliario/processos (funil por etapa: '
                 .implode(', ', \App\Models\RealEstateProcess::STAGES).'), '
                 .'/imobiliario/processos/criar (novo processo de angariação: proprietário e imóvel). '
                 .'No detalhe de cada processo: o RGPD do proprietário no cartão «Detalhes do Proprietário» (botão «Enviar RGPD»; «Reenviar pedido» se ainda não assinou; «Pedir novo consentimento» se recusou), '
