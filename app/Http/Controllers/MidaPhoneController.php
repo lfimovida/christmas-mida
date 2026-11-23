@@ -196,15 +196,22 @@ class MidaPhoneController extends Controller
     {
         $key = MidaChannelInboundController::key();
         $raw = $request->getContent();
-        if ($key === '' || ! filter_var(config('services.mida.phone_clients.enabled', false), FILTER_VALIDATE_BOOL)
-            || ! filter_var(config('services.mida.enabled', false), FILTER_VALIDATE_BOOL)) {
-            return $this->plain(['error' => 'not_configured'], 503);
+        // LF-101120: with no key there is nothing to sign against, so no
+        // endpoint either (404). With a key, the signature comes BEFORE the
+        // flags: an unsigned caller learns nothing about whether the phone
+        // line is on (it used to get 503 not_configured, signed or not).
+        if ($key === '') {
+            return $this->plain(['error' => 'not_found'], 404);
         }
         if (strlen($raw) > MidaChannelInboundController::MAX_BODY_BYTES) {
             return $this->plain(['error' => 'payload_too_large'], 413);
         }
         if (! MidaChannelInboundController::signatureOk($request, $raw, $key)) {
             return $this->plain(['error' => 'unauthorized'], 401);
+        }
+        if (! filter_var(config('services.mida.phone_clients.enabled', false), FILTER_VALIDATE_BOOL)
+            || ! filter_var(config('services.mida.enabled', false), FILTER_VALIDATE_BOOL)) {
+            return $this->plain(['error' => 'not_configured'], 503);
         }
         $data = json_decode($raw, true);
         $nonce = is_array($data) ? ($data['nonce'] ?? null) : null;

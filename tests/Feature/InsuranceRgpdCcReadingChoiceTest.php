@@ -15,11 +15,12 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * LF-1773 (B, Ricardo 19/11/2026) — the insurance RGPD consent in two: the
- * required purpose (analyse and issue the proposal) and the optional
- * automatic CC reading. Accepted without the reading: the proposal goes on,
- * the CC copies stay, and the after-submission reading is refused for that
- * person only. Synthetic data; the model is never called.
+ * LF-1925 (Ricardo 20/11/2026) — «Aceito» on the insurance RGPD page covers the
+ * automatic CC reading: the optional box of LF-1773 (B) is gone, the accept
+ * endpoint ignores a posted `cc_reading`, and the column `cc_reading_accepted`
+ * is no longer written nor read (rows signed with the box unticked read like
+ * any other). Only contesting the emission wizard's reading blocks it (LF-1773 D).
+ * Synthetic data; the model is never called.
  */
 class InsuranceRgpdCcReadingChoiceTest extends TestCase
 {
@@ -116,7 +117,20 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         ]));
     }
 
-    public function test_accepting_only_the_required_purpose_keeps_the_proposal_and_the_copies_but_refuses_the_reading_for_that_person(): void
+    /** The staff card's row of one person (people.0 = Tiago, the holder; people.1 = Diana). */
+    private function staffRow(Proposal $proposal, int $index): array
+    {
+        $row = null;
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertInertia(function (AssertableInertia $page) use ($index, &$row) {
+                $row = $page->toArray()['props']['insuranceRgpd']['people'][$index];
+            });
+        auth()->logout();
+
+        return $row;
+    }
+
+    public function test_accepting_the_required_purpose_allows_the_automatic_cc_reading_for_that_person(): void
     {
         $proposal = $this->proposal();
         $diana = $this->consentOf($proposal, 'Diana Primeira');
@@ -127,37 +141,61 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
 
         $diana->refresh();
         $this->assertNotNull($diana->signed_at);
-        $this->assertFalse($diana->cc_reading_accepted);
+        $this->assertNull($diana->cc_reading_accepted, 'the old box column is no longer written');
         $this->assertSame($status, $proposal->fresh()->proposal_status_id);
-        $this->assertTrue(Storage::disk('private')->exists($document->path), 'the CC copy serves the required purpose and stays');
-        $this->assertSame(InsuranceRgpdConsent::CC_READING_DECLINED, InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
-
-        $this->extract($proposal, $diana, $document)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+        $this->assertTrue(Storage::disk('private')->exists($document->path));
+        $this->assertNull(InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
 
         $this->get(route('public.insurance-rgpd.show', ['token' => $diana->token]))
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'accepted')->where('ccReadingDeclined', true));
-        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
-            ->assertInertia(fn (AssertableInertia $page) => $page
-                ->where('insuranceRgpd.people.1.cc_reading_declined', true)
-                ->where('insuranceRgpd.people.1.cc_reading_block', 'Esta pessoa não autorizou novas leituras automáticas do CC.')
-                ->where('insuranceRgpd.people.0.cc_reading_declined', false));
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'accepted')->missing('ccReadingDeclined'));
+
+        $row = $this->staffRow($proposal, 1);
+        $this->assertSame($document->id, $row['cc_document_id']);
+        $this->assertTrue($row['can_read_cc'], '«Ler dados do CC» available');
+        $this->assertNull($row['cc_reading_block']);
+        $this->assertArrayNotHasKey('new_reads', $row, 'the «Novas leituras automáticas» line is gone');
+        $this->assertArrayNotHasKey('cc_reading_declined', $row);
     }
 
-    public function test_accepting_the_reading_too_or_an_older_row_without_the_answer_allows_it(): void
+    public function test_a_row_signed_earlier_with_the_box_unticked_reads_like_any_signed_person(): void
     {
         $proposal = $this->proposal();
         $diana = $this->consentOf($proposal, 'Diana Primeira');
-        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_reading' => true])->assertRedirect();
+        $this->ccDocument($proposal, $diana);
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true])->assertRedirect();
 
-        $this->assertTrue($diana->fresh()->cc_reading_accepted);
-        $this->assertNull(InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
+        // Signed through the LF-1773 (B) page with the optional box unticked (DEV / local rows).
+        $diana->forceFill(['cc_reading_accepted' => false])->save();
 
-        // Signed before the split (NULL): read as accepted.
-        $diana->forceFill(['cc_reading_accepted' => null])->save();
         $this->assertNull(InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
+        $this->assertNull($diana->fresh()->ownCcReadingRefusal());
+        $row = $this->staffRow($proposal, 1);
+        $this->assertTrue($row['can_read_cc']);
+        $this->assertNull($row['cc_reading_block']);
+        $this->get(route('public.insurance-rgpd.show', ['token' => $diana->token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'accepted')->missing('ccReadingDeclined'));
     }
 
-    public function test_the_cc_reading_answer_is_not_required_but_the_required_purpose_is(): void
+    public function test_the_accept_endpoint_ignores_a_posted_cc_reading(): void
+    {
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $tiago = $this->consentOf($proposal, 'Tiago Tomador');
+        $this->ccDocument($proposal, $diana);
+
+        // «No» from a stale page does not block the reading, and is not stored.
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_reading' => '0'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertNotNull($diana->fresh()->signed_at);
+        $this->assertNull($diana->fresh()->cc_reading_accepted);
+        $this->assertTrue($this->staffRow($proposal, 1)['can_read_cc']);
+
+        // No longer validated either: a value that was not a boolean signs as well.
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $tiago->token]), ['terms_accepted' => true, 'cc_reading' => 'talvez'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertNotNull($tiago->fresh()->signed_at);
+        $this->assertNull($tiago->fresh()->cc_reading_accepted);
+    }
+
+    public function test_the_required_purpose_is_still_required(): void
     {
         $proposal = $this->proposal();
         $diana = $this->consentOf($proposal, 'Diana Primeira');
@@ -166,12 +204,44 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $this->assertNull($diana->fresh()->signed_at);
     }
 
+    /** LF-1925: the page names the person's own identity document; the CC notice is for a CC only. */
+    public function test_the_page_names_the_persons_identity_document_and_flags_the_cc_notice_only_for_a_cc(): void
+    {
+        $proposal = $this->proposal();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $tiago = $this->consentOf($proposal, 'Tiago Tomador');
+        $page = fn (InsuranceRgpdConsent $consent, string $documents, bool $readable) => $this->get(route('public.insurance-rgpd.show', ['token' => $consent->token]))
+            ->assertInertia(fn (AssertableInertia $p) => $p->where('data.documents', $documents)->where('ccReadable', $readable));
+        $setType = fn (?string $type) => DB::table('insured_people')->where('id', $diana->insured_person_id)->update(['identity_document_type' => $type]);
+
+        $page($diana, 'Cartão de Cidadão', true);
+        $setType('passport');
+        $page($diana, 'Passaporte', false);
+        $setType('titulo_residencia');
+        $page($diana, 'Título de Residência', false);
+        $setType('other');
+        $page($diana, 'Documento de identificação', false);
+        // Nothing recorded: the CC, the flow's default document.
+        $setType(null);
+        $page($diana, 'Cartão de Cidadão', true);
+
+        // The holder's own record, not the insured person's.
+        DB::table('policyholders')->where('id', $tiago->policyholder_id)->update(['identity_document_type' => 'passport']);
+        $page($tiago, 'Passaporte', false);
+        $page($diana, 'Cartão de Cidadão', true);
+
+        // A wizard reading means the document was a CC: the notice stays.
+        $this->markCcRead($tiago, User::factory()->create());
+        $this->get(route('public.insurance-rgpd.show', ['token' => $tiago->token]))
+            ->assertInertia(fn (AssertableInertia $p) => $p->where('ccReadable', true)->whereNot('ccRead', null));
+    }
+
     public function test_the_required_purpose_names_the_health_data_only_for_an_insured_person(): void
     {
         $proposal = $this->proposal();
 
         $this->get(route('public.insurance-rgpd.show', ['token' => $this->consentOf($proposal, 'Diana Primeira')->token]))
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('healthData', true)->where('ccReadingDeclined', false));
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('healthData', true)->missing('ccReadingDeclined'));
         $this->get(route('public.insurance-rgpd.show', ['token' => $this->consentOf($proposal, 'Tiago Tomador')->token]))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('healthData', false));
     }
@@ -215,7 +285,7 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $diana->refresh();
         $this->assertNotNull($diana->signed_at);
         $this->assertNotNull($diana->emission_cc_read_contested_at);
-        $this->assertFalse($diana->cc_reading_accepted);
+        $this->assertNull($diana->cc_reading_accepted);
         // Only Diana's copy: gone from disk, row blanked with the purged date.
         $this->assertFalse(Storage::disk('private')->exists($dianaCc->path));
         $row = DB::table('documents')->find($dianaCc->id);
@@ -269,15 +339,19 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $this->markCcRead($diana, $declarer);
         $doc = $this->ccDocument($proposal, $diana);
 
-        // F10: «Confirmo» + the optional box ticked.
-        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'confirm', 'cc_reading' => true])->assertRedirect()->assertSessionHasNoErrors();
+        // LF-1925: «Confirmo» alone (no box any more) allows further reading.
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'confirm'])->assertRedirect()->assertSessionHasNoErrors();
 
         $diana->refresh();
         $this->assertNull($diana->emission_cc_read_contested_at);
-        $this->assertTrue($diana->cc_reading_accepted);
+        $this->assertNull($diana->cc_reading_accepted);
         $this->assertTrue(Storage::disk('private')->exists($doc->path));
         $this->assertNull(InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
         Notification::assertNothingSentTo($declarer);
+        $row = $this->staffRow($proposal, 1);
+        $this->assertSame('confirmed', $row['emission_read']);
+        $this->assertTrue($row['can_read_cc']);
+        $this->assertNull($row['cc_reading_block']);
     }
 
     public function test_without_a_reading_there_is_no_confirm_or_contest_answer(): void
@@ -290,23 +364,34 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $this->assertNull($diana->fresh()->signed_at);
     }
 
-    public function test_the_extract_route_refuses_a_contested_and_a_declined_person(): void
+    public function test_a_contested_wizard_reading_blocks_the_reading_and_nothing_else_does(): void
     {
         $proposal = $this->proposal();
         $diana = $this->consentOf($proposal, 'Diana Primeira');
         $doc = $this->ccDocument($proposal, $diana);
-        $diana->forceFill(['signed_at' => now(), 'cc_reading_accepted' => true, 'emission_cc_read_at' => now(), 'emission_cc_read_contested_at' => now()])->save();
+        // Contested, the copy still there (a purge refused by the disk): the contest alone blocks.
+        $diana->forceFill(['signed_at' => now(), 'emission_cc_read_at' => now(), 'emission_cc_read_contested_at' => now()])->save();
 
         $this->extract($proposal, $diana, $doc)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
         $this->assertSame(InsuranceRgpdConsent::CC_READ_CONTESTED, InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
+        $row = $this->staffRow($proposal, 1);
+        $this->assertSame($doc->id, $row['cc_document_id']);
+        $this->assertFalse($row['can_read_cc']);
+        $this->assertSame('contested', $row['emission_read']);
+        $this->assertSame(InsuranceRgpdConsent::CC_READ_CONTESTED, $row['cc_reading_block']);
 
+        // The same row not contested, even with the old box unticked: available.
         $diana->forceFill(['emission_cc_read_contested_at' => null, 'cc_reading_accepted' => false])->save();
-        $this->extract($proposal, $diana, $doc)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+        $this->assertNull(InsuranceRgpdConsent::ocrRefusal($proposal, 'insured_person', (int) $diana->insured_person_id));
+        $row = $this->staffRow($proposal, 1);
+        $this->assertTrue($row['can_read_cc']);
+        $this->assertSame('confirmed', $row['emission_read']);
+        $this->assertNull($row['cc_reading_block']);
     }
 
-    // ---- F10: «Confirmo» keeps the optional box; contest hides and ignores it ----
+    // ---- «Confirmo» alone allows further reading; «Não autorizei» blocks it, whatever is posted ----
 
-    public function test_confirming_without_the_box_blocks_further_reading_and_contest_ignores_the_box(): void
+    public function test_confirming_allows_further_reading_and_contesting_blocks_it_whatever_cc_reading_says(): void
     {
         $declarer = User::factory()->create(['can_access_insurance' => true]);
         $proposal = $this->proposal();
@@ -314,25 +399,23 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
         $tiago = $this->consentOf($proposal, 'Tiago Tomador');
         $this->markCcRead($diana, $declarer);
         $this->markCcRead($tiago, $declarer);
-        $doc = $this->ccDocument($proposal, $diana);
+        $this->ccDocument($proposal, $diana);
 
-        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'confirm'])->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertFalse($diana->fresh()->cc_reading_accepted);
+        $this->post(route('public.insurance-rgpd.accept', ['token' => $diana->token]), ['terms_accepted' => true, 'cc_read_answer' => 'confirm', 'cc_reading' => '0'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertNull($diana->fresh()->cc_reading_accepted);
         $this->assertNull($diana->fresh()->emission_cc_read_contested_at);
-        $this->extract($proposal, $diana->fresh(), $doc)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
-        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.people.1.cc_reading_declined', true)
-                // U2: two facts.
-                ->where('insuranceRgpd.people.1.emission_read', 'confirmed')->where('insuranceRgpd.people.1.new_reads', 'not_authorised'));
-        auth()->logout();
+        $row = $this->staffRow($proposal, 1);
+        $this->assertSame('confirmed', $row['emission_read']);
+        $this->assertTrue($row['can_read_cc']);
+        $this->assertArrayNotHasKey('new_reads', $row);
 
-        // Contest with the box ticked anyway: never accepted.
         $this->post(route('public.insurance-rgpd.accept', ['token' => $tiago->token]), ['terms_accepted' => true, 'cc_read_answer' => 'contest', 'cc_reading' => true])->assertRedirect();
-        $this->assertFalse($tiago->fresh()->cc_reading_accepted);
+        $this->assertNull($tiago->fresh()->cc_reading_accepted);
         $this->assertNotNull($tiago->fresh()->emission_cc_read_contested_at);
-        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceRgpd.people.0.emission_read', 'contested')
-                ->where('insuranceRgpd.people.0.cc_reading_block', InsuranceRgpdConsent::CC_READ_CONTESTED));
+        $this->assertSame(InsuranceRgpdConsent::CC_READ_CONTESTED, InsuranceRgpdConsent::ocrRefusal($proposal, 'policyholder', (int) $tiago->policyholder_id));
+        $row = $this->staffRow($proposal, 0);
+        $this->assertSame('contested', $row['emission_read']);
+        $this->assertSame(InsuranceRgpdConsent::CC_READ_CONTESTED, $row['cc_reading_block']);
     }
 
     // ---- F3: the contest texts say only what happened to the copy; a refused delete is retried ----

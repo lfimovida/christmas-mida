@@ -97,3 +97,62 @@ export function moveItem(list, from, to) {
     copy.splice(to, 0, item);
     return copy;
 }
+
+/**
+ * LF-101088 — qual visita está aberta e se o visitante já arrancou um 360°.
+ *
+ * `started` fica ligado na primeira ação explícita (o clique em «Clique para
+ * iniciar a visita 360°», ou uma divisão escolhida que começa a carregar).
+ * `autoLoad` é o valor com que o visualizador ATIVO foi criado: só muda quando
+ * se escolhe OUTRA visita (que é quando o visualizador é recriado), para o
+ * primeiro clique não destruir e recriar o visualizador que está a carregar.
+ * Vive só no estado da página do imóvel: nada é guardado no browser.
+ */
+export const initialTourViewerState = (firstId = null) => ({ activeId: firstId, autoLoad: false, started: false });
+
+export function tourViewerReducer(state, action) {
+    switch (action?.type) {
+        case "start":
+            return state.started ? state : { ...state, started: true };
+        case "select":
+            if (action.id === state.activeId) return state;
+            return { ...state, activeId: action.id, autoLoad: state.started };
+        default:
+            return state;
+    }
+}
+
+/** Os três controlos do Pannellum (2.5.x) e o nome que leem em pt-PT. */
+export const PANNELLUM_CONTROL_LABELS = [
+    { selector: ".pnlm-zoom-in", label: "Aproximar" },
+    { selector: ".pnlm-zoom-out", label: "Afastar" },
+    { selector: ".pnlm-fullscreen-toggle-button", label: "Ecrã inteiro" },
+];
+
+/**
+ * Os controlos do Pannellum são `div`s clicáveis: dá-lhes papel de botão,
+ * nome, foco de teclado e Enter/Espaço a disparar o clique que já têm.
+ * O ecrã inteiro só existe se o Pannellum o pôs no DOM (browser com suporte).
+ * Devolve a função que tira os listeners — chamada antes do `destroy()`.
+ */
+export function enhancePannellumControls(root) {
+    if (!root || typeof root.querySelector !== "function") return () => {};
+    const cleanups = [];
+    for (const { selector, label } of PANNELLUM_CONTROL_LABELS) {
+        const el = root.querySelector(selector);
+        if (!el) continue;
+        el.setAttribute("role", "button");
+        el.setAttribute("tabindex", "0");
+        el.setAttribute("aria-label", label);
+        el.setAttribute("title", label);
+        const onKeyDown = (event) => {
+            if (event.key !== "Enter" && event.key !== " " && event.key !== "Spacebar") return;
+            event.preventDefault();
+            event.stopPropagation();
+            el.click();
+        };
+        el.addEventListener("keydown", onKeyDown);
+        cleanups.push(() => el.removeEventListener("keydown", onKeyDown));
+    }
+    return () => cleanups.splice(0).forEach((fn) => fn());
+}
