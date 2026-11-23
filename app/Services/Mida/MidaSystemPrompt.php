@@ -86,6 +86,29 @@ class MidaSystemPrompt
         .'Não ofereça outra ação em troca, nem no texto («posso, em vez disso…»). Nunca proponha registar (nota, contacto, '
         .'resultado, estado) algo que não aconteceu, como uma nota a dizer que o cliente foi informado por SMS. ';
 
+    /**
+     * LF-1942 — validação do Francisco no DEV (23/11): com a regra do LF-1930
+     * no prompt, «Envia um SMS ao cliente da lead PS 0076…» já dizia que a
+     * plataforma não envia SMS, mas acabava em «Se quiser, posso registar essa
+     * nota por aqui». A regra está no meio de um prompt longo; este lembrete
+     * vai no turno, depois da pergunta (como o HOW_TO_HINT), só quando a
+     * mensagem pede um SMS.
+     */
+    public const SMS_REQUEST_HINT = 'Esta mensagem pede um SMS. A plataforma não envia SMS em ecrã nenhum. Diga numa frase que não o consegue fazer '
+        .'e que nenhum ecrã da plataforma envia SMS, e termine aí. Não ofereça nenhuma outra ação (nem registar uma nota, um contacto ou um resultado), '
+        .'nem no texto («se quiser, posso…»), e não pré-visualize nenhuma escrita.';
+
+    /** LF-1942 — o lembrete do turno quando a mensagem pede um SMS, ou null. */
+    public static function impossibleRequestHint(?string $userText): ?string
+    {
+        $text = mb_strtolower(trim((string) $userText));
+        if ($text === '' || mb_strlen($text) > self::HOW_TO_MAX_LENGTH) {
+            return null;
+        }
+
+        return preg_match('/\b(?:sms|smss|mensage(?:m|ns) de texto)\b/u', $text) ? self::SMS_REQUEST_HINT : null;
+    }
+
     /** Comprimento máximo de uma pergunta que ainda se lê como «como usar». */
     private const HOW_TO_MAX_LENGTH = 600;
 
