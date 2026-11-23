@@ -390,7 +390,8 @@ test('insurance page: a successful withdrawal focuses its result', async () => {
     await page.waitForSelector('#insurance-rgpd-result h1');
     await page.evaluate(() => window.__finish());
     assert.equal(await focusAfterClose(page), '#insurance-rgpd-result');
-    assert.match(await page.textContent('#insurance-rgpd-result'), /Resposta registada.*Retirou o consentimento/s);
+    // LF-101107 — a withdrawal has its own heading, not the refusal's «Resposta registada».
+    assert.match(await page.textContent('#insurance-rgpd-result'), /Consentimento retirado.*Retirou o consentimento a /s);
     await page.close();
 });
 

@@ -1,0 +1,215 @@
+// LF-101107 — the insurance RGPD page once answered (Ricardo, 23/11/2026):
+//   - WITHDRAWN: its own heading «Consentimento retirado» and a neutral grey box
+//     «Retirou o consentimento a <date>.» (no red: a withdrawal is not a refusal).
+//     The REFUSED state keeps «Resposta registada» and its red box.
+//   - ACCEPTED on a CANCELLED proposal: heading «Proposta cancelada» (no «Obrigado»),
+//     the cancellation notice first, then the consent record as a plain neutral line
+//     (no green box). Accepted on a live proposal is unchanged («Obrigado», green box).
+//   - In every one of these states the result (#insurance-rgpd-result: role=status,
+//     tabIndex -1, described by the contact result) is still there for the focus.
+//
+// The page renders in the react-reconciler harness, with Inertia, the button, the
+// contact toggles and the dialog replaced by plain stand-ins.
+//
+//   node --test tests/js/insuranceRgpdResultStates.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { build } from 'esbuild';
+import { realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { bundleDir } from './bundleDir.mjs';
+import { render } from './reactHarness.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const jsRoot = join(root, 'resources/js');
+
+const INERTIA_STUB = `
+import React from 'react';
+export function useForm(initial) {
+    const [data, setAll] = React.useState(initial);
+    return {
+        data,
+        setData: (field, value) => setAll((d) => ({ ...d, [field]: value })),
+        post: () => {},
+        processing: false,
+        errors: {},
+        setError: () => {},
+        clearErrors: () => {},
+    };
+}
+export const router = { post: () => {} };
+`;
+const BUTTON_STUB = `
+import React from 'react';
+export const Button = (props) => React.createElement('button', props);
+`;
+const TOGGLE_STUB = `
+import React from 'react';
+export default function YesNoToggle(props) { return React.createElement('toggle', props); }
+`;
+const WARNING_STUB = `
+import React from 'react';
+export default function RefuseAllWarning(props) { return React.createElement('warning', props); }
+`;
+const SEO_STUB = `export default function SeoHead() { return null; }`;
+const ASK_STUB = `export function useAskDialog() { return [async () => null, null]; }`;
+
+async function loadPage() {
+    const dir = realpathSync(bundleDir('rgpd-result-'));
+    const stub = (name, body) => {
+        const file = join(dir, name);
+        writeFileSync(file, body);
+        return file;
+    };
+    const out = join(dir, 'bundle.mjs');
+    await build({
+        entryPoints: [join(jsRoot, 'Pages/Public/InsuranceRgpdConsent.jsx')],
+        outfile: out,
+        bundle: true,
+        format: 'esm',
+        platform: 'node',
+        jsx: 'automatic',
+        logLevel: 'silent',
+        define: { 'import.meta.env': '{}' },
+        external: ['react', 'react/jsx-runtime'],
+        alias: {
+            '@': jsRoot,
+            '@inertiajs/react': stub('inertia-stub.js', INERTIA_STUB),
+            '@/Components/ui/button': stub('button-stub.js', BUTTON_STUB),
+            '@/Components/ContactConsent/YesNoToggle': stub('toggle-stub.js', TOGGLE_STUB),
+            '@/Components/ContactConsent/RefuseAllWarning': stub('warning-stub.js', WARNING_STUB),
+            '@/Components/SeoHead': stub('seo-stub.js', SEO_STUB),
+            '@/Components/AskDialog': stub('ask-stub.js', ASK_STUB),
+        },
+        loader: { '.jsx': 'jsx', '.js': 'jsx' },
+    });
+    return import(pathToFileURL(out).href);
+}
+
+const { default: InsuranceRgpdConsent } = await loadPage();
+globalThis.document = { querySelector: () => null, getElementById: () => null };
+globalThis.route = (name) => name;
+
+// Pre-order walk: the order of the result is the reading order of the page.
+function findAll(node, pred, acc = []) {
+    for (const child of node.children ?? []) {
+        if (child.type && pred(child)) acc.push(child);
+        findAll(child, pred, acc);
+    }
+    return acc;
+}
+const textOf = (node) => (node.text ?? '') + (node.children ?? []).map(textOf).join('');
+const squash = (s) => s.replace(/\s+/g, ' ').trim();
+const all = (tree) => findAll(tree, () => true);
+const byId = (tree, id) => findAll(tree, (n) => n.props?.id === id)[0] ?? null;
+const byTestId = (tree, id) => findAll(tree, (n) => n.props?.['data-testid'] === id)[0] ?? null;
+const h1s = (tree) => findAll(tree, (n) => n.type === 'h1').map((n) => squash(textOf(n)));
+const paragraph = (tree, text) => findAll(tree, (n) => n.type === 'p' && squash(textOf(n)) === text)[0] ?? null;
+const classes = (tree) => all(tree).map((n) => n.props?.className ?? '').join(' ');
+const position = (tree, node) => all(tree).indexOf(node);
+
+const contact = {
+    answers: { email: true, whatsapp: false },
+    questions: { email: 'Email?', whatsapp: 'WhatsApp?' },
+    email: 'a***@x.pt',
+    phone: '9******12',
+    savedAt: '23/11/2026 10:00',
+    proposalCancelled: false,
+    proposalState: { cancellable: true, cancelled: false, policy_active: false },
+    clientAnsweredAt: null,
+};
+const props = (extra = {}) => ({ state: 'pending', token: 'tok', clientName: 'Ana Silva', data: null, ...extra });
+const AT = '2026-11-23T10:00:00+00:00'; // 23/11/2026, 10:00 in Lisbon
+
+// The focus target the LF-1923 / LF-101105 effect looks up by id, with its contract.
+function assertResult(tree, why) {
+    const result = byId(tree, 'insurance-rgpd-result');
+    assert.ok(result, `${why}: #insurance-rgpd-result exists`);
+    assert.equal(result.props.role, 'status', why);
+    assert.equal(result.props.tabIndex, -1, why);
+    assert.equal(result.props['aria-describedby'], 'rgpd-contact-saved', `${why}: the contact result is read with it`);
+    assert.equal(findAll(tree, (n) => n.props?.id === 'insurance-rgpd-result').length, 1, `${why}: one result`);
+    return result;
+}
+
+// ---- withdrawn vs refused ----
+
+test('withdrawn: «Consentimento retirado» and a neutral box «Retirou o consentimento a <date>.», no red', () => {
+    const tree = render(React.createElement(InsuranceRgpdConsent, props({ state: 'withdrawn', rejectedAt: AT, contact })));
+    assert.deepEqual(h1s(tree), ['Consentimento retirado']);
+    assert.ok(!textOf(tree).includes('Resposta registada'), 'not the refusal\'s heading');
+    const box = paragraph(tree, 'Retirou o consentimento a 23/11/2026, 10:00.');
+    assert.ok(box, `the box says when, without parentheses:\n${findAll(tree, (n) => n.type === 'p').map((p) => squash(textOf(p))).join('\n')}`);
+    assert.match(box.props.className, /\bbg-neutral-100\b/);
+    assert.doesNotMatch(classes(tree), /\b(bg|text|border)-red-\d+/, 'no red anywhere on a withdrawal');
+    const result = assertResult(tree, 'withdrawn');
+    assert.ok(squash(textOf(result)).startsWith('Consentimento retirado Retirou o consentimento a 23/11/2026, 10:00.'), squash(textOf(result)));
+    tree.unmount();
+});
+
+test('withdrawn without a date: «Retirou o consentimento.»', () => {
+    const tree = render(React.createElement(InsuranceRgpdConsent, props({ state: 'withdrawn', rejectedAt: null, contact })));
+    const box = paragraph(tree, 'Retirou o consentimento.');
+    assert.ok(box, 'said without a date');
+    assert.match(box.props.className, /\bbg-neutral-100\b/);
+    tree.unmount();
+});
+
+test('refused: unchanged — «Resposta registada» and the red box with the date in parentheses', () => {
+    const tree = render(React.createElement(InsuranceRgpdConsent, props({ state: 'rejected', rejectedAt: AT, contact })));
+    assert.deepEqual(h1s(tree), ['Resposta registada']);
+    const box = paragraph(tree, 'Não aceitou o tratamento dos seus dados (23/11/2026, 10:00).');
+    assert.ok(box, 'the refusal box, as before');
+    assert.match(box.props.className, /\bbg-red-100\b/);
+    assert.match(box.props.className, /\btext-red-900\b/);
+    assertResult(tree, 'rejected');
+    tree.unmount();
+});
+
+// ---- accepted on a cancelled proposal vs a live one ----
+
+const CANCELLED_ERASES = 'A proposta de seguro foi cancelada. Se não quiser que guardemos os seus dados, pode retirar o consentimento aqui:';
+const CANCELLED_PLAIN = 'A sua proposta de seguro foi cancelada.';
+const RECORDED = 'Consentimento registado a 23/11/2026, 10:00.';
+
+for (const [label, refusalErases, notice] of [['refusalErases', true, CANCELLED_ERASES], ['plain', false, CANCELLED_PLAIN]]) {
+    test(`accepted, cancelled proposal (${label}): «Proposta cancelada», the notice, then the consent record as a neutral line`, () => {
+        const tree = render(React.createElement(InsuranceRgpdConsent, props({
+            state: 'accepted', signedAt: AT, proposalCancelled: true, refusalErases, ccReadContested: 'deleted', contact,
+        })));
+        assert.deepEqual(h1s(tree), ['Proposta cancelada']);
+        assert.ok(!textOf(tree).includes('Obrigado'), 'no «Obrigado» on a cancelled proposal');
+        const cancelled = byTestId(tree, 'insurance-rgpd-proposal-cancelled');
+        assert.equal(squash(textOf(cancelled)), notice);
+        const recorded = paragraph(tree, RECORDED);
+        assert.ok(recorded, 'the consent record is still said');
+        assert.ok(position(tree, cancelled) < position(tree, recorded), 'the cancellation notice comes before the consent record');
+        assert.doesNotMatch(recorded.props.className, /\bbg-/, 'a plain line, not a box');
+        assert.match(recorded.props.className, /\btext-neutral-\d+\b/);
+        assert.doesNotMatch(classes(tree), /\bemerald-\d+/, 'no green on a cancelled proposal');
+        // What stays after them, in the same order as before.
+        const contested = byTestId(tree, 'insurance-rgpd-cc-read-contested');
+        const form = byTestId(tree, 'insurance-rgpd-withdraw');
+        assert.ok(position(tree, recorded) < position(tree, contested) && position(tree, contested) < position(tree, form), 'contested notice, then the withdrawal form');
+        const changeMind = paragraph(tree, 'Se mudar de ideias, pode retirar o consentimento aqui:');
+        if (refusalErases) assert.equal(changeMind, null, '«retirar» said once');
+        else assert.ok(changeMind && position(tree, contested) < position(tree, changeMind) && position(tree, changeMind) < position(tree, form));
+        // A screen reader focused on the result hears both: cancelled, and the consent on record.
+        const result = assertResult(tree, `accepted + cancelled (${label})`);
+        assert.equal(squash(textOf(result)), `${notice} ${RECORDED}`);
+        tree.unmount();
+    });
+}
+
+test('accepted, live proposal: unchanged — «Obrigado, Ana» and the green box as the result', () => {
+    const tree = render(React.createElement(InsuranceRgpdConsent, props({ state: 'accepted', signedAt: AT, contact })));
+    assert.deepEqual(h1s(tree), ['Obrigado, Ana']);
+    const result = assertResult(tree, 'accepted');
+    assert.equal(result.type, 'p');
+    assert.equal(squash(textOf(result)), RECORDED);
+    assert.match(result.props.className, /\bbg-emerald-100\b/);
+    assert.equal(byTestId(tree, 'insurance-rgpd-proposal-cancelled'), null);
+    tree.unmount();
+});
