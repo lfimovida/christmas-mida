@@ -170,6 +170,9 @@ export default function ReviewProposals({
     // months (the backend ignores the date range while a search is active) and
     // matches the client name too — not just the proposal/policy number.
     const didMountSearch = useRef(false);
+    // LF-101106 — the debounce still waiting: a tab click right after typing cancels it, or it
+    // would fire after the tab's visit with the old tab and Inertia would keep that one.
+    const pendingSearch = useRef(null);
     useEffect(() => {
         if (!didMountSearch.current) {
             didMountSearch.current = true;
@@ -179,6 +182,7 @@ export default function ReviewProposals({
         if ((searchQuery || "") === (search || "")) return;
 
         const handler = setTimeout(() => {
+            pendingSearch.current = null;
             const params = buildFilterParams({
                 status_id: selectedStatusId,
                 user_id: selectedUserId,
@@ -192,6 +196,7 @@ export default function ReviewProposals({
                 preserveScroll: true,
             });
         }, 350);
+        pendingSearch.current = handler;
 
         return () => clearTimeout(handler);
     }, [searchQuery]);
@@ -268,6 +273,9 @@ export default function ReviewProposals({
     // (Consultor + custom date range) and drop status filters that are
     // scoped to a specific tab (status_id for proposals, policy_status_id for policies).
     const handleTabChange = (mode) => {
+        // The typed search goes with the tab's own visit.
+        clearTimeout(pendingSearch.current);
+        pendingSearch.current = null;
         const params = buildFilterParams({
             user_id: selectedUserId,
             ...currentDateParams,
