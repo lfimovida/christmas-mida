@@ -752,7 +752,7 @@ final class MidaRealtimeSession
                 // losing the person's own words beats keeping a client's data unlinked.
                 if ($e->getMessage() !== self::CONVERSATION_GONE) {
                     MidaMessage::query()->whereIn('id', $groupIds)->update(['content' => 'Removido', 'tool_calls' => null]);
-                    Log::warning('Mida realtime: saved voice turns redacted, sources could not be linked', ['messages' => count($groupIds), 'error' => $e->getMessage()]);
+                    Log::warning('Mida realtime: saved voice turns redacted, sources could not be linked', ['messages' => count($groupIds), 'error' => $e::class]);   // never the message: a QueryException's carries SQL
                 }
             }
         }
