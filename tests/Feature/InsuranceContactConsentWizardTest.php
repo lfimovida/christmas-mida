@@ -454,6 +454,49 @@ class InsuranceContactConsentWizardTest extends TestCase
         $this->assertSame(self::POLICY_TYPE, config('services.whatsapp.templates.' . self::POLICY_TYPE), 'listed for Meta, mapped by its own name');
     }
 
+    /** LF-101106 — Admin → Definições de Email, «Enviar teste» and the test to an address: the policy row's test email is the policy variant. */
+    public function test_the_policy_rows_test_email_renders_the_policy_variant(): void
+    {
+        Role::findOrCreate('CEO', 'web');
+        $admin = User::factory()->create();
+        $admin->assignRole('CEO');
+        $type = \App\Models\EmailNotificationType::where('key', self::POLICY_TYPE)->sole();
+        $proposalType = \App\Models\EmailNotificationType::where('key', 'insurance_proposal_received_client')->sole();
+        // «Enviar teste» goes to the row's recipients: a fixed address here (the client's is per send).
+        \App\Models\EmailNotificationSetting::whereIn('email_notification_type_id', [$type->id, $proposalType->id])
+            ->update(['recipient_type' => 'emails', 'recipient_emails' => json_encode(['admin.teste@example.test'])]);
+
+        $sends = [
+            'Enviar teste' => fn ($id) => $this->actingAs($admin)->post(route('admin.email-settings.test', $id)),
+            'test to an address' => fn ($id) => $this->actingAs($admin)->post(route('admin.email-settings.test-custom', $id), ['email' => 'admin.teste@example.test']),
+        ];
+        foreach ($sends as $how => $send) {
+            $send($type->id)->assertSessionHas('success');
+            $message = $this->lastTestMail();
+            $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($message->getHtmlBody()), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+            $this->assertSame('A tua apólice de seguro — falta um passo', $message->getSubject(), $how);
+            $this->assertStringContainsString('Apólice emitida', $text, $how);
+            $this->assertMatchesRegularExpression('/A tua apólice de Seguro de Vida \(Nº RV04\/123456\) já está emitida\. Para a gerirmos junto da seguradora, confirma os teus dados e diz-nos como preferes ser contactado\./u', $text, $how);
+            $this->assertStringNotContainsString('proposta', $text, $how);
+            $this->assertStringNotContainsString('Quando a apólice estiver ativa', $text, $how);
+
+            // The «proposta recebida» row's test email stays as it was.
+            $send($proposalType->id)->assertSessionHas('success');
+            $message = $this->lastTestMail();
+            $this->assertSame('A tua proposta de seguro foi recebida — falta um passo', $message->getSubject(), $how);
+            $this->assertStringContainsString('Quando a apólice estiver ativa, avisamos-te.', strip_tags($message->getHtmlBody()), $how);
+        }
+    }
+
+    /** The last message the array mailer kept (the test sends bypass notifications). */
+    private function lastTestMail(): \Symfony\Component\Mime\Email
+    {
+        $messages = app('mailer')->getSymfonyTransport()->messages();
+        $this->assertGreaterThan(0, $messages->count(), 'a test email went out');
+
+        return $messages->last()->getOriginalMessage();
+    }
+
     /** LF-101106 — the resend after issue sends the policy template, from the insurance sender, with the policy number. */
     public function test_reenviar_pedido_after_issue_sends_the_policy_whatsapp_template(): void
     {
