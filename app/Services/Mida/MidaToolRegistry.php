@@ -188,6 +188,7 @@ class MidaToolRegistry
         'get_academy_progress' => 'A ver o teu progresso na Academia…',
         'list_my_trainees' => 'A consultar os teus formandos…',
         'list_upcoming_trainings' => 'A consultar as próximas formações…',
+        'list_news' => 'A consultar as novidades…',
         'get_day_digest' => 'A ver o que tem para hoje…',
         'add_lead_note' => 'A registar a nota na lead…',
         'mark_notification_read' => 'A marcar a notificação como lida…',
@@ -214,6 +215,7 @@ class MidaToolRegistry
         'list_insurance_types' => 'A ver os tipos de seguro…',
         'lender_bank_numbers' => 'A ver o número da L&F nos bancos…',
         'calculate_deed_taxes' => 'A calcular os impostos da escritura…',
+        'list_required_documents' => 'A ver os documentos exigidos…',
         'calculate_loan_payment' => 'A calcular a prestação…',
         'update_process_funding_details' => 'A atualizar os dados de financiamento…',
         'update_process_pending_side' => 'A atualizar a pendência do processo…',
@@ -556,6 +558,11 @@ class MidaToolRegistry
             // The authenticated header offers the bell to every active profile
             // except VisualDesignerAccess, already checked above. Reads stay self-scoped.
             in_array($name, ['list_notifications', 'mark_notification_read'], true) => ! VisualDesignerAccess::restricts($user),
+            // LF-101042 — a banda «Novidades» e /noticias/{slug}: a mesma regra que
+            // NewsController (apiIndex/show recusam o Formando) e o layout (sem o
+            // 3D Designer). Pelo nome do papel, como o resto da Mida.
+            $name === 'list_news' => ! VisualDesignerAccess::restricts($user)
+                && ! in_array('Trainee', $user->getRoleNames()->all(), true),
             // LF-101011 — the «Para hoje» bubble (MidaDigestController): same service, already role-scoped per item.
             $name === 'get_day_digest' => ! VisualDesignerAccess::restricts($user),
             // These are general sources or the caller's own assistant/profile.
@@ -606,6 +613,9 @@ class MidaToolRegistry
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
             // everyone); it reads no process, client or business data.
             $name === 'calculate_deed_taxes' => true,
+            // LF-101033 — the same people who open credit processes; the list itself is
+            // what the portal shows every client, no process or client data.
+            $name === 'list_required_documents' => ProcessManagementAccess::allows($user),
             // LF-100929: the same annuity as the public credit simulator; reads no data.
             $name === 'calculate_loan_payment' => true,
             // LF-1755 — the same roles that open «Bancos Mutuantes», where the number lives.
@@ -1159,6 +1169,7 @@ class MidaToolRegistry
                 'get_academy_progress' => $this->getAcademyProgress($args, $user),
                 'list_my_trainees' => $this->listMyTrainees($args, $user),
                 'list_upcoming_trainings' => $this->listUpcomingTrainings($args, $user),
+                'list_news' => $this->listNews($args),
                 'get_day_digest' => $this->getDayDigest($user),
                 'add_lead_note' => $this->addLeadNote($args, $user),
                 'mark_notification_read' => $this->markNotificationRead($args, $user),
@@ -1185,6 +1196,7 @@ class MidaToolRegistry
                 'list_insurance_types' => $this->listInsuranceTypes(),
                 'lender_bank_numbers' => $this->lenderBankNumbers($args),
                 'calculate_deed_taxes' => $this->calculateDeedTaxes($args),
+                'list_required_documents' => $this->listRequiredDocuments($args),
                 'calculate_loan_payment' => $this->calculateLoanPayment($args),
                 'update_process_funding_details' => $this->updateProcessFundingDetails($args, $user),
                 'update_process_pending_side' => $this->updateProcessPendingSide($args, $user),
@@ -1404,11 +1416,14 @@ class MidaToolRegistry
      *
      * @return array<int, array<string, mixed>>
      */
-    private function processScreenFields($rows, User $user): array
+    private function processScreenFields($rows, User $user, bool $detail = false): array
     {
         $details = \App\Models\FundingProposal::whereIn('proposal_id', $rows->pluck('id')->all())
             ->with('accountHolders')->get()->keyBy('proposal_id');
-        $seesGc = in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
+        // LF-100994 — the detail screen shows the «Gestor(a) de Crédito» card to every
+        // viewer of the process (Detail.jsx GcManagerCard, unconditional); the list
+        // groups by GC only for CREDIT_MANAGER_GROUPING_ROLES (LF-1862).
+        $seesGc = $detail || in_array($user->getRoleNames()->first(), \App\Http\Controllers\ProcessManagementController::CREDIT_MANAGER_GROUPING_ROLES, true);
         // Like the screen's gcTeamMap(): a GC is named only while that user still
         // holds CreditTeamManager or CreditManager (#1491 a1 LOW 1, Francisco).
         $gcNames = collect();
@@ -1490,7 +1505,7 @@ class MidaToolRegistry
 
         $names = $this->userNameMap(collect([$proposal]));
 
-        return $this->ok($this->processScreenFields(collect([$proposal]), $user)[$proposal->id] + [
+        return $this->ok($this->processScreenFields(collect([$proposal]), $user, detail: true)[$proposal->id] + [
             'id' => $proposal->id,
             // O processo RESOLVIDO: é por ele que a conversa fica ligada (RGPD).
             'process_id' => $proposal->id,
@@ -1504,6 +1519,9 @@ class MidaToolRegistry
             'pending_side' => $proposal->effectivePendingSide(),
             'creator' => $names[$proposal->creator_id] ?? null,
             'assigned_to' => $names[$proposal->assigned_id] ?? null,
+            // LF-100994 — credit_manager comes from processScreenFields (detail: the card
+            // every viewer sees); null = «Por atribuir». Never the responsible person.
+            'credit_manager' => null,
             'created_at' => optional($proposal->created_at)->toDateTimeString(),
             'recent_notes' => $notes,
         ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
@@ -2001,19 +2019,32 @@ class MidaToolRegistry
         $year = (int) ($args['year'] ?? 0);
         $month = (int) ($args['month'] ?? 0);
 
+        // Latest month the caller may actually see (LF-101034: also named when the
+        // asked month is missing, so «o mês passado ainda não foi publicado» comes
+        // with the month that IS there instead of an offer to go and look).
+        $latest = fn () => (clone $query)->orderByDesc('year')->orderByDesc('month')->get()
+            ->first(fn (Commission $c) => $this->commissionMonthVisible($user, (int) $c->year, (int) $c->month));
+        $latestHint = function () use ($latest): string {
+            $c = $latest();
+
+            // A gestão (COMMISSION_PRIVILEGED_ROLES) vê meses por publicar: dizê-lo.
+            return $c
+                ? sprintf(' O mês mais recente é %02d/%d%s: chame sem year/month para o ver.', (int) $c->month, (int) $c->year,
+                    GeneralSetting::isCommissionMonthPublished((int) $c->year, (int) $c->month) ? ' (publicado)' : ' (ainda não publicado: só a gestão o vê)')
+                : ' Ainda não há nenhuma comissão publicada.';
+        };
+
         if ($year > 0 && $month > 0) {
             if (! $this->commissionMonthVisible($user, $year, $month)) {
-                return $this->fail("A comissão de {$month}/{$year} ainda não foi publicada.");
+                return $this->fail("A comissão de {$month}/{$year} ainda não foi publicada.".$latestHint());
             }
-            $commission = $query->where('year', $year)->where('month', $month)->first();
+            $commission = (clone $query)->where('year', $year)->where('month', $month)->first();
         } else {
-            // Latest month the caller may actually see.
-            $commission = $query->orderByDesc('year')->orderByDesc('month')->get()
-                ->first(fn (Commission $c) => $this->commissionMonthVisible($user, (int) $c->year, (int) $c->month));
+            $commission = $latest();
         }
 
         if (! $commission) {
-            return $this->fail('Não existe comissão publicada para esse período.');
+            return $this->fail('Não existe comissão publicada para esse período.'.($year > 0 && $month > 0 ? $latestHint() : ''));
         }
 
         $policies = $commission->policies;
@@ -3060,6 +3091,34 @@ class MidaToolRegistry
      * as trainer (sessions he leads). Nothing for anyone else: the academy
      * management calendars have their own role gate we do not reproduce here.
      */
+    /**
+     * LF-101042 — as novidades publicadas (campanhas, avisos da L&F), as mesmas
+     * que a banda «Novidades» da página inicial lê (NewsController::apiIndex:
+     * published, as mais recentes primeiro). Só leitura: ao contrário do
+     * apiIndex, nunca grava um slug em falta (a linha fica sem ligação).
+     */
+    private function listNews(array $args): array
+    {
+        $limit = min(max((int) ($args['limit'] ?? 5), 1), 10);
+        $rows = \App\Models\News::with('category:id,name')
+            ->where('published', true)
+            ->orderByDesc('published_at')
+            ->limit($limit)
+            ->get(['id', 'title', 'excerpt', 'slug', 'category_id', 'published_at']);
+
+        return $this->ok([
+            'returned' => $rows->count(),
+            'news' => $rows->map(fn ($n) => array_filter([
+                'title' => $n->title,
+                'category' => $n->category?->name,
+                'published_at' => optional($n->published_at)->toDateString(),
+                'excerpt' => $n->excerpt ? \Illuminate\Support\Str::limit(strip_tags((string) $n->excerpt), 240) : null,
+                'url' => $n->slug ? '/noticias/'.$n->slug : null,
+            ], fn ($v) => $v !== null && $v !== ''))->values()->all(),
+            'note' => 'Novidades publicadas na plataforma (banda «Novidades» da página inicial). Não são as notificações do sino.',
+        ]);
+    }
+
     private function listUpcomingTrainings(array $args, User $user): array
     {
         $limit = min(max((int) ($args['limit'] ?? 10), 1), 20);
@@ -4675,6 +4734,64 @@ class MidaToolRegistry
      * tool without hijacking the user's own in-progress draft.
      */
     /**
+     * LF-101033 — the documents the portal asks a client for, per financing type,
+     * read by the same rule as the real request (FundingDocumentsMode::rows: the
+     * type's own list, the «Crédito Pessoal» one, or nothing while paused) plus,
+     * for types with a property, the separate property request (propertySlots).
+     * Before this Mida only found the request FLOW in the manual and answered
+     * «depende do tipo» without a single document (8/8 roles, 16/11 eval).
+     */
+    private function listRequiredDocuments(array $args): array
+    {
+        $types = array_keys(\App\Support\FinancingType::LABELS);
+        $type = trim((string) ($args['financing_type'] ?? ''));
+
+        if ($type === '') {
+            return $this->ok([
+                'financing_types' => array_map(fn (string $t) => [
+                    'financing_type' => $t,
+                    'label' => \App\Support\FinancingType::label($t),
+                ], $types),
+                'note' => 'Indique o tipo de financiamento. Para «crédito à habitação» sem mais detalhe, mostre a lista de Nova Aquisição e diga o que muda numa Transferência e num Financiamento a 100%.',
+            ]);
+        }
+        if (! in_array($type, $types, true)) {
+            return $this->fail('Tipo de financiamento desconhecido. Use um de: '.implode(', ', $types).'.');
+        }
+
+        $row = fn (\App\Models\FundingRequiredDocument $d) => [
+            'title' => $d->title,
+            'subtitle' => $d->subtitle,
+            'per_holder' => (bool) $d->is_per_holder,
+            'required' => $d->is_required === null ? true : (bool) $d->is_required,
+        ];
+
+        $paused = \App\Support\FundingDocumentsMode::paused($type);
+        $mode = \App\Support\FundingDocumentsMode::mode($type);
+        $data = [
+            'financing_type' => $type,
+            'label' => \App\Support\FinancingType::label($type),
+            'documents' => $paused ? [] : \App\Support\FundingDocumentsMode::rows($type)->map($row)->values()->all(),
+            'source' => $paused
+                ? 'Neste momento não é pedido nenhum documento ao cliente para este tipo (pedido em pausa em Documentos Exigidos).'
+                : ($mode === \App\Support\FundingDocumentsMode::FALLBACK
+                    ? 'Este tipo usa a lista do Crédito Pessoal (Administração → Documentos Exigidos).'
+                    : 'Lista própria deste tipo (Administração → Documentos Exigidos).'),
+        ];
+
+        // Em pausa não sai nenhum pedido, nem o do imóvel
+        // (PropertyDocumentRequestService::requestRefusal; FundingDocumentRequestService).
+        if (\App\Support\FinancingType::involvesProperty($type) && ! $paused) {
+            $data['property_documents'] = \App\Models\FundingRequiredDocument::query()->propertySlots()->get()->map($row)->values()->all();
+            $data['property_note'] = 'Os documentos do imóvel são um segundo pedido, separado, para a avaliação do banco.';
+        }
+
+        $data['note'] = 'É a lista que o portal pede ao cliente. Não acrescente documentos que não estejam aqui.';
+
+        return $this->ok($data);
+    }
+
+    /**
      * LF-1163 — impostos de escritura (IMT + Selo) pela MESMA implementação do
      * simulador de crédito e do Mapa de Simulações (deedTaxesQuote), com os
      * pressupostos por extenso para a Mida os dizer.
@@ -6180,7 +6297,8 @@ class MidaToolRegistry
                 'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process',
-                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo número, pelo ID ou pela posição. Para «o meu processo mais recente» ou «o mais antigo ainda aberto» usa which em vez de list_processes; depois usa o id devolvido nas outras ferramentas do processo (documentos, nota).',
+                    'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, gestor(a) de crédito, notas recentes) pelo número, pelo ID ou pela posição. Para «o meu processo mais recente» ou «o mais antigo ainda aberto» usa which em vez de list_processes; depois usa o id devolvido nas outras ferramentas do processo (documentos, nota). '
+                        .'assigned_to é o responsável do processo, NÃO o gestor de crédito; credit_manager é o gestor(a) de crédito (null = «Por atribuir»: diga isso, nunca o responsável nem o criador).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -6527,6 +6645,19 @@ class MidaToolRegistry
                         'type' => 'object',
                         'properties' => [
                             'search' => ['type' => 'string', 'description' => 'Filtrar por nome (opcional).'],
+                        ],
+                    ],
+                ],
+            ],
+            'list_news' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'list_news',
+                    'description' => 'Lista as novidades publicadas pela L&F na plataforma (campanhas, avisos; a banda «Novidades» da página inicial), as mais recentes primeiro: título, categoria, data, resumo e ligação. Use para «notícias», «novidades», «campanhas». Não são as notificações do sino (list_notifications).',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'limit' => ['type' => 'integer', 'description' => 'Máx. de novidades (1-10, por omissão 5).'],
                         ],
                     ],
                 ],
@@ -6936,6 +7067,19 @@ class MidaToolRegistry
                         'type' => 'object',
                         'properties' => [
                             'bank' => ['type' => 'string', 'description' => 'Nome (ou parte do nome) do banco; vazio = todos.'],
+                        ],
+                    ],
+                ],
+            ],
+            'list_required_documents' => [
+                'roles' => ProcessManagementAccess::midaRoles(),
+                'def' => [
+                    'name' => 'list_required_documents',
+                    'description' => 'Documentos que o cliente tem de entregar num processo de crédito, por tipo de financiamento: a lista real que o portal lhe pede (Administração → Documentos Exigidos), com os documentos do imóvel à parte quando o tipo tem imóvel. Usar sempre que perguntarem que documentos o cliente precisa de entregar; não inventar documentos fora da lista. Sem tipo, devolve os tipos para perguntar qual.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'financing_type' => ['type' => 'string', 'enum' => array_keys(\App\Support\FinancingType::LABELS), 'description' => 'Tipo de financiamento. Crédito à habitação para comprar casa = Nova Aquisição; mudar de banco = Transferência.'],
                         ],
                     ],
                 ],

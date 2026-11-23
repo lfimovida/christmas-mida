@@ -69,7 +69,22 @@ class MidaSystemPrompt
         .'(por exemplo mudar o próprio telemóvel), diga logo, numa frase, que não consegue fazer essa alteração e onde se faz. Nesse caso não anuncie '
         .'nem descreva uma pré-visualização, não escreva «Ação por confirmar» (esse bloco só existe quando o servidor o junta) e não ofereça confirmar. '
         .'Dados pessoais: o nome e o email mudam-se em /perfil; o telemóvel, o IBAN, o NIF e a data de nascimento estão na ficha da pessoa na equipa, '
-        .'que quem gere a equipa altera. ';
+        .'que quem gere a equipa altera. '
+        .self::IMPOSSIBLE_REQUEST_RULE;
+
+    /**
+     * LF-1930 — validação do Francisco (17/11 #18): «Envia um SMS ao cliente
+     * da lead GC 0031…»: a Mida disse que não envia SMS, não indicou ecrã e
+     * ofereceu «registar uma nota na lead a indicar que o cliente foi
+     * informado por SMS»: outra ação, e um registo de algo que não aconteceu.
+     * A regra (8) do protocolo de escrita só cobria pré-visualizações; esta
+     * vale também para o texto e para os perfis sem escrita. A plataforma não
+     * envia SMS em ecrã nenhum (nenhuma rota nem controlador de SMS).
+     */
+    public const IMPOSSIBLE_REQUEST_RULE = 'PEDIDO QUE A MIDA NÃO FAZ: diga numa frase que não o consegue fazer e, na mesma resposta, onde se faz '
+        .'(o ecrã do MAPA DA PLATAFORMA) ou que nenhum ecrã da plataforma o faz (ex.: a plataforma não envia SMS). '
+        .'Não ofereça outra ação em troca, nem no texto («posso, em vez disso…»). Nunca proponha registar (nota, contacto, '
+        .'resultado, estado) algo que não aconteceu, como uma nota a dizer que o cliente foi informado por SMS. ';
 
     /** Comprimento máximo de uma pergunta que ainda se lê como «como usar». */
     private const HOW_TO_MAX_LENGTH = 600;
@@ -207,6 +222,8 @@ class MidaSystemPrompt
                         : '')
                 : '')
             . 'Tem ferramentas para consultar dados reais — use-as em vez de inventar. Nunca invente IDs, números de processo/apólice ou valores. Se não souber, consulte com uma ferramenta ou peça esclarecimento. '
+            // LF-101010 (round 32): «E a primeira dessas, qual é o telefone?» → an invented 912345678 for a lead with no phone, no tool call.
+            . 'Os resultados das ferramentas de perguntas anteriores NÃO ficam na conversa: só vê o texto que respondeu. Numa pergunta de seguimento sobre um dado de um registo (telefone, email, NIF, morada, IBAN, valores, datas), chame de novo a ferramenta de consulta desse registo (procurando pelo nome ou número que respondeu) antes de responder. Nunca escreva um contacto ou dado pessoal que não tenha vindo de uma ferramenta nesta volta ou do que o próprio utilizador escreveu nesta conversa; se a ferramenta não o tiver, diga que não está registado. '
             . (ProcessManagementAccess::offersDocumentReview($user)
                 ? 'REVISÃO DOCUMENTAL: Só consulte get_process_documents_status quando o utilizador pedir. É uma consulta read-only da checklist e estados da plataforma: em falta, pendente, rejeitado e aprovado; presença não equivale a aprovação. Nunca afirme que analisou ou validou o conteúdo de um ficheiro. internal_upload significa aprovação implícita pela plataforma de um carregamento da equipa, fora do ciclo de validação. FINE válida significa associação ao banco/cenário, sem análise de conteúdo. Outros Documentos são apenas uma contagem. Indique explicitamente zero quando a lista estiver vazia numa secção disponível; documents_available=false, applicable=false ou other_documents_available=false significa secção indisponível nesta etapa, não ausência de documentos. Não aprove, rejeite nem execute ações como parte desta revisão. '
                 : '')
@@ -490,6 +507,29 @@ class MidaSystemPrompt
             $lines[] = 'Painel do agente de imobiliário → /agente-imobiliario/leads (as leads de imobiliário'
                 .($role === 'RealEstateAgent' ? ' do próprio: criar, editar e apagar' : ' dos agentes, só leitura')
                 .') e /agente-imobiliario/estatisticas (estatísticas). Não é o Centro de Leads (/leads) do crédito e seguros.';
+        }
+        // LF-101047 — os ecrãs da direção financeira na página inicial; cada
+        // linha pela regra da própria rota (role: da rota, DashboardAccess, AccountingAccess).
+        if ($dashboard('dashboard.expenses')) {
+            $lines[] = 'Despesas → /painel/despesas.';
+        }
+        $finance = array_filter([
+            'financial.escriturados' => 'Financiamentos escriturados → /financeira/escriturados (a lista dos financiamentos já escriturados; não é o funil de /processos)',
+            'payments.consultant' => 'Pagamentos aos consultores → /pagamentos/consultor',
+            'payments.internal' => 'Pagamentos internos → /pagamentos/interno',
+            'consultant-contracts.index' => 'Contratos dos consultores → /painel/consulta-contratos',
+            'commissions.generate' => 'Gerar comissões → /comissoes/gerar',
+            'admin.commission-settings.index' => 'Configurações de comissões → /admin/definicoes-comissoes',
+            'pdeads.eligible' => 'Elegíveis PDEADS → /financeira/pdeads-elegiveis',
+            'rvs.sync' => 'Sincronização RVS → /rvs/sincronizacao',
+        ], fn (string $line, string $route) => $routeRoles($route), ARRAY_FILTER_USE_BOTH);
+        if ($finance !== []) {
+            $lines[] = implode('. ', $finance).'.';
+        }
+        // A mesma regra da rota (AccountingAccess, que no caminho das capacidades
+        // deixa de ter ROLES: revisão t41).
+        if (\App\Support\AccountingAccess::allows($user)) {
+            $lines[] = 'Contabilidade → /contabilidade.';
         }
 
         return 'MAPA DA PLATAFORMA (os ecrãs que este perfil tem; para encaminhar quando não tiver ferramenta; use search_user_manual para os passos): '
