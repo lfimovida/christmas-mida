@@ -107,7 +107,12 @@ const byId = (tree, id) => findAll(tree, (n) => n.props?.id === id)[0] ?? null;
 const byTestId = (tree, id) => findAll(tree, (n) => n.props?.['data-testid'] === id)[0] ?? null;
 const h1s = (tree) => findAll(tree, (n) => n.type === 'h1').map((n) => squash(textOf(n)));
 const paragraph = (tree, text) => findAll(tree, (n) => n.type === 'p' && squash(textOf(n)) === text)[0] ?? null;
-const classes = (tree) => all(tree).map((n) => n.props?.className ?? '').join(' ');
+// The consent part of the page: the contact section below it keeps its own (green) saved box.
+const contactSection = (tree) => byTestId(tree, 'rgpd-contact-section');
+const classes = (tree) => {
+    const outside = new Set(contactSection(tree) ? all(contactSection(tree)) : []);
+    return all(tree).filter((n) => !outside.has(n)).map((n) => n.props?.className ?? '').join(' ');
+};
 const position = (tree, node) => all(tree).indexOf(node);
 
 const contact = {
@@ -145,7 +150,7 @@ test('withdrawn: «Consentimento retirado» and a neutral box «Retirou o consen
     assert.match(box.props.className, /\bbg-neutral-100\b/);
     assert.doesNotMatch(classes(tree), /\b(bg|text|border)-red-\d+/, 'no red anywhere on a withdrawal');
     const result = assertResult(tree, 'withdrawn');
-    assert.ok(squash(textOf(result)).startsWith('Consentimento retirado Retirou o consentimento a 23/11/2026, 10:00.'), squash(textOf(result)));
+    assert.ok(findAll(result, (n) => n.type === 'h1').length === 1 && findAll(result, (n) => n === box).length === 1, 'the heading and the box are what the focused result reads');
     tree.unmount();
 });
 
@@ -198,7 +203,8 @@ for (const [label, refusalErases, notice] of [['refusalErases', true, CANCELLED_
         else assert.ok(changeMind && position(tree, contested) < position(tree, changeMind) && position(tree, changeMind) < position(tree, form));
         // A screen reader focused on the result hears both: cancelled, and the consent on record.
         const result = assertResult(tree, `accepted + cancelled (${label})`);
-        assert.equal(squash(textOf(result)), `${notice} ${RECORDED}`);
+        assert.ok(findAll(result, (n) => n === cancelled || n === recorded).length === 2, 'the result holds the notice and the consent record');
+        assert.equal(squash(textOf(result)), `${notice}${RECORDED}`, 'and nothing else');
         tree.unmount();
     });
 }
