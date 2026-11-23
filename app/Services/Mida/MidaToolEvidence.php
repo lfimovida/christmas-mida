@@ -29,14 +29,44 @@ final class MidaToolEvidence
         'list_news',
         // LF-101011
         'get_day_digest',
+        // LF-1953 — validated by VISIBILITY_READERS, not by replay.
+        'list_insurance_proposals',
     ];
 
+    /**
+     * LF-1953 (Francisco's review of #1643) — readers whose answer names
+     * insurance clients but whose result churns all day (a «pendentes» list).
+     * Replaying them on every reopen would erase the history each time a
+     * status moves (the LF-1954 complaint). Their receipt instead keeps the
+     * proposals it listed (`insurance_proposal_ids`) and stays valid while
+     * the user still sees each of them with the same policyholder: lost access,
+     * a deleted proposal or an RGPD-anonymised holder removes the answer.
+     */
+    private const VISIBILITY_READERS = ['list_insurance_proposals'];
+
+    /** LF-1954 — the stamp version new manual receipts carry (see manualStamp()). */
+    public const MANUAL_STAMP_VERSION = 2;
+
+    /** LF-1954 — what a manual answer depends on: what the articles say and who may read them. */
+    public const MANUAL_STAMP_COLUMNS = ['id', 'slug', 'title', 'category', 'feature_key', 'summary', 'body', 'is_general', 'include_in_mida', 'status'];
+
+    /**
+     * LF-1954 (André 23/11) — the manual as the user was shown it. Before, the
+     * hash covered whole rows, chunks included: every deploy runs
+     * `mida:ingest-manual` (docker/entrypoint.sh), which recreates every chunk
+     * (new ids, embeddings, timestamps), so after each deploy every turn
+     * answered from the manual failed its receipt on the next read and was
+     * erased for good («Removido»: reopening a conversation lost its
+     * messages). Chunks are derived from the articles, and timestamps, order
+     * and authorship change nothing the user read. Article content, status
+     * and roles still invalidate: those are what the receipt protects.
+     */
     public function manualStamp(): string
     {
         return hash('sha256', json_encode([
-            DB::table('manual_articles')->orderBy('id')->get()->all(),
-            DB::table('manual_article_chunks')->orderBy('id')->get()->all(),
-            DB::table('manual_article_role')->orderBy('article_id')->orderBy('role_id')->get()->all(),
+            'v' => self::MANUAL_STAMP_VERSION,
+            DB::table('manual_articles')->orderBy('id')->get(self::MANUAL_STAMP_COLUMNS)->all(),
+            DB::table('manual_article_role')->orderBy('article_id')->orderBy('role_id')->get(['article_id', 'role_id'])->all(),
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -81,7 +111,14 @@ final class MidaToolEvidence
         // LF-1913: real-estate processes have no process lifecycle; the tool
         // names the ones it read or touched so a withdrawal can find this receipt.
         $payload['real_estate_ids'] = self::realEstateIdsOf($result);
+        // LF-1953: the insurance proposals whose client the answer may name, so
+        // an insurance RGPD erasure finds this message (InsuranceRgpdErasure::midaPlan).
+        $payload['insurance_proposal_ids'] = self::insuranceProposalIdsOf($result);
+        if ($kind === 'manual') {
+            $payload['stamp'] = self::MANUAL_STAMP_VERSION;
+        }
         $payload['digest'] = match (true) {
+            $kind === 'read' && in_array($tool, self::VISIBILITY_READERS, true) => $this->visibilityStamp($payload['insurance_proposal_ids'], $user),
             $kind === 'read', $kind === 'preview' && $wasPreview => $this->digest($result),
             $kind === 'manual' => $manualStamp ?? throw new \RuntimeException('O contexto da Mida deixou de estar disponível.'),
             $kind === 'internal' => $manualStamp ?? throw new \RuntimeException('O contexto da Mida deixou de estar disponível.'),
@@ -189,6 +226,44 @@ final class MidaToolEvidence
     public static function realEstateIdsOf(#[SensitiveParameter] array $result): array
     {
         return array_values(array_unique(array_filter(array_map('intval', (array) ($result['real_estate_process_ids'] ?? [])), static fn (int $id) => $id > 0)));
+    }
+
+    /** LF-1953: the insurance proposals a tool result declares (`insurance_proposal_ids`). */
+    public static function insuranceProposalIdsOf(#[SensitiveParameter] array $result): array
+    {
+        return array_values(array_unique(array_filter(array_map('intval', (array) ($result['insurance_proposal_ids'] ?? [])), static fn (int $id) => $id > 0)));
+    }
+
+    /**
+     * LF-1953: the messages whose receipts name this insurance proposal. An
+     * erasure is rare, so it decrypts (as argumentPurgePlan does) instead of
+     * keeping one more plain index in every metadata writer. Unreadable
+     * receipts are skipped here; valid() already fails them closed.
+     *
+     * @return list<int>
+     */
+    public function messageIdsForInsuranceProposal(int $proposalId): array
+    {
+        $ids = [];
+        MidaPrivateQueries::run(function () use ($proposalId, &$ids): void {
+            DB::table('mida_messages')->whereNotNull('tool_calls')->orderBy('id')->chunkById(100, function ($messages) use ($proposalId, &$ids): void {
+                foreach ($messages as $message) {
+                    foreach ($this->receipts((array) json_decode((string) $message->tool_calls, true)) as $receipt) {
+                        try {
+                            $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+                        } catch (\Throwable) {
+                            continue;
+                        }
+                        if (in_array($proposalId, array_map('intval', $payload['insurance_proposal_ids'] ?? []), true)) {
+                            $ids[] = (int) $message->id;
+                            break;
+                        }
+                    }
+                }
+            });
+        });
+
+        return $ids;
     }
 
     /** LF-1913: receipts that name none of these real-estate processes. Unreadable ones go (fail closed). */
@@ -611,11 +686,24 @@ final class MidaToolEvidence
             return hash('sha256', json_encode(app(MidaToolRegistry::class)->evidenceReadRow($tool, $payload['row_id'], $user), JSON_THROW_ON_ERROR));
         }
         if ($payload['kind'] === 'manual' && $tool === 'search_user_manual') {
+            // LF-1954 — a receipt from before the stamp v2 hashed the chunks,
+            // which the deploy that ships v2 recreates anyway: it could never
+            // match again, and failing it would erase that history on its
+            // next read. Owner, role fingerprint, tool permission and
+            // withdrawals were checked before this; only the article
+            // content/roles comparison is skipped for those old receipts.
+            if ((int) ($payload['stamp'] ?? 1) < self::MANUAL_STAMP_VERSION) {
+                return $payload['digest'];
+            }
+
             // Invalidation is database-only: never call the paid embedder again.
             return $this->manualStamp();
         }
         if ($payload['kind'] === 'internal' && $tool === 'search_internal_docs') {
             return $this->internalStamp();
+        }
+        if ($payload['kind'] === 'read' && in_array($tool, self::VISIBILITY_READERS, true)) {
+            return $this->visibilityStamp(array_map('intval', $payload['insurance_proposal_ids'] ?? []), $user);
         }
         $registry = app(MidaToolRegistry::class);
         if ($payload['kind'] === 'read' && in_array($tool, self::READERS, true)) {
@@ -653,6 +741,24 @@ final class MidaToolEvidence
 
         return $record !== null && (hash_equals($payload['record']['digest'], $record)
             || ($consumed && is_string($consumed->consumed_record) && hash_equals($consumed->consumed_record, MidaWriteGate::keyed($record))));
+    }
+
+    /**
+     * LF-1953: which of these insurance proposals the user still sees in «Rever
+     * Propostas», each with its current policyholder name. Hashed, never stored.
+     */
+    private function visibilityStamp(array $proposalIds, User $user): string
+    {
+        $proposalIds = array_values(array_unique(array_map('intval', $proposalIds)));
+        sort($proposalIds);
+        $visible = $proposalIds === [] ? [] : \App\Support\ReviewProposalsAccess::visibleProposalsQuery($user)
+            ->whereIn('proposals.id', $proposalIds)
+            ->with(['insuranceProposal:id,proposal_id', 'insuranceProposal.policyHolder:id,insurance_proposal_id,name'])
+            ->get(['proposals.id'])
+            ->mapWithKeys(fn ($p) => [(int) $p->id => (string) $p->insuranceProposal?->policyHolder?->name])
+            ->sortKeys()->all();
+
+        return hash('sha256', json_encode(['v' => 1, 'listed' => $proposalIds, 'visible' => $visible], JSON_THROW_ON_ERROR));
     }
 
     /** The comparable form of a tool result (ok + decoded content). */

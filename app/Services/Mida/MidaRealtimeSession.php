@@ -2,8 +2,11 @@
 
 namespace App\Services\Mida;
 
+use App\Models\MidaConversation;
+use App\Models\MidaMessage;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -59,6 +62,12 @@ final class MidaRealtimeSession
 
     public const ENGINE_REALTIME = 'realtime';
 
+    public const ENGINE_HYBRID = 'hybrid';
+
+    public const SPEAKER_AZURE = 'azure';
+
+    public const SPEAKER_REALTIME = 'realtime';
+
     public const DEFAULT_VOICES = ['marin', 'cedar', 'coral', 'shimmer'];
 
     /**
@@ -83,6 +92,10 @@ final class MidaRealtimeSession
     /** Spoken to the model on every write: nothing ran, and how the person can do it. */
     public const VOICE_WRITE_NOTICE = 'Pré-visualização apenas: nada foi alterado. Por voz a Mida nunca executa ações. '
         .'Diga à pessoa, numa frase curta, o que ficaria feito e que, para o executar, deve pedi-lo por escrito na conversa da Mida, onde poderá confirmar.';
+
+    /** LF-1953 (André 23/11: «she sounds verbose») — falado é ainda mais curto que escrito. */
+    public const VOICE_BREVITY_RULE = 'Fale no máximo 2 frases curtas por resposta: diga primeiro o número ou o dado pedido, sem introdução nem resumo; nunca leia listas inteiras em voz alta (diga o total e os 2 ou 3 primeiros, e pergunte se quer mais); nunca leia links. '
+        .'Exceção: o campo «atenção» ou «efeitos» de uma pré-visualização lê-se sempre por inteiro, antes de pedir a confirmação, mesmo que passe das 2 frases. ';
 
     public const EUROPEAN_PORTUGUESE_RULE = 'REGRA CRÍTICA — FALA EM PORTUGUÊS EUROPEU: está a FALAR em voz alta, com sotaque e vocabulário de Portugal (PT-PT), nunca do Brasil. '
         .'Diga «telemóvel» (nunca «celular»), «ecrã» (nunca «tela»), «utilizador» (nunca «usuário»), «ficheiro» (nunca «arquivo»), «equipa» (nunca «time»), «autocarro», «pequeno-almoço». '
@@ -131,17 +144,55 @@ final class MidaRealtimeSession
         return array_values(array_unique(array_filter(array_map(fn ($v) => trim((string) $v), $items), fn ($v) => $v !== '')));
     }
 
-    /** `realtime` only when configured so; anything else (unset, "", a typo) is today's chain. */
+    /**
+     * `realtime` or `hybrid` only when configured so; anything else (unset, "",
+     * `chain`, a typo) is today's chain (`speech`).
+     *  - realtime: gpt-realtime listens, thinks and speaks with its own voice.
+     *  - hybrid (LF-1919 option 1): gpt-realtime listens and thinks with TEXT output;
+     *    who speaks it is speaker() — by default the chain's Azure pt-PT neural voice,
+     *    sentence by sentence as the text streams in.
+     */
     public static function engine(): string
     {
         $value = strtolower(trim((string) self::cfg('engine', self::ENGINE_SPEECH)));
 
-        return $value === self::ENGINE_REALTIME ? self::ENGINE_REALTIME : self::ENGINE_SPEECH;
+        return in_array($value, [self::ENGINE_REALTIME, self::ENGINE_HYBRID], true) ? $value : self::ENGINE_SPEECH;
     }
 
+    /** gpt-realtime runs the conversation (realtime or hybrid). */
     public static function enabled(): bool
     {
-        return self::engine() === self::ENGINE_REALTIME;
+        return self::engine() !== self::ENGINE_SPEECH;
+    }
+
+    /**
+     * Who speaks Mida's answer: `azure` (the chain's neural voice) or `realtime`
+     * (the model's own voice). `realtime` engine: always the model. `hybrid`:
+     * MIDA_REALTIME_SPEECH (default azure), and `realtime` when Azure Speech is not
+     * configured here (no key), so the conversation never goes silent.
+     */
+    public static function speaker(): string
+    {
+        if (self::engine() !== self::ENGINE_HYBRID) {
+            return self::SPEAKER_REALTIME;
+        }
+        $value = strtolower(trim((string) self::cfg('speech', self::SPEAKER_AZURE)));
+        if ($value === self::SPEAKER_REALTIME) {
+            return self::SPEAKER_REALTIME;
+        }
+
+        return config('services.mida.speech.key') ? self::SPEAKER_AZURE : self::SPEAKER_REALTIME;
+    }
+
+    /**
+     * The Azure voice for the hybrid engine (MIDA_HYBRID_AZURE_VOICE, e.g.
+     * pt-PT-RaquelNeural); '' = the chain's voice (Definições Gerais, else MIDA_SPEECH_VOICE).
+     */
+    public static function hybridAzureVoice(): string
+    {
+        $value = trim((string) self::cfg('hybrid_azure_voice', ''));
+
+        return preg_match('/^[A-Za-z]{2,3}-[A-Za-z]{2,4}-[A-Za-z0-9:]+$/', $value) ? $value : '';
     }
 
     /** @return list<string> */
@@ -243,6 +294,12 @@ final class MidaRealtimeSession
         return self::number('usage_rate_per_minute', 60, true, 1);
     }
 
+    /** LF-101111 — spoken turns saved in the history, per person per minute. */
+    public static function turnsRatePerMinute(): int
+    {
+        return self::number('turns_rate_per_minute', 60, true, 1);
+    }
+
     public static function usageMaxTokens(): int
     {
         return self::number('usage_max_tokens', 100000, true, 1);
@@ -255,10 +312,36 @@ final class MidaRealtimeSession
 
     private const SESSION_MARK = 'mida.realtime.session.';
 
-    /** This person minted a session: for reportWindow() they may report usage or a WebRTC failure. */
-    public static function markSession(User $user): void
+    /**
+     * This person minted a session: for reportWindow() they may report usage or a
+     * WebRTC failure. LF-101111 (t41 a2): returns the session's own id; its tool
+     * sources and saved turns are keyed by it, so a second tab or a restart never
+     * borrows (or wipes) another session's sources.
+     */
+    public static function markSession(User $user): string
     {
         Cache::put(self::SESSION_MARK.$user->id, 1, self::reportWindow());
+        $sid = \Illuminate\Support\Str::random(32);
+        Cache::put(self::sourcesKey($user, $sid), ['versions' => [], 'evidence' => []], self::sourcesTtl());
+
+        return $sid;
+    }
+
+    /** A session id this person minted and whose sources have not expired. */
+    public static function knownSession(User $user, mixed $sid): bool
+    {
+        return is_string($sid) && preg_match('/^[A-Za-z0-9]{32}$/', $sid) === 1 && Cache::has(self::sourcesKey($user, $sid));
+    }
+
+    private static function sourcesKey(User $user, string $sid): string
+    {
+        return self::SOURCES.$user->id.'.'.$sid;
+    }
+
+    /** Never shorter than the window in which the session may still post (t41 a2 LOW). */
+    private static function sourcesTtl(): int
+    {
+        return max(self::reportWindow(), self::SOURCES_TTL);
     }
 
     public static function hasRecentSession(User $user): bool
@@ -307,18 +390,22 @@ final class MidaRealtimeSession
     }
 
     /**
-     * Record one clamped usage block (model = the deployment). Called from here so
-     * the recorder attributes the row to this consumer (MidaProviderFactory::CONSUMERS).
+     * Record one clamped usage block. Called from here so the recorder attributes
+     * the row to this consumer (MidaProviderFactory::CONSUMERS). `response` = the
+     * realtime deployment's own turn; `transcription` = what the transcription
+     * model billed for the person's speech, under THAT model (nothing when no
+     * transcription model is configured: a browser can't invent one).
      *
      * @return bool false when there was nothing to record (all zero)
      */
-    public function recordUsage(mixed $usage): bool
+    public function recordUsage(mixed $usage, string $kind = 'response'): bool
     {
+        $model = $kind === 'transcription' ? self::transcriptionModel() : (string) self::cfg('deployment');
         $clamped = self::clampUsage($usage);
-        if (array_sum($clamped) === 0) {
+        if ($model === '' || array_sum($clamped) === 0) {
             return false;
         }
-        MidaAiUsageRecorder::recordRealtime((string) self::cfg('deployment'), $clamped);
+        MidaAiUsageRecorder::recordRealtime($model, $clamped);
 
         return true;
     }
@@ -340,6 +427,12 @@ final class MidaRealtimeSession
         }
 
         return $levels;
+    }
+
+    /** The model Azure uses to transcribe what the person says; '' = no transcription. */
+    public static function transcriptionModel(): string
+    {
+        return trim((string) self::cfg('transcription_model', ''));
     }
 
     /** Endpoint and key both present: the engine can mint sessions in this environment. */
@@ -371,12 +464,16 @@ final class MidaRealtimeSession
     /**
      * The non-secret values the browser needs, shipped only in the session response.
      *
-     * @return array{turn_detection: string, connect_timeout_ms: int, tool_timeout_ms: int, fallback: string, lipsync: array}
+     * @return array{turn_detection: string, transcription: bool, connect_timeout_ms: int, tool_timeout_ms: int, fallback: string, lipsync: array}
      */
     public static function clientConfig(): array
     {
         return [
             'turn_detection' => self::turnDetectionType(),
+            // LF-1919: whether Azure will send the person's words back (user bubbles in the chat).
+            'transcription' => self::transcriptionModel() !== '',
+            // LF-1919 option 1: who speaks (azure = the browser sends the text to the chain's voice).
+            'speech' => self::speaker(),
             'connect_timeout_ms' => self::connectTimeout() * 1000,
             'tool_timeout_ms' => self::toolTimeout() * 1000,
             'fallback' => self::fallback(),
@@ -429,7 +526,7 @@ final class MidaRealtimeSession
 
         return self::EUROPEAN_PORTUGUESE_RULE
             .MidaSystemPrompt::build($user, $writes, '', false)
-            .' VOZ: esta conversa é falada, em tempo real. '.($writes === [] ? '' : 'As ferramentas de escrita, por voz, só fazem a pré-visualização (dry_run=true) e NUNCA executam: '
+            .' VOZ: esta conversa é falada, em tempo real. '.self::VOICE_BREVITY_RULE.($writes === [] ? '' : 'As ferramentas de escrita, por voz, só fazem a pré-visualização (dry_run=true) e NUNCA executam: '
                 .'depois da pré-visualização diga numa frase o que ficaria feito e que, para o executar, a pessoa deve pedi-lo por escrito na conversa da Mida. Não peça «confirmo M-XXXX» por voz. ')
             .self::EUROPEAN_PORTUGUESE_RULE
             .($extra === '' ? '' : ' '.$extra);
@@ -439,7 +536,7 @@ final class MidaRealtimeSession
     public function sessionConfig(User $user): array
     {
         $input = ['turn_detection' => self::turnDetection()];
-        $transcription = trim((string) self::cfg('transcription_model', ''));
+        $transcription = self::transcriptionModel();
         if ($transcription !== '') {
             $language = trim((string) self::cfg('transcription_language', 'pt'));
             $input['transcription'] = array_filter(['model' => $transcription, 'language' => $language], fn ($v) => $v !== '');
@@ -455,6 +552,11 @@ final class MidaRealtimeSession
                 'output' => ['voice' => self::voice(), 'format' => ['type' => 'audio/pcm', 'rate' => 24000]],
             ],
         ];
+        if (self::speaker() === self::SPEAKER_AZURE) {
+            // Hybrid: the model answers in text; the browser speaks it with the Azure voice.
+            $session['output_modalities'] = ['text'];
+            $session['audio'] = ['input' => $input];
+        }
         if (($max = self::maxOutputTokens()) !== null) {
             $session['max_output_tokens'] = $max;
         }
@@ -514,7 +616,7 @@ final class MidaRealtimeSession
      *
      * @return array{ok: bool, output: string, write_preview: bool}
      */
-    public function runTool(string $name, #[SensitiveParameter] array $args, User $user): array
+    public function runTool(string $name, #[SensitiveParameter] array $args, User $user, ?string $sid = null): array
     {
         if (in_array($name, self::excludedTools(), true) || ! $this->tools->mayUseTool($name, $user)) {
             // Same sentence as the registry's own refusal: the role is not offered this tool.
@@ -534,6 +636,10 @@ final class MidaRealtimeSession
 
         $result = MidaProvenance::constrainResult($name, $this->tools->executeForChat($name, $args, $user));
         $content = (string) ($result['content'] ?? '');
+        // LF-101111 — what this call read, so the spoken turns saved later carry it.
+        if ($sid !== null) {
+            $this->rememberSources($user, $sid, $name, $args, $result);
+        }
 
         if ($write && ($result['ok'] ?? false)) {
             $decoded = json_decode($content, true);
@@ -546,5 +652,191 @@ final class MidaRealtimeSession
         }
 
         return ['ok' => (bool) ($result['ok'] ?? false), 'output' => $content, 'write_preview' => $write && ($result['ok'] ?? false)];
+    }
+
+    // ------------------------------------------------------------ history --
+
+    private const SOURCES = 'mida.realtime.sources.';
+
+    /** The fragment store's message when a turn's source is no longer valid (MidaFragmentStore::emitValidated). */
+    private const CONTEXT_GONE = 'O contexto da Mida deixou de estar disponível.';
+
+    /** The fragment store's message when the conversation is no longer this person's (emitValidated). */
+    private const CONVERSATION_GONE = 'A conversa já não está disponível.';
+
+    /** Minimum life of one voice session's sources (refreshed at each tool call); see sourcesTtl(). */
+    private const SOURCES_TTL = 7200;
+
+    /** Title of a conversation that a voice session started (never the person's words: they may name a client). */
+    public const VOICE_TITLE = 'Conversa de voz';
+
+    /**
+     * LF-101111 — the processes (with their lifecycle version) and the tool
+     * receipts this person's voice tools touched since the session was minted.
+     * A process seen at two versions keeps 0, so a turn depending on it is
+     * refused instead of being linked to a version that no longer holds.
+     */
+    private function rememberSources(User $user, string $sid, string $name, #[SensitiveParameter] array $args, #[SensitiveParameter] array $result): void
+    {
+        $proposals = MidaToolRegistry::proposalsTouched($name, $args, $result);
+        $receipts = (array) ($result['tool_evidence'] ?? []);
+        if ($proposals === [] && $receipts === []) {
+            return;
+        }
+        // Snapshot first (it takes the fragment store's own locks), then merge under a
+        // lock: the model can run two function calls of one session at once, and an
+        // unlocked read-modify-write would drop one call's links (t41 a2 LOW).
+        $snapshot = app(MidaFragmentStore::class)->snapshot($proposals, $user);
+        Cache::lock(self::sourcesKey($user, $sid).'.lock', 10)->block(5, function () use ($user, $sid, $proposals, $snapshot, $receipts): void {
+            $sources = self::sources($user, $sid);
+            foreach ($snapshot as $id => $version) {
+                $sources['versions'][$id] = isset($sources['versions'][$id]) && $sources['versions'][$id] !== $version ? 0 : $version;
+            }
+            // A process the person can no longer read is not in the snapshot: keep it, at 0.
+            foreach ($proposals as $id) {
+                $sources['versions'][(int) $id] ??= 0;
+            }
+            if ($receipts !== []) {
+                // Bound to every process this session has read so far, as the chat binds a turn's.
+                $bound = app(MidaToolEvidence::class)->bindProcessContext($receipts, array_keys($sources['versions']));
+                $sources['evidence'] = array_values(array_unique(array_merge($sources['evidence'], $bound)));
+            }
+            Cache::put(self::sourcesKey($user, $sid), $sources, self::sourcesTtl());
+        });
+        $this->relinkSavedTurns($user, $sid);
+    }
+
+    /**
+     * Francisco's review 23/11 (#1586, RGPD): a spoken question is saved when its
+     * transcript lands, usually BEFORE the tool that reads the process runs, so it
+     * was stored with no link and a withdrawal left it intact. Every time the
+     * session's sources grow, the turns it already saved are linked to them too
+     * (the chat links its question to the whole turn's sources the same way).
+     * Done under the fragment store's process locks and validation: if a source
+     * stopped being valid meanwhile (withdrawn, revoked, role changed), those
+     * turns are redacted as a withdrawal would have left them.
+     */
+    private function relinkSavedTurns(User $user, string $sid): void
+    {
+        ['versions' => $versions, 'evidence' => $evidence, 'messages' => $ids] = self::sources($user, $sid);
+        if ($ids === [] || ($versions === [] && $evidence === [])) {
+            return;
+        }
+        $receipts = app(MidaToolEvidence::class);
+        $messages = MidaMessage::query()->whereIn('id', $ids)->get();
+        foreach ($messages->groupBy('conversation_id') as $conversationId => $group) {
+            $conversation = MidaConversation::query()->find($conversationId);
+            if (! $conversation) {
+                continue;
+            }
+            $groupIds = $group->map(fn (MidaMessage $m) => (int) $m->getKey())->all();
+            try {
+                app(MidaFragmentStore::class)->emitValidated($conversation, $user, $versions, [],
+                    function () use ($user, $groupIds, $versions, $evidence, $receipts): void {
+                        $fresh = $user->fresh();
+                        if ($evidence !== [] && (! $fresh || ! $receipts->valid($evidence, $fresh))) {
+                            throw new RuntimeException(self::CONTEXT_GONE);
+                        }
+                        foreach (MidaMessage::query()->whereIn('id', $groupIds)->where('content', '!=', 'Removido')->lockForUpdate()->get() as $message) {
+                            foreach (array_keys($versions) as $id) {
+                                DB::table('mida_message_proposals')->insertOrIgnore(['mida_message_id' => $message->getKey(), 'proposal_id' => (int) $id]);
+                            }
+                            $meta = (array) ($message->tool_calls ?? []);
+                            $meta['tool_evidence'] = array_values(array_unique(array_merge((array) ($meta['tool_evidence'] ?? []), $evidence)));
+                            $meta['tool_lead_ids'] = $receipts->leadIds($meta['tool_evidence']);
+                            $meta['tool_real_estate_ids'] = $receipts->realEstateIds($meta['tool_evidence']);
+                            $message->forceFill(['tool_calls' => $meta])->saveQuietly();
+                        }
+                    });
+            } catch (RuntimeException $e) {
+                // Fail closed (t43 a2, RGPD): a withdrawal holds the process lock while it
+                // purges, so a relink racing it times out («lock unavailable») and the
+                // purge never sees these turns. Unless the conversation itself is gone
+                // (its turns go with it), turns that could not be linked are redacted:
+                // losing the person's own words beats keeping a client's data unlinked.
+                if ($e->getMessage() !== self::CONVERSATION_GONE) {
+                    MidaMessage::query()->whereIn('id', $groupIds)->update(['content' => 'Removido', 'tool_calls' => null]);
+                    Log::warning('Mida realtime: saved voice turns redacted, sources could not be linked', ['messages' => count($groupIds), 'error' => $e::class]);   // never the message: a QueryException's carries SQL
+                }
+            }
+        }
+    }
+
+    /** Remember a turn this session saved, so later sources reach it (relinkSavedTurns). */
+    private static function rememberSavedTurn(User $user, string $sid, int $messageId): void
+    {
+        Cache::lock(self::sourcesKey($user, $sid).'.lock', 10)->block(5, function () use ($user, $sid, $messageId): void {
+            $sources = self::sources($user, $sid);
+            $sources['messages'][] = $messageId;
+            $sources['messages'] = array_values(array_unique(array_map('intval', $sources['messages'])));
+            Cache::put(self::sourcesKey($user, $sid), $sources, self::sourcesTtl());
+        });
+    }
+
+    /** @return array{versions: array<int, int>, evidence: list<string>, messages: list<int>} */
+    public static function sources(User $user, string $sid): array
+    {
+        $sources = Cache::get(self::sourcesKey($user, $sid));
+
+        return [
+            'versions' => is_array($sources['versions'] ?? null) ? $sources['versions'] : [],
+            'evidence' => is_array($sources['evidence'] ?? null) ? $sources['evidence'] : [],
+            'messages' => is_array($sources['messages'] ?? null) ? $sources['messages'] : [],
+        ];
+    }
+
+    /**
+     * LF-101111 — one finished utterance of a voice session, saved in the
+     * person's conversation like a typed turn. It is linked to every process,
+     * lead and property the session's tools touched, so an RGPD erasure finds
+     * it; Mida's side is untrusted (it never feeds a memory). Nothing is saved
+     * when one of those sources is no longer valid for this person (withdrawn,
+     * revoked, role changed): returns null.
+     */
+    public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content): ?MidaMessage
+    {
+        $content = trim($content);
+        if ($content === '' || ! in_array($role, ['user', 'assistant'], true) || ! self::knownSession($user, $sid)) {
+            return null;
+        }
+        ['versions' => $versions, 'evidence' => $evidence] = self::sources($user, $sid);
+        $receipts = app(MidaToolEvidence::class);
+
+        try {
+            $saved = app(MidaFragmentStore::class)->emitValidated($conversation, $user, $versions, [],
+                function () use ($conversation, $user, $role, $content, $versions, $evidence, $receipts): MidaMessage {
+                    $fresh = $user->fresh();
+                    if ($evidence !== [] && (! $fresh || ! $receipts->valid($evidence, $fresh))) {
+                        throw new RuntimeException('O contexto da Mida deixou de estar disponível.');
+                    }
+                    $message = $conversation->messages()->create([
+                        'role' => $role, 'content' => $content, 'tokens_used' => 0,
+                        'tool_calls' => [
+                            'realtime' => true,
+                            'source_role' => MidaProvenance::roleFingerprint($user),
+                            'untrusted_content' => $role === 'assistant',
+                            'tool_evidence' => $evidence,
+                            'tool_lead_ids' => $receipts->leadIds($evidence),
+                            'tool_real_estate_ids' => $receipts->realEstateIds($evidence),
+                            'memory_ids' => [], 'memory_versions' => [],
+                        ],
+                    ]);
+                    foreach (array_keys($versions) as $id) {
+                        DB::table('mida_message_proposals')->insertOrIgnore(['mida_message_id' => $message->id, 'proposal_id' => (int) $id]);
+                    }
+                    if (in_array($conversation->title, ['Nova conversa', 'New Conversation'], true)) {
+                        $conversation->update(['title' => self::VOICE_TITLE]);
+                    } else {
+                        $conversation->touch();
+                    }
+
+                    return $message;
+                });
+            self::rememberSavedTurn($user, $sid, (int) $saved->getKey());
+
+            return $saved;
+        } catch (RuntimeException) {
+            return null;
+        }
     }
 }
