@@ -8,7 +8,11 @@ use App\Support\MidaVisualAssets;
 use App\Support\RouteRoleGate;
 use App\Support\VisualDesignerAccess;
 use Illuminate\Http\Request;
+use Inertia\Inertia;
 use Inertia\Middleware;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class HandleInertiaRequests extends Middleware
 {
@@ -193,6 +197,10 @@ class HandleInertiaRequests extends Middleware
             // Azure Speech tier available (key configured) → the voice, where the role has one,
             // uses the neural pt-PT voice + lip-sync instead of the browser APIs.
             'midaSpeech' => $midaVoice && (bool) config('services.mida.speech.key'),
+            // LF-1919 — MIDA_VOICE_ENGINE=realtime with endpoint+key configured: the voice
+            // is Azure OpenAI gpt-realtime (speech-to-speech) instead of the chain above.
+            'midaRealtime' => $midaVoice && \App\Services\Mida\MidaRealtimeSession::enabled()
+                && \App\Services\Mida\MidaRealtimeSession::configured(),
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
@@ -268,7 +276,33 @@ class HandleInertiaRequests extends Middleware
                 'experimental' => Features::experimental(),
                 // LF-1683 — banda escura da Plataforma 2.0 (desligada por omissão).
                 'platformV2Shell' => Features::platformV2Shell(),
+                // LF-1710 — motor «Precisa de ti» (desligado por omissão).
+                'needsYou' => Features::needsYou(),
+                // LF-1687 — página inicial 2.0 do CEO (desligada por omissão).
+                'homeV2Ceo' => Features::homeV2Ceo(),
+                // LF-1681 — letra Geist da Plataforma 2.0 (desligada por omissão).
+                'platformV2Type' => Features::platformV2Type(),
+                // LF-1814 — línguas do seletor das páginas do cliente ([] = sem seletor).
+                'clientPageLanguages' => Features::clientPageLanguages(),
             ],
         ];
+    }
+
+    /**
+     * LF-1835 — uma visita Inertia que acaba num ficheiro (PDF/imagem servido
+     * em stream ou como download) tem `getContent()` vazio, e o Inertia
+     * responde-lhe com `back()`. Quando o «anterior» da sessão é esse mesmo
+     * ficheiro (aberto noutro separador; o site não manda Referer), o 302
+     * aponta para si próprio e o browser desiste ao fim de 20 voltas com
+     * status 0 — o «Pedido sem resposta (Network Error)». Um ficheiro não é
+     * uma página Inertia: abre-se com uma visita normal do browser.
+     */
+    public function onEmptyResponse(Request $request, Response $response): Response
+    {
+        if ($response instanceof StreamedResponse || $response instanceof BinaryFileResponse) {
+            return Inertia::location($request->fullUrl());
+        }
+
+        return parent::onEmptyResponse($request, $response);
     }
 }

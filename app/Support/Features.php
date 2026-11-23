@@ -46,9 +46,50 @@ final class Features
         return (bool) config('features.platform_v2_shell', false);
     }
 
+    /** LF-1681 — Plataforma 2.0, letra Geist (PLATFORM_V2_TYPE_ENABLED). */
+    public static function platformV2Type(): bool
+    {
+        return (bool) config('features.platform_v2_type', false);
+    }
+
     /** LF-1656 — pacote mensal para a contabilidade (ACCOUNTING_PACK_ENABLED). */
     public static function accounting(): bool
     {
         return (bool) config('features.accounting', false);
+    }
+
+    /** LF-1712 — Plataforma 2.0, agenda de trabalho (PLATFORM_V2_AGENDA_ENABLED). */
+    public static function agenda(): bool
+    {
+        return (bool) config('features.platform_v2_agenda', false);
+    }
+    /** LF-1710 — motor «Precisa de ti» da Plataforma 2.0 (NEEDS_YOU_ENABLED). */
+    public static function needsYou(): bool
+    {
+        return (bool) config('features.needs_you', false);
+    }
+
+    /** LF-1687 — Plataforma 2.0, C1: página inicial 2.0 do CEO (HOME_V2_CEO_ENABLED). */
+    public static function homeV2Ceo(): bool
+    {
+        return (bool) config('features.home_v2_ceo', false);
+    }
+
+    /**
+     * LF-1814 — línguas das páginas do cliente além do português
+     * (CLIENT_PAGE_TRANSLATION=en). Lista vazia = sem seletor.
+     *
+     * @return list<string>
+     */
+    public static function clientPageLanguages(): array
+    {
+        $langs = config('features.client_page_languages', []);
+        return is_array($langs) ? array_values(array_intersect(['en'], $langs)) : [];
+    }
+
+    /** LF-100389 — conversa WhatsApp das equipas de Seguros e Imobiliário (fase 1, sem envio). */
+    public static function whatsappTeams(): bool
+    {
+        return (bool) config('features.whatsapp_teams', false);
     }
 }

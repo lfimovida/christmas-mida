@@ -47,7 +47,7 @@ test('earlyCandidate: a clear call with a request, never third person, bare name
     }
 });
 
-test('flag off: partials are ignored and the recognizer gets no partial callback', async () => {
+test('flag off: partials never start an early answer (the recognizer still feeds them to turn-taking)', async () => {
     config.stt.earlyAnswer = false;
     const { m } = meeting();
     m.onPartial({ text: 'mida qual é o estado do processo', offsetSec: 0, durationSec: 2 });
@@ -55,7 +55,11 @@ test('flag off: partials are ignored and the recognizer gets no partial callback
     let got;
     m.deps.createRecognizer = (opts) => { got = opts; return { push() {}, close() {} }; };
     m.onAudio({ buffer: Buffer.alloc(320).toString('base64'), timestamp: { relative: 1 } });
-    assert.equal(got.onPartial, null);
+    // Since main's LF-100584 the partial callback is always wired (someone-is-speaking for turn-taking);
+    // with the flag off it must not arm the early path.
+    assert.equal(typeof got.onPartial, 'function');
+    got.onPartial({ text: 'mida qual é o estado do processo', offsetSec: 0, durationSec: 2 });
+    assert.equal(m.early, null);
 });
 
 test('answered when the speaker stops, before the final; the final then only feeds the transcript', async () => {
@@ -232,8 +236,11 @@ test('t3y LOW: the same speaker talking again inside the wait cancels the timer'
     m.onRecallEvent({ event: 'participant_events.speech_on', data: { data: { participant: { id: 7, name: 'Ana' }, timestamp: { relative: 8 } } } });
     await settle(m);
     assert.equal(av.spoken().length, 0);
-    m.maybeAnswerEarly('Ana');
-    await settle(m);
+    // Her next speech_off arms it again (the handler calls maybeAnswerEarly). Since main's LF-100584 Mida
+    // then also waits for a real pause (turn.pauseMs) before she speaks.
+    m.onRecallEvent({ event: 'participant_events.speech_off', data: { data: { participant: { id: 7, name: 'Ana' }, timestamp: { relative: 9 } } } });
+    await new Promise((r) => setTimeout(r, config.turn.pauseMs + config.stt.earlyAnswerDelayMs + 200));
+    await m.chain;
     assert.equal(av.spoken().length, 1);
 });
 

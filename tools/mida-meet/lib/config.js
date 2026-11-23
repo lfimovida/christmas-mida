@@ -56,6 +56,8 @@ export const config = {
         giveUpMs: num('MIDA_MEET_CALLBACK_GIVE_UP_MS', 6 * 60 * 60 * 1000),
         clientErrorAttempts: num('MIDA_MEET_CALLBACK_CLIENT_ERROR_ATTEMPTS', 3),
     },
+    // LF-1845: after the platform's artifact ACK, ask Recall to delete that bot's media (default off).
+    recallDeleteMedia: flag('MIDA_MEET_RECALL_DELETE_MEDIA'),
     // Meetings in ended|failed older than this are deleted from DATA_DIR by the daily sweep.
     retentionDays: num('MIDA_MEET_RETENTION_DAYS', 30),
     // Meetings joining or live at once; one more create answers 503.
@@ -83,6 +85,25 @@ export const config = {
     // earlyAnswerMaxWaitMs the early answer is dropped and the final is handled as always.
     stt: { earlyAnswer: flag('MIDA_STT_EARLY_ANSWER'), earlyAnswerDelayMs: num('MIDA_STT_EARLY_ANSWER_DELAY_MS', 400),
         earlyAnswerMaxWaitMs: num('MIDA_STT_EARLY_ANSWER_MAX_WAIT_MS', 2500) },
+    // LF-100584: when Mida takes the floor, and when she gives it back. VAD = Recall's per-participant
+    // speech_on/speech_off; partials = Azure STT `recognizing` results.
+    turn: {
+        // She starts speaking only after nobody has been heard for this long (a real pause).
+        pauseMs: num('MIDA_MEET_TURN_PAUSE_MS', 700),
+        // Longest she waits for that pause; after it the answer is kept and only a neutral cue is said at the
+        // next pause («Tenho uma resposta…»). Never the chat: a reply may carry client data.
+        maxWaitMs: num('MIDA_MEET_TURN_MAX_WAIT_MS', 8000),
+        // How long a kept answer waits for «Mida» before it is dropped (logged).
+        heldAnswerMs: num('MIDA_MEET_HELD_ANSWER_MS', 120000),
+        // A partial result counts as "someone is speaking" for this long after it arrives.
+        partialHoldMs: num('MIDA_MEET_TURN_PARTIAL_HOLD_MS', 800),
+        // A speech_on with no speech_off after this long is a lost event, not someone still talking.
+        vadStaleMs: num('MIDA_MEET_VAD_STALE_MS', 30000),
+        // Barge-in: someone else's speech must last this long before her TTS stops (shorter = a blip/noise).
+        bargeInMinSpeechMs: num('MIDA_MEET_BARGE_IN_MIN_SPEECH_MS', 250),
+        // The first phrase heard within this long after a barge-in is the interruption («não, continua» / a new question).
+        interruptionWindowMs: num('MIDA_MEET_INTERRUPTION_WINDOW_MS', 15000),
+    },
 };
 
 export function assertConfig(c = config) {

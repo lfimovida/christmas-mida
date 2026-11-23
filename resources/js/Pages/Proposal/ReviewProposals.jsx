@@ -17,6 +17,7 @@ import ReviewTabs from "@/Components/Proposals/ReviewTabs";
 const PENDING_OPTION = "pending";
 import { IoGrid, IoList } from "react-icons/io5";
 import { Button } from "@/Components/ui/button";
+import { formatEuros } from "@/lib/realEstateProcess";
 
 /** "A, B e C" — and a tail count once the list would run long. */
 function formatNameList(names, max = 6) {
@@ -122,10 +123,8 @@ export default function ReviewProposals({
         try { return new Date(dateStr).toLocaleDateString('pt-PT'); } catch { return dateStr; }
     };
 
-    const formatCurrency = (val) => {
-        if (val === null || val === undefined) return '—';
-        return `${parseFloat(val).toFixed(2)}€`;
-    };
+    // LF-1934 (4): «250000.00€» → «250 000,00 €», o formato pt-PT do resto da plataforma.
+    const formatCurrency = (val) => formatEuros(val, '—');
 
     const isAdministrative = ["AdministrativeCoordinator", "CreditManager"].includes(userRole);
     const isTeamRole = ["TeamDirector", "JuniorDistrictDirector"].includes(userRole);
@@ -171,6 +170,14 @@ export default function ReviewProposals({
     // months (the backend ignores the date range while a search is active) and
     // matches the client name too — not just the proposal/policy number.
     const didMountSearch = useRef(false);
+    // LF-101106 — the debounce still waiting: every control that sends its own visit (tabs,
+    // filters, dates, shortcuts, cards, rows) cancels it, or it would fire after that visit with
+    // the old values and Inertia would keep it. The filter visits already carry the typed text.
+    const pendingSearch = useRef(null);
+    const cancelPendingSearch = () => {
+        clearTimeout(pendingSearch.current);
+        pendingSearch.current = null;
+    };
     useEffect(() => {
         if (!didMountSearch.current) {
             didMountSearch.current = true;
@@ -180,6 +187,7 @@ export default function ReviewProposals({
         if ((searchQuery || "") === (search || "")) return;
 
         const handler = setTimeout(() => {
+            pendingSearch.current = null;
             const params = buildFilterParams({
                 status_id: selectedStatusId,
                 user_id: selectedUserId,
@@ -193,11 +201,13 @@ export default function ReviewProposals({
                 preserveScroll: true,
             });
         }, 350);
+        pendingSearch.current = handler;
 
         return () => clearTimeout(handler);
     }, [searchQuery]);
 
     const handleStatusFilter = (statusId) => {
+        cancelPendingSearch();
         const params = buildFilterParams({
             status_id: statusId && statusId !== 0 ? statusId : null,
             user_id: selectedUserId,
@@ -215,6 +225,7 @@ export default function ReviewProposals({
     const handleUserFilter = (userId) => {
         // Picking the team entry is picking what is already applied.
         if (userId === TEAM_OPTION) return;
+        cancelPendingSearch();
 
         const params = buildFilterParams({
             status_id: selectedStatusId,
@@ -235,6 +246,7 @@ export default function ReviewProposals({
     };
 
     const handlePolicyStatusFilter = (policyStatusId) => {
+        cancelPendingSearch();
         const params = buildFilterParams({
             status_id: selectedStatusId,
             user_id: selectedUserId,
@@ -250,6 +262,7 @@ export default function ReviewProposals({
     };
 
     const handleDateRangeChange = (range) => {
+        cancelPendingSearch();
         const params = buildFilterParams({
             status_id: selectedStatusId,
             user_id: selectedUserId,
@@ -269,6 +282,7 @@ export default function ReviewProposals({
     // (Consultor + custom date range) and drop status filters that are
     // scoped to a specific tab (status_id for proposals, policy_status_id for policies).
     const handleTabChange = (mode) => {
+        cancelPendingSearch();
         const params = buildFilterParams({
             user_id: selectedUserId,
             ...currentDateParams,
@@ -285,6 +299,7 @@ export default function ReviewProposals({
     // count was computed against the policies that filter selected, so the
     // tab it opens must list those same policies, or notice and tab disagree.
     const handleOpenPoliciesForSearch = () => {
+        cancelPendingSearch();
         const params = buildFilterParams({
             user_id: selectedUserId,
             policy_status_id: selectedPolicyStatusId,
@@ -303,6 +318,7 @@ export default function ReviewProposals({
     // every month, so the current month has to be spelled out or the button
     // would land on the state it was offered from and appear to do nothing.
     const handleResetDateRange = () => {
+        cancelPendingSearch();
         const today = new Date();
         const monthParams = pendingSpansAllMonths
             ? {
@@ -331,6 +347,7 @@ export default function ReviewProposals({
     // Same unbounded range the dashboard links carry; DateRangePicker recognises
     // it and writes "Desde sempre" rather than "01/01/2000 - 31/12/2100".
     const handleShowAllPolicies = () => {
+        cancelPendingSearch();
         const params = buildFilterParams({
             status_id: selectedStatusId,
             user_id: selectedUserId,
@@ -709,7 +726,7 @@ export default function ReviewProposals({
                     Propostas tab read zero for a consultant whose proposals were
                     all converted, with nothing saying where they went. */}
                 {viewMode === "proposals" && search && searchProposalsInPoliciesCount > 0 && (
-                    <div className="mt-6 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between">
+                    <div className="mt-6 bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-center justify-between">
                         <p className="text-sm text-blue-800">
                             <span className="font-semibold">{searchProposalsInPoliciesCount}</span>{" "}
                             {searchProposalsInPoliciesCount === 1
@@ -780,6 +797,7 @@ export default function ReviewProposals({
                                             const totalApi = (parseFloat(policy.base_api) || 0) + (parseFloat(policy.complementary_api) || 0);
                                             return (
                                                 <tr key={policy.id} className="hover:bg-neutral-50 cursor-pointer" onClick={() => {
+                                                    cancelPendingSearch();
                                                     const href = policy.proposal_id
                                                         ? route("proposal.review-insurance-specific", { id: policy.proposal_id })
                                                         : route("proposal.review-policy", { id: policy.id });
@@ -864,6 +882,7 @@ export default function ReviewProposals({
                                                 </div>
                                             )}
                                             <Link
+                                                onClick={cancelPendingSearch}
                                                 href={route(getTargetRoute(proposal.business_sector_id), {
                                                     id: proposal.id,
                                                 })}
@@ -887,6 +906,7 @@ export default function ReviewProposals({
                                                 </div>
                                             )}
                                             <Link
+                                                onClick={cancelPendingSearch}
                                                 href={
                                                     policy.proposal_id
                                                         ? route("proposal.review-insurance-specific", {

@@ -188,7 +188,9 @@ class FundingProposalEmissionController extends Controller
                 'email',
                 'max:255',
                 function ($attribute, $value, $fail) {
-                    $firstHolderEmail = data_get(session()->get('proposal'), 'steps.proposal.first-holder.email');
+                    // LF-101112 — the step key has a dot («proposal.first-holder»): data_get split it
+                    // and always read null, so this check never refused anything.
+                    $firstHolderEmail = session()->get('proposal')['steps']['proposal.first-holder']['email'] ?? null;
                     if ($firstHolderEmail && strcasecmp($firstHolderEmail, $value) === 0) {
                         $fail('O email do 2º titular deve ser diferente do 1º titular.');
                     }
@@ -266,6 +268,12 @@ class FundingProposalEmissionController extends Controller
         $validated['notes'] = !empty(trim($validated['notes'] ?? '')) ? trim($validated['notes']) : null;
 
         $proposal = session()->get('proposal');
+        // LF-101113 (t44 LOW) — holder 1 edited to holder 2's email after holder 2
+        // was posted: back to the 2nd holder step with the message on its email.
+        if (self::holdersShareEmail($proposal['steps'] ?? [])) {
+            return redirect()->route('proposal.second-holder')
+                ->withErrors(['email' => \App\Http\Controllers\ProcessManagementController::SAME_HOLDER_EMAIL_MESSAGE]);
+        }
         $proposal['steps']['proposal.funding-details'] = $validated;
         $proposal['current_route'] = 'proposal.funding-details';
         session()->put('proposal', $proposal);
@@ -283,6 +291,15 @@ class FundingProposalEmissionController extends Controller
         Carbon::setLocale('pt');
         $currentMonth = ucfirst(Carbon::now()->translatedFormat('F'));
         return Inertia::render('Proposal/Funding/Emit', ['previousRoute' => $proposal['previous_route'], 'month' => $currentMonth]);
+    }
+
+    /** LF-101113 — both holder steps carry the same email (any case, spaces). */
+    private static function holdersShareEmail(array $steps): bool
+    {
+        $first = trim((string) ($steps['proposal.first-holder']['email'] ?? ''));
+        $second = trim((string) ($steps['proposal.second-holder']['email'] ?? ''));
+
+        return $first !== '' && strcasecmp($first, $second) === 0;
     }
 
     public function emitPost(Request $request)
@@ -345,6 +362,18 @@ class FundingProposalEmissionController extends Controller
             $message = CCDocumentController::unconfirmedIdentityDocumentsMessage(array_column($unconfirmed, 'uploaded_for'));
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors(['general' => $message, 'cc_documents' => $message]);
+            }
+            return response()->json(['error' => $message], 422);
+        }
+
+        // LF-101113 — secondHolderPost only checks when the 2nd holder step is
+        // posted: holder 1 edited afterwards to holder 2's email, then a jump to
+        // funding-details, reached here with one email for both RGPD requests. Runs after the
+        // LF-1591 checks: a full duplicate (a swap seen halfway) keeps its own message.
+        if (self::holdersShareEmail($steps)) {
+            $message = \App\Http\Controllers\ProcessManagementController::SAME_HOLDER_EMAIL_MESSAGE;
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['general' => $message]);
             }
             return response()->json(['error' => $message], 422);
         }

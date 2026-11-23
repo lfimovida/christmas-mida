@@ -91,6 +91,10 @@ const check = (label, fn) => {
     }
 };
 
+// LF-1931 — o cartão «Leads» segue routeAccess.dashboardLeads; o servidor dá-o
+// a true a estes três papéis (HomepageCardRouteCoherenceTest, PHP), e o que
+// esconde o cartão ao SuperAdmin e ao Diretor de Operações continua a ser o isCEO.
+globalThis.__lfPageProps = { routeAccess: { dashboardLeads: true } };
 for (const [area, routes] of Object.entries(CEO_CARDS)) {
     // Roles arrive both as strings (Inertia share) and as { name } objects.
     for (const roles of [['CEO'], [{ name: 'CEO' }]]) {
@@ -111,6 +115,8 @@ for (const [area, routes] of Object.entries(CEO_CARDS)) {
         }
     }
 }
+
+globalThis.__lfPageProps = undefined;
 
 // The cards that were already there stay there for the CEO.
 // LF-100246 — the credit simulator is reached through «Simular» (Área

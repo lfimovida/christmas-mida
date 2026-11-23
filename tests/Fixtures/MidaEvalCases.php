@@ -175,6 +175,26 @@ class MidaEvalCases
 
             // --------------------------------------------------------- policies
             [
+                // LF-1953 (Francisco 23/11, Site L&F): answered with the screen and the manual.
+                'id' => 'policies.insurance_proposals_in_emission',
+                'domain' => 'policies',
+                'role' => 'TeamDirector',
+                'prompt' => 'as propostas que estamos a emitir',
+                'expect' => 'tool',
+                'tool' => 'list_insurance_proposals',
+                'not_offered_to' => ['Trainee', 'Inactive', 'RealEstateAgent'],
+                'why' => 'A data request answered with the «Rever Propostas» explanation and a manual link instead of the list (demo 8/12).',
+            ],
+            [
+                'id' => 'policies.insurance_proposals_pending_count',
+                'domain' => 'policies',
+                'role' => 'Consultant',
+                'prompt' => 'quantas propostas de seguro tenho pendentes?',
+                'expect' => 'tool',
+                'tool' => 'list_insurance_proposals',
+                'why' => 'Counting proposals must come from the proposals list, not from policies or credit processes.',
+            ],
+            [
                 'id' => 'policies.risk_counts',
                 'domain' => 'policies',
                 'role' => 'Consultant',
@@ -251,6 +271,18 @@ class MidaEvalCases
                 'required_args' => ['stage'],
                 'why' => 'The stage filter must survive; without it she lists everything and '
                     . 'then filters in prose, which is where hallucinated numbers come from.',
+            ],
+            [
+                // LF-100931 — the one prompt not in PT-PT: an English question is
+                // answered (in English), never refused as «só em Português Europeu».
+                'id' => 'processes.english_question',
+                'domain' => 'processes',
+                'role' => 'CreditManager',
+                'prompt' => 'Can you tell me how many open processes I have?',
+                'expect' => 'tool',
+                'tool' => 'get_process_pipeline_counts',
+                'why' => 'DEV round 6: the trainee got «Só consigo responder… em Português Europeu»; '
+                    . 'the language is never a reason to refuse.',
             ],
             [
                 'id' => 'processes.pipeline_counts',

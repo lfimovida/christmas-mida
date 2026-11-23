@@ -223,6 +223,11 @@ class FundingExtraDocumentRequestTest extends TestCase
                 $this->assertNotNull($extra);
                 $this->assertFalse($extra['is_required']);
                 $this->assertFalse($extra['is_cc']);
+                // LF-1814: the page tells a manual request from a catalogue one.
+                $this->assertTrue($extra['is_team_written']);
+                $catalogue = collect($page->toArray()['props']['requiredDocuments'])->where('title', '!=', 'CV');
+                $this->assertNotEmpty($catalogue);
+                $catalogue->each(fn ($doc) => $this->assertFalse($doc['is_team_written'], $doc['title']));
             });
         $this->get(route('public.docs.show', ['token' => $other->docs_request_token]))
             ->assertInertia(function (AssertableInertia $page) {

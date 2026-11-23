@@ -34,6 +34,13 @@ use Illuminate\Database\Eloquent\Model;
 class EmailNotificationService
 {
     /**
+     * LF-1772 (#1247 review): $data keys only the dynamic (client) recipient
+     * gets; every other recipient (copies by role, address or related user)
+     * gets the email without them.
+     */
+    public const CLIENT_ONLY_KEYS = ['consent_url', 'contact_preferences_url'];
+
+    /**
      * Send email notification for a given type
      * 
      * This method is designed to be non-blocking. It catches all exceptions internally
@@ -123,6 +130,28 @@ class EmailNotificationService
                 ));
             }
 
+            // LF-1773: an insurance client who answered «Não» to email does not
+            // get it. Only the client's own copy is held back, and the attempt
+            // is recorded so the policy page shows «não enviado».
+            if ($dynamicAddress !== null && \App\Services\Insurance\InsuranceClientEmailGate::blocks($typeKey, $relatedModel)) {
+                $recipients = array_values(array_filter(
+                    $recipients,
+                    fn ($recipient) => mb_strtolower(trim((string) ($recipient instanceof User ? $recipient->email : $recipient))) !== $dynamicAddress
+                ));
+                \App\Services\Insurance\InsuranceClientEmailGate::record(
+                    $typeKey,
+                    $relatedModel,
+                    $dynamicAddress,
+                    \App\Models\InsuranceClientEmailLog::STATUS_BLOCKED,
+                    \App\Models\InsuranceClientEmailLog::REASON_NO_EMAIL_CONSENT
+                );
+                Log::info("Email notification '{$typeKey}' held back: the insurance client did not authorise email");
+                if (empty($recipients)) {
+                    return false;
+                }
+                $dynamicAddress = null;
+            }
+
             if (empty($recipients)) {
                 Log::warning("No recipients found for email notification '{$typeKey}'");
                 return false;
@@ -162,6 +191,12 @@ class EmailNotificationService
                 $payload = ($isDynamic && $clientWithdrawUrl !== null)
                     ? $data + ['rgpd_withdraw_url' => $clientWithdrawUrl]
                     : $data;
+                // LF-1772 (#1247 review): links that let the CLIENT decide
+                // (the recording consent) go in the client's own copy only;
+                // a staff copy would let someone else decide for them.
+                if (! $isDynamic) {
+                    $payload = array_diff_key($payload, array_flip(self::CLIENT_ONLY_KEYS));
+                }
 
                 try {
                     if ($recipient instanceof User) {
@@ -177,10 +212,14 @@ class EmailNotificationService
                         continue;
                     }
                     $delivered++;
+                    if ($isDynamic) {
+                        \App\Services\Insurance\InsuranceClientEmailGate::record($typeKey, $relatedModel, $address, \App\Models\InsuranceClientEmailLog::STATUS_SENT);
+                    }
                 } catch (\Exception $e) {
                     $failed++;
                     if ($isDynamic) {
                         $dynamicFailed = true;
+                        \App\Services\Insurance\InsuranceClientEmailGate::record($typeKey, $relatedModel, $address, \App\Models\InsuranceClientEmailLog::STATUS_FAILED);
                         // LF-1133: a falha para o CLIENTE deixa rasto no
                         // histórico do processo (endereço, tipo de email e
                         // mensagem do relay) — é o que a Gestora de Crédito vê

@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useReducer, useState } from "react";
 import { FaExternalLinkAlt, FaPlay } from "react-icons/fa";
 import PanoramaViewer from "@/Components/VirtualTours/PanoramaViewer";
-import { EXTERNAL_TOUR_HOSTS, isAllowedTourUrl, tourHost } from "@/lib/virtualTours";
+import { EXTERNAL_TOUR_HOSTS, initialTourViewerState, isAllowedTourUrl, tourHost, tourViewerReducer } from "@/lib/virtualTours";
 
 /**
  * «Visitas Virtuais» na página pública do imóvel (LF-1554).
@@ -10,9 +10,15 @@ import { EXTERNAL_TOUR_HOSTS, isAllowedTourUrl, tourHost } from "@/lib/virtualTo
  * Um link externo (Kuula, Matterport, CloudPano) só é embebido depois de o
  * visitante carregar em «Abrir visita»: o iframe é de um terceiro e põe
  * cookies dele, por isso não entra na página sem um clique.
+ *
+ * LF-101088: depois de o visitante arrancar um 360° (botão de iniciar ou uma
+ * divisão), cada outra visita panorâmica escolhida abre logo na primeira
+ * divisão, sem segundo clique. Antes disso, mudar de visita mantém a miniatura
+ * e o botão. A memória é só desta página (estado do componente).
  */
 export default function PropertyVirtualTours({ tours = [] }) {
-    const [activeId, setActiveId] = useState(tours[0]?.id ?? null);
+    const [viewer, dispatch] = useReducer(tourViewerReducer, tours[0]?.id ?? null, initialTourViewerState);
+    const activeId = viewer.activeId;
     const [openedExternal, setOpenedExternal] = useState({});
 
     if (!tours.length) return null;
@@ -37,7 +43,7 @@ export default function PropertyVirtualTours({ tours = [] }) {
                                     type="button"
                                     role="tab"
                                     aria-selected={selected}
-                                    onClick={() => setActiveId(tour.id)}
+                                    onClick={() => dispatch({ type: "select", id: tour.id })}
                                     className={`flex items-center gap-2 rounded-2xl pl-1.5 pr-4 py-1.5 text-sm font-bold border transition-colors ${selected ? "border-primary bg-primary text-white" : "border-neutral-200 bg-white text-neutral-700 hover:border-primary"}`}
                                 >
                                     {tour.cover_url && <img src={tour.cover_url} alt="" className="h-9 w-16 object-cover rounded-lg" loading="lazy" />}
@@ -49,7 +55,13 @@ export default function PropertyVirtualTours({ tours = [] }) {
                 )}
 
                 {active.type === "panorama" && (
-                    <PanoramaViewer key={active.id} scenes={active.scenes || []} />
+                    <PanoramaViewer
+                        key={active.id}
+                        scenes={active.scenes || []}
+                        autoLoad={viewer.autoLoad}
+                        onStart={() => dispatch({ type: "start" })}
+                        largeControls
+                    />
                 )}
 
                 {external && (
