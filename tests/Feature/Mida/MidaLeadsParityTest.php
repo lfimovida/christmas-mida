@@ -131,7 +131,7 @@ class MidaLeadsParityTest extends TestCase
         $other = User::factory()->create();
         \App\Models\BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
         $status = \App\Models\ProposalStatus::forceCreate(['slug' => 'leads-parity', 'name' => 'Leads', 'business_sector_id' => 2]);
-        $process = \App\Models\Proposal::create(['user_id' => $other->id, 'business_sector_id' => 2, 'proposal_status_id' => $status->id,
+        $process = \App\Models\Proposal::create(['assigned_id' => $other->id, 'creator_id' => $other->id, 'business_sector_id' => 2, 'proposal_status_id' => $status->id,
             'number' => 'LP-1', 'stage' => 'Documentos Aprovados', 'priority' => 'media']);
         $this->assertFalse(app(MidaToolRegistry::class)->canReadProcess($this->consultant, $process->id), 'âncora: o processo não é dela');
         $lead = $this->lead(['owner_id' => $this->consultant->id, 'assigned_consultant_id' => $this->consultant->id, 'proposal_id' => $process->id]);
