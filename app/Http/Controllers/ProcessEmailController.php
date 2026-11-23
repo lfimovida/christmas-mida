@@ -910,11 +910,16 @@ class ProcessEmailController extends Controller
      * Um email novo nesse dia (ou um que saiu) desatualiza o resumo — contado
      * sobre TODOS os emails do dia, não só os que foram ao modelo.
      *
-     * @param  array{count: int, last_id: int}  $day
+     * LF-100590 (R3) — and the content hash, when the summary has one. A
+     * summary saved before it (content_hash null) compares as before: count
+     * and newest id only (decision 1a on the card: no wave of «stale»).
+     *
+     * @param  array{count: int, last_id: int, hash: string}  $day
      */
     private static function summaryIsStale(ProcessEmailSummary $summary, array $day): bool
     {
         return $day['count'] !== (int) $summary->email_count
-            || $day['last_id'] !== (int) $summary->last_email_id;
+            || $day['last_id'] !== (int) $summary->last_email_id
+            || ($summary->content_hash !== null && ! hash_equals((string) $summary->content_hash, $day['hash']));
     }
 }

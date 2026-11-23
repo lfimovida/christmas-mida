@@ -340,6 +340,9 @@ class RecruitmentFormCvTest extends TestCase
         $candidate->forceFill(['status' => $status])->save();
         $cv = $this->cvOf($candidate);
         $cv->forceFill(['created_at' => now()->subDays($daysAgo)])->save();
+        // LF-100803: the sweep also needs the candidate idle for the window;
+        // here nothing happened to them since the CV arrived.
+        AcademyCandidate::whereKey($candidate->id)->toBase()->update(['updated_at' => now()->subDays($daysAgo)]);
 
         return [$candidate, $cv];
     }
@@ -456,8 +459,12 @@ class RecruitmentFormCvTest extends TestCase
         $this->assertNotNull(Document::find($cv->id));
     }
 
-    /** Mutant C7 (document type filter dropped): the sweep takes the CV only, never another file on the same candidate. */
-    public function test_lf100861_the_sweep_takes_only_the_cv_of_the_candidate(): void
+    /**
+     * Mutant C7 of LF-100861 pinned the old CV-only filter. LF-100803 (André 17/11)
+     * replaced that rule: the sweep takes EVERY document of a candidate who never
+     * advanced (CC, certidões, CV), so the other file goes too.
+     */
+    public function test_lf100803_the_sweep_takes_every_document_of_a_never_advanced_candidate(): void
     {
         config(['academy.candidate_cv_retention_days' => 180]);
         [, $cv] = $this->candidateWithCv('rejected', 200);
@@ -469,7 +476,7 @@ class RecruitmentFormCvTest extends TestCase
         $this->artisan('academy:purge-candidate-cvs')->assertSuccessful();
 
         $this->assertNull(Document::find($cv->id));
-        $this->assertNotNull(Document::find($other->id));
-        Storage::disk('private')->assertExists('candidates/outro-documento.pdf');
+        $this->assertNull(Document::find($other->id));
+        Storage::disk('private')->assertMissing('candidates/outro-documento.pdf');
     }
 }

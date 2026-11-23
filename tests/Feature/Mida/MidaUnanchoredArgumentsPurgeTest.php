@@ -167,4 +167,122 @@ class MidaUnanchoredArgumentsPurgeTest extends TestCase
         $this->assertDatabaseHas('mida_messages', ['id' => $message->id, 'content' => 'Removido', 'tool_calls' => null]);
         $this->assertNull(DB::connection('mida_lifecycle_gate')->table('mida_process_lifecycles')->where('proposal_id', $proposal->id)->value('pending_erasure'));
     }
+
+    /**
+     * LF-101119 — the erasure looks for the person's full name in every
+     * unanchored tool call. A namesake keeps their receipts only on proof: the
+     * name is a `*name` argument whose own NIF/email/phone are someone else's.
+     * The person's own call, or one that only says the name, is still erased.
+     */
+    public function test_a_namesakes_tool_call_with_other_identifiers_is_not_erased(): void
+    {
+        $user = $this->staff('CEO', 'homonym-query@synthetic.test');
+        $service = app(MidaToolEvidence::class);
+        $receipt = fn (array $args) => $service->capture('search_user_manual', $args, ['ok' => true, 'content' => '{"passages":[]}'], $user, $service->manualStamp());
+        $own = $receipt(['query' => 'Synthetic Same Name', 'nif' => '245678913']);
+        $ownPhone = $receipt(['query' => 'Synthetic Same Name', 'phone' => '+351 912 345 678']);
+        $nameOnly = $receipt(['query' => 'Synthetic Same Name']);
+        $namesake = $receipt(['name' => 'Synthetic Same Name', 'nif' => '298765432', 'email' => 'outra.pessoa@cliente.test']);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $messages = collect([$own, $ownPhone, $nameOnly, $namesake])->map(fn ($r) => $chat->messages()->create([
+            'role' => 'assistant', 'content_format' => 'legacy', 'content' => 'DERIVED', 'tool_calls' => ['tool_evidence' => [$r]],
+        ]));
+
+        $plan = $service->argumentPurgePlan(['Synthetic Same Name'], ['245678913', 'synthetic.same@cliente.test', '912 345 678']);
+
+        $this->assertEqualsCanonicalizing([$messages[0]->id, $messages[1]->id, $messages[2]->id], $plan['argument_message_ids']);
+        $this->assertNotContains(hash('sha256', $namesake), $plan['argument_receipts']);
+
+        // Without identifiers (nothing known) the name alone still decides, as before.
+        $this->assertContains($messages[3]->id, $service->argumentPurgePlan(['Synthetic Same Name'])['argument_message_ids']);
+    }
+
+    public function test_the_process_number_matches_whatever_identifiers_the_call_carries(): void
+    {
+        $user = $this->staff('CEO', 'number-query@synthetic.test');
+        $service = app(MidaToolEvidence::class);
+        $receipt = $service->capture('search_user_manual', ['query' => 'LF-NUMBER-QUERY', 'nif' => '298765432'], ['ok' => true, 'content' => '{"passages":[]}'], $user, $service->manualStamp());
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $message = $chat->messages()->create(['role' => 'assistant', 'content' => 'DERIVED', 'tool_calls' => ['tool_evidence' => [$receipt]]]);
+
+        $plan = $service->argumentPurgePlan([], ['245678913'], ['LF-NUMBER-QUERY']);
+
+        $this->assertSame([$message->id], $plan['argument_message_ids']);
+    }
+
+    public function test_the_credit_withdrawal_plan_keeps_a_namesakes_tool_call(): void
+    {
+        $user = $this->staff('CEO', 'credit-homonym@synthetic.test');
+        [$proposal] = $this->creditProcess($user, 'LF-CREDIT-HOMONYM', 'Synthetic Credit Namesake', '245678913');
+        $service = app(MidaToolEvidence::class);
+        $mine = $service->capture('search_user_manual', ['query' => 'Synthetic Credit Namesake', 'nif' => '245678913'], ['ok' => true, 'content' => '{"passages":[]}'], $user, $service->manualStamp());
+        $theirs = $service->capture('search_user_manual', ['name' => 'Synthetic Credit Namesake', 'nif' => '298765432'], ['ok' => true, 'content' => '{"passages":[]}'], $user, $service->manualStamp());
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $mineMessage = $chat->messages()->create(['role' => 'assistant', 'content' => 'MINE', 'tool_calls' => ['tool_evidence' => [$mine]]]);
+        $theirsMessage = $chat->messages()->create(['role' => 'assistant', 'content' => 'THEIRS', 'tool_calls' => ['tool_evidence' => [$theirs]]]);
+
+        $plan = RgpdConsentWithdrawalService::midaPurgePlan($proposal);
+
+        $this->assertContains($mineMessage->id, $plan['argument_message_ids']);
+        $this->assertNotContains($theirsMessage->id, $plan['argument_message_ids']);
+    }
+
+    /**
+     * LF-101119 (a2 MED-1) — proof is per field group: another person's
+     * identifier elsewhere in the call, a number in free text, or a group with
+     * no identifiers proves nothing, so the person's own calls are erased.
+     */
+    public function test_only_the_names_own_field_group_can_prove_a_namesake(): void
+    {
+        $user = $this->staff('CEO', 'homonym-groups@synthetic.test');
+        $service = app(MidaToolEvidence::class);
+        $receipt = fn (array $args) => $service->capture('search_user_manual', $args, ['ok' => true, 'content' => '{"passages":[]}'], $user, $service->manualStamp());
+        $erased = [
+            $receipt(['owner_name' => 'Ana Synthetic Silva', 'buyer_name' => 'Rui Other', 'buyer_nif' => '298765432']),
+            $receipt(['client_name' => 'Ana Synthetic Silva', 'second_holder_phone' => '913000111']),
+            $receipt(['name' => 'Ana Synthetic Silva', 'policy_number' => '501234567']),
+            $receipt(['client_name' => 'Ana Synthetic Silva', 'house_price' => '1234567.89']),
+            $receipt(['query' => 'Ana Synthetic Silva CC 12345678 9 ZZ4']),
+            $receipt(['query' => 'Ana Synthetic Silva', 'nif' => '298765432']),
+            $receipt(['name' => 'Ana Synthetic Silva', 'nif' => '298765432', 'note' => 'ligar à Ana Synthetic Silva']),
+            $receipt(['client_name' => 'Ana Synthetic Silva', 'client_nif' => '298765432', 'client_phone' => '+351 912 345 678']),
+            $receipt(['name' => 'Ana Synthetic Silva e Rui', 'nif' => '298765432']),
+            // a1/a2 delta LOWs: a phone/email alone is no proof; her own identifier elsewhere vetoes.
+            $receipt(['client_name' => 'Ana Synthetic Silva', 'client_email' => 'outra@cliente.test']),
+            $receipt(['buyer_name' => 'Ana Synthetic Silva', 'buyer_phone' => '00351 913 000 111']),
+            $receipt(['owner_name' => 'Ana Synthetic Silva', 'owner_nif' => '298765432', 'client_email' => 'Ana.Synthetic@cliente.test']),
+            $receipt(['name' => 'Ana Synthetic Silva', 'nif' => '298765432', 'notes' => 'ligar para o 912 345 678']),
+            // a1 delta LOW (t3z): her NIF glued to another digit still vetoes.
+            $receipt(['name' => 'Ana Synthetic Silva', 'nif' => '298765432', 'notes' => 'NIF 245678913 2 vias']),
+            $receipt(['name' => 'Ana Synthetic Silva', 'nif' => '298765432', 'notes' => 'enviar a xana.synthetic@cliente.test']),
+        ];
+        $kept = [
+            $receipt(['owner_name' => 'Ana Synthetic Silva', 'owner_nif' => '298765432']),
+            $receipt(['client_name' => 'ana  synthetic silva', 'client_nif' => '298 765 432', 'client_email' => 'outra@cliente.test']),
+            $receipt(['buyer_name' => 'Ana Synthetic Silva', 'buyer_taxpayer_number' => '298765432', 'buyer_phone' => '913000111']),
+        ];
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $message = fn (string $r) => $chat->messages()->create(['role' => 'assistant', 'content' => 'DERIVED', 'tool_calls' => ['tool_evidence' => [$r]]])->id;
+        $erasedIds = array_map($message, $erased);
+        $keptIds = array_map($message, $kept);
+
+        $plan = $service->argumentPurgePlan(['Ana Synthetic Silva'], ['245678913', 'ana.synthetic@cliente.test', '00351912345678']);
+
+        $this->assertEqualsCanonicalizing($erasedIds, $plan['argument_message_ids']);
+        foreach ($keptIds as $id) {
+            $this->assertNotContains($id, $plan['argument_message_ids']);
+        }
+    }
+
+    /** LF-101119 (a2 LOW-1) — a phone stored as 00351… still identifies the person. */
+    public function test_a_phone_stored_with_00351_is_still_the_persons(): void
+    {
+        $user = $this->staff('CEO', 'homonym-00351@synthetic.test');
+        $service = app(MidaToolEvidence::class);
+        $own = $service->capture('search_user_manual', ['name' => 'Ana Synthetic Silva', 'phone' => '+351 912 345 678'], ['ok' => true, 'content' => '{"passages":[]}'], $user, $service->manualStamp());
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $id = $chat->messages()->create(['role' => 'assistant', 'content' => 'DERIVED', 'tool_calls' => ['tool_evidence' => [$own]]])->id;
+
+        $this->assertSame([$id], $service->argumentPurgePlan(['Ana Synthetic Silva'], ['00351912345678'])['argument_message_ids']);
+    }
 }

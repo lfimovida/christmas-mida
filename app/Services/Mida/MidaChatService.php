@@ -69,7 +69,15 @@ class MidaChatService
      */
     private bool $channelTurn = false;
 
+    /** LF-100390: the channel of a channel turn; «phone» means the answer is spoken on a phone call. */
+    private ?string $channelName = null;
+
     public const CHANNEL_READ_ONLY = 'Por este canal a Mida só consulta; faça a ação na plataforma.';
+
+    /** LF-100390: extra note for a phone-call turn (the answer is spoken by the calls worker). */
+    public const PHONE_CHANNEL_NOTE = 'Está numa chamada telefónica: a sua resposta vai ser DITA em voz alta. '
+        .'Responda em no máximo 3 frases curtas, sem listas, sem markdown, sem URLs e sem tabelas. '
+        .'O pedido chega por transcrição automática de voz: se um nome ou número parecer mal ouvido, pergunte.';
 
     public const MEETING_READ_ONLY = 'Nas reuniões a Mida só consulta; faça a ação na plataforma.';
 
@@ -308,6 +316,7 @@ class MidaChatService
 
         $this->meetingTurn = ! empty($client['meeting']);
         $this->channelTurn = ! empty($client['channel']);
+        $this->channelName = $this->channelTurn ? (string) $client['channel'] : null;
 
         // Keep the authorising identity independent of a caller/provider that
         // mutates its User instance while a turn is in flight.
@@ -491,13 +500,14 @@ class MidaChatService
             $totalTokens += $response['total_tokens'];
 
             $isToolTurn = $response['finish_reason'] === 'tool_calls' && ! empty($response['tool_calls']);
-            if (! $isToolTurn && ! $memoryNudged && ! $forgetAttempted && ! $emailMode && ! $this->meetingTurn
+            if (! $isToolTurn && ! $memoryNudged && ! $forgetAttempted && ! $emailMode && ! $this->meetingTurn && ! $this->channelTurn
                 && $i < $maxIterations - 1 && MidaMemoryClaims::forgetRequest($userText)
                 && ($keys = app(MidaMemoryService::class)->all($user)->pluck('key')->all()) !== []) {
                 // LF-100935 — asked to forget and answered without calling forget
                 // (DEV round 7: «Vou esquecer…», 0 tool calls, memory kept). One
                 // more round with the stored keys; the reply rewrite below
                 // covers a model that still does not call it.
+                // Not in a meeting or channel turn: forget is not offered there.
                 $memoryNudged = true;
                 $bufferedDeltas = [];
                 $messages[] = ['role' => 'assistant', 'content' => (string) ($response['content'] ?? '')];
@@ -742,6 +752,8 @@ class MidaChatService
         // the user reads pt-PT words, whatever the model copied (DEV 29/10).
         if (is_string($final['content'] ?? null)) {
             $final['content'] = MidaInternalCodes::humanize($final['content']);
+            // LF-100940: a manual link the model put on an invented host goes back to the platform.
+            $final['content'] = MidaPlatformLinks::relativize($final['content']);
         }
         // LF-100935 — the model's memory sentences are never the confirmation:
         // what remember/forget really did is written by the server, and a claim
@@ -759,11 +771,18 @@ class MidaChatService
             $mixedMemoryLine = MidaMemoryClaims::rewrite('', $userText, $forgottenCount, $rememberedValues, false);
         }
         if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null)
-            && ($final['content'] !== '' || ($memoryToolRan && ! $otherToolRan)) && ($memoryToolRan || ! $otherToolRan)) {
+            && ($final['content'] !== '' || ($memoryToolRan && ! $otherToolRan))
+            // LF-100935 A1b patch 3 (t44): a forget asked together with a business question cannot claim it.
+            && ($memoryToolRan || ! $otherToolRan || MidaMemoryClaims::forgetRequest($userText))) {
             $rewritten = MidaMemoryClaims::rewrite(
                 $final['content'], $userText, $forgottenCount, $rememberedValues,
                 ($forgottenCount > 0 || MidaMemoryClaims::forgetRequest($userText)) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
             );
+            if ($this->channelTurn) {
+                // A channel turn cannot call remember/forget (read-only): «diga-me qual»
+                // asks for a retry that can never work there (t41 LOW on #1359).
+                $rewritten = MidaMemoryClaims::channelReadOnly($rewritten);
+            }
             if ($rewritten !== $final['content']) {
                 // The buffered deltas are the model's words: the stored message is sent instead.
                 $bufferedDeltas = [];
@@ -777,7 +796,7 @@ class MidaChatService
         // confirmed write did, or which shown previews this message cancelled.
         $serverNotice = implode("\n\n", array_filter([MidaWriteGate::executedNotice($this->tools->committedWrites()), $cancelled]));
         $toolMetadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
-            'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence)];
+            'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'tool_real_estate_ids' => app(MidaToolEvidence::class)->realEstateIds($toolEvidence)];
         // Later turns must not learn memories from an untrusted answer. Always
         // written, so a row without it is from before the flag (untrusted).
         $toolMetadata['untrusted_content'] = $untrustedTool || $this->untrustedHistory;
@@ -1102,6 +1121,13 @@ class MidaChatService
                     .'Só pode consultar: não há ações nem navegação. Se pedirem uma ação, diga que a têm de fazer na plataforma. '
                     .'Responda em texto simples e curto, sem ligações internas.',
             ];
+            if ($this->channelName === 'phone') {
+                // LF-100390: the calls worker reads this answer aloud on a phone call.
+                $messages[] = [
+                    'role' => 'system',
+                    'content' => self::PHONE_CHANNEL_NOTE,
+                ];
+            }
         }
         if ($omitted > 0) {
             $messages[] = [
@@ -1113,6 +1139,10 @@ class MidaChatService
         $merged = array_merge($messages, $history);
         // LF-1553 — «como faço / onde vejo …»: o manual primeiro (ver howToHint).
         if (! $emailMode && ($hint = MidaSystemPrompt::howToHint($userText)) !== null) {
+            $merged[] = ['role' => 'system', 'content' => $hint];
+        }
+        // LF-1942 — um pedido de SMS: dizer que não e acabar aí (ver impossibleRequestHint).
+        if (! $emailMode && ($hint = MidaSystemPrompt::impossibleRequestHint($userText)) !== null) {
             $merged[] = ['role' => 'system', 'content' => $hint];
         }
 

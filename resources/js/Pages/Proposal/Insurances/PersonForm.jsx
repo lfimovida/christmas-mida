@@ -19,6 +19,7 @@ export default function PersonForm({
     insuranceTypeId = null,
     policyHolderIsCompany = false,
     ccFirst = null,
+    asksContactConsent = false,
 }) {
     const personRef = useRef(null);
 
@@ -78,6 +79,7 @@ export default function PersonForm({
                             familyRelationships={familyRelationships}
                             insuranceTypeId={insuranceTypeId}
                             policyHolderIsCompany={policyHolderIsCompany}
+                            asksContactConsent={asksContactConsent}
                             ccFirst={ccFirst}
                         />
                     </section>

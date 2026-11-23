@@ -52,6 +52,16 @@ class MidaMemoryClaimsTest extends TestCase
             'fica a saber (business)' => ['Fica a saber que o cliente já pagou a escritura.', false],
             'fica a saber (preference)' => ['Fica a saber que, a partir de agora, prefiro tópicos.', true],
             'lembra-te de enviar (a reminder)' => ['Lembra-te de enviar o email amanhã', false],
+            // LF-1911 (Francisco on DEV 19/11): listing questions read the memory.
+            'que preferências tens memorizadas?' => ['Que preferências minhas tens memorizadas?', false],
+            'listing without a question mark' => ['quais as preferências que tens memorizadas', false],
+            'o que memorizaste' => ['O que é que memorizaste sobre mim?', false],
+            'memorize (polite order)' => ['Memorize, por favor: prefiro respostas em tópicos.', true],
+            'podes memorizar (a request as a question)' => ['Podes memorizar que prefiro ser tratado por tu?', true],
+            'fique memorizado que' => ['Quero que fique memorizado que prefiro valores sem cêntimos.', true],
+            'memorizem (plural order, a1/a2 LOW)' => ['Memorizem que prefiro reuniões à tarde.', true],
+            'tenhas memorizado que (order, a1/a2 LOW)' => ['Quero que tenhas memorizado que prefiro valores sem cêntimos.', true],
+            'tens memorizado? (listing)' => ['O que tens memorizado sobre mim?', false],
         ];
     }
 
@@ -194,6 +204,20 @@ class MidaMemoryClaimsTest extends TestCase
         $this->assertSame("Esqueci essa preferência.\n\n- Tem 2 processos.", $out);
     }
 
+    /** t41 LOW on #1359: a read-only channel turn never asks for a retry that cannot work there. */
+    public function test_channel_turn_turns_the_retry_lines_into_one_read_only_line(): void
+    {
+        $forget = MidaMemoryClaims::rewrite('Vou esquecer a preferência por respostas curtas.', self::FORGET_ASK, 0, [], true);
+        $this->assertStringContainsString(MidaMemoryClaims::FORGET_UNDONE, $forget);
+        $this->assertSame(MidaMemoryClaims::CHANNEL_UNDONE, MidaMemoryClaims::channelReadOnly($forget));
+
+        $both = MidaMemoryClaims::FORGET_UNDONE.' '.MidaMemoryClaims::REMEMBER_UNDONE."\n\n- Tem 2 processos.";
+        $this->assertSame(MidaMemoryClaims::CHANNEL_UNDONE."\n\n- Tem 2 processos.", MidaMemoryClaims::channelReadOnly($both));
+
+        $honest = MidaMemoryClaims::FORGET_NOTHING_STORED.' Tem 2 processos.';
+        $this->assertSame($honest, MidaMemoryClaims::channelReadOnly($honest), 'a true line is kept');
+    }
+
     /** LF-101081 F1: after a forget that deleted, «nada guardado / memória vazia» is replaced. */
     public function test_a_nothing_stored_sentence_is_replaced_only_when_forget_deleted(): void
     {
@@ -215,6 +239,13 @@ class MidaMemoryClaimsTest extends TestCase
         $this->assertSame('', MidaMemoryClaims::rewrite('', 'Prefiro que me trates por tu.', 0, ['Tratar por tu.'], true));
         $this->assertSame('Esqueci essas preferências.', MidaMemoryClaims::rewrite('', 'ok', 2, [], false));
         $this->assertSame('', MidaMemoryClaims::rewrite('', 'Olá', 0, [], false));
+    }
+
+    public function test_a_listing_question_keeps_the_models_answer(): void
+    {
+        // LF-1911: the reply lists what is stored; nothing was asked to be stored.
+        $reply = 'Tenho memorizada esta preferência sua: ser tratado por tu.';
+        $this->assertSame($reply, MidaMemoryClaims::rewrite($reply, 'Que preferências minhas tens memorizadas?', 0, [], true));
     }
 
     public function test_remember_for_next_conversations_is_a_remember_request(): void

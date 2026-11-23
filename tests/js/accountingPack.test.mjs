@@ -94,6 +94,22 @@ test('month input, dates and sizes', () => {
     assert.equal(sizeLabel(1.5 * 1024 * 1024), '1,5 MB');
 });
 
+// LF-101086 — a página desenha os documentos duas vezes (cartões abaixo de sm,
+// tabela a partir de sm; o CSS mostra só um). Conta-se em cada layout, e os
+// dois têm de dizer o mesmo.
+const layouts = (html) => {
+    const cards = html.indexOf('data-layout="cards"');
+    const table = html.indexOf('data-layout="table"');
+    assert.ok(cards >= 0 && table > cards, 'cartões e tabela desenhados');
+    return { cards: plain(html.slice(cards, table)), table: plain(html.slice(table, html.indexOf('</table>', table))) };
+};
+const countInBoth = (html, re) => {
+    const { cards, table } = layouts(html);
+    const n = (t) => (t.match(re) ?? []).length;
+    assert.equal(n(cards), n(table), `mesmo número de ${re} nos cartões e na tabela`);
+    return n(table);
+};
+
 const Month = await loadPage('Accounting/Month.jsx', { stubModal: true, aliases: { '@/Layouts/AuthenticatedLayout': layoutStub } });
 const Index = await loadPage('Accounting/Index.jsx', { aliases: { '@/Layouts/AuthenticatedLayout': layoutStub } });
 
@@ -131,7 +147,7 @@ test('the month page shows totals, checks, unread reasons, the agent receipt and
     assert.match(html, /href="\/__route__\/accounting\.export\.zip"/);
     assert.match(html, /href="\/__route__\/accounting\.export\.xlsx"/);
     // O recibo do agente não se apaga daqui (exclui-se); o carregado sim.
-    assert.equal((text.match(/Apagar/g) ?? []).length, 2);
+    assert.equal(countInBoth(html, /Apagar/g), 2);
     assert.match(text, /Incluir/);
     assert.doesNotMatch(text, /não está configurada/);
 });
@@ -189,7 +205,7 @@ test('the month page offers «read again» for the unread, shows the AI pause an
     assert.match(text, /o ZIP sai sem eles/);
     // O retirado não tem «Incluir» nem «Ler outra vez»: só os outros dois têm o botão.
     assert.doesNotMatch(text, /Incluir/);
-    assert.equal((text.match(/Ler outra vez(?! os)/g) ?? []).length, 2);
+    assert.equal(countInBoth(html, /Ler outra vez(?! os)/g), 2);
 
     const quiet = plain(renderPage(Month, monthProps({ aiPaused: false, documents: [doc()] })));
     assert.doesNotMatch(quiet, /Ler outra vez os por ler/);
@@ -222,9 +238,9 @@ test('a captured document awaiting confirmation offers Confirm and Reject, a con
     }));
     const text = plain(html);
     assert.match(text, /Da caixa de email: faturas@fornecedor\.test — «Fatura setembro» \(03\/09\/2026\)/);
-    assert.equal((text.match(/Por confirmar/g) ?? []).length, 1);
-    assert.equal((text.match(/Confirmar(?!\w)/g) ?? []).length, 1);
-    assert.equal((text.match(/Rejeitar/g) ?? []).length, 2);
+    assert.equal(countInBoth(html, /Por confirmar/g), 1);
+    assert.equal(countInBoth(html, /Confirmar(?!\w)/g), 1);
+    assert.equal(countInBoth(html, /Rejeitar/g), 2);
     assert.doesNotMatch(text, /Apagar/);
     assert.match(text, /por confirmar \(só entram nos totais/);
 });
@@ -312,4 +328,55 @@ test('the auto-refresh keeps polling when a poll returns the same read states (b
     const source = readFileSync(new URL('../../resources/js/Pages/Accounting/Month.jsx', import.meta.url), 'utf8');
     assert.match(source, /onProps\(documents, aiConfigured\);?\s*\}, \[documents, aiConfigured\]\)/);
     assert.doesNotMatch(source, /\}, \[key, aiConfigured\]\)/);
+});
+
+// ---- LF-101086 — contabilidade a 390 px ----
+
+test('below sm the documents are cards and from sm a table, with the same data, selection and actions', () => {
+    const html = renderPage(Month, monthProps());
+    assert.match(html, /data-layout="cards" class="sm:hidden/);
+    assert.match(html, /data-layout="table" class="hidden sm:block/);
+    const { cards, table } = layouts(html);
+    for (const t of [cards, table]) {
+        assert.match(t, /Fornecedor Sintético|Cliente Sintético/);
+        assert.match(t, /Recibo do agente Agente Sintético/);
+        assert.match(t, /250,00 €/);
+        assert.match(t, /Por ler Não foi possível ler texto/);
+    }
+    assert.match(cards, /Saída .* Entrada .* IVA/);
+    // A seleção: uma checkbox por documento em cada layout, com nome acessível.
+    const boxes = (part) => (part.match(/type="checkbox" aria-label="Selecionar [^"]+"/g) ?? []).length;
+    const split = html.indexOf('data-layout="table"');
+    assert.equal(boxes(html.slice(0, split)), 3);
+    assert.equal(boxes(html.slice(split)), 3);
+    assert.equal(countInBoth(html, /Corrigir/g), 3);
+    // A ligação para o ficheiro existe nos dois.
+    assert.equal((html.match(/href="\/__route__\/accounting\.file"/g) ?? []).length, 6);
+});
+
+test('the controls named in the audit have a 44 × 44 px hit area and «Apagar» sits apart from «Excluir»', async () => {
+    // O stub por omissão do Link não desenha o <a>: aqui desenha, com a classe.
+    const { readFileSync } = await import('node:fs');
+    const stub = readFileSync(new URL('./renderPage.mjs', import.meta.url), 'utf8').match(/const INERTIA_STUB = `([\s\S]*?)`;/)[1]
+        .replace('export const Link = ({ children }) => children ?? null;',
+            "import { createElement } from 'react'; export const Link = ({ children, href, className }) => createElement('a', { href, className }, children);");
+    const WithLinks = await loadPage('Accounting/Month.jsx', { stubModal: true, inertiaStub: stub, aliases: { '@/Layouts/AuthenticatedLayout': layoutStub } });
+    const html = renderPage(WithLinks, monthProps());
+    const touch = /min-h-11 min-w-11/;
+    for (const label of ['← Todos os meses', '← Mês anterior', 'Mês seguinte →', 'Corrigir', 'Excluir', 'Apagar']) {
+        const at = html.indexOf(`>${label}<`);
+        assert.ok(at > 0, label);
+        const open = html.lastIndexOf('<', at);
+        assert.match(html.slice(open, at), touch, `${label} sem área de 44 px`);
+    }
+    // A checkbox mantém o tamanho, dentro de um label de 44 × 44 px.
+    assert.match(html, /<label class="[^"]*min-h-11 min-w-11[^"]*"><input type="checkbox" aria-label="Selecionar /);
+    // Separador visível antes de «Apagar».
+    assert.match(html, /border-s border-neutral-300"><button[^>]*>Apagar</);
+});
+
+test('an empty month still says it has no documents, without cards or table', () => {
+    const html = renderPage(Month, monthProps({ documents: [] }));
+    assert.match(plain(html), /Ainda não há documentos neste mês/);
+    assert.doesNotMatch(html, /data-layout=/);
 });
