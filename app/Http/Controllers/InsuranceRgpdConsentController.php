@@ -339,15 +339,17 @@ class InsuranceRgpdConsentController extends Controller
 
         $read = $consent->emissionCcRead();
         try {
-            EmailNotificationService::send('insurance_cc_read_contested', [
+            $sent = EmailNotificationService::send('insurance_cc_read_contested', [
                 'person' => $consent->client_name,
                 'alert' => InsuranceRgpdConsent::contestAlert((string) ($consent->client_name ?: $role), $read['consultant'] ?? null, $read['date'] ?? null, $consent->contestCopyState()),
                 'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
                 'at_formatted' => $consent->emission_cc_read_contested_at?->timezone('Europe/Lisbon')->format('d-m-Y H:i'),
                 'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
             ], $proposal);
+            $this->reportUnsentNotice('insurance_cc_read_contested', $sent, $consent);
         } catch (\Throwable $e) {
             Log::warning('insurance_cc_read_contested não enviado', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
+            report($e);
         }
     }
 
@@ -498,7 +500,7 @@ class InsuranceRgpdConsentController extends Controller
         }
 
         try {
-            EmailNotificationService::send('insurance_rgpd_consent_rejected', [
+            $sent = EmailNotificationService::send('insurance_rgpd_consent_rejected', [
                 // After the erasure the notice names the person by role only, as
                 // credit's (LF-100375): the email log and the bell outlive it.
                 'client_name' => $erased ? $role : $consent->client_name,
@@ -512,8 +514,23 @@ class InsuranceRgpdConsentController extends Controller
                 'emission_cc_read' => $consent->emissionCcRead(),
                 'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
             ], $proposal);
+            $this->reportUnsentNotice('insurance_rgpd_consent_rejected', $sent, $consent);
         } catch (\Throwable $e) {
             Log::warning('insurance_rgpd_consent_rejected não enviado', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
+            report($e);
+        }
+    }
+
+    /**
+     * LF-101093 — an internal notice whose email did not go out (the bell is
+     * written before the email, BaseNotification::via, so it stays) reaches
+     * the error tracker. A type switched off in Admin → Definições de Email is
+     * a choice, not a failure. No personal data in the message.
+     */
+    private function reportUnsentNotice(string $typeKey, bool $sent, InsuranceRgpdConsent $consent): void
+    {
+        if (! $sent && EmailNotificationService::isEnabled($typeKey)) {
+            report(new \RuntimeException("Insurance RGPD internal notice {$typeKey} did not go out (consent {$consent->id}, proposal {$consent->proposal_id})"));
         }
     }
 

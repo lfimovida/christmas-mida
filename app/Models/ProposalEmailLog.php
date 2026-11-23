@@ -196,6 +196,22 @@ class ProposalEmailLog extends Model
     }
 
     /**
+     * LF-101093 — the delivery failure still open for this attempted type and
+     * address (a type switched off is not one), or null. A caller compares it
+     * before and after a send to learn whether that send recorded a failure
+     * (EmailNotificationService writes the relay's message itself).
+     */
+    public static function openFailure(Proposal $proposal, string $attemptedTypeKey, ?string $email): ?self
+    {
+        $email = mb_strtolower(trim((string) $email));
+
+        return self::pendingFor($proposal)->first(
+            fn (self $row) => ($row->context['attempted_type_key'] ?? null) === $attemptedTypeKey
+                && mb_strtolower((string) $row->recipient_email) === $email
+        );
+    }
+
+    /**
      * Every failed row still open, whatever its reason — the set a repeat
      * failure updates instead of adding a line. A NO_HOLDER row closes as soon
      * as the process has a titular: what it asked for has been done, and a
