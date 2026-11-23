@@ -197,6 +197,7 @@ for (const [label, refusalErases, notice] of [['refusalErases', true, CANCELLED_
         // What stays after them, in the same order as before.
         const contested = byTestId(tree, 'insurance-rgpd-cc-read-contested');
         const form = byTestId(tree, 'insurance-rgpd-withdraw');
+        assert.ok(form, 'withdrawing stays possible');
         assert.ok(position(tree, recorded) < position(tree, contested) && position(tree, contested) < position(tree, form), 'contested notice, then the withdrawal form');
         const changeMind = paragraph(tree, 'Se mudar de ideias, pode retirar o consentimento aqui:');
         if (refusalErases) assert.equal(changeMind, null, '«retirar» said once');
@@ -208,6 +209,33 @@ for (const [label, refusalErases, notice] of [['refusalErases', true, CANCELLED_
         tree.unmount();
     });
 }
+
+// Another person refused or withdrew: the erasure is pending (refusalErases is then false).
+// Nothing left to withdraw: the page says the data will be erased and offers no withdrawal.
+const ERASURE_PENDING = 'A proposta de seguro foi cancelada e os seus dados vão ser apagados.';
+
+test('accepted, cancelled proposal with the erasure pending: says the data will be erased; no «Se mudar de ideias», no withdrawal form', () => {
+    const tree = render(React.createElement(InsuranceRgpdConsent, props({
+        state: 'accepted', signedAt: AT, proposalCancelled: true, refusalErases: false, erasurePending: true, ccReadContested: 'deleted', contact,
+    })));
+    assert.deepEqual(h1s(tree), ['Proposta cancelada']);
+    assert.ok(!textOf(tree).includes('Obrigado'));
+    const cancelled = byTestId(tree, 'insurance-rgpd-proposal-cancelled');
+    assert.equal(squash(textOf(cancelled)), ERASURE_PENDING);
+    const recorded = paragraph(tree, RECORDED);
+    assert.ok(recorded && position(tree, cancelled) < position(tree, recorded), 'the notice, then the consent record');
+    assert.doesNotMatch(recorded.props.className, /\bbg-/);
+    assert.doesNotMatch(classes(tree), /\bemerald-\d+/);
+    assert.ok(!textOf(tree).includes('Se mudar de ideias'), 'no «Se mudar de ideias…»');
+    assert.equal(byTestId(tree, 'insurance-rgpd-withdraw'), null, 'no withdrawal form');
+    assert.equal(byId(tree, 'withdraw_nif'), null, 'no NIF field');
+    assert.equal(findAll(tree, (n) => n.type === 'button' && textOf(n) === 'Retirar o consentimento').length, 0, 'no «Retirar o consentimento»');
+    const contested = byTestId(tree, 'insurance-rgpd-cc-read-contested');
+    assert.ok(contested && position(tree, recorded) < position(tree, contested), 'the CC-contested notice stays, after the record');
+    const result = assertResult(tree, 'accepted + cancelled (erasure pending)');
+    assert.equal(squash(textOf(result)), `${ERASURE_PENDING}${RECORDED}`);
+    tree.unmount();
+});
 
 test('accepted, live proposal: unchanged — «Obrigado, Ana» and the green box as the result', () => {
     const tree = render(React.createElement(InsuranceRgpdConsent, props({ state: 'accepted', signedAt: AT, contact })));
