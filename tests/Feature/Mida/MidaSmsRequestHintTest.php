@@ -37,6 +37,8 @@ class MidaSmsRequestHintTest extends TestCase
             ['manda sms ao cliente'],
             ['Podes enviar uma mensagem de texto ao titular?'],
             ['Send an SMS to the client of lead PS 0076'],
+            ['Podes mandar-lhe uma SMS a lembrar a escritura?'],
+            ['Text the client that the proposal is ready'],
         ];
     }
 
@@ -47,6 +49,14 @@ class MidaSmsRequestHintTest extends TestCase
             ['Regista uma nota na lead PS 0076: cliente contactado por telefone'],
             ['Envia um email ao cliente da lead PS 0076'],
             ['como faço para ver os meus processos?'],
+            // a1/a2 #1622 (t44, t43): an SMS told, received or quoted is not a send request.
+            ['Regista uma nota na lead PS 0076: liguei e mandei-lhe um SMS do meu telemóvel'],
+            ['O cliente não responde a SMS nem a emails, marco a lead como perdida?'],
+            ['O cliente recebeu um SMS do banco com a aprovação'],
+            ['Regista uma nota: o cliente respondeu por SMS que aceita'],
+            ['O cliente disse que não recebeu o SMS da Real Vida'],
+            ['Regista uma nota: o cliente pediu para lhe mandar um SMS'],
+            ['O SMS foi enviado?'],
         ];
     }
 
