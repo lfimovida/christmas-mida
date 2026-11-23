@@ -3,7 +3,7 @@ import { router, useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
 import { Button } from "@/Components/ui/button";
-import { contactChoicesText, displayDateTime, insurancePolicyLabel, insuranceProposalLabel } from "@/lib/insuranceRgpd";
+import { displayDateTime, insurancePolicyLabel, insuranceProposalLabel } from "@/lib/insuranceRgpd";
 import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactSection";
 
 /**
@@ -12,6 +12,7 @@ import RgpdPageContactSection from "@/Components/ContactConsent/RgpdPageContactS
  * «você». Estados: pending (formulário), accepted (recibo + retirar),
  * rejected (resposta registada), withdrawn (consentimento retirado). LF-1773: no link do tomador, a
  * secção «Como prefere ser contactado?» em todos os estados (com a flag).
+ * LF-101108: while pending it sits inside the answer form, right above «Aceito».
  */
 export default function InsuranceRgpdConsent({ state, token, clientName, data, insuranceType = null, entity = null, signedAt, rejectedAt, contact = null, proposalCancelled = false, ccRead = null, refusalErases = false, erased = false, healthData = false, ccReadContested = null, ccReadable = true, erasurePending = false, hasPolicy = false, policyActive = false }) {
     const [ask, askDialog] = useAskDialog();
@@ -22,11 +23,15 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     const withContact = (send, options) => (contactRef.current ? contactRef.current.prepare(send, options) : send(null));
     // LF-1923 — set while «Aceito» / «Não aceito» is on its way (and, LF-101105, once a withdrawal went through).
     const answering = useRef(false);
+    // LF-101108 — «Aceito» / «Não aceito» went out from this page: the contact section that
+    // mounts below the result reads its saved box through that result (no second live region).
+    const [answeredHere, setAnsweredHere] = useState(false);
     // LF-101105 — the button of a refusal on its way: a refused NIF brings the focus back to it.
     const refuser = useRef(null);
     const postRgpd = (routeName, body) => router.post(route(routeName, { token }), body, {
         onStart: () => {
             answering.current = true;
+            setAnsweredHere(true);
             setBusy(true);
         },
         onError: (serverErrors) => {
@@ -69,11 +74,6 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
     }, [busy, answerFormShown]);
     const contactResult = contact?.savedAt ? "rgpd-contact-saved" : undefined;
 
-    // LF-1923 — «Aceito» also records the contact choices shown: said right above it, live.
-    const [contactChoices, setContactChoices] = useState(contact?.answers ?? null);
-    const contactConfirm = contact && contactChoices && contactChoices.email != null && contactChoices.whatsapp != null && (contactChoices.email || contactChoices.whatsapp)
-        ? `Ao aceitar, confirma também como prefere ser contactado: ${contactChoicesText(contactChoices)} (pode mudar mais abaixo).`
-        : null;
     const acceptBlocked = !form.terms_accepted || (ccRead && form.cc_read_answer === "");
     // LF-1925 — the hint names what is missing: the required box first, then the CC question.
     const acceptHint = form.terms_accepted && ccRead && form.cc_read_answer === ""
@@ -261,10 +261,12 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                             </fieldset>
                         ) : null}
 
-                        {contactConfirm && <p id="insurance_rgpd_accept_contact" className="mt-8 text-sm text-neutral-700" data-testid="insurance-rgpd-accept-contact">{contactConfirm}</p>}
+                        {/* LF-101108 — the contact choices right above the answer: «Aceito» records them
+                            (LF-1923), so no «Guardar preferências» and no sentence pointing further down. */}
+                        {contact && <RgpdPageContactSection ref={contactRef} token={token} contact={contact} consentPending />}
                         {/* Side by side from sm, stacked on a phone: refusing stays as visible as accepting. */}
-                        <div className={`${contactConfirm ? "mt-3" : "mt-8"} flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center`}>
-                            <Button variant="primary" size="lg" type="submit" disabled={processing || busy || acceptBlocked} aria-describedby={[contactConfirm && "insurance_rgpd_accept_contact", acceptBlocked && "insurance_rgpd_accept_hint"].filter(Boolean).join(" ") || undefined}>{processing || busy ? "A registar…" : "Aceito"}</Button>
+                        <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                            <Button variant="primary" size="lg" type="submit" disabled={processing || busy || acceptBlocked} aria-describedby={acceptBlocked ? "insurance_rgpd_accept_hint" : undefined}>{processing || busy ? "A registar…" : "Aceito"}</Button>
                             <Button variant="secondary" size="lg" type="button" onClick={reject} disabled={processing || busy} aria-describedby={[policyKeptHint, errors.nif && "reject_nif_error"].filter(Boolean).join(" ") || undefined}>Não aceito</Button>
                         </div>
                         {policyKeptHint && <p id={policyKeptHint} className="mt-3 text-sm text-neutral-700" data-testid="insurance-rgpd-policy-kept">Se não aceitar, a sua apólice mantém-se em vigor.</p>}
@@ -351,7 +353,8 @@ export default function InsuranceRgpdConsent({ state, token, clientName, data, i
                     </div>
                 )}
 
-                {contact && <RgpdPageContactSection ref={contactRef} token={token} contact={contact} consentPending={answerFormShown} onChoicesChange={setContactChoices} />}
+                {/* Once answered (and on a cancelled proposal): below the result, saved on its own. */}
+                {contact && !answerFormShown && <RgpdPageContactSection ref={contactRef} token={token} contact={contact} withConsentAnswer={answeredHere} />}
             </main>
         </div>
     );

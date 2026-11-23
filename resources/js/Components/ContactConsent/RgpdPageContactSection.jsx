@@ -14,9 +14,14 @@ const MISSING = "Responda às duas perguntas para guardar.";
 /**
  * LF-1773 (19/11) — «Como prefere ser contactado?» on the policyholder's RGPD
  * page (formal register, like the rest of that page). Shown in every RGPD
- * state and saved on its own; while the RGPD answer is pending (`consentPending`)
- * «Aceito» records it too (LF-1923). Starts from the answer in force (email
- * «Sim» until the client answers); `onChoicesChange` gets the selection on screen.
+ * state. Starts from the answer in force (email «Sim» until the client answers).
+ *
+ * LF-101108 — while the RGPD answer is pending (`consentPending`) the page renders
+ * it inside its answer form, right above «Aceito» / «Não aceito»: no form of its
+ * own and no «Guardar preferências», «Aceito» records the choices (LF-1923). Once
+ * answered it sits below the result and is saved on its own («Guardar preferências»).
+ * `withConsentAnswer`: this instance mounted with the result of the page's own
+ * «Aceito» / «Não aceito», so its saved box is read through that result.
  *
  * The page's «Aceito» / «Não aceito» call `prepare(onReady)` through the ref,
  * so a changed answer is not lost: onReady gets the answers to send along
@@ -24,7 +29,7 @@ const MISSING = "Responda às duas perguntas para guardar.";
  * unchanged choices shown). Both «Não» go through the warning first; a missing
  * answer stops here. `showServerErrors` shows what the server refused.
  */
-const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ token, contact, consentPending = false, onChoicesChange }, ref) {
+const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ token, contact, consentPending = false, withConsentAnswer = false }, ref) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         email: contact.answers?.email ?? null,
         whatsapp: contact.answers?.whatsapp ?? null,
@@ -38,7 +43,8 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     const [focusResult, setFocusResult] = useState(0);
     // LF-1923: a result that came with «Aceito» / «Não aceito» is read as the page's result
     // description (aria-describedby), not as a second live region in the same render.
-    const [withAnswer, setWithAnswer] = useState(false);
+    // LF-101108: the answer moves the section out of the form, so the new instance starts with it.
+    const [withAnswer, setWithAnswer] = useState(withConsentAnswer);
     const busy = processing || confirming;
     // The server's one rule (ContactPreferences::proposalState).
     const cancellable = contact.proposalState?.cancellable === true;
@@ -49,11 +55,6 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     const bothNo = data.email === false && data.whatsapp === false;
     // What is in force (saved) vs the selection on screen.
     const matchesSaved = data.email === (contact.answers?.email ?? null) && data.whatsapp === (contact.answers?.whatsapp ?? null);
-
-    // LF-1923: the page says the live selection right above «Aceito».
-    useEffect(() => {
-        onChoicesChange?.({ email: data.email, whatsapp: data.whatsapp });
-    }, [data.email, data.whatsapp]);
 
     // After a save the result message takes the focus (never <body>).
     useEffect(() => {
@@ -162,76 +163,84 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
         { field: "whatsapp", question: contact.questions.whatsapp, detail: contact.phone },
     ];
     const justSaved = contact.savedAt && matchesSaved;
+    // LF-101108 — pending: a part of the page's answer form (its heading style, no separator,
+    // no form of its own); answered: its own block below the result, as before.
+    const inAnswerForm = consentPending;
+
+    const body = (
+        <>
+            <h2 id="rgpd-contact-title" className={inAnswerForm ? "text-base font-bold text-black" : "text-lg font-black text-black"}>Como prefere ser contactado?</h2>
+            <p className="mt-2 text-sm text-neutral-700">
+                {consentPending
+                    ? "Indique por onde lhe podemos falar sobre o seu seguro. Ao carregar em «Aceito», estas escolhas ficam registadas com o consentimento, e pode mudá-las a qualquer momento neste mesmo link."
+                    : "Indique por onde lhe podemos falar sobre o seu seguro. Esta escolha é independente da resposta ao consentimento e pode mudá-la a qualquer momento neste mesmo link."}
+            </p>
+
+            {/* A returning holder sees what is saved. */}
+            {contact.clientAnsweredAt && !justSaved && (
+                <p className="mt-2 text-sm text-neutral-700" data-testid="rgpd-contact-summary">
+                    Preferências registadas em {contact.clientAnsweredAt}: {contactChoicesText(contact.answers)}
+                </p>
+            )}
+
+            <div className="mt-3 overflow-hidden rounded-2xl">
+                {rows.map(({ field, question, detail }) => (
+                    <div key={field} className="flex flex-col gap-3 border-b border-white bg-neutral-100 px-5 py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+                        <div id={`rgpd-contact-q-${field}`} className="text-sm font-bold text-black">
+                            {question}
+                            {detail && <span className="mt-0.5 block break-all text-xs font-medium text-neutral-600">{detail}</span>}
+                        </div>
+                        <YesNoToggle
+                            value={data[field]}
+                            onChange={(value) => choose(field, value)}
+                            labelledBy={`rgpd-contact-q-${field}`}
+                            invalid={!!error && data[field] === null}
+                            describedBy={error ? "rgpd-contact-error" : undefined}
+                            disabled={busy}
+                        />
+                    </div>
+                ))}
+            </div>
+
+            {error && (
+                <p id="rgpd-contact-error" role="alert" className="mt-3 inline-block rounded-lg bg-surface-negative-subtle px-3 py-1.5 text-sm font-bold text-fg-negative">
+                    {error}
+                </p>
+            )}
+
+            {showWarning && (
+                <RefuseAllWarning
+                    id="rgpd-contact-refuse-all"
+                    message={cancellable ? REFUSE_ALL : REFUSE_ALL_KEEPS}
+                    confirmLabel={cancellable ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
+                    onBack={backToChoose}
+                    onConfirm={confirmNone}
+                    busy={busy}
+                />
+            )}
+
+            {justSaved && !showWarning && (
+                <div ref={resultRef} id="rgpd-contact-saved" tabIndex={-1} role={withAnswer ? undefined : "status"} className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900 outline-none" data-testid="rgpd-contact-saved">
+                    <p className="font-bold">Preferências registadas: {contactChoicesText(contact.answers)}</p>
+                    {contact.proposalCancelled
+                        ? <p className="mt-1">A sua proposta de seguro foi cancelada, como indicou.</p>
+                        : bothNo && <p className="mt-1">Não o vamos contactar por email nem por WhatsApp.</p>}
+                </div>
+            )}
+
+            {/* While the warning is open its two buttons are the only way on. In the answer
+                form «Aceito» records the choices: no second button (LF-101108). */}
+            {!inAnswerForm && !showWarning && (
+                <Button className="mt-4 w-full sm:w-auto" variant="secondary" size="lg" type="submit" disabled={busy}>
+                    {busy ? "A guardar…" : "Guardar preferências"}
+                </Button>
+            )}
+        </>
+    );
 
     return (
-        <section className="mt-8 border-t border-neutral-200 pt-6" aria-labelledby="rgpd-contact-title" data-testid="rgpd-contact-section">
-            <form onSubmit={submit} noValidate>
-                <h2 id="rgpd-contact-title" className="text-lg font-black text-black">Como prefere ser contactado?</h2>
-                <p className="mt-2 text-sm text-neutral-700">
-                    {consentPending
-                        ? "Indique por onde lhe podemos falar sobre o seu seguro. Ao carregar em «Aceito», estas escolhas ficam registadas com o consentimento, e pode mudá-las a qualquer momento neste mesmo link."
-                        : "Indique por onde lhe podemos falar sobre o seu seguro. Esta escolha é independente da resposta ao consentimento e pode mudá-la a qualquer momento neste mesmo link."}
-                </p>
-
-                {/* A returning holder sees what is saved. */}
-                {contact.clientAnsweredAt && !justSaved && (
-                    <p className="mt-2 text-sm text-neutral-700" data-testid="rgpd-contact-summary">
-                        Preferências registadas em {contact.clientAnsweredAt}: {contactChoicesText(contact.answers)}
-                    </p>
-                )}
-
-                <div className="mt-3 overflow-hidden rounded-2xl">
-                    {rows.map(({ field, question, detail }) => (
-                        <div key={field} className="flex flex-col gap-3 border-b border-white bg-neutral-100 px-5 py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-                            <div id={`rgpd-contact-q-${field}`} className="text-sm font-bold text-black">
-                                {question}
-                                {detail && <span className="mt-0.5 block break-all text-xs font-medium text-neutral-600">{detail}</span>}
-                            </div>
-                            <YesNoToggle
-                                value={data[field]}
-                                onChange={(value) => choose(field, value)}
-                                labelledBy={`rgpd-contact-q-${field}`}
-                                invalid={!!error && data[field] === null}
-                                describedBy={error ? "rgpd-contact-error" : undefined}
-                                disabled={busy}
-                            />
-                        </div>
-                    ))}
-                </div>
-
-                {error && (
-                    <p id="rgpd-contact-error" role="alert" className="mt-3 inline-block rounded-lg bg-surface-negative-subtle px-3 py-1.5 text-sm font-bold text-fg-negative">
-                        {error}
-                    </p>
-                )}
-
-                {showWarning && (
-                    <RefuseAllWarning
-                        id="rgpd-contact-refuse-all"
-                        message={cancellable ? REFUSE_ALL : REFUSE_ALL_KEEPS}
-                        confirmLabel={cancellable ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
-                        onBack={backToChoose}
-                        onConfirm={confirmNone}
-                        busy={busy}
-                    />
-                )}
-
-                {justSaved && !showWarning && (
-                    <div ref={resultRef} id="rgpd-contact-saved" tabIndex={-1} role={withAnswer ? undefined : "status"} className="mt-3 rounded-lg bg-emerald-100 px-3 py-2 text-sm text-emerald-900 outline-none" data-testid="rgpd-contact-saved">
-                        <p className="font-bold">Preferências registadas: {contactChoicesText(contact.answers)}</p>
-                        {contact.proposalCancelled
-                            ? <p className="mt-1">A sua proposta de seguro foi cancelada, como indicou.</p>
-                            : bothNo && <p className="mt-1">Não o vamos contactar por email nem por WhatsApp.</p>}
-                    </div>
-                )}
-
-                {/* While the warning is open its two buttons are the only way on. */}
-                {!showWarning && (
-                    <Button className="mt-4 w-full sm:w-auto" variant="secondary" size="lg" type="submit" disabled={busy}>
-                        {busy ? "A guardar…" : "Guardar preferências"}
-                    </Button>
-                )}
-            </form>
+        <section className={inAnswerForm ? "mt-8" : "mt-8 border-t border-neutral-200 pt-6"} aria-labelledby="rgpd-contact-title" data-testid="rgpd-contact-section">
+            {inAnswerForm ? body : <form onSubmit={submit} noValidate>{body}</form>}
         </section>
     );
 });

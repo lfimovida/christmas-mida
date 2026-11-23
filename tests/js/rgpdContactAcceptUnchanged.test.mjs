@@ -14,9 +14,10 @@
 // page is stale; changed answers keep their plain payload.
 //
 // The client must see what «Aceito» records (Ricardo, 20/11/2026):
-//   - right above «Aceito», «Ao aceitar, confirma também como prefere ser
-//     contactado: Email Sim · WhatsApp Não (pode mudar mais abaixo).», live, only
-//     while pending with both answers set and not both «Não»;
+//   - LF-101108 (Ricardo, 23/11/2026): the toggles themselves sit right above
+//     «Aceito», inside the answer form, with no «Guardar preferências»; the
+//     sentence «Ao aceitar, confirma também… (pode mudar mais abaixo).» that
+//     stood there (LF-1923) is gone;
 //   - the section's sentence says «Aceito» records the choices (pending only);
 //   - the green box says what was recorded;
 //   - after «Aceito» the focus goes to the consent result, which reads the contact
@@ -239,7 +240,8 @@ test('the page: only «Aceito» asks the section to record unchanged answers', (
 const textOf = (node) => (node.text ?? '') + (node.children ?? []).map(textOf).join('');
 const byTestId = (tree, id) => findAll(tree, (n) => n.props?.['data-testid'] === id)[0] ?? null;
 const statusRegions = (tree) => findAll(tree, (n) => n.props?.role === 'status');
-const PHRASE = (choices) => `Ao aceitar, confirma também como prefere ser contactado: ${choices} (pode mudar mais abaixo).`;
+// LF-1923's sentence above «Aceito», removed by LF-101108: never shown again.
+const OLD_PHRASE = 'Ao aceitar, confirma também como prefere ser contactado';
 const PENDING_SENTENCE = 'Indique por onde lhe podemos falar sobre o seu seguro. Ao carregar em «Aceito», estas escolhas ficam registadas com o consentimento, e pode mudá-las a qualquer momento neste mesmo link.';
 const OTHER_SENTENCE = 'Indique por onde lhe podemos falar sobre o seu seguro. Esta escolha é independente da resposta ao consentimento e pode mudá-la a qualquer momento neste mesmo link.';
 
@@ -257,24 +259,37 @@ function mountPage(props) {
 const pageProps = (contact, extra = {}) => ({ state: 'pending', token: 'tok', clientName: 'Ana Silva', data: { name: 'Ana Silva' }, contact, ...extra });
 const acceptButton = (tree) => findAll(tree, (n) => n.type === 'button' && textOf(n) === 'Aceito')[0];
 
-test('above «Aceito»: the phrase says the contact choices it records, and follows the toggles live', () => {
+const answerForm = (tree) => findAll(tree, (n) => n.type === 'form' && byTestId(n, 'insurance-rgpd-accept-hint'))[0];
+const index = (tree, node) => findAll(tree, () => true).indexOf(node);
+
+test('LF-101108 — above «Aceito»: the toggles themselves, in the answer form, following the choice live', () => {
     const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: false })));
-    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-accept-contact')), PHRASE('Email Sim · WhatsApp Não'));
-    assert.match(acceptButton(tree).props['aria-describedby'], /insurance_rgpd_accept_contact/, '«Aceito» is described by the phrase');
+    const form = answerForm(tree);
+    const accept = acceptButton(tree);
+    for (const field of ['email', 'whatsapp']) {
+        assert.ok(findAll(form, (n) => n === toggle(tree, field)).length === 1, `${field} toggle inside the answer form`);
+        assert.ok(index(tree, toggle(tree, field)) < index(tree, accept), `${field} toggle before «Aceito»`);
+    }
+    assert.deepEqual([toggle(tree, 'email').props.value, toggle(tree, 'whatsapp').props.value], [true, false]);
     choose(tree, 'whatsapp', true);
-    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-accept-contact')), PHRASE('Email Sim · WhatsApp Sim'));
     choose(tree, 'email', false);
-    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-accept-contact')), PHRASE('Email Não · WhatsApp Sim'));
+    assert.deepEqual([toggle(tree, 'email').props.value, toggle(tree, 'whatsapp').props.value], [false, true], 'what «Aceito» records is what the toggles show');
+    assert.equal(accept.props['aria-describedby'], 'insurance_rgpd_accept_hint', '«Aceito» is described only by the hint (box unticked)');
     tree.unmount();
 });
 
-test('above «Aceito»: no phrase while WhatsApp is unanswered, nor with both «Não»', () => {
+test('LF-101108 — no sentence above «Aceito» pointing further down, whatever the choices', () => {
     const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: null })));
-    assert.equal(byTestId(tree, 'insurance-rgpd-accept-contact'), null, 'WhatsApp unanswered');
+    const none = (why) => {
+        assert.equal(byTestId(tree, 'insurance-rgpd-accept-contact'), null, why);
+        assert.ok(!textOf(tree).includes(OLD_PHRASE), why);
+        assert.ok(!textOf(tree).includes('pode mudar mais abaixo'), why);
+    };
+    none('WhatsApp unanswered');
     choose(tree, 'whatsapp', false);
-    assert.ok(byTestId(tree, 'insurance-rgpd-accept-contact'), 'shown once both are answered');
+    none('both answered');
     choose(tree, 'email', false);
-    assert.equal(byTestId(tree, 'insurance-rgpd-accept-contact'), null, 'both «Não»');
+    none('both «Não»');
     tree.unmount();
 });
 
