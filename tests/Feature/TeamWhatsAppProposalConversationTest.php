@@ -363,6 +363,48 @@ class TeamWhatsAppProposalConversationTest extends TestCase
         $this->assertSame(1, $this->policyPanel($creator, $policy)['awaiting_reply'], 'the policy shows the same count');
     }
 
+    /** D2: only a reply a person wrote resets the count — not an automatic send, not a failed one. */
+    public function test_only_a_team_written_reply_that_did_not_fail_resets_the_count(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $conversation = Conversation::forProposal($proposal);
+        TeamWhatsApp::recordSimulatedInbound($conversation, null, 'Olá');
+
+        // An automatic template (sent with the submitter's id, as ProposalReceivedMessage does).
+        $this->templateRow($proposal, ProposalReceivedMessage::POLICY_TYPE, 'delivered', 'Olá Tomador.', now()->addMinute())
+            ->forceFill(['user_id' => $creator->id])->save();
+        $this->assertSame(1, $this->proposalPanel($creator, $proposal)['awaiting_reply'], 'an automatic send is not an answer');
+
+        // A reply a person wrote that failed.
+        WhatsAppMessage::create(['sector' => 'seguros', 'proposal_id' => $proposal->id, 'direction' => 'outbound', 'phone' => '+351912345678',
+            'type_key' => 'manual_reply', 'body' => 'Já vejo.', 'status' => 'failed', 'user_id' => $creator->id]);
+        $this->assertSame(1, $this->proposalPanel($creator, $proposal)['awaiting_reply'], 'a failed reply never reached the client');
+
+        TeamWhatsApp::recordOutbound($creator, $conversation, null, 'Bom dia!');
+        $this->assertSame(0, $this->proposalPanel($creator, $proposal)['awaiting_reply'], 'a written (simulated) reply counts');
+    }
+
+    /** U18: a click path between the proposal and its policy, only to whom may open the other page. */
+    public function test_the_proposal_and_its_policy_link_to_each_other_for_who_may_open_them(): void
+    {
+        $creator = $this->insuranceUser('Consultant');
+        [$proposal] = $this->proposalWithHolder($creator);
+        $page = fn (User $u) => $this->actingAs($u)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))->assertOk()->viewData('page')['props'];
+        $this->assertNull($page($creator)['policyUrl'], 'no policy yet');
+
+        $policy = $this->issue($proposal, $creator);
+        $this->assertSame(route('proposal.review-policy', ['id' => $policy->id]), $page($creator)['policyUrl']);
+        $back = $this->actingAs($creator)->get(route('proposal.review-policy', ['id' => $policy->id]))->assertOk()->viewData('page')['props']['proposalLink'];
+        $this->assertSame(['url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]), 'label' => 'Ver proposta Nº ' . $proposal->id], $back);
+
+        // The policy handed to another consultant: he opens the policy, not the proposal he neither created nor was assigned.
+        $owner = $this->insuranceUser('Consultant');
+        $policy->forceFill(['user_id' => $owner->id])->save();
+        $this->assertNull($this->actingAs($owner)->get(route('proposal.review-policy', ['id' => $policy->id]))->assertOk()->viewData('page')['props']['proposalLink']);
+        $this->assertNull($page($creator)['policyUrl'], 'the creator no longer opens the policy');
+    }
+
     // ------------------------------------------------------------ deletes
 
     public function test_deleting_the_proposal_deletes_its_whole_conversation_templates_included(): void

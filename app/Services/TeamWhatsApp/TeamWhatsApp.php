@@ -485,10 +485,21 @@ final class TeamWhatsApp
         ];
     }
 
-    /** Client messages after the team's last outbound one (an automatic send counts as ours). */
+    /**
+     * Client messages after the team's last answer (D2, Ricardo 23/11): an
+     * outbound message a person wrote (user_id; a panel message or a manual
+     * reply, simulated included) that did not fail. An automatic template send
+     * carries the submitter's id but is not an answer; a failed reply never
+     * reached the client.
+     */
     public static function awaitingReply(Conversation $conversation): int
     {
-        $lastOut = $conversation->messages()->where('whatsapp_messages.direction', 'outbound')->max('whatsapp_messages.id');
+        $lastOut = $conversation->messages()
+            ->where('whatsapp_messages.direction', 'outbound')
+            ->whereNotNull('whatsapp_messages.user_id')
+            ->where(fn ($q) => $q->whereNull('whatsapp_messages.type_key')->orWhere('whatsapp_messages.type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE))
+            ->where('whatsapp_messages.status', '!=', 'failed')
+            ->max('whatsapp_messages.id');
 
         return $conversation->messages()
             ->where('whatsapp_messages.direction', 'inbound')

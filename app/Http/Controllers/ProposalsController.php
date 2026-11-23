@@ -1376,6 +1376,9 @@ class ProposalsController extends Controller
             // its policy shows whole after issue). null with the flag off or for
             // who does not see the contact authorisation on this page.
             'teamWhatsApp' => \App\Services\TeamWhatsApp\TeamWhatsApp::panelForProposal($user, $proposal),
+            // LF-100389 (UX U18): «Ver apólice», only to whom may open the policy page.
+            'policyUrl' => $policy instanceof Policy && self::policyViewDenial($user, $policy) === null
+                ? route('proposal.review-policy', ['id' => $policy->id]) : null,
         ]);
     }
 
@@ -1446,7 +1449,7 @@ class ProposalsController extends Controller
     }
 
     /** LF-100389 — the tabs of the insurance proposal page (resources/js/lib/insuranceDetailTabs.js). */
-    public const INSURANCE_DETAIL_TABS = ['resumo', 'pessoas', 'documentos', 'estado', 'comunicacoes'];
+    public const INSURANCE_DETAIL_TABS = ['resumo', 'pessoas', 'documentos', 'comunicacoes'];
 
     /** The tab a request came from, as route parameters (`?tab=`); none for Resumo or an unknown one. */
     private static function insuranceDetailTab(Request $request): array
@@ -1706,8 +1709,8 @@ class ProposalsController extends Controller
             \Illuminate\Support\Facades\Log::warning('Failed to send proposal status changed notification: ' . $e->getMessage());
         }
 
-        // LF-100389: the page is in tabs; the form is on «Estado e notas» and
-        // the user stays on the tab they were on (sent as ?tab= on the post).
+        // LF-100389: the page is in tabs; the form is on Resumo (D1, 23/11)
+        // and the user stays on the tab they were on (sent as ?tab= on the post).
         $back = ['id' => $proposal->id] + self::insuranceDetailTab($request);
 
         // For approval, redirect back to the proposal page with success data
@@ -2865,7 +2868,23 @@ class ProposalsController extends Controller
             // LF-1773 — the client's contact authorisation (null for who does
             // not see the client, or a policy with no in-app policyholder).
             'contactConsent' => self::policyContactConsent($user, $policy),
+            // LF-100389 (UX U18): «Ver proposta Nº …», only to whom may open it.
+            'proposalLink' => self::policyProposalLink($user, $policy),
         ]);
+    }
+
+    /** The policy's insurance proposal, when this user may open its page. */
+    private static function policyProposalLink(User $user, Policy $policy): ?array
+    {
+        $proposal = $policy->proposal_id ? Proposal::query()->whereKey($policy->proposal_id)->insurance()->first() : null;
+        if ($proposal === null || \App\Support\InsuranceProposalViewAccess::refusal($user, $proposal) !== null) {
+            return null;
+        }
+
+        return [
+            'url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
+            'label' => 'Ver proposta ' . ($proposal->number ?: 'Nº ' . $proposal->id),
+        ];
     }
 
     private static function policyContactConsent(User $user, Policy $policy): ?array
