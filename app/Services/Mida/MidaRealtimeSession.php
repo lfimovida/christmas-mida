@@ -606,6 +606,9 @@ final class MidaRealtimeSession
     /** The fragment store's message when a turn's source is no longer valid (MidaFragmentStore::emitValidated). */
     private const CONTEXT_GONE = 'O contexto da Mida deixou de estar disponível.';
 
+    /** The fragment store's message when the conversation is no longer this person's (emitValidated). */
+    private const CONVERSATION_GONE = 'A conversa já não está disponível.';
+
     /** Minimum life of one voice session's sources (refreshed at each tool call); see sourcesTtl(). */
     private const SOURCES_TTL = 7200;
 
@@ -691,13 +694,14 @@ final class MidaRealtimeSession
                         }
                     });
             } catch (RuntimeException $e) {
-                // Only a source that stopped being valid redacts (t44 a1 LOW): a lock
-                // timeout or a DB error leaves the turns as they are, and the next
-                // tool call of the session tries the link again.
-                if ($e->getMessage() === self::CONTEXT_GONE) {
+                // Fail closed (t43 a2, RGPD): a withdrawal holds the process lock while it
+                // purges, so a relink racing it times out («lock unavailable») and the
+                // purge never sees these turns. Unless the conversation itself is gone
+                // (its turns go with it), turns that could not be linked are redacted:
+                // losing the person's own words beats keeping a client's data unlinked.
+                if ($e->getMessage() !== self::CONVERSATION_GONE) {
                     MidaMessage::query()->whereIn('id', $groupIds)->update(['content' => 'Removido', 'tool_calls' => null]);
-                } else {
-                    Log::warning('Mida realtime: saved voice turns not re-linked yet', ['messages' => count($groupIds), 'error' => $e::class]);
+                    Log::warning('Mida realtime: saved voice turns redacted, sources could not be linked', ['messages' => count($groupIds), 'error' => $e->getMessage()]);
                 }
             }
         }
