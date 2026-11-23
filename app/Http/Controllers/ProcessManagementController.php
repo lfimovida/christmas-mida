@@ -15037,7 +15037,7 @@ class ProcessManagementController extends Controller
                 $proposal = Proposal::findOrFail($id);
 
                 // Validate that the proposal is actually a funding proposal (credit process)
-                if ($proposal->business_sector_id != 2) {
+                if (! $proposal->isCredit()) {
                     abort(404, 'This is not a credit process');
                 }
 

@@ -2347,7 +2347,7 @@ class ProposalsController extends Controller
                 $proposal = Proposal::findOrFail($id);
 
                 // Validate that the proposal is actually a funding proposal
-                if ($proposal->business_sector_id != 2) {
+                if (! $proposal->isCredit()) {
                     abort(404, 'This is not a funding proposal');
                 }
 

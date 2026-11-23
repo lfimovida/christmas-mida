@@ -272,7 +272,7 @@ class Proposal extends Model
             \App\Services\WhatsAppLedgerCleanup::proposal($proposal);
 
             $number = (string) $proposal->number;
-            if ((int) $proposal->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+            if ($proposal->isCredit()
                 && ctype_digit($number)
             ) {
                 self::raiseNumberHighWater((int) $number);
@@ -1933,6 +1933,16 @@ class Proposal extends Model
     public function scopeInsurance($query)
     {
         return $query->byBusinessSectorSlug(self::INSURANCE_SECTOR_SLUG);
+    }
+
+    /**
+     * LF-100389 — «is it a credit process?», one answer beside isInsurance():
+     * the credit sector id the app has always keyed credit on
+     * (ProcessAssignmentService::SECTOR_CREDIT, numbering, assignment).
+     */
+    public function isCredit(): bool
+    {
+        return (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT;
     }
 
     public function isInsurance(): bool
