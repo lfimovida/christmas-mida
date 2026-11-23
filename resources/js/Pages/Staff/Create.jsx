@@ -158,8 +158,8 @@ export default function Create({
     return (
         <GenericResponsibilityLayout
             auth={auth}
-            headerTitle="Staff"
-            title="Criar user"
+            headerTitle="Equipa"
+            title="Criar utilizador"
         >
             <form onSubmit={submit}>
                 <div className="py-10">

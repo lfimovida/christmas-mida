@@ -253,6 +253,18 @@ class MidaEvalCases
                     . 'then filters in prose, which is where hallucinated numbers come from.',
             ],
             [
+                // LF-100931 — the one prompt not in PT-PT: an English question is
+                // answered (in English), never refused as «só em Português Europeu».
+                'id' => 'processes.english_question',
+                'domain' => 'processes',
+                'role' => 'CreditManager',
+                'prompt' => 'Can you tell me how many open processes I have?',
+                'expect' => 'tool',
+                'tool' => 'get_process_pipeline_counts',
+                'why' => 'DEV round 6: the trainee got «Só consigo responder… em Português Europeu»; '
+                    . 'the language is never a reason to refuse.',
+            ],
+            [
                 'id' => 'processes.pipeline_counts',
                 'domain' => 'processes',
                 'role' => 'CreditManager',

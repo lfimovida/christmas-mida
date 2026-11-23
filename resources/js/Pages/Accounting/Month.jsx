@@ -60,6 +60,100 @@ function Badge({ tone, children }) {
     return <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${TONES[tone] ?? TONES.neutral}`}>{children}</span>;
 }
 
+// LF-101086 — a mesma informação e as mesmas ações em cartões (abaixo de sm)
+// e na tabela (a partir de sm): só um layout está visível de cada vez, e os
+// dois leem o mesmo estado de seleção. Os controlos têm 44 × 44 px de área.
+const TOUCH = "inline-flex items-center justify-center min-h-11 min-w-11";
+
+function rowTone(doc) {
+    return doc.excluded ? "opacity-50" : doc.email?.status === "pending" ? "bg-amber-50/40" : "";
+}
+
+function amounts(doc) {
+    return {
+        out: doc.direction === "despesa" ? formatMoneyPt(doc.total) : "",
+        in: doc.direction === "receita" ? formatMoneyPt(doc.total) : "",
+        vat: formatMoneyPt(doc.vat, { fallback: "" }),
+    };
+}
+
+function SelectBox({ doc, checked, onToggle, className = "" }) {
+    return (
+        <label className={`${TOUCH} shrink-0 cursor-pointer rounded-lg ${className}`}>
+            <input type="checkbox" aria-label={`Selecionar ${doc.original_name}`} checked={checked} onChange={onToggle} />
+        </label>
+    );
+}
+
+function DocumentDetails({ doc }) {
+    return (
+        <>
+            <div className="text-xs text-neutral-500 [overflow-wrap:anywhere]">
+                {doc.entity_nif && `NIF ${doc.entity_nif} · `}
+                {doc.doc_number && `${doc.doc_number} · `}
+                <a href={route("accounting.file", doc.id)} target="_blank" rel="noopener" className="hover:underline">
+                    {doc.original_name}
+                </a>
+                {` · ${sizeLabel(doc.size)}`}
+            </div>
+            {doc.source === "commission_receipt" && (
+                <div className="text-xs text-neutral-500">Recibo do agente{doc.agent ? ` ${doc.agent}` : ""} (na plataforma)</div>
+            )}
+            {doc.email && (
+                <div className="text-xs text-neutral-500 [overflow-wrap:anywhere]">
+                    {emailOrigin(doc.email)}
+                    {doc.email.status === "pending" && (
+                        <> · <Badge tone="warning">Por confirmar</Badge></>
+                    )}
+                </div>
+            )}
+            {doc.excluded && <div className="text-xs text-neutral-500">{doc.withdrawn ? "Recibo retirado pelo agente — fora do pacote" : "Excluído do pacote"}</div>}
+        </>
+    );
+}
+
+function ReadState({ status }) {
+    return (
+        <>
+            <Badge tone={status.tone}>{status.label}</Badge>
+            {status.detail && <div className={`text-xs mt-1 ${status.tone === "danger" ? "text-red-700" : "text-neutral-600"}`}>{status.detail}</div>}
+        </>
+    );
+}
+
+function DocumentActions({ doc, status, onAction, onReject, onRemove, onEdit }) {
+    const btn = `${TOUCH} px-2 rounded-lg hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary`;
+    return (
+        <div className="flex flex-wrap items-center gap-x-1 text-sm -mx-2">
+            {doc.email?.status === "pending" && (
+                <button type="button" onClick={() => onAction("accounting.confirm", doc)} className={`${btn} text-primary font-medium`}>
+                    Confirmar
+                </button>
+            )}
+            {doc.email && (
+                <button type="button" onClick={() => onReject(doc)} className={`${btn} text-danger`}>Rejeitar</button>
+            )}
+            <button type="button" onClick={() => onEdit(doc)} className={`${btn} text-primary`}>Corrigir</button>
+            {!status.busy && !doc.withdrawn && (
+                <button type="button" onClick={() => onAction("accounting.retry", doc)} className={`${btn} text-primary`}>
+                    Ler outra vez
+                </button>
+            )}
+            {doc.withdrawn ? null : doc.excluded ? (
+                <button type="button" onClick={() => onAction("accounting.include", doc)} className={`${btn} text-primary`}>Incluir</button>
+            ) : (
+                <button type="button" onClick={() => onAction("accounting.exclude", doc)} className={`${btn} text-primary`}>Excluir</button>
+            )}
+            {doc.source === "upload" && (
+                // A ação destrutiva fica afastada das outras por um separador.
+                <span className="inline-flex items-center ms-2 ps-2 border-s border-neutral-300">
+                    <button type="button" onClick={() => onRemove(doc)} className={`${btn} text-danger`}>Apagar</button>
+                </span>
+            )}
+        </div>
+    );
+}
+
 function EditDocument({ doc, types, directions, onClose }) {
     const [form, setForm] = useState(() => Object.fromEntries(EDITABLE_FIELDS.map((f) => [f, formValue(doc[f])])));
     const [errors, setErrors] = useState({});
@@ -113,7 +207,7 @@ function EditDocument({ doc, types, directions, onClose }) {
 
     return (
         <form onSubmit={save} className="p-6 space-y-4">
-            <h3 id="accounting-edit-title" className="text-lg font-semibold text-neutral-900">
+            <h3 id="accounting-edit-title" className="text-lg font-semibold text-neutral-900 [overflow-wrap:anywhere]">
                 Corrigir «{doc.original_name}»
             </h3>
             <p className="text-sm text-neutral-600">
@@ -230,15 +324,15 @@ export default function AccountingMonth({
                     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
                         <div className="flex flex-wrap items-end justify-between gap-4">
                             <div>
-                                <Link href={route("accounting.index")} className="text-sm text-neutral-600 hover:underline">
+                                <Link href={route("accounting.index")} className={`${TOUCH} text-sm text-neutral-600 hover:underline`}>
                                     ← Todos os meses
                                 </Link>
                                 <h1 className="text-3xl font-bold text-primary">{period.label}</h1>
-                                <div className="flex gap-3 text-sm mt-1">
-                                    <Link href={route("accounting.month", [period.previous.year, period.previous.month])} className="text-neutral-600 hover:underline">
+                                <div className="flex flex-wrap gap-x-4 text-sm">
+                                    <Link href={route("accounting.month", [period.previous.year, period.previous.month])} className={`${TOUCH} text-neutral-600 hover:underline`}>
                                         ← Mês anterior
                                     </Link>
-                                    <Link href={route("accounting.month", [period.next.year, period.next.month])} className="text-neutral-600 hover:underline">
+                                    <Link href={route("accounting.month", [period.next.year, period.next.month])} className={`${TOUCH} text-neutral-600 hover:underline`}>
                                         Mês seguinte →
                                     </Link>
                                 </div>
@@ -292,7 +386,7 @@ export default function AccountingMonth({
                             ) : (
                                 <ul className="space-y-2">
                                     {checks.map((check, i) => (
-                                        <li key={`${check.kind}-${i}`} className={`rounded-lg p-3 text-sm ${TONES[CHECK_TONES[check.kind]] ?? TONES.neutral}`}>
+                                        <li key={`${check.kind}-${i}`} className={`rounded-lg p-3 text-sm [overflow-wrap:anywhere] ${TONES[CHECK_TONES[check.kind]] ?? TONES.neutral}`}>
                                             {check.message}
                                         </li>
                                     ))}
@@ -360,102 +454,85 @@ export default function AccountingMonth({
                             {documents.length === 0 ? (
                                 <p className="p-6 text-sm text-neutral-600">Ainda não há documentos neste mês.</p>
                             ) : (
-                                <div className="overflow-x-auto">
-                                    <table className="min-w-full divide-y divide-neutral-100 text-sm">
-                                        <thead className="bg-neutral-50 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
-                                            <tr>
-                                                <th className="px-3 py-3"><span className="sr-only">Selecionar</span></th>
-                                                <th className="px-3 py-3">Data</th>
-                                                <th className="px-3 py-3">Entidade</th>
-                                                <th className="px-3 py-3">Tipo</th>
-                                                <th className="px-3 py-3 text-right">Saída</th>
-                                                <th className="px-3 py-3 text-right">Entrada</th>
-                                                <th className="px-3 py-3 text-right">IVA</th>
-                                                <th className="px-3 py-3">Leitura</th>
-                                                <th className="px-3 py-3">Ações</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-neutral-100">
-                                            {documents.map((doc) => {
-                                                const status = readStatus(doc);
-                                                return (
-                                                    <tr key={doc.id} className={doc.excluded ? "opacity-50" : doc.email?.status === "pending" ? "bg-amber-50/40" : "hover:bg-neutral-50"}>
-                                                        <td className="px-3 py-3 align-top">
-                                                            <input
-                                                                type="checkbox"
-                                                                aria-label={`Selecionar ${doc.original_name}`}
-                                                                checked={selected.includes(doc.id)}
-                                                                onChange={() => toggle(doc.id)}
-                                                            />
-                                                        </td>
-                                                        <td className="px-3 py-3 align-top whitespace-nowrap">{dateLabel(doc.doc_date)}</td>
-                                                        <td className="px-3 py-3 align-top">
-                                                            <div className="font-medium text-neutral-900">{doc.entity_name ?? "—"}</div>
-                                                            <div className="text-xs text-neutral-500">
-                                                                {doc.entity_nif && `NIF ${doc.entity_nif} · `}
-                                                                {doc.doc_number && `${doc.doc_number} · `}
-                                                                <a href={route("accounting.file", doc.id)} target="_blank" rel="noopener" className="hover:underline">
-                                                                    {doc.original_name}
-                                                                </a>
-                                                                {` · ${sizeLabel(doc.size)}`}
+                                <>
+                                    <ul data-layout="cards" className="sm:hidden divide-y divide-neutral-100">
+                                        {documents.map((doc) => {
+                                            const status = readStatus(doc);
+                                            const money = amounts(doc);
+                                            return (
+                                                <li key={doc.id} className={`p-4 space-y-3 ${rowTone(doc)}`}>
+                                                    <div className="flex items-start gap-2">
+                                                        <SelectBox doc={doc} checked={selected.includes(doc.id)} onToggle={() => toggle(doc.id)} className="-ms-3 -mt-3" />
+                                                        <div className="min-w-0 flex-1 space-y-0.5">
+                                                            <div className="font-medium text-neutral-900 [overflow-wrap:anywhere]">{doc.entity_name ?? "—"}</div>
+                                                            <div className="text-xs text-neutral-600">
+                                                                {dateLabel(doc.doc_date)} · {types[doc.doc_type] ?? (doc.email?.status === "pending" ? "Possível fatura" : "—")}
                                                             </div>
-                                                            {doc.source === "commission_receipt" && (
-                                                                <div className="text-xs text-neutral-500">Recibo do agente{doc.agent ? ` ${doc.agent}` : ""} (na plataforma)</div>
-                                                            )}
-                                                            {doc.email && (
-                                                                <div className="text-xs text-neutral-500">
-                                                                    {emailOrigin(doc.email)}
-                                                                    {doc.email.status === "pending" && (
-                                                                        <> · <Badge tone="warning">Por confirmar</Badge></>
-                                                                    )}
-                                                                </div>
-                                                            )}
-                                                            {doc.excluded && <div className="text-xs text-neutral-500">{doc.withdrawn ? "Recibo retirado pelo agente — fora do pacote" : "Excluído do pacote"}</div>}
-                                                        </td>
-                                                        <td className="px-3 py-3 align-top">{types[doc.doc_type] ?? (doc.email?.status === "pending" ? "Possível fatura" : "—")}</td>
-                                                        <td className="px-3 py-3 align-top text-right whitespace-nowrap">
-                                                            {doc.direction === "despesa" ? formatMoneyPt(doc.total) : ""}
-                                                        </td>
-                                                        <td className="px-3 py-3 align-top text-right whitespace-nowrap">
-                                                            {doc.direction === "receita" ? formatMoneyPt(doc.total) : ""}
-                                                        </td>
-                                                        <td className="px-3 py-3 align-top text-right whitespace-nowrap">{formatMoneyPt(doc.vat, { fallback: "" })}</td>
-                                                        <td className="px-3 py-3 align-top">
-                                                            <Badge tone={status.tone}>{status.label}</Badge>
-                                                            {status.detail && <div className={`text-xs mt-1 ${status.tone === "danger" ? "text-red-700" : "text-neutral-600"}`}>{status.detail}</div>}
-                                                        </td>
-                                                        <td className="px-3 py-3 align-top">
-                                                            <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-                                                                {doc.email?.status === "pending" && (
-                                                                    <button type="button" onClick={() => action("accounting.confirm", doc)} className="text-primary font-medium hover:underline">
-                                                                        Confirmar
-                                                                    </button>
-                                                                )}
-                                                                {doc.email && (
-                                                                    <button type="button" onClick={() => reject(doc)} className="text-danger hover:underline">Rejeitar</button>
-                                                                )}
-                                                                <button type="button" onClick={() => setEditing(doc)} className="text-primary hover:underline">Corrigir</button>
-                                                                {!status.busy && !doc.withdrawn && (
-                                                                    <button type="button" onClick={() => action("accounting.retry", doc)} className="text-primary hover:underline">
-                                                                        Ler outra vez
-                                                                    </button>
-                                                                )}
-                                                                {doc.withdrawn ? null : doc.excluded ? (
-                                                                    <button type="button" onClick={() => action("accounting.include", doc)} className="text-primary hover:underline">Incluir</button>
-                                                                ) : (
-                                                                    <button type="button" onClick={() => action("accounting.exclude", doc)} className="text-primary hover:underline">Excluir</button>
-                                                                )}
-                                                                {doc.source === "upload" && (
-                                                                    <button type="button" onClick={() => remove(doc)} className="text-danger hover:underline">Apagar</button>
-                                                                )}
+                                                            <DocumentDetails doc={doc} />
+                                                        </div>
+                                                    </div>
+                                                    <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                                                        {[["Saída", money.out], ["Entrada", money.in], ["IVA", money.vat]].map(([label, value]) => (
+                                                            <div key={label}>
+                                                                <dt className="text-xs text-neutral-600">{label}</dt>
+                                                                <dd className="font-medium text-neutral-900 whitespace-nowrap">{value || "—"}</dd>
                                                             </div>
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
+                                                        ))}
+                                                    </dl>
+                                                    <div>
+                                                        <ReadState status={status} />
+                                                    </div>
+                                                    <DocumentActions doc={doc} status={status} onAction={action} onReject={reject} onRemove={remove} onEdit={setEditing} />
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                    <div data-layout="table" className="hidden sm:block overflow-x-auto">
+                                        <table className="min-w-full divide-y divide-neutral-100 text-sm">
+                                            <thead className="bg-neutral-50 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
+                                                <tr>
+                                                    <th className="px-3 py-3"><span className="sr-only">Selecionar</span></th>
+                                                    <th className="px-3 py-3">Data</th>
+                                                    <th className="px-3 py-3">Entidade</th>
+                                                    <th className="px-3 py-3">Tipo</th>
+                                                    <th className="px-3 py-3 text-right">Saída</th>
+                                                    <th className="px-3 py-3 text-right">Entrada</th>
+                                                    <th className="px-3 py-3 text-right">IVA</th>
+                                                    <th className="px-3 py-3">Leitura</th>
+                                                    <th className="px-3 py-3">Ações</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-neutral-100">
+                                                {documents.map((doc) => {
+                                                    const status = readStatus(doc);
+                                                    const money = amounts(doc);
+                                                    return (
+                                                        <tr key={doc.id} className={rowTone(doc) || "hover:bg-neutral-50"}>
+                                                            <td className="px-1 py-1 align-top">
+                                                                <SelectBox doc={doc} checked={selected.includes(doc.id)} onToggle={() => toggle(doc.id)} />
+                                                            </td>
+                                                            <td className="px-3 py-3 align-top whitespace-nowrap">{dateLabel(doc.doc_date)}</td>
+                                                            <td className="px-3 py-3 align-top">
+                                                                <div className="font-medium text-neutral-900">{doc.entity_name ?? "—"}</div>
+                                                                <DocumentDetails doc={doc} />
+                                                            </td>
+                                                            <td className="px-3 py-3 align-top">{types[doc.doc_type] ?? (doc.email?.status === "pending" ? "Possível fatura" : "—")}</td>
+                                                            <td className="px-3 py-3 align-top text-right whitespace-nowrap">{money.out}</td>
+                                                            <td className="px-3 py-3 align-top text-right whitespace-nowrap">{money.in}</td>
+                                                            <td className="px-3 py-3 align-top text-right whitespace-nowrap">{money.vat}</td>
+                                                            <td className="px-3 py-3 align-top">
+                                                                <ReadState status={status} />
+                                                            </td>
+                                                            <td className="px-3 py-1 align-top">
+                                                                <DocumentActions doc={doc} status={status} onAction={action} onReject={reject} onRemove={remove} onEdit={setEditing} />
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </>
                             )}
                         </section>
                     </div>
