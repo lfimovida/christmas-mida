@@ -492,6 +492,23 @@ return [
             'min_score' => (float) env('MIDA_KNOWLEDGE_MIN_SCORE', 0.25),
         ],
 
+        // LF-101135 — quando o Azure dos embeddings falha na PERGUNTA (timeout, 5xx,
+        // 429, sem configuração), as pesquisas da Mida (produtos, manual, documentos
+        // internos, DRE, ASF/BdP/IMPIC) podem cair para uma pesquisa por palavras
+        // sobre os mesmos excertos, com os mesmos filtros, em vez de darem erro.
+        // Desligado por omissão = o comportamento de sempre (erro / «nada encontrado»).
+        // A ingestão e a resposta automática aos tickets nunca usam isto.
+        'search_fallback' => [
+            'keyword' => filter_var(EnvDefault::get('MIDA_SEARCH_KEYWORD_FALLBACK', false), FILTER_VALIDATE_BOOL),
+            // Fração dos termos da pergunta que um excerto tem de conter (0-1).
+            'keyword_min_score' => (float) EnvDefault::get('MIDA_SEARCH_KEYWORD_MIN_SCORE', 0.5),
+            // Só a pergunta (nunca a ingestão): segundos por pedido e tentativas
+            // (429). Por omissão os de sempre; com o fallback ligado, valores baixos
+            // fazem a Mida responder logo por palavras em vez de esperar.
+            'query_timeout' => (int) EnvDefault::get('MIDA_EMBEDDINGS_QUERY_TIMEOUT', 60),
+            'query_attempts' => (int) EnvDefault::get('MIDA_EMBEDDINGS_QUERY_ATTEMPTS', 3),
+        ],
+
         // User-manual (how-to articles) retrieval tuning.
         'manual' => [
             'top_k' => (int) env('MIDA_MANUAL_TOP_K', 4),

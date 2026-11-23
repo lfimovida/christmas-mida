@@ -1150,6 +1150,7 @@ class MidaToolRegistry
                 return $this->fail('A origem da informação deixou de estar disponível.');
             }
 
+            MidaKeywordSearch::reset();
             $result = match ($name) {
                 'navigate_platform' => app(MidaNavigation::class)->resolve($args, $user),
                 'open_page' => app(MidaNavigation::class)->openPage($args, $user, $this),
@@ -1231,6 +1232,11 @@ class MidaToolRegistry
                 'forget' => $this->forgetFact($args, $user),
                 default => $this->fail("Ferramenta não implementada: {$name}"),
             };
+            // LF-101135 — the semantic search failed and the keyword path answered:
+            // the model is told so (less precise; it says the search was limited).
+            if (MidaKeywordSearch::takeUsed()) {
+                $result = MidaKeywordSearch::annotate($result);
+            }
 
             return $this->validateToolSources($name, $args, $result, $user, $before);
 

@@ -44,13 +44,22 @@ class MidaEmbedder
         return $vectors;
     }
 
-    /** Embed a single string, returning its vector. */
-    public function embedOne(string $input): array
+    /**
+     * Embed a single string, returning its vector. Only the searches call this
+     * (with the person's question; ingestion uses embed()), so it takes the
+     * query-only timeout and attempts (LF-101135, services.mida.search_fallback.
+     * query_*; the defaults are the 60 s and 3 attempts of embed()).
+     */
+    public function embedOne(#[SensitiveParameter] string $input): array
     {
-        return $this->embed([$input])[0] ?? [];
+        $settings = (array) config('services.mida.search_fallback', []);
+        $timeout = max(1, (int) ($settings['query_timeout'] ?? 60));
+        $attempts = max(1, (int) ($settings['query_attempts'] ?? self::MAX_ATTEMPTS));
+
+        return $this->embedBatch([$input], $timeout, $attempts)[0] ?? [];
     }
 
-    private function embedBatch(#[SensitiveParameter] array $batch): array
+    private function embedBatch(#[SensitiveParameter] array $batch, int $timeout = 60, int $maxAttempts = self::MAX_ATTEMPTS): array
     {
         $azure = config('services.mida.azure');
 
@@ -73,9 +82,9 @@ class MidaEmbedder
             $response = Http::withHeaders([
                 'api-key' => $azure['api_key'],
                 'Content-Type' => 'application/json',
-            ])->timeout(60)->post($url, ['input' => $batch]);
+            ])->timeout($timeout)->post($url, ['input' => $batch]);
 
-            if ($response->status() === 429 && $attempt < self::MAX_ATTEMPTS) {
+            if ($response->status() === 429 && $attempt < $maxAttempts) {
                 $retryAfter = (int) ($response->header('Retry-After') ?: ($attempt * 5));
                 usleep(max(1, $retryAfter) * 1_000_000);
 

@@ -41,17 +41,22 @@ class MidaExternalSearchService
             return [];
         }
 
-        $queryVector = $this->embedder->embedOne($query);
+        // LF-101135 — null: the Azure embeddings failed and the keyword path is on.
+        $queryVector = MidaKeywordSearch::queryVector($this->embedder, $query, $source);
         if ($source === 'impic' && ! MidaDataSource::isEnabled($source)) {
             return [];
         }
-        $queryNorm = $this->norm($queryVector);
+        $keyword = $queryVector === null;
+        $queryNorm = $keyword ? 1.0 : $this->norm($queryVector);
         if ($queryVector === [] || $queryNorm == 0.0) {
             return [];
         }
 
         $topK ??= (int) config('services.mida.external.top_k', 5);
         $minScore ??= (float) config('services.mida.external.min_score', 0.25);
+        if ($keyword) {
+            $minScore = MidaKeywordSearch::minScore();
+        }
 
         // LF-1818 — «Circular 02/IMPIC/2020» got the 2019/2025 texts: the 2020
         // circular's chunks never carry the year (heading «N.º 02/IMPIC/»), so
@@ -63,7 +68,7 @@ class MidaExternalSearchService
             ->whereHas('document', fn ($builder) => $builder->where('source', $source))
             ->whereNotNull('embedding')
             ->get()
-            ->map(function (MidaExternalDocumentChunk $chunk) use ($queryVector, $queryNorm, $named) {
+            ->map(function (MidaExternalDocumentChunk $chunk) use ($queryVector, $queryNorm, $named, $keyword, $query) {
                 $document = $chunk->document;
 
                 return [
@@ -76,8 +81,10 @@ class MidaExternalSearchService
                     'official_url' => $document?->official_url ?? '',
                     'heading' => $chunk->heading,
                     'excerpt' => $chunk->content,
-                    'score' => $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []),
-                ];
+                    'score' => $keyword
+                        ? MidaKeywordSearch::score($query, ($document?->title ?? '').' '.$chunk->heading.' '.$chunk->content)
+                        : $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []),
+                ] + ($keyword ? ['match' => MidaKeywordSearch::MATCH] : []);
             })
             ->filter(fn (array $result) => $result['identifier_match'] || $result['score'] >= $minScore)
             ->sortBy([['identifier_match', 'desc'], ['score', 'desc']])
