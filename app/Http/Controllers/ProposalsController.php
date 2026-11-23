@@ -2263,10 +2263,6 @@ class ProposalsController extends Controller
             // LF-1113 fase 1b — consentimentos por pessoa e auditoria das correções.
             // Explícito: a dev tem tabelas MyISAM, onde o cascade é um no-op.
             DB::table('insurance_rgpd_consents')->where('proposal_id', $proposal->id)->delete();
-            // LF-100389 phase 2 — the proposal's WhatsApp conversation, template
-            // sends included (the FK alone would orphan them with the client's
-            // number and text), with its meetings and recording consent.
-            \App\Services\TeamWhatsApp\TeamWhatsApp::forgetProposal((int) $proposal->id);
             DB::table('insurance_person_edits')->where('proposal_id', $proposal->id)->delete();
 
             // Delete proposal status history
@@ -2399,11 +2395,8 @@ class ProposalsController extends Controller
                 // Delete proposal status history
                 ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
 
-                // A conversa WhatsApp, como em ProcessManagementController::delete:
-                // a FK é nullOnDelete, e sem isto as linhas ficavam sem processo,
-                // com o telefone, o texto e — desde o LF-100371 — o caminho de um
-                // ficheiro do cliente que nenhum ecrã nem retirada voltaria a alcançar.
-                \App\Models\WhatsAppMessage::allSectors()->where('proposal_id', $proposal->id)->delete();
+                // A conversa WhatsApp (linhas e, depois do commit, os ficheiros)
+                // sai com o processo: Proposal::deleting → WhatsAppLedgerCleanup.
 
                 // The process emails (LF-100372): no foreign key either.
                 \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
@@ -2422,8 +2415,8 @@ class ProposalsController extends Controller
 
                 DB::commit();
 
-                // Os ficheiros da conversa (LF-100371), depois do commit.
-                \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+                // Os ficheiros da conversa (LF-100371) saem depois do commit pelo
+                // Proposal::deleting (WhatsAppLedgerCleanup).
                 \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
                 \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
                 \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);

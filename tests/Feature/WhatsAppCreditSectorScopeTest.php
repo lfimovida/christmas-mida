@@ -106,6 +106,55 @@ class WhatsAppCreditSectorScopeTest extends TestCase
         $this->assertSame('delivered', $row->fresh()->status);
     }
 
+    /**
+     * D (one cleanup on delete): both credit delete doors still remove every
+     * WhatsApp row of the process — transcription and media columns with
+     * them, whatever the row's sector — and its files, and nothing of a
+     * neighbour. Green before and after the cleanup moved to the model hook.
+     */
+    public function test_both_credit_deletes_still_remove_every_row_and_file_of_that_process_only(): void
+    {
+        $ceo = $this->makeWaUser('CEO');
+        foreach (['process.delete', 'proposal.delete-funding'] as $i => $route) {
+            [$proposal, $holder] = $this->makeWaProcess(number: (string) (9100 + $i));
+            [$other, $otherHolder] = $this->makeWaProcess(null, '913000000', 'Nova Aquisição', (string) (9200 + $i));
+            $mine = $this->storedMedia($proposal, $holder, 'bytes-' . $i, 'image/jpeg');
+            $mine->forceFill(['transcription' => 'o cliente disse', 'transcription_status' => 'done'])->save();
+            WhatsAppMessage::create(['sector' => WhatsAppMessage::SECTOR_INSURANCE, 'direction' => 'outbound', 'phone' => self::E164,
+                'body' => 'mesmo id, outro setor', 'status' => 'sent', 'proposal_id' => $proposal->id]);
+            $theirs = $this->storedMedia($other, $otherHolder, 'bytes-other-' . $i, 'image/jpeg');
+
+            $this->actingAs($ceo)->withHeaders(['Accept' => 'application/json'])->delete(route($route, $proposal->id))->assertOk();
+
+            $this->assertSame(0, WhatsAppMessage::allSectors()->where('proposal_id', $proposal->id)->count(), $route);
+            $this->assertSame(0, WhatsAppMessage::allSectors()->whereKey($mine->id)->count(), $route . ': no orphan with proposal_id nulled');
+            $this->assertSame([], \Illuminate\Support\Facades\Storage::disk('private')->allFiles('whatsapp/' . $proposal->id), $route);
+            $this->assertSame(1, WhatsAppMessage::whereKey($theirs->id)->count(), $route);
+            $this->assertTrue(\Illuminate\Support\Facades\Storage::disk('private')->exists($theirs->media_path), $route);
+        }
+    }
+
+    /** The files go only once the delete commits: a rolled-back delete keeps rows and files. */
+    public function test_a_rolled_back_delete_keeps_the_conversation_files(): void
+    {
+        [$proposal, $holder] = $this->makeWaProcess();
+        $mine = $this->storedMedia($proposal, $holder, 'bytes', 'image/jpeg');
+
+        try {
+            DB::transaction(function () use ($proposal) {
+                $proposal->delete();
+                throw new \RuntimeException('rollback');
+            });
+        } catch (\RuntimeException) {
+        }
+
+        $this->assertTrue(\Illuminate\Support\Facades\Storage::disk('private')->exists($mine->media_path));
+        $this->assertSame(1, WhatsAppMessage::whereKey($mine->id)->count());
+
+        Proposal::findOrFail($proposal->id)->delete();
+        $this->assertFalse(\Illuminate\Support\Facades\Storage::disk('private')->exists($mine->media_path), 'without a transaction they go at once');
+    }
+
     private function insuranceProposal(Proposal $like): Proposal
     {
         $sector = DB::table('business_sectors')->where('slug', 'insurances')->value('id')

@@ -266,6 +266,11 @@ class Proposal extends Model
         // one, and every link issued by number for the deleted process (emails,
         // notifications) opened somebody else's.
         static::deleting(function (Proposal $proposal) {
+            // LF-100389: the WhatsApp of the proposal (rows of every sector,
+            // the conversation files after the commit, an insurance proposal's
+            // meetings and recording consent), in one place for every delete.
+            \App\Services\WhatsAppLedgerCleanup::proposal($proposal);
+
             $number = (string) $proposal->number;
             if ((int) $proposal->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
                 && ctype_digit($number)

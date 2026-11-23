@@ -15085,14 +15085,10 @@ class ProcessManagementController extends Controller
                 // Delete proposal status history
                 ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
 
-                // Delete the WhatsApp ledger (LF-152). The foreign key is
-                // nullOnDelete, so without this the rows SURVIVE the process with
-                // proposal_id nulled — orphaned, unreachable through any screen
-                // (every reader keys on proposal_id) and never pruned, while still
-                // holding the client's phone number and a body snapshot carrying
-                // their name and a live tokenised signing/upload URL. This method
-                // exists to erase the process's data; the table was simply missed.
-                \App\Models\WhatsAppMessage::allSectors()->where('proposal_id', $proposal->id)->delete();
+                // The WhatsApp ledger (LF-152) goes with the process in
+                // Proposal::deleting (WhatsAppLedgerCleanup, LF-100389): the
+                // foreign key is nullOnDelete, so without it the rows would
+                // SURVIVE orphaned with the client's number, text and files.
 
                 // The process emails (LF-100372): same reason, no foreign key.
                 \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
@@ -15111,9 +15107,8 @@ class ProcessManagementController extends Controller
 
                 DB::commit();
 
-                // E os ficheiros da conversa (LF-100371), depois do commit: sem as
-                // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
-                \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+                // Os ficheiros da conversa (LF-100371) saem depois do commit pelo
+                // Proposal::deleting (WhatsAppLedgerCleanup).
                 \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
                 \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
                 \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);

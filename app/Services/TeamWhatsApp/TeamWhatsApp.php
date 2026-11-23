@@ -633,54 +633,6 @@ final class TeamWhatsApp
         ]);
     }
 
-    /**
-     * Apaga a conversa de uma apólice sem proposta / de um processo que deixou
-     * de existir. A policy with a proposal keeps nothing here: its messages
-     * belong to the proposal and stay with it (Ricardo, 23/11/2026).
-     */
-    public static function forgetSubject(string $subjectType, int $subjectId): int
-    {
-        TeamMeetings::forgetSubject($subjectType, $subjectId);
-
-        return WhatsAppMessage::allSectors()->where('subject_type', $subjectType)->where('subject_id', $subjectId)->delete();
-    }
-
-    /**
-     * A policy is deleted. Without a proposal its conversation goes with it.
-     * With one, the conversation is the proposal's and stays (Ricardo,
-     * 23/11/2026): what is still keyed on the policy (phase-1 messages,
-     * meetings, the recording consent) moves to the proposal, so the proposal
-     * page keeps showing it and the client is not asked for consent again.
-     */
-    public static function forgetPolicy(Policy $policy): void
-    {
-        $proposal = $policy->proposal_id
-            ? Proposal::query()->whereKey($policy->proposal_id)->insurance()->first()
-            : null;
-        if ($proposal === null) {
-            self::forgetSubject(self::SUBJECT_POLICY, (int) $policy->id);
-
-            return;
-        }
-
-        WhatsAppMessage::allSectors()->where('subject_type', self::SUBJECT_POLICY)->where('subject_id', $policy->id)
-            ->update(['proposal_id' => $proposal->id, 'subject_type' => null, 'subject_id' => null]);
-        TeamMeetings::handOver(self::SUBJECT_POLICY, (int) $policy->id, self::SUBJECT_PROPOSAL, (int) $proposal->id);
-    }
-
-    /**
-     * An insurance proposal is deleted: every WhatsApp message of it goes —
-     * the panel's and the template sends («proposta recebida», «apólice
-     * emitida»), which the foreign key alone would only orphan with the
-     * client's number and text — with its meetings and recording consent.
-     */
-    public static function forgetProposal(int $proposalId): int
-    {
-        TeamMeetings::forgetSubject(self::SUBJECT_PROPOSAL, $proposalId);
-
-        return WhatsAppMessage::allSectors()->where('proposal_id', $proposalId)->delete();
-    }
-
     /** +351 912 345 678 → +351 9•• ••• 678 */
     public static function masked(string $e164): string
     {

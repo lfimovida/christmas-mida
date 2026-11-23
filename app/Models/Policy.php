@@ -15,7 +15,7 @@ class Policy extends Model
         // With a proposal the conversation is the proposal's and stays with it
         // (what was keyed on the policy moves to the proposal).
         static::deleted(function (Policy $policy) {
-            \App\Services\TeamWhatsApp\TeamWhatsApp::forgetPolicy($policy);
+            \App\Services\WhatsAppLedgerCleanup::policy($policy);
             // LF-1773 — the log of emails to the client goes with the policy
             // (no FK: policies is MyISAM on dev/prod).
             InsuranceClientEmailLog::where('policy_id', $policy->id)->delete();
