@@ -1070,6 +1070,20 @@ return [
             'quality' => EnvDefault::get('MARKETING_STUDIO_IMAGE_QUALITY', 'medium'),
             'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_TIMEOUT', 240),
         ],
+        // LF-101136 — segunda via, usada só quando a primeira não responde
+        // (ligação/tempo, 429, 5xx). Outro deployment Azure com a mesma API de
+        // imagens (generations/edits). Deployment vazio = sem segunda via (hoje).
+        'image_fallback' => [
+            'endpoint' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_ENDPOINT', ''),
+            'api_key' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_API_KEY', ''),
+            'deployment' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_DEPLOYMENT', ''),
+            'api_version' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_API_VERSION', '2025-04-01-preview'),
+            // Vazio = não se envia `quality` (um modelo que não a conhece).
+            'quality' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_QUALITY', ''),
+            'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_TIMEOUT', 120),
+            // Imagens por pedido (1-4); menos do que as pedidas é aceite.
+            'max_n' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_MAX_N', 1),
+        ],
         // Estimativa por imagem (EUR), por qualidade e formato do pedido
         // (square = 1024x1024; portrait = 1024x1536). Arredondada para cima a
         // partir do preço público do gpt-image-1 em USD; serve o teto global de

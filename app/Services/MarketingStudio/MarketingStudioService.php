@@ -167,7 +167,10 @@ TXT;
 
         // Só alarga um limite que já existe (pedido web). Sem limite (CLI, testes, worker)
         // não se impõe um: 300 s depois o processo inteiro morreria a meio de outra coisa.
-        ExecutionTime::extendExisting(max(300, (int) config('services.marketing_studio.image.timeout') + 60));
+        // LF-101136: com a segunda via, o pior caso é a primeira esgotar o tempo e a segunda também.
+        $timeout = (int) config('services.marketing_studio.image.timeout')
+            + ($this->generator instanceof FallbackImageGenerator ? (int) config('services.marketing_studio.image_fallback.timeout') : 0);
+        ExecutionTime::extendExisting(max(300, $timeout + 60));
 
         $row = MarketingStudioGeneration::with('house.images')->find($id);
         if (! $row) {
@@ -181,6 +184,13 @@ TXT;
             $format = MarketingStudioGeneration::FORMATS[$row->format];
             $references = $this->references($row);
             $images = $this->generator->generate($this->prompt($row), $row->variations, $format['size'], $references);
+            // LF-101136: desenhado pela segunda via = o histórico e a marca «gerado
+            // por IA» no PNG nomeiam o modelo que de facto desenhou.
+            if ($this->generator instanceof FallbackImageGenerator && filled($this->generator->lastModel())
+                && $this->generator->lastModel() !== $row->model) {
+                $row->model = $this->generator->lastModel();
+                MarketingStudioGeneration::whereKey($id)->where('generation', $generation)->update(['model' => $row->model]);
+            }
 
             // Só imagens a sério e no máximo as pedidas: um modelo que devolva
             // lixo ou a mais não enche o disco nem a quota (revisão do #795).

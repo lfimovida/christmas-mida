@@ -87,10 +87,22 @@ class AppServiceProvider extends ServiceProvider
         );
 
         // LF-1558 — o Estúdio de Marketing desenha pelo Azure OpenAI; os testes
-        // ligam um falso a este contrato.
+        // ligam um falso a este contrato. LF-101136: com uma segunda via
+        // configurada (MARKETING_STUDIO_IMAGE_FALLBACK_DEPLOYMENT) passa por ela
+        // quando a primeira não responde; sem ela, o mesmo de sempre.
         $this->app->bind(
             \App\Services\MarketingStudio\Contracts\ImageGenerator::class,
-            \App\Services\MarketingStudio\AzureOpenAIImageGenerator::class
+            function () {
+                $primary = new \App\Services\MarketingStudio\AzureOpenAIImageGenerator;
+                if (! filled(config('services.marketing_studio.image_fallback.deployment'))) {
+                    return $primary;
+                }
+
+                return new \App\Services\MarketingStudio\FallbackImageGenerator(
+                    $primary,
+                    new \App\Services\MarketingStudio\AzureOpenAIImageGenerator('services.marketing_studio.image_fallback'),
+                );
+            }
         );
 
         // Ticket decisions require JSON, with no fallback request or automatic retry.
