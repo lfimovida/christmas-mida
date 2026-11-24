@@ -97,8 +97,9 @@ final class MidaRealtimeSession
      * LF-1953 part 3 (André 23/11) — the preview is on the person's screen with a «Confirmar»
      * button (the written path of the conversation executes it); a spoken «sim» never does.
      */
-    public const VOICE_TAP_NOTICE = 'Pré-visualização apenas: nada foi alterado. A ação %s está no ecrã da pessoa com um botão «Confirmar». '
-        .'Diga-lhe, numa frase curta, o que ficaria feito e que, para o executar, toque em «Confirmar %s» no ecrã (ou escreva «confirmo %s»). Por voz a Mida nunca executa ações: um «sim» falado não confirma.';
+    public const VOICE_TAP_NOTICE = 'Pré-visualização apenas: nada foi alterado. A ação %s está no ecrã com um botão «Confirmar». '
+        .'Fale diretamente com quem está a ouvir, numa frase curta: diga o que ficaria feito e termine com «Para executar, toque em Confirmar %s no ecrã, ou escreva confirmo %s.» '
+        .'Nunca fale dela na terceira pessoa («a pessoa deve confirmar»). Por voz a Mida nunca executa ações: um «sim» falado não confirma.';
 
     /** LF-1953 (André 23/11: «she sounds verbose») — falado é ainda mais curto que escrito. */
     public const VOICE_BREVITY_RULE = 'Fale no máximo 2 frases curtas por resposta: diga primeiro o número ou o dado pedido, sem introdução nem resumo; nunca leia listas inteiras em voz alta (diga o total e os 2 ou 3 primeiros, e pergunte se quer mais); nunca leia links. '

@@ -3897,9 +3897,14 @@ class MidaToolRegistry
         }
 
         if ($this->isDryRun($args)) {
+            // LF-1953 (fran-int): the card showed «ProcessNoteAddedNotification» and «2026-11-20
+            // 10:01:38»; the bell's own title (BaseNotification::toArray) and a pt-PT date instead.
+            $title = is_array($notification->data) && is_string($notification->data['title'] ?? null) && trim($notification->data['title']) !== ''
+                ? trim($notification->data['title']) : 'Notificação';
+
             return $this->preview('mark_notification_read', [
-                'notificação' => class_basename($notification->type),
-                'data' => optional($notification->created_at)->toDateTimeString(),
+                'notificação' => $title,
+                'data' => optional($notification->created_at)->timezone('Europe/Lisbon')?->format('d/m/Y H:i'),
             ]);
         }
 

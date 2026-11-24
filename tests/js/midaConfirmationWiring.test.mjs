@@ -16,7 +16,7 @@ const widget = readFileSync(join(root, 'resources/js/Components/Mida/MidaWidget.
 const inline = readFileSync(join(root, 'resources/js/Components/Mida/MidaInlinePanel.jsx'), 'utf8');
 
 test('action references come from the server-rendered block only', () => {
-    const block = 'Quer que adicione?\n\n**Ação por confirmar (M-AB12): Adicionar nota ao processo**\n- Nota: x\nNada foi alterado. Para executar, toque em «Confirmar» ou escreva «confirmo M-AB12».';
+    const block = 'Quer que adicione?\n\n**Ação por confirmar (M-AB12): Adicionar nota ao processo**\n- Nota: x\n\nNada foi alterado. Para executar, toque em «Confirmar» ou escreva «confirmo M-AB12».';
     assert.deepEqual(actionReferences(block), ['M-AB12']);
     assert.deepEqual(actionReferences('responda «confirmo M-ZZ99»'), []);
     assert.deepEqual(actionReferences(null), []);

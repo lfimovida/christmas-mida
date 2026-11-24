@@ -405,6 +405,64 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->assertSame(2, $user->fresh()->unreadNotifications()->count(), 'a used confirmation runs nothing');
     }
 
+    /**
+     * Francisco's fran-int run (M-964J): a voice preview of ONE notification, then «confirmo M-XXXX»
+     * typed. The block holds no notification id, so the model could not rebuild the call («Não
+     * tenho aqui o detalhe da ação pendente»). The turn now carries the exact call to make.
+     */
+    public function test_a_typed_confirmation_of_a_one_notification_voice_preview_gets_the_exact_call(): void
+    {
+        $user = $this->staff('FinancialDirector', 'rt-typed@synthetic.test');
+        $id = (string) Str::uuid();
+        DB::table('notifications')->insert(['id' => $id, 'type' => \App\Notifications\ProcessNoteAddedNotification::class,
+            'notifiable_type' => $user->getMorphClass(), 'notifiable_id' => $user->id,
+            'data' => json_encode(['title' => 'Nova nota no processo de financiamento #12']), 'read_at' => null,
+            'created_at' => '2026-11-20 10:01:38', 'updated_at' => now()]);
+        $conversation = \App\Models\MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $sid = MidaRealtimeSession::markSession($user);
+        $json = $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
+            'name' => 'mark_notification_read', 'arguments' => json_encode(['notification_id' => $id]),
+            'session_id' => $sid, 'call_id' => 'call_one', 'conversation_id' => $conversation->id,
+        ])->assertOk()->assertJsonPath('write_preview', true)->json();
+        $reference = $json['action']['reference'];
+        // LOWs: the bell's title and a pt-PT date, never the class name or a raw timestamp.
+        $this->assertStringContainsString('Nova nota no processo de financiamento #12', $json['action']['content']);
+        $this->assertStringContainsString('20/11/2026', $json['action']['content']);
+        $this->assertStringNotContainsString('ProcessNoteAddedNotification', $json['action']['content']);
+        $this->assertStringContainsString("\n\nNada foi alterado.", $json['action']['content']);
+
+        $provider = new \Tests\Fixtures\MidaFakeProvider;
+        $this->app->instance(\App\Services\Mida\Contracts\MidaProvider::class, $provider);
+        $provider->willCallTool('mark_notification_read', ['notification_id' => $id, 'dry_run' => false], 'call_typed')->willAnswer('FEITO');
+        app(\App\Services\Mida\MidaChatService::class)->send($conversation->fresh(), $user, 'confirmo '.$reference);
+
+        $hint = collect($provider->messagesWithRole('system', 0))->pluck('content')->first(fn ($c) => str_contains((string) $c, 'confirmou a ação '.$reference));
+        $this->assertNotNull($hint, 'the model is told which call the confirmed preview was issued for');
+        $this->assertStringContainsString('mark_notification_read', $hint);
+        $this->assertStringContainsString($id, $hint);
+        $this->assertNotNull(DB::table('notifications')->where('id', $id)->value('read_at'), 'the typed confirmation executes');
+    }
+
+    public function test_no_call_hint_for_speech_another_reference_or_a_cancelled_preview(): void
+    {
+        [$user, $conversation, $json] = $this->voicePreviewInConversation();
+        $reference = $json['action']['reference'];
+        $provider = new \Tests\Fixtures\MidaFakeProvider;
+        $this->app->instance(\App\Services\Mida\Contracts\MidaProvider::class, $provider);
+        $provider->alwaysAnswers('X');
+        $chat = app(\App\Services\Mida\MidaChatService::class);
+        $this->actingAs($user);
+        $hinted = fn (int $turn) => collect($provider->messagesWithRole('system', $turn))->contains(fn ($m) => str_contains((string) ($m['content'] ?? $m), 'confirmou a ação'));
+
+        $chat->send($conversation->fresh(), $user, 'confirmo '.$reference, ['voice' => true]);
+        $this->assertFalse($hinted(0), 'speech never gets it');
+        $chat->send($conversation->fresh(), $user, 'confirmo M-ZZZZ');
+        $this->assertFalse($hinted(1), 'not a pending reference');
+        $chat->send($conversation->fresh(), $user, 'afinal não, deixa estar');   // cancels the pending action
+        $chat->send($conversation->fresh(), $user, 'confirmo '.$reference);
+        $this->assertFalse($hinted($provider->turns() - 1), 'a cancelled preview gives nothing');
+    }
+
     public function test_a_voice_tool_call_into_someone_elses_conversation_is_refused_and_registers_nothing(): void
     {
         $user = $this->staff('FinancialDirector', 'rt-tap-a@synthetic.test');

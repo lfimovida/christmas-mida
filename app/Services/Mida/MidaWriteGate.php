@@ -3,6 +3,8 @@
 namespace App\Services\Mida;
 
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -201,8 +203,51 @@ final class MidaWriteGate
 
             return $id;
         }));
+        // LF-1953 (Francisco's fran-int run, M-964J): only the arguments' hash is stored, so a
+        // typed «confirmo M-XXXX» relied on the model rebuilding the call from the block, and a
+        // block without the record id (one notification: type + date) cannot give it back.
+        // The exact call is kept, encrypted, for the preview's life (confirmationHint()).
+        Cache::put(self::ARGS_KEY.$id, Crypt::encryptString(json_encode(['tool' => $tool,
+            'args' => array_filter($args, static fn ($key) => ! is_string($key) || (! str_starts_with($key, '_') && $key !== 'dry_run'), ARRAY_FILTER_USE_KEY)],
+            JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)), now()->addMinutes(self::TTL_MINUTES));
 
         return ['id' => $id, 'reference' => $reference, 'block' => $block];
+    }
+
+    private const ARGS_KEY = 'mida.write_action.args.';
+
+    /**
+     * LF-1953 — the person typed (or tapped) «confirmo M-XXXX» for ONE action that is shown,
+     * pending and unexpired in this conversation: the model is told the exact call the preview
+     * was issued for, so it does not have to rebuild it from the block (a voice preview's
+     * block is all the history holds). authorize() still checks the reference, the
+     * arguments' hash, the source and that the block is visible: the note grants nothing.
+     */
+    public function confirmationHint(#[SensitiveParameter] string $userText, User $user, int $conversationId): ?string
+    {
+        $references = MidaConfirmation::parse($userText);
+        if ($references === null || count($references) !== 1 || ! $this->available()) {
+            return null;
+        }
+        $action = DB::table('mida_write_actions')->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
+            ->where('reference', $references[0])->whereNotNull('presented_at')->whereNull('consumed_at')
+            ->whereNull('superseded_at')->where('expires_at', '>', now())->first();
+        $stored = $action === null ? null : Cache::get(self::ARGS_KEY.$action->id);
+        if (! is_string($stored)) {
+            return null;
+        }
+        try {
+            $call = json_decode(Crypt::decryptString($stored), true, 512, JSON_THROW_ON_ERROR);
+        } catch (\Throwable) {
+            return null;
+        }
+        if (! is_array($call) || ($call['tool'] ?? null) !== $action->tool || ! is_array($call['args'] ?? null)) {
+            return null;
+        }
+
+        return 'O utilizador confirmou a ação '.$action->reference.'. Para a executar, chame agora a ferramenta '.$action->tool
+            .' exatamente com estes argumentos e dry_run=false, sem mudar nenhum: '
+            .json_encode($call['args'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).'. Não peça outra confirmação.';
     }
 
     /**
@@ -252,6 +297,9 @@ final class MidaWriteGate
                 : (is_scalar($value) ? (string) $value : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
             $lines[] = '- '.$label.': '.preg_replace('/\s*\R\s*/u', ' ', $text);
         }
+        // fran-int (#1657/#1663): after the field list a single newline glued this line to the last
+        // bullet in the widget's Markdown; a blank line makes it its own paragraph.
+        $lines[] = '';
         $lines[] = 'Nada foi alterado. Para executar, toque em «Confirmar» ou escreva «confirmo '.$reference.'».';
 
         return implode("\n", $lines);
@@ -576,6 +624,9 @@ final class MidaWriteGate
             return 0;
         }
         DB::table('mida_write_action_targets')->whereIn('action_id', $ids)->delete();
+        foreach ($ids as $id) {
+            Cache::forget(self::ARGS_KEY.$id);   // a withdrawal purge takes the kept call with it
+        }
 
         return DB::table('mida_write_actions')->whereIn('id', $ids)->delete();
     }
