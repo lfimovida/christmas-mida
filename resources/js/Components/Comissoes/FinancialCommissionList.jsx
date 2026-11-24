@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
 import { apiUrl } from '@/Utils/apiUrl';
+import { serverErrorMessage } from '@/lib/serverErrorMessage';
 import { cn } from '@/lib/utils';
 import { fieldClass } from '@/lib/fieldStyles';
 import { autoOpenIds, isCommissionOpen, setAllOverrides, toggleOverride } from '@/lib/commissionCollapse';
@@ -186,7 +187,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
             }
         } catch (error) {
             handleToast({
-                message: error.message || 'Erro ao marcar comissões como pagas',
+                message: serverErrorMessage(error, 'Erro ao marcar comissões como pagas.'),
                 type: 'error',
             });
         } finally {
@@ -658,8 +659,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                                                 throw new Error(result.message);
                                                             }
                                                         } catch (error) {
-                                                            const msg = error.response?.data?.message || error.message;
-                                                            handleToast({ message: msg, type: 'error' });
+                                                            handleToast({ message: serverErrorMessage(error, 'Erro ao marcar a comissão como paga.'), type: 'error' });
                                                         }
                                                     }}
                                                 >
@@ -684,8 +684,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                                                 throw new Error(result.message);
                                                             }
                                                         } catch (error) {
-                                                            const msg = error.response?.data?.message || error.message;
-                                                            handleToast({ message: msg, type: 'error' });
+                                                            handleToast({ message: serverErrorMessage(error, 'Erro ao reverter a comissão.'), type: 'error' });
                                                         }
                                                     }}
                                                 >

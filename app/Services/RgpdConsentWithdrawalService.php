@@ -83,10 +83,11 @@ class RgpdConsentWithdrawalService
      * controller can present friendly messages instead of 500s.
      * An enclosing caller must commit its transaction before reporting this result.
      */
-    public static function withdraw(ProposalRgpdConsent $consent, string $confirmedNif, Request $request): string
+    public static function withdraw(ProposalRgpdConsent $consent, string $confirmedNif, Request $request, ?string $expectedToken = null): string
     {
         // A failed primary transaction can leave the caller's model dirty in memory.
         $consent->refresh();
+        self::assertCurrentPublicToken($consent, $expectedToken);
         // Um co-titular que não foi quem retirou: a retirada do outro já
         // anonimizou a linha dele (nome «Removido», NIF a NULL). Sem este
         // ramo, o confronto de NIF abaixo comparava com NULL e acusava-o de
@@ -104,17 +105,20 @@ class RgpdConsentWithdrawalService
             return self::RESULT_NIF_MISMATCH;
         }
 
-        return self::withdrawConfirmed($consent, $request);
+        return self::withdrawConfirmed($consent, $request, $expectedToken);
     }
 
     /**
      * LF-100642: a retirada depois de a identidade estar confirmada — pelo
      * código de uso único (RgpdWithdrawalCode) ou pelo NIF em withdraw(). Quem
      * chama é que responde por essa confirmação.
+     * LF-100646: quem vem de um link público passa o token desse link; se uma
+     * correção de email o rodou entretanto, a retirada não acontece (404).
      */
-    public static function withdrawConfirmed(ProposalRgpdConsent $consent, Request $request): string
+    public static function withdrawConfirmed(ProposalRgpdConsent $consent, Request $request, ?string $expectedToken = null): string
     {
         $consent->refresh();
+        self::assertCurrentPublicToken($consent, $expectedToken);
         if ($consent->isRejected() || self::isAnonymised($consent)) {
             return self::hasPendingErasure((int) $consent->proposal_id) ? self::RESULT_PENDING_ERASURE : self::RESULT_ALREADY_WITHDRAWN;
         }
@@ -125,7 +129,7 @@ class RgpdConsentWithdrawalService
             // Legal retention (AML 7y, fiscal 10y) wins over RGPD Art. 17, so
             // nothing is erased. What rested on consent alone still stops
             // (LF-252, André 26/10): marketing, WhatsApp and the Mida.
-            return self::withdrawPartially($consent, $proposal);
+            return self::withdrawPartially($consent, $proposal, $expectedToken);
         }
 
         // Snapshot identity + bank-simulations flag BEFORE the transaction so
@@ -133,7 +137,9 @@ class RgpdConsentWithdrawalService
         // and tell them whether to chase the banks.
         $context = [
             'client_name' => $consent->client_name,
-            'client_email' => $consent->client_email,
+            // LF-100646: the holder's address today; a corrected email leaves
+            // the snapshot pointing at the old mailbox.
+            'client_email' => $consent->currentEmail(),
             // LF-252: the bank notice names the titular the way the bank knows
             // him; the tx anonymises both, so they are captured here.
             'client_nif' => $consent->client_nif,
@@ -159,20 +165,21 @@ class RgpdConsentWithdrawalService
                     ->whereNull('rejected_at')
                     ->whereNull('superseded_at')
                     ->where('id', '!=', $consent->id)
-                    ->get(['client_email', 'client_name'])
-                    ->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])
+                    ->get(['account_holder_id', 'client_email', 'client_name'])
+                    ->map(fn ($c) => ['email' => $c->currentEmail(), 'name' => $c->client_name])
                     ->all()
                 : [],
         ];
 
         // The primary transaction records the legal decision and its recoverable
         // cleanup intent before any auxiliary connection or advisory lock is used.
-        $recorded = DB::transaction(function () use ($proposal, $consent, $request): bool {
+        $recorded = DB::transaction(function () use ($proposal, $consent, $request, $expectedToken): bool {
             if ($proposal) {
                 $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->firstOrFail();
                 $proposal->setRawAttributes($locked->getAttributes(), true);
             }
             $consent->refresh();
+            self::assertCurrentPublicToken($consent, $expectedToken);
             if ($consent->isRejected() || self::isAnonymised($consent)
                 || ($proposal && self::hasPendingErasure((int) $proposal->id))) {
                 return false;
@@ -354,6 +361,7 @@ class RgpdConsentWithdrawalService
         self::purgeDocuments($proposal);
         self::purgeFines($proposal);
         self::deleteBankSendDrafts($proposal);
+        self::deleteAgendaEntries($proposal);
         self::purgeClientReport($proposal);
         self::anonymiseProcessFreeText($proposal);
         self::anonymiseOriginatingLeads($proposal);
@@ -833,6 +841,27 @@ class RgpdConsentWithdrawalService
     }
 
     /**
+     * LF-1712 — as entradas de agenda ligadas ao processo e às leads que o
+     * originaram (as mesmas que o anonymiseOriginatingLeads() anonimiza): o
+     * título é escrito pela equipa e pode nomear o cliente. Apagadas (não
+     * anonimizadas): uma reunião sem o registo não tem valor.
+     */
+    private static function deleteAgendaEntries(?Proposal $proposal): void
+    {
+        if (! $proposal) {
+            return;
+        }
+
+        $leadIds = \App\Models\Lead::where('proposal_id', $proposal->id)->pluck('id');
+        \App\Models\AgendaEntry::where(function ($q) use ($proposal, $leadIds) {
+            $q->where(fn ($p) => $p->where('subject_type', 'processo')->where('subject_id', $proposal->id));
+            if ($leadIds->isNotEmpty()) {
+                $q->orWhere(fn ($l) => $l->where('subject_type', 'lead')->whereIn('subject_id', $leadIds->all()));
+            }
+        })->delete();
+    }
+
+    /**
      * The client report (LF-1158) — the most sensitive text in the process.
      *
      * `body` is what the Gestora de Crédito writes to the client about their
@@ -938,9 +967,36 @@ class RgpdConsentWithdrawalService
             return;
         }
 
-        $leads = \App\Models\Lead::where('proposal_id', $proposal->id)->get(['id', 'real_estate_lead_id']);
+        $leads = \App\Models\Lead::where('proposal_id', $proposal->id)->get(['id', 'name', 'email', 'phone', 'real_estate_lead_id']);
         if ($leads->isEmpty()) {
             return;
+        }
+
+        // LF-100644, revisão #80 — o pedido ligado à lead pode ser de outra
+        // pessoa (o dedupe liga-o por um contacto partilhado): só sai se for da
+        // pessoa da lead (RealEstateLead::isPersonOfLead), comparado ANTES de a
+        // lead ser anonimizada aqui em baixo. Os outros ficam e vão para o log.
+        $inquiries = [];
+        $review = [];
+        foreach ($leads->whereNotNull('real_estate_lead_id') as $lead) {
+            $row = DB::table('real_estate_leads')->where('id', $lead->real_estate_lead_id)
+                ->where(fn ($q) => $q->whereNotNull('name')->orWhereNotNull('email')->orWhereNotNull('phone')
+                    ->orWhereNotNull('notes')->orWhereNotNull('ip_address')->orWhereNotNull('user_agent'))
+                ->first(['id', 'name', 'email', 'phone']);
+            if (! $row) {
+                continue;
+            }
+            if (\App\Models\RealEstateLead::isPersonOfLead($row, $lead, mb_strtolower(trim((string) $lead->email)), \App\Models\Lead::normalisePhone($lead->phone), linked: true)) {
+                $inquiries[] = (int) $row->id;
+            } else {
+                $review[] = (int) $row->id;
+            }
+        }
+        if ($review !== []) {
+            Log::warning('LF-100644: pedidos imobiliários ligados às leads do processo retirado ficaram por confirmar (a identidade não está provada)', [
+                'proposal_id' => $proposal->id,
+                'real_estate_lead_ids' => $review,
+            ]);
         }
 
         DB::table('leads')
@@ -1023,8 +1079,7 @@ class RgpdConsentWithdrawalService
             DB::table('simulations')->whereIn('id', $simulationIds->all())->delete();
         }
 
-        $inquiries = $leads->pluck('real_estate_lead_id')->filter()->values();
-        if ($inquiries->isNotEmpty()) {
+        if ($inquiries !== []) {
             DB::table('real_estate_leads')
                 ->whereIn('id', $inquiries)
                 ->update([
@@ -1034,6 +1089,9 @@ class RgpdConsentWithdrawalService
                     'notes' => null,
                     'ip_address' => null,
                     'user_agent' => null,
+                    // Revisão 17/11 (#916) — como no apagamento da lead: a marca e
+                    // os nulos no mesmo UPDATE, o trigger não deixa repô-los.
+                    'erased_at' => now(),
                     'updated_at' => now(),
                 ]);
         }
@@ -1124,10 +1182,29 @@ class RgpdConsentWithdrawalService
     {
         return \App\Services\Mida\MidaPrivateQueries::run(function () use ($proposal, $holder): array {
             [$numbers, $names] = self::midaSearchTerms($proposal, null);
+            // LF-101119: what tells these people from a namesake in a Mida tool call.
+            $people = collect($proposal->proposalDetails?->accountHolders ?? []);
+            $identifiers = $people->flatMap(fn ($person) => [$person->nif, $person->email, $person->phone_number])
+                ->merge($proposal->proposalRgpdConsents()->get(['client_nif', 'client_email'])->flatMap(fn ($c) => [$c->client_nif, $c->client_email]));
+            // LF-101144: each person's own NIFs, the consent's (taken at signing) too, so a
+            // NIF corrected since still counts as theirs; a person with none proves nothing.
+            $consents = $proposal->proposalRgpdConsents()->get(['account_holder_id', 'client_nif', 'client_email']);
+            $belongs = fn ($consent, $person) => (int) $consent->account_holder_id === (int) $person->id
+                || ($consent->account_holder_id === null && $consent->client_email !== null && mb_strtolower((string) $consent->client_email) === mb_strtolower((string) $person->email));
+            $nifsOf = fn ($person) => array_merge([$person->nif], $consents->filter(fn ($c) => $belongs($c, $person))->pluck('client_nif')->all());
+            $personNifs = $people->map($nifsOf)->values()->all();
+            // A consent of nobody on the process now (holder removed) is a person of its own.
+            foreach ($consents->reject(fn ($c) => $people->contains(fn ($person) => $belongs($c, $person))) as $consent) {
+                $personNifs[] = [$consent->client_nif];
+            }
             if ($holder) {
                 $name = trim(preg_replace('/\s+/u', ' ', (string) $holder->name));
                 $names = count(explode(' ', $name)) >= 2 ? [$name] : [];
+                $identifiers = collect([$holder->nif, $holder->email, $holder->phone_number]);
+                $personNifs = [$nifsOf($holder)];
             }
+            $personNifs = array_map(fn ($nifs) => array_values(array_filter($nifs, fn ($nif) => trim((string) $nif) !== '' && $nif !== self::PURGED_PLACEHOLDER)), $personNifs);
+            $identifiers = $identifiers->filter(fn ($value) => trim((string) $value) !== '' && $value !== self::PURGED_PLACEHOLDER)->map(fn ($value) => (string) $value)->values()->all();
             $linked = DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->pluck('mida_message_id');
             $byNumber = self::midaMessagesMatching($numbers);
             $scoped = DB::table('mida_messages')->whereIn('id', $linked->merge($byNumber)->unique())->pluck('conversation_id')
@@ -1158,7 +1235,7 @@ class RgpdConsentWithdrawalService
 
             return ['message_ids' => $ids->map(fn ($id) => (int) $id)->all(), 'title_ids' => $titles->map(fn ($id) => (int) $id)->all(),
                 'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all(), 'lead_ids' => array_map('intval', $leadIds)]
-                + app(\App\Services\Mida\MidaToolEvidence::class)->argumentPurgePlan(array_merge($numbers, $names));
+                + app(\App\Services\Mida\MidaToolEvidence::class)->argumentPurgePlan($names, $identifiers, $numbers, $personNifs);
         });
     }
 
@@ -1353,6 +1430,72 @@ class RgpdConsentWithdrawalService
                     && (! is_array($toolCalls) || ! array_key_exists('memory_ids', $toolCalls));
             })
             ->pluck('id');
+    }
+
+    /**
+     * LF-100644 — o apagamento no Centro de Leads usa a mesma procura de
+     * memórias: identificadores exatos (email/telefone) em qualquer conta, o
+     * nome só nas contas das conversas que leram a lead.
+     * Quem chama garante que os termos são só desta pessoa
+     * (LeadController::midaMemoryTerms).
+     *
+     * Devolve [a apagar, a confirmar]: uma memória que a procura apanhou só
+     * pelo nome sem provar que é desta pessoa fica, e vai para confirmação.
+     *
+     * @return array{0: \Illuminate\Support\Collection<int, int>, 1: \Illuminate\Support\Collection<int, int>}
+     */
+    public static function midaMemoryIdsMentioning(array $identifiers, array $names, $scopedConversations): array
+    {
+        $ids = self::midaMemoryIds($identifiers, $names, $scopedConversations);
+        if ($names === [] || $ids->isEmpty()) {
+            return [$ids, collect()];
+        }
+
+        $confirmed = DB::table('mida_memories')->whereIn('id', $ids)->get(['id', 'value'])
+            ->filter(fn ($memory) => self::mentionsAny((string) $memory->value, $identifiers)
+                || self::mentionsWholeName((string) $memory->value, $names))
+            ->pluck('id')->values();
+
+        return [$confirmed, $ids->diff($confirmed)->values()];
+    }
+
+    /**
+     * «Ana Silva» não é «Ana Silva Costa», «Ana Silva-Costa», «Ana Silva e
+     * Costa» nem «Maria Ana Silva». Sem separar nomes de frases, uma palavra com
+     * maiúscula colada ao nome (ou ligada por de/da/do/dos/das/e, hífen ou
+     * apóstrofo) conta como parte de um nome mais longo. «Cliente Ana Silva»
+     * também cai aqui: uma memória que fica é reparável, uma apagada não.
+     *
+     * Essa regra só se lê com as maiúsculas de um nome: em «ana silva costa» ou
+     * «ANA SILVA COSTA» não se distingue a continuação do nome de uma frase
+     * («ana silva amanhã»). Sem «Ana Silva» escrito como nome, o texto não
+     * prova a identidade e a memória fica.
+     *
+     * @param  array<int, string>  $names
+     */
+    private static function mentionsWholeName(string $text, array $names): bool
+    {
+        $text = Str::ascii($text);
+
+        foreach ($names as $name) {
+            $words = array_map(fn ($w) => preg_quote($w, '/'), preg_split('/\s+/u', Str::ascii($name), -1, PREG_SPLIT_NO_EMPTY) ?: []);
+            if ($words === [] || ! preg_match_all('/(?<![\p{L}\p{N}])'.implode('\s+', $words).'(?![\p{L}\p{N}])/iu', $text, $matches, PREG_OFFSET_CAPTURE)) {
+                continue;
+            }
+            foreach ($matches[0] as [$match, $offset]) {
+                if (! preg_match('/^(?:[A-Z][a-z]\S*|[A-Z]|d[aeo]s?|e)(?:\s+(?:[A-Z][a-z]\S*|[A-Z]|d[aeo]s?|e))*$/', $match)) {
+                    continue;
+                }
+                $before = substr($text, 0, $offset);
+                $after = substr($text, $offset + strlen($match));
+                if (! preg_match('/^(?:\s+(?:(?:d[aeo]s?|e)\s+|d[\'`])?[A-Z]|\s*[-\'`]\s*\p{L})/u', $after)
+                    && ! preg_match('/(?:(?:^|[^\p{L}])[A-Z]\p{L}*\s+(?:d[aeo]s?\s+)?|\p{L}\s*[-\'`]\s*)$/u', $before)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static function midaMemoryIds(array $numbers, array $names, $scopedConversations): \Illuminate\Support\Collection
@@ -2085,10 +2228,12 @@ class RgpdConsentWithdrawalService
      * what keeps it in force; one row per consent makes it idempotent — a
      * second click neither writes a second request nor warns the team again.
      */
-    public static function withdrawPartially(ProposalRgpdConsent $consent, Proposal $proposal): string
+    public static function withdrawPartially(ProposalRgpdConsent $consent, Proposal $proposal, ?string $expectedToken = null): string
     {
-        $created = DB::transaction(function () use ($consent, $proposal): bool {
+        $created = DB::transaction(function () use ($consent, $proposal, $expectedToken): bool {
             Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            $consent->refresh();
+            self::assertCurrentPublicToken($consent, $expectedToken);
 
             $inserted = DB::table('rgpd_withdrawal_requests')->insertOrIgnore([
                 'kind' => self::PARTIAL_KIND_CREDIT,
@@ -2147,6 +2292,14 @@ class RgpdConsentWithdrawalService
         }
 
         return self::RESULT_PARTIAL;
+    }
+
+    /** Public bearer callers retain their original token; trusted ID callers keep their existing contract. */
+    private static function assertCurrentPublicToken(ProposalRgpdConsent $consent, ?string $expectedToken): void
+    {
+        if ($expectedToken !== null && ! hash_equals((string) $consent->token, $expectedToken)) {
+            throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(ProposalRgpdConsent::class);
+        }
     }
 
     /** When this consent's partial withdrawal was recorded, or null. */

@@ -2004,9 +2004,9 @@ class ProcessManagementController extends Controller
                 $contents = DocumentStorageService::getDecryptedContents($document);
                 $this->logDocumentsDownloaded($proposal, 1);
 
-                return response()->streamDownload(function () use ($contents) {
+                return \App\Support\NoStore::apply(response()->streamDownload(function () use ($contents) {
                     echo $contents;
-                }, $name);
+                }, $name));
             } catch (\Throwable $e) {
                 \Log::warning('Download documento: falha ao desencriptar', [
                     'document_id' => $document->id,
@@ -2023,7 +2023,7 @@ class ProcessManagementController extends Controller
         if ($disk) {
             $this->logDocumentsDownloaded($proposal, 1);
 
-            return Storage::disk($disk)->download($document->path, $name);
+            return \App\Support\NoStore::apply(Storage::disk($disk)->download($document->path, $name));
         }
 
         \Log::warning('Download documento: ficheiro não encontrado', [
@@ -2113,9 +2113,9 @@ class ProcessManagementController extends Controller
 
             $downloadName = 'documentos_' . ($proposal->number ?: $proposal->id) . '.zip';
 
-            return response()->download($zipTempPath, $downloadName, [
+            return \App\Support\NoStore::apply(response()->download($zipTempPath, $downloadName, [
                 'Content-Type' => 'application/zip',
-            ])->deleteFileAfterSend(true);
+            ])->deleteFileAfterSend(true));
         } catch (\Throwable $e) {
             if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
             if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException) {
@@ -2375,11 +2375,10 @@ class ProcessManagementController extends Controller
 
     private function canViewCreditManagerGrouping(): bool
     {
-        return in_array(
-            Auth::user()?->getRoleNames()->first(),
-            self::CREDIT_MANAGER_GROUPING_ROLES,
-            true
-        );
+        // LF-1710: a lista vive em ProcessManagementAccess, partilhada com o
+        // fornecedor «processos sem gestora» do motor «Precisa de ti»; os papéis
+        // são os de CREDIT_MANAGER_GROUPING_ROLES (LF-1862, também da Mida).
+        return ProcessManagementAccess::viewsCreditManagerGrouping(Auth::user());
     }
 
     /**
@@ -2409,9 +2408,9 @@ class ProcessManagementController extends Controller
      */
     private function unassignedQuery()
     {
-        return $this->getFilteredProposalsQuery()
-            ->whereNotIn('stage', self::COMPLETED_STAGES)
-            ->whereNull('credit_manager_id');
+        // LF-1710: a consulta vive em ProcessManagementAccess (a mesma que o
+        // motor «Precisa de ti» conta).
+        return ProcessManagementAccess::unassignedQuery(Auth::user());
     }
 
     /**
@@ -4589,7 +4588,9 @@ class ProcessManagementController extends Controller
                             'funding_documents_request', $holder, $proposal
                         ),
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
-                        'birth_date' => $holder->birth_date,
+                        // LF-100916/LF-100918: masked like nif/phone; the save keeps the
+                        // stored value for these roles (updateAccountHolder).
+                        'birth_date' => $isCoordinator ? null : $holder->birth_date,
                         'first_holder' => $holder->first_holder,
                         // Set only for a titular added to a process already
                         // running (LF-100084) — his RGPD and documents are dated
@@ -7108,30 +7109,29 @@ class ProcessManagementController extends Controller
             abort(404);
         }
 
-        $holder = $details->accountHolders()->findOrFail($holderId);
-        $oldEmail = $holder->email;
-        $holder->name = $validated['name'];
-        $holder->email = $validated['email'];
-        $holder->phone_number = $validated['phone'];
-        $holder->birth_date = $birthDate;
-        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder, $proposal, $validated, $request) {
-            // LF-1646 (race): the consent columns are re-read HERE, under the
-            // row lock, not taken from the copy loaded at the top of the
-            // request. The public RGPD toggle locks the same row, so the two
-            // writes are serialised, and whatever the client did before this
-            // point is what we compare against — never a stale in-memory value
-            // (which also wrote a «registou» line for a consent that the save
-            // did not, in fact, put back).
-            $consentColumns = [
-                'whatsapp_opt_in', 'whatsapp_opt_in_at', 'whatsapp_opt_in_by',
-                'whatsapp_opt_in_source', 'whatsapp_opt_in_text', 'whatsapp_opt_in_ip',
-            ];
-            $locked = \App\Models\AccountHolder::whereKey($holder->id)->lockForUpdate()->first($consentColumns);
-            if ($locked) {
-                foreach ($consentColumns as $column) {
-                    $holder->setAttribute($column, $locked->getAttributes()[$column] ?? null);
-                }
-                $holder->syncOriginalAttributes($consentColumns);
+        [$linksChanged, $consent] = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holderId, $proposal, $validated, $request, $birthDate) {
+            $proposal->unsetRelations()->refresh();
+            if (! $this->canEditProposal($proposal, 'account_holder')) {
+                abort(403, 'Não tem permissão para editar os dados do titular.');
+            }
+            $proposal->loadProposalDetails();
+            if (! $proposal->proposalDetails instanceof FundingProposal) {
+                abort(404);
+            }
+            // Re-read email AND WhatsApp evidence under the same locks (LF-1646).
+            $holder = $proposal->proposalDetails->accountHolders()->whereKey($holderId)->lockForUpdate()->firstOrFail();
+            // LF-100918: the coordinator roles see the holder masked («Nome
+            // (Anónimo)», anonymized@example.com, N/A, no birth date) and the card
+            // posts those values back on every save. They never saw the real ones,
+            // so for them the save keeps what is stored (no email change, no link
+            // rotation); only the WhatsApp permission below can change.
+            $masked = ProcessManagementAccess::hidesDocumentPanels(Auth::user());
+            $rotate = ! $masked && strcasecmp(trim((string) $holder->email), trim($validated['email'])) !== 0;
+            if (! $masked) {
+                $holder->name = $validated['name'];
+                $holder->email = $validated['email'];
+                $holder->phone_number = $validated['phone'];
+                $holder->birth_date = $birthDate;
             }
             $stored = (bool) $holder->whatsapp_opt_in;
 
@@ -7174,19 +7174,29 @@ class ProcessManagementController extends Controller
                     (bool) $holder->whatsapp_opt_in,
                 );
             }
-        });
-
-        // If the email changed AND there's a pending consent for this holder,
-        // invalidate it. The old token still resolves but the previous consent
-        // is now in the wrong inbox — the consultant must click "Reenviar pedido"
-        // to send a fresh request to the new address.
-        if (strcasecmp($oldEmail, $validated['email']) !== 0) {
+            if (! $rotate) {
+                return [false, null];
+            }
             \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
                 ->where('account_holder_id', $holder->id)
                 ->whereNull('signed_at')
                 ->whereNull('rejected_at')
                 ->whereNull('superseded_at')
                 ->update(['superseded_at' => now()]);
+
+            return [true, $proposal->rotateClientLinksFor($holder)];
+        });
+
+        if ($linksChanged) {
+            // The email and every revocation are committed before a notice can leave.
+            $reissue = $consent?->sendLinkReissuedEmail($validated['email']);
+
+            return match ($reissue) {
+                'failed' => redirect()->back()->with('warning', 'Titular atualizado e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o cliente não tem esse link até ao próximo email do processo. Verifique as Definições de Email e avise o cliente.'),
+                'shared_address' => redirect()->back()->with('warning', 'Titular atualizado e links anteriores desativados. O novo endereço é partilhado com outro titular, por isso o link de retirada do RGPD não foi enviado e os emails seguintes também não o levam. Corrija o email do titular para um endereço só dele: o link segue quando o guardar.'),
+                default => redirect()->back()->with('success', 'Titular atualizado. Como o email mudou, os links enviados para o endereço anterior deixaram de funcionar. Se houver pedidos em curso, reenvie-os a partir do processo.'
+                    . ($reissue === 'sent' ? ' O novo link para consultar ou retirar o consentimento foi enviado para o novo endereço.' : '')),
+            };
         }
 
         return redirect()->back()->with('success', 'Titular guardado.');
@@ -9836,6 +9846,10 @@ class ProcessManagementController extends Controller
         $contacted = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
             ->get()
+            // LF-101139: toBase() — with no bank emailed yet, map() over an EMPTY
+            // Eloquent collection stays Eloquent, and diff() below then called getKey()
+            // on the bank-name strings: a 500 after the response was already saved.
+            ->toBase()
             ->map(fn ($l) => $bankIdentity->currentName($l->recipient_name, $l->bank_contact_id))
             ->filter()->unique()->values();
         $respondedNames = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)

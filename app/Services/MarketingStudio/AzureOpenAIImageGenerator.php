@@ -3,6 +3,7 @@
 namespace App\Services\MarketingStudio;
 
 use App\Services\MarketingStudio\Contracts\ImageGenerator;
+use App\Services\MarketingStudio\Exceptions\ImageProviderUnavailableException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -21,6 +22,11 @@ use RuntimeException;
  * Declarado em MidaProviderFactory::CONSUMERS como azure_only: o prompt pode
  * levar dados de uma casa e só sai para o Azure. Nunca regista o endpoint, a
  * chave, o prompt nem a resposta — só o estado HTTP e o id do pedido.
+ *
+ * LF-101136 — a mesma classe serve a segunda via (FallbackImageGenerator):
+ * `services.marketing_studio.image_fallback`, outro deployment Azure com a
+ * mesma API de imagens. Ligação falhada, 429 e 5xx lançam
+ * ImageProviderUnavailableException (a única falha que passa à segunda via).
  */
 class AzureOpenAIImageGenerator implements ImageGenerator
 {
@@ -34,9 +40,12 @@ class AzureOpenAIImageGenerator implements ImageGenerator
 
     public const FAILED_MESSAGE = 'O serviço de imagens não devolveu imagens. Tente novamente; se voltar a acontecer, avise a equipa técnica.';
 
+    /** @param  string  $configKey  o bloco de config (o primário por omissão; LF-101136). */
+    public function __construct(private readonly string $configKey = 'services.marketing_studio.image') {}
+
     private function config(string $key): mixed
     {
-        return config('services.marketing_studio.image.'.$key);
+        return config($this->configKey.'.'.$key);
     }
 
     public function available(): bool
@@ -61,12 +70,17 @@ class AzureOpenAIImageGenerator implements ImageGenerator
             .'/openai/deployments/'.rawurlencode((string) $this->config('deployment'))
             .'/images/';
         $query = '?api-version='.rawurlencode((string) $this->config('api_version'));
+        // LF-101136: max_n (o primário não o tem = 4, como hoje) e quality vazia
+        // (= não se envia) para um modelo que só aceita uma imagem por pedido ou
+        // não conhece `quality`. Menos imagens do que as pedidas já é aceite.
         $fields = [
             'prompt' => $prompt,
-            'n' => max(1, min(4, $count)),
+            'n' => max(1, min(4, (int) ($this->config('max_n') ?? 4), $count)),
             'size' => $size,
-            'quality' => (string) $this->config('quality'),
         ];
+        if (filled($this->config('quality'))) {
+            $fields['quality'] = (string) $this->config('quality');
+        }
 
         $request = Http::withHeaders(['api-key' => (string) $this->config('api_key')])
             ->timeout(max(30, (int) $this->config('timeout')))
@@ -88,7 +102,7 @@ class AzureOpenAIImageGenerator implements ImageGenerator
         } catch (ConnectionException) {
             Log::warning('Marketing studio image call: connection failed');
 
-            throw new RuntimeException(self::UNREACHABLE_MESSAGE);
+            throw new ImageProviderUnavailableException(self::UNREACHABLE_MESSAGE);
         }
 
         return $this->images($response, $fields['n']);
@@ -105,7 +119,7 @@ class AzureOpenAIImageGenerator implements ImageGenerator
         if ($response->status() === 429) {
             Log::warning('Marketing studio image call: rate limited', $context);
 
-            throw new RuntimeException(self::RATE_LIMITED_MESSAGE);
+            throw new ImageProviderUnavailableException(self::RATE_LIMITED_MESSAGE);
         }
 
         if ($response->status() === 400 && in_array($response->json('error.code'), ['content_policy_violation', 'moderation_blocked', 'content_filter'], true)) {
@@ -117,7 +131,11 @@ class AzureOpenAIImageGenerator implements ImageGenerator
         if (! $response->successful()) {
             Log::warning('Marketing studio image call failed', $context + ['error_code' => $response->json('error.code')]);
 
-            throw new RuntimeException(self::FAILED_MESSAGE);
+            // LF-101136: um 5xx é o serviço em baixo (a segunda via pode responder);
+            // um 4xx é o pedido, e esse falha igual em qualquer fornecedor.
+            throw $response->serverError()
+                ? new ImageProviderUnavailableException(self::FAILED_MESSAGE)
+                : new RuntimeException(self::FAILED_MESSAGE);
         }
 
         $images = [];

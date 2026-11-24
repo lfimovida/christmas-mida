@@ -173,12 +173,21 @@ class MarketingConsentController extends Controller
                 $originPhones = $this->originPhones($consents);
                 $leadPhones = $this->leadPhonesByEmail($user, $consents->pluck('email'));
                 $deciding = MarketingConsent::decidingForEmails($consents->pluck('email'));
+                // LF-100723 — o pedido pendente de um endereço já confirmado herda o
+                // ESTADO do endereço, não a identidade: o nome e o telefone que vão
+                // para a lista de marketing são os da linha que o dono do email
+                // confirmou. Os do pedido (qualquer pessoa que saiba o email pode
+                // submeter um formulário público) nunca foram confirmados.
+                $deciderPhones = $this->originPhones($deciding->values());
                 foreach ($consents as $c) {
                     $heir = $this->inheritedFrom($c, $deciding);
+                    $identity = $heir ?? $c;
                     fputcsv($handle, CsvValue::row([
-                        $c->name,
+                        $identity->name,
                         $c->email,
-                        $this->phoneFor($c, $originPhones, $leadPhones),
+                        $heir
+                            ? $this->phoneFor($heir, $deciderPhones, $leadPhones)
+                            : $this->phoneFor($c, $originPhones, $leadPhones),
                         self::SOURCE_LABELS[$c->source] ?? (string) $c->source,
                         ($c->consented_at ?? $c->created_at)?->format('Y-m-d H:i:s'),
                         self::STATUS_LABELS[$this->statusFor($c, $deciding)],
@@ -276,10 +285,26 @@ class MarketingConsentController extends Controller
         $phone = $originPhones[$c->consentable_type . '#' . $c->consentable_id] ?? null;
         $phone = is_string($phone) ? trim($phone) : '';
 
-        return $phone !== '' ? $phone : ($leadPhones[$c->email] ?? null);
+        if ($phone !== '') {
+            return $phone;
+        }
+
+        // LF-100723 — só uma lead que já existia quando este consentimento foi
+        // confirmado (ou dado). Uma lead criada depois com o mesmo email pode
+        // ser um formulário público submetido por quem sabe o email, com o
+        // telefone dele: esse número nunca foi dado pelo dono do endereço.
+        $cutoff = $c->confirmed_at ?? $c->consented_at ?? $c->created_at;
+        $chosen = null;
+        foreach ($leadPhones[$c->email] ?? [] as [$createdAt, $leadPhone]) {
+            if ($cutoff === null || ($createdAt !== null && $createdAt->lte($cutoff))) {
+                $chosen = $leadPhone;
+            }
+        }
+
+        return $chosen;
     }
 
-    /** email => telefone da lead visível mais recente com esse email e telefone. */
+    /** email => [[created_at, telefone], ...] das leads visíveis com esse email e telefone, por id. */
     private function leadPhonesByEmail(User $user, $emails): array
     {
         $emails = collect($emails)->filter()->unique()->values();
@@ -293,8 +318,9 @@ class MarketingConsentController extends Controller
             ->whereNotNull('phone')
             ->where('phone', '<>', '')
             ->orderBy('id')
-            ->get(['id', 'email', 'phone'])
-            ->mapWithKeys(fn (Lead $l) => [mb_strtolower(trim((string) $l->email)) => $l->phone])
+            ->get(['id', 'email', 'phone', 'created_at'])
+            ->groupBy(fn (Lead $l) => mb_strtolower(trim((string) $l->email)))
+            ->map(fn ($leads) => $leads->map(fn (Lead $l) => [$l->created_at, $l->phone])->all())
             ->all();
     }
 

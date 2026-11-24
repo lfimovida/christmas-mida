@@ -25,16 +25,48 @@ final class MidaToolEvidence
         'list_my_trainees',
         // LF-1559
         'get_house',
+        // LF-101042
+        'list_news',
         // LF-101011
         'get_day_digest',
+        // LF-1953 — validated by VISIBILITY_READERS, not by replay.
+        'list_insurance_proposals',
     ];
 
+    /**
+     * LF-1953 (Francisco's review of #1643) — readers whose answer names
+     * insurance clients but whose result churns all day (a «pendentes» list).
+     * Replaying them on every reopen would erase the history each time a
+     * status moves (the LF-1954 complaint). Their receipt instead keeps the
+     * proposals it listed (`insurance_proposal_ids`) and stays valid while
+     * the user still sees each of them with the same policyholder: lost access,
+     * a deleted proposal or an RGPD-anonymised holder removes the answer.
+     */
+    private const VISIBILITY_READERS = ['list_insurance_proposals'];
+
+    /** LF-1954 — the stamp version new manual receipts carry (see manualStamp()). */
+    public const MANUAL_STAMP_VERSION = 2;
+
+    /** LF-1954 — what a manual answer depends on: what the articles say and who may read them. */
+    public const MANUAL_STAMP_COLUMNS = ['id', 'slug', 'title', 'category', 'feature_key', 'summary', 'body', 'is_general', 'include_in_mida', 'status'];
+
+    /**
+     * LF-1954 (André 23/11) — the manual as the user was shown it. Before, the
+     * hash covered whole rows, chunks included: every deploy runs
+     * `mida:ingest-manual` (docker/entrypoint.sh), which recreates every chunk
+     * (new ids, embeddings, timestamps), so after each deploy every turn
+     * answered from the manual failed its receipt on the next read and was
+     * erased for good («Removido»: reopening a conversation lost its
+     * messages). Chunks are derived from the articles, and timestamps, order
+     * and authorship change nothing the user read. Article content, status
+     * and roles still invalidate: those are what the receipt protects.
+     */
     public function manualStamp(): string
     {
         return hash('sha256', json_encode([
-            DB::table('manual_articles')->orderBy('id')->get()->all(),
-            DB::table('manual_article_chunks')->orderBy('id')->get()->all(),
-            DB::table('manual_article_role')->orderBy('article_id')->orderBy('role_id')->get()->all(),
+            'v' => self::MANUAL_STAMP_VERSION,
+            DB::table('manual_articles')->orderBy('id')->get(self::MANUAL_STAMP_COLUMNS)->all(),
+            DB::table('manual_article_role')->orderBy('article_id')->orderBy('role_id')->get(['article_id', 'role_id'])->all(),
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -79,7 +111,14 @@ final class MidaToolEvidence
         // LF-1913: real-estate processes have no process lifecycle; the tool
         // names the ones it read or touched so a withdrawal can find this receipt.
         $payload['real_estate_ids'] = self::realEstateIdsOf($result);
+        // LF-1953: the insurance proposals whose client the answer may name, so
+        // an insurance RGPD erasure finds this message (InsuranceRgpdErasure::midaPlan).
+        $payload['insurance_proposal_ids'] = self::insuranceProposalIdsOf($result);
+        if ($kind === 'manual') {
+            $payload['stamp'] = self::MANUAL_STAMP_VERSION;
+        }
         $payload['digest'] = match (true) {
+            $kind === 'read' && in_array($tool, self::VISIBILITY_READERS, true) => $this->visibilityStamp($payload['insurance_proposal_ids'], $user),
             $kind === 'read', $kind === 'preview' && $wasPreview => $this->digest($result),
             $kind === 'manual' => $manualStamp ?? throw new \RuntimeException('O contexto da Mida deixou de estar disponível.'),
             $kind === 'internal' => $manualStamp ?? throw new \RuntimeException('O contexto da Mida deixou de estar disponível.'),
@@ -189,6 +228,44 @@ final class MidaToolEvidence
         return array_values(array_unique(array_filter(array_map('intval', (array) ($result['real_estate_process_ids'] ?? [])), static fn (int $id) => $id > 0)));
     }
 
+    /** LF-1953: the insurance proposals a tool result declares (`insurance_proposal_ids`). */
+    public static function insuranceProposalIdsOf(#[SensitiveParameter] array $result): array
+    {
+        return array_values(array_unique(array_filter(array_map('intval', (array) ($result['insurance_proposal_ids'] ?? [])), static fn (int $id) => $id > 0)));
+    }
+
+    /**
+     * LF-1953: the messages whose receipts name this insurance proposal. An
+     * erasure is rare, so it decrypts (as argumentPurgePlan does) instead of
+     * keeping one more plain index in every metadata writer. Unreadable
+     * receipts are skipped here; valid() already fails them closed.
+     *
+     * @return list<int>
+     */
+    public function messageIdsForInsuranceProposal(int $proposalId): array
+    {
+        $ids = [];
+        MidaPrivateQueries::run(function () use ($proposalId, &$ids): void {
+            DB::table('mida_messages')->whereNotNull('tool_calls')->orderBy('id')->chunkById(100, function ($messages) use ($proposalId, &$ids): void {
+                foreach ($messages as $message) {
+                    foreach ($this->receipts((array) json_decode((string) $message->tool_calls, true)) as $receipt) {
+                        try {
+                            $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+                        } catch (\Throwable) {
+                            continue;
+                        }
+                        if (in_array($proposalId, array_map('intval', $payload['insurance_proposal_ids'] ?? []), true)) {
+                            $ids[] = (int) $message->id;
+                            break;
+                        }
+                    }
+                }
+            });
+        });
+
+        return $ids;
+    }
+
     /** LF-1913: receipts that name none of these real-estate processes. Unreadable ones go (fail closed). */
     public function withoutRealEstate(#[SensitiveParameter] array $receipts, array $realEstateIds): array
     {
@@ -289,35 +366,70 @@ final class MidaToolEvidence
         return true;
     }
 
-    /** Discover private search arguments even when their query found no record. */
-    public function argumentPurgePlan(#[SensitiveParameter] array $terms): array
+    /**
+     * Discover private search arguments even when their query found no record.
+     *
+     * $terms are the people's full names; $exactTerms (the process numbers)
+     * match on their own. LF-101119: a name is not unique, but a call is kept
+     * as a namesake's ONLY on positive proof: every mention of the name is the
+     * whole value of a `*name` argument whose own group (`owner_name` →
+     * `owner_nif`/`owner_taxpayer_number`/`owner_email`/`owner_phone`,
+     * bare `name` → `nif`/`email`/`phone`) carries a NIF that is not
+     * theirs, and none of these people's identifiers appears anywhere in the
+     * call. Free text, other keys' numbers, a group with only a phone/email,
+     * or no known identifiers at all: erased. An erasure
+     * that misses the person is the worse mistake.
+     *
+     * LF-101144: $personNifs = each person's own NIFs (current AND historical:
+     * consent, stored plan), one list per person, [] when none is on file. A
+     * group's NIF proves «another person» only when EVERY person has a known
+     * NIF and the group's is none of them; a person without a NIF, or a NIF
+     * since corrected, leaves the call erased.
+     *
+     * @param  list<list<string|null>>  $personNifs
+     */
+    public function argumentPurgePlan(#[SensitiveParameter] array $terms, #[SensitiveParameter] array $identifiers = [], #[SensitiveParameter] array $exactTerms = [], #[SensitiveParameter] array $personNifs = []): array
     {
-        $terms = array_values(array_filter(array_map(static fn ($term) => trim((string) $term), $terms)));
+        $clean = static fn (array $values) => array_values(array_filter(array_map(static fn ($term) => trim((string) $term), $values)));
+        $terms = $clean($terms);
+        $exactTerms = $clean($exactTerms);
+        $nifsPerPerson = array_map(static fn ($nifs) => self::identifierSet((array) $nifs), $personNifs);
+        // Every person's NIF known, or no NIF proves anything (fail closed).
+        $everyNifKnown = $nifsPerPerson !== [] && ! in_array([], $nifsPerPerson, true);
+        $known = self::identifierSet(array_merge($identifiers, ...array_values($nifsPerPerson)));
+        if (! $everyNifKnown) {
+            $known = [];
+        }
         $ids = [];
         $hashes = [];
-        if ($terms === []) {
+        if ($terms === [] && $exactTerms === []) {
             return ['argument_message_ids' => [], 'argument_receipts' => []];
         }
-        MidaPrivateQueries::run(function () use ($terms, &$ids, &$hashes): void {
-            DB::table('mida_messages')->whereNotNull('tool_calls')->orderBy('id')->chunkById(100, function ($messages) use ($terms, &$ids, &$hashes): void {
+        MidaPrivateQueries::run(function () use ($terms, $exactTerms, $known, &$ids, &$hashes): void {
+            DB::table('mida_messages')->whereNotNull('tool_calls')->orderBy('id')->chunkById(100, function ($messages) use ($terms, $exactTerms, $known, &$ids, &$hashes): void {
                 foreach ($messages as $message) {
                     $metadata = json_decode((string) $message->tool_calls, true) ?: [];
                     foreach ($this->receipts($metadata) as $receipt) {
                         try {
                             $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+                        } catch (\Throwable) {
+                            // An unreadable receipt remains unusable; never log its bytes.
+                            continue;
+                        }
+                        try {
                             if (! empty($payload['process_ids']) || ! empty($payload['lead_ids']) || empty($payload['args'])) {
                                 continue;
                             }
                             $arguments = json_encode($payload['args'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-                            foreach ($terms as $term) {
-                                if (preg_match('/(?<![\pL\pN])'.preg_quote($term, '/').'(?![\pL\pN])/iu', $arguments)) {
-                                    $ids[] = (int) $message->id;
-                                    $hashes[] = hash('sha256', $receipt);
-                                    break;
-                                }
-                            }
+                            $erase = self::mentions($arguments, $exactTerms)
+                                || (self::mentions($arguments, $terms) && ! self::provenNamesake($payload['args'], $arguments, $terms, $known));
                         } catch (\Throwable) {
-                            // An unreadable receipt remains unusable; never log its bytes.
+                            // LF-101119: a readable payload that could not be judged is erased (fail closed).
+                            $erase = true;
+                        }
+                        if ($erase) {
+                            $ids[] = (int) $message->id;
+                            $hashes[] = hash('sha256', $receipt);
                         }
                     }
                 }
@@ -325,6 +437,180 @@ final class MidaToolEvidence
         });
 
         return ['argument_message_ids' => array_values(array_unique($ids)), 'argument_receipts' => array_values(array_unique($hashes))];
+    }
+
+    /** @param array<int, string> $terms */
+    private static function mentions(string $arguments, array $terms): bool
+    {
+        foreach ($terms as $term) {
+            if (preg_match('/(?<![\pL\pN])'.preg_quote($term, '/').'(?![\pL\pN])/iu', $arguments)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** LF-101119 — the keys of a `<prefix>name` argument's own group that tell a person apart. */
+    private const IDENTIFIER_KEYS = ['nif', 'taxpayer_number', 'email', 'phone', 'phone_number'];
+
+    /** LF-101119 — of those, the keys whose different value proves another person. */
+    private const NIF_KEYS = ['nif', 'taxpayer_number'];
+
+    /**
+     * LF-101119 — one identifier normalised: an email in lower case, or a
+     * phone/NIF as its 9 digits (+351, 00351 and spacing dropped). Anything
+     * else is not an identifier (null).
+     */
+    private static function normaliseIdentifier(mixed $value): ?string
+    {
+        if (! is_scalar($value)) {
+            return null;
+        }
+        $value = trim((string) $value);
+        if (preg_match('/^[\pL\pN._%+-]+@[\pL\pN.-]+\.[\pL]{2,}$/u', $value)) {
+            return mb_strtolower($value);
+        }
+        if (! preg_match('/^\+?[\d .()-]+$/', $value)) {
+            return null;
+        }
+        $digits = preg_replace('/\D/', '', $value);
+        if (strlen($digits) === 14 && str_starts_with($digits, '00351')) {
+            $digits = substr($digits, 5);
+        } elseif (strlen($digits) === 12 && str_starts_with($digits, '351')) {
+            $digits = substr($digits, 3);
+        }
+
+        return strlen($digits) === 9 ? $digits : null;
+    }
+
+    /**
+     * LF-101119 — every email and 9-digit number (NIF or phone; +351/00351
+     * and spacing dropped) anywhere in a text, normalised as
+     * normaliseIdentifier() reads them.
+     *
+     * @return array<int, string>
+     */
+    private static function identifiersIn(string $text): array
+    {
+        preg_match_all('/[\pL\pN._%+-]+@[\pL\pN.-]+\.[\pL]{2,}/u', $text, $emails);
+        preg_match_all('/(?<!\d)\+?\d(?:[\d .-]*\d)?(?!\d)/', $text, $runs);
+        $found = array_map('mb_strtolower', $emails[0]);
+        foreach ($runs[0] as $run) {
+            if (($id = self::normaliseIdentifier($run)) !== null) {
+                $found[] = $id;
+            }
+        }
+
+        return array_values(array_unique($found));
+    }
+
+    /**
+     * LF-101119 — does the text carry any of these identifiers? Substring
+     * match, so a known number glued to another digit («298765432 2») or an
+     * email inside a longer token still counts (a1 delta LOW, t3z). Erring
+     * towards true only erases more.
+     *
+     * @param array<int, string> $known
+     */
+    private static function carriesAnyOf(string $text, array $known): bool
+    {
+        if (array_intersect(self::identifiersIn($text), $known) !== []) {
+            return true;
+        }
+        $lower = mb_strtolower($text);
+        preg_match_all('/\d(?:[\d .()+-]*\d)?/', $text, $runs);
+        $digitRuns = array_map(static fn ($run) => preg_replace('/\D/', '', $run), $runs[0]);
+        foreach ($known as $id) {
+            if (str_contains($id, '@')) {
+                if (str_contains($lower, $id)) {
+                    return true;
+                }
+
+                continue;
+            }
+            foreach ($digitRuns as $digits) {
+                if (str_contains($digits, $id)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** @return array<int, string> the people's identifiers, normalised */
+    private static function identifierSet(array $identifiers): array
+    {
+        return array_values(array_unique(array_filter(array_map(self::normaliseIdentifier(...), $identifiers))));
+    }
+
+    /**
+     * LF-101119 — true only when every mention of the names in the arguments
+     * is the whole value of a `*name` key whose group carries identifiers,
+     * none of them these people's. Any other mention (free text, a key,
+     * part of a longer value) leaves it unproven.
+     *
+     * @param array<int, string> $terms
+     * @param array<int, string> $known
+     */
+    private static function provenNamesake(array $args, string $encoded, array $terms, array $known): bool
+    {
+        // Any of these people's own identifiers anywhere in the call (another
+        // key, free text) vetoes the proof (a2 delta LOW, t3y).
+        if ($known === [] || self::carriesAnyOf($encoded, $known)) {
+            return false;
+        }
+        $proven = 0;
+        $ok = true;
+        $walk = function (array $level) use (&$walk, $terms, $known, &$proven, &$ok): void {
+            foreach ($level as $key => $value) {
+                if (self::mentions((string) $key, $terms)) {
+                    $ok = false;
+
+                    return;
+                }
+                if (is_array($value)) {
+                    $walk($value);
+                    if (! $ok) {
+                        return;
+                    }
+
+                    continue;
+                }
+                if (! is_string($value) || ! self::mentions($value, $terms)) {
+                    continue;
+                }
+                $whole = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $value)));
+                $isName = in_array($whole, array_map(static fn ($t) => mb_strtolower(preg_replace('/\s+/u', ' ', $t)), $terms), true);
+                if (! $isName || ! is_string($key) || ! preg_match('/^(.*?)(name|nome)$/i', $key, $m)) {
+                    $ok = false;
+
+                    return;
+                }
+                $group = [];
+                $nifs = [];
+                foreach (self::IDENTIFIER_KEYS as $suffix) {
+                    if (array_key_exists($m[1].$suffix, $level) && ($id = self::normaliseIdentifier($level[$m[1].$suffix])) !== null) {
+                        $group[] = $id;
+                        if (in_array($suffix, self::NIF_KEYS, true)) {
+                            $nifs[] = $id;
+                        }
+                    }
+                }
+                // Only a different NIF proves another person; a second phone
+                // or email can be the same person's (a1 delta LOW, t3z).
+                if ($nifs === [] || array_intersect($group, $known) !== []) {
+                    $ok = false;
+
+                    return;
+                }
+                $proven++;
+            }
+        };
+        $walk($args);
+
+        return $ok && $proven > 0;
     }
 
     /** Find copies committed after discovery without persisting private arguments. */
@@ -414,11 +700,24 @@ final class MidaToolEvidence
             return hash('sha256', json_encode(app(MidaToolRegistry::class)->evidenceReadRow($tool, $payload['row_id'], $user), JSON_THROW_ON_ERROR));
         }
         if ($payload['kind'] === 'manual' && $tool === 'search_user_manual') {
+            // LF-1954 — a receipt from before the stamp v2 hashed the chunks,
+            // which the deploy that ships v2 recreates anyway: it could never
+            // match again, and failing it would erase that history on its
+            // next read. Owner, role fingerprint, tool permission and
+            // withdrawals were checked before this; only the article
+            // content/roles comparison is skipped for those old receipts.
+            if ((int) ($payload['stamp'] ?? 1) < self::MANUAL_STAMP_VERSION) {
+                return $payload['digest'];
+            }
+
             // Invalidation is database-only: never call the paid embedder again.
             return $this->manualStamp();
         }
         if ($payload['kind'] === 'internal' && $tool === 'search_internal_docs') {
             return $this->internalStamp();
+        }
+        if ($payload['kind'] === 'read' && in_array($tool, self::VISIBILITY_READERS, true)) {
+            return $this->visibilityStamp(array_map('intval', $payload['insurance_proposal_ids'] ?? []), $user);
         }
         $registry = app(MidaToolRegistry::class);
         if ($payload['kind'] === 'read' && in_array($tool, self::READERS, true)) {
@@ -456,6 +755,24 @@ final class MidaToolEvidence
 
         return $record !== null && (hash_equals($payload['record']['digest'], $record)
             || ($consumed && is_string($consumed->consumed_record) && hash_equals($consumed->consumed_record, MidaWriteGate::keyed($record))));
+    }
+
+    /**
+     * LF-1953: which of these insurance proposals the user still sees in «Rever
+     * Propostas», each with its current policyholder name. Hashed, never stored.
+     */
+    private function visibilityStamp(array $proposalIds, User $user): string
+    {
+        $proposalIds = array_values(array_unique(array_map('intval', $proposalIds)));
+        sort($proposalIds);
+        $visible = $proposalIds === [] ? [] : \App\Support\ReviewProposalsAccess::visibleProposalsQuery($user)
+            ->whereIn('proposals.id', $proposalIds)
+            ->with(['insuranceProposal:id,proposal_id', 'insuranceProposal.policyHolder:id,insurance_proposal_id,name'])
+            ->get(['proposals.id'])
+            ->mapWithKeys(fn ($p) => [(int) $p->id => (string) $p->insuranceProposal?->policyHolder?->name])
+            ->sortKeys()->all();
+
+        return hash('sha256', json_encode(['v' => 1, 'listed' => $proposalIds, 'visible' => $visible], JSON_THROW_ON_ERROR));
     }
 
     /** The comparable form of a tool result (ok + decoded content). */

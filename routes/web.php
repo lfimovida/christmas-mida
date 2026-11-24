@@ -375,7 +375,7 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
     // acima: token de 64 caracteres, sem autenticação, sem sessão.
     Route::get('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'show'])->name('public.real-estate-listing-contract.show');
-    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->middleware('throttle:public-token-upload')->name('public.real-estate-listing-contract.upload');
+    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->middleware(['throttle:public-token-upload', 'throttle:public-real-estate-listing-contract'])->name('public.real-estate-listing-contract.upload');
     Route::get('/contrato-angariacao/{token}/documento', [\App\Http\Controllers\RealEstateListingContractController::class, 'document'])->name('public.real-estate-listing-contract.document');
 
     // O proprietário envia os documentos do imóvel pedidos (LF-100242, decisão
@@ -558,6 +558,8 @@ Route::middleware('auth')->group(function () {
             Route::post('/conversations', [\App\Http\Controllers\MidaController::class, 'store'])->name('conversations.store');
             Route::get('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'show'])->name('conversations.show');
             Route::post('/conversations/{id}/messages', [\App\Http\Controllers\MidaController::class, 'sendMessage'])->middleware('authz:ownedConversation')->name('conversations.messages');
+            // LF-101111 — the turns of a realtime voice session, saved like typed ones.
+            Route::post('/conversations/{id}/realtime-turns', [\App\Http\Controllers\MidaController::class, 'realtimeTurn'])->middleware(['authz:ownedConversation', 'authz:voiceForUser', 'throttle:mida-realtime-turns'])->name('conversations.realtime-turns');
             // Streaming twin of the line above (SSE: tool / delta / done / error).
             // Same session auth, same persistence — only the latency differs.
             Route::post('/conversations/{id}/messages/stream', [\App\Http\Controllers\MidaController::class, 'streamMessage'])->middleware('authz:ownedConversation')->name('conversations.messages.stream');
@@ -741,6 +743,14 @@ Route::middleware('auth')->group(function () {
     Route::get('/vales/{id}/descarregar', [VouchersController::class, 'download'])->name('vouchers.download');
 
     Route::get('/calendario', CalendarController::class)->name('calendar')->middleware('national-coordinator.blocked');
+    // LF-1712 (AG3, S1) — a agenda da própria pessoa, só leitura. 404 com a
+    // flag PLATFORM_V2_AGENDA_ENABLED desligada (no controlador). Email
+    // verificado, como as outras páginas da plataforma; a guarda de papel é a
+    // do /calendario (= calendario.ver no RouteCapabilities, que o
+    // CapabilityParityTest compara papel a papel). Revisão do Vitor 20/11.
+    Route::get('/agenda/entradas', [\App\Http\Controllers\AgendaEntryController::class, 'index'])
+        ->name('agenda.entries.index')
+        ->middleware(['verified', 'national-coordinator.blocked', 'throttle:agenda-entries']);
 
     // LF-1404 — histórico das simulações internas (seguros e crédito) do
     // próprio e da sua estrutura. Fora do insurance.access: um perfil só de

@@ -191,7 +191,7 @@ class FineValueChecksTest extends TestCase
         $cell = $result['mapped']['valorEmprestimo'];
         $this->assertSame(1.0, $cell['confidence']);
         $this->assertArrayNotHasKey('review', $cell);
-        $this->assertSame(['Montante diferente do pedido no processo (90000,00€)'], $cell['notes']);
+        $this->assertSame(["O montante da FINE (200\u{00A0}000\u{00A0}€) difere do montante do processo (90\u{00A0}000\u{00A0}€). Confirme qual está correto."], $cell['notes']);
         $this->assertSame([], $result['scenarios'][0]['review']);
 
         // Sem pedido no processo (ou 0), nada a comparar.

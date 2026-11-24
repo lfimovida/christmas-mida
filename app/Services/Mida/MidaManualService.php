@@ -171,7 +171,11 @@ class MidaManualService
         }
 
         try {
-            $queryVector = $this->embedder->embedOne($query);
+            // LF-101135 — the tickets' auto-answer ($throwOnFailure) never takes the
+            // keyword path: it must tell an outage apart from missing documentation.
+            $queryVector = $throwOnFailure
+                ? $this->embedder->embedOne($query)
+                : MidaKeywordSearch::queryVector($this->embedder, $query, 'user_manual');
         } catch (Throwable $e) {
             if ($throwOnFailure) {
                 throw $e;
@@ -183,15 +187,21 @@ class MidaManualService
         if ($queryVector === []) {
             return [];
         }
-        $queryNorm = $this->norm($queryVector);
+        $keyword = $queryVector === null;
+        $queryNorm = $keyword ? 1.0 : $this->norm($queryVector);
         if ($queryNorm == 0.0) {
             return [];
         }
+        if ($keyword) {
+            $minScore = MidaKeywordSearch::minScore();
+        }
 
         return $chunks
-            ->map(function (ManualArticleChunk $chunk) use ($queryVector, $queryNorm) {
+            ->map(function (ManualArticleChunk $chunk) use ($queryVector, $queryNorm, $keyword, $query) {
                 $article = $chunk->article;
-                $score = $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []);
+                $score = $keyword
+                    ? MidaKeywordSearch::score($query, $article->title.' '.$chunk->content)
+                    : $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []);
 
                 return [
                     'title' => $article->title,
@@ -201,7 +211,7 @@ class MidaManualService
                     'content' => $chunk->content,
                     'score' => $score,
                     'citation' => 'Manual: '.$article->title,
-                ];
+                ] + ($keyword ? ['match' => MidaKeywordSearch::MATCH] : []);
             })
             ->filter(fn (array $r) => $r['score'] >= $minScore)
             ->sortByDesc('score')

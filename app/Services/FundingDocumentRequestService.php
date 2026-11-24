@@ -645,7 +645,10 @@ class FundingDocumentRequestService
         // here, the next check covers them. The list travels with the blocker,
         // grouped by holder, because the panel hides empty categories before
         // the client submits — the note is the only place that names them.
-        $missing = $proposal->fundingMissingDocumentSlots(false);
+        // LF-1816: whole slots only — a shared slot holding just the robot's
+        // AT (or IRS) file does not block the advance; the client's reminder
+        // still asks for the other half.
+        $missing = $proposal->fundingMissingDocumentSlots(false, withHalves: false);
         if ($missing !== []) {
             return [
                 'blocker' => count($missing) === 1

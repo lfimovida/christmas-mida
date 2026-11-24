@@ -688,7 +688,7 @@ final class MidaFragmentStore
                     'process_versions' => $fragmentProcessVersions,
                     'memory_versions' => array_map('intval', $fragment['memory_versions'] ?? []),
                     'tool_evidence' => $fragment['tool_evidence'] ?? [],
-                ];
+                ] + (isset($fragment['kind']) ? ['kind' => $fragment['kind']] : []);
                 foreach ($emailDependencies ?? [] as $source) {
                     DB::table('mida_email_fragment_sources')->insertOrIgnore(['fragment_id' => $fragmentId, 'source_type' => $source['source_type'], 'source_id' => $source['source_id']]);
                 }
@@ -809,6 +809,11 @@ final class MidaFragmentStore
                     $evidence = app(MidaToolEvidence::class);
                     $meta['tool_evidence'] = $evidence->withoutProcess($meta['tool_evidence'] ?? [], $processId);
                     $meta['tool_lead_ids'] = $evidence->leadIds($meta['tool_evidence']);
+                    // LF-100712 — a impressão da ação de página (HMAC que inclui o
+                    // id do processo aberto) sai com a retirada; fica só a marca.
+                    if (is_array($meta['action_done'] ?? null)) {
+                        unset($meta['action_done']['args_hash']);
+                    }
                     $meta['tool_real_estate_ids'] = $evidence->realEstateIds($meta['tool_evidence']);
                     $positions = [];
                     foreach ((array) ($meta['fragment_sources'] ?? []) as $position => $source) {
@@ -1128,6 +1133,11 @@ final class MidaFragmentStore
                 if ($kept === $original) {
                     continue;
                 }
+                // LF-100644 — the receipt is the only pointer a retry has: clear
+                // the title and the bytes first, drop the receipt last. Each
+                // statement commits on its own (MyISAM/legacy tables), so a
+                // failure in between leaves the receipt for the reconcile.
+                DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
                 if ($message->content_format !== 'fragments') {
                     DB::table('mida_messages')->where('id', $message->id)->update(['content' => 'Removido', 'tool_calls' => null]);
                 } else {
@@ -1143,17 +1153,21 @@ final class MidaFragmentStore
                         ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
                     $meta['tool_evidence'] = $kept;
                     $meta['tool_lead_ids'] = $evidence->leadIds($kept);
+                    // LF-100712 (L1) — a impressão da ação (HMAC que pode incluir o
+                    // nome e o telefone da lead no prefill) sai com ela; fica só a marca.
+                    if (is_array($meta['action_done'] ?? null)) {
+                        unset($meta['action_done']['args_hash']);
+                    }
                     $meta['tool_real_estate_ids'] = $evidence->realEstateIds($kept);
                     DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
                 }
-                DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
             }
         }, [], $owners);
     }
 
-    public function legacyTurn(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] User $user, #[SensitiveParameter] string $question, #[SensitiveParameter] string $answer, int $tokens, array $versions, array $toolEvidence = [], array $extraMetadata = []): MidaMessage
+    public function legacyTurn(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] User $user, #[SensitiveParameter] string $question, #[SensitiveParameter] string $answer, int $tokens, array $versions, array $toolEvidence = [], array $extraMetadata = [], array $assistantMetadata = []): MidaMessage
     {
-        return $this->locked(function () use ($conversation, $user, $question, $answer, $tokens, $versions, $toolEvidence, $extraMetadata) {
+        return $this->locked(function () use ($conversation, $user, $question, $answer, $tokens, $versions, $toolEvidence, $extraMetadata, $assistantMetadata) {
             $fresh = $user->fresh();
             if (! $fresh || $fresh->hasRole('Inactive') || ! DB::table('mida_conversations')->where('id', $conversation->id)->where('user_id', $user->id)->exists()) {
                 throw new \RuntimeException('A conversa já não está disponível.');
@@ -1163,7 +1177,8 @@ final class MidaFragmentStore
             $metadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
                 'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'tool_real_estate_ids' => app(MidaToolEvidence::class)->realEstateIds($toolEvidence), 'memory_ids' => $valid ? array_map('intval', array_keys($versions)) : [], 'memory_versions' => $valid ? $versions : []] + $extraMetadata;
             $conversation->messages()->create(['role' => 'user', 'content' => $valid ? $question : 'Removido', 'tool_calls' => $metadata]);
-            $message = $conversation->messages()->create(['role' => 'assistant', 'content' => $valid ? $answer : 'Removido', 'tokens_used' => $tokens, 'tool_calls' => $metadata]);
+            // LF-100712 — a marca de ação de página só na resposta, nunca na pergunta.
+            $message = $conversation->messages()->create(['role' => 'assistant', 'content' => $valid ? $answer : 'Removido', 'tokens_used' => $tokens, 'tool_calls' => $metadata + ($valid ? $assistantMetadata : [])]);
             if (! $valid) {
                 $conversation->update(['title' => 'Removido']);
             } else {
@@ -1448,7 +1463,7 @@ final class MidaFragmentStore
                     if ($message->getRawOriginal('content_format') === 'fragments') {
                         $invalidPositions = [];
                         $invalidReceipts = array_fill_keys(array_keys(array_filter($receiptValidity, static fn ($valid) => ! $valid)), true);
-                        $text = ($parts[$message->id] ?? collect())->filter(function ($part) use ($owner, $roleValid, $canRead, $lifecycles, $messageTools, $memoryStates, $memories, $pendingMemories, $pendingSchema, $receiptValidity, &$invalidPositions, &$invalidReceipts): bool {
+                        $shown = ($parts[$message->id] ?? collect())->filter(function ($part) use ($owner, $roleValid, $canRead, $lifecycles, $messageTools, $memoryStates, $memories, $pendingMemories, $pendingSchema, $receiptValidity, &$invalidPositions, &$invalidReceipts): bool {
                             if (! $owner || $owner->hasRole('Inactive') || ! $this->emailVisible($part, $owner)) {
                                 return false;
                             }
@@ -1489,7 +1504,14 @@ final class MidaFragmentStore
 
                             return $part->proposal_id === null || ($canRead($part->proposal_id, $owner)
                                 && isset($lifecycles[$part->proposal_id]) && (int) $lifecycles[$part->proposal_id]->version === (int) $part->lifecycle_version);
-                        })->pluck('content')->implode("\n\n");
+                        });
+                        // LF-1863: row lines the visible answer already lists are not repeated;
+                        // once the answer is withdrawn or invalid, the rows left are the answer.
+                        $kind = fn ($part) => $messageTools[$part->message_id]['fragment_sources'][(string) $part->position]['kind'] ?? null;
+                        if ($shown->contains(fn ($part) => $kind($part) === 'answer')) {
+                            $shown = $shown->reject(fn ($part) => $kind($part) === 'row');
+                        }
+                        $text = $shown->pluck('content')->implode("\n\n");
                         if ($invalidReceipts !== []) {
                             $meta = $message->tool_calls ?? [];
                             foreach ($invalidPositions as $position) {
