@@ -57,6 +57,8 @@
         </tr>
     @endif
 
+    {{-- LF-100646: uma cópia interna nunca leva o link pessoal do cliente. --}}
+    @if(empty($data['client_link_removed']))
     <tr>
         <td align="center" style="padding: 22px 32px 0;">
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
@@ -75,6 +77,9 @@
             <p style="margin: 0; font-size: 12px; word-break: break-all;"><a href="{{ $uploadUrl }}" style="color: #555555; text-decoration: none;">{{ $uploadUrl }}</a></p>
         </td>
     </tr>
+    @else
+        @include('emails.partials.internal-copy-no-link')
+    @endif
 
     @include('emails.partials.rgpd-withdraw-footer')
 @endsection

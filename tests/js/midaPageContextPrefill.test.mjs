@@ -9,16 +9,17 @@
 //   node --test tests/js/midaPageContextPrefill.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { midaPageContext } from '../../resources/js/Components/Mida/pageContext.js';
-import { stashPrefill, takePrefill } from '../../resources/js/Components/Mida/prefill.js';
+import { markFormOpen, stashPrefill, takePrefill } from '../../resources/js/Components/Mida/prefill.js';
 
 test('o detalhe de um processo manda o caminho e o id do processo', () => {
     assert.deepEqual(
         midaPageContext({ component: 'ProcessManagement/Detail', url: '/processos/detalhe/LFS.10.1?tab=docs', props: { proposal: { id: 42, number: 'LFS.10.1' } } }),
-        { path: '/processos/detalhe/LFS.10.1', record: { type: 'process', id: 42 } },
+        // LF-100712 — «?tab=docs» só deixa a marca other_query (sem o valor).
+        { path: '/processos/detalhe/LFS.10.1', record: { type: 'process', id: 42 }, other_query: true },
     );
 });
 
@@ -95,4 +96,44 @@ test('o formulário «Nova lead» abre o modal com qualquer pedido, mesmo vazio'
     const effect = leads.slice(leads.indexOf('takePrefill("lead_create"'), leads.indexOf('const applyFilter'));
     assert.match(effect, /if \(!values\) return;/);
     assert.doesNotMatch(effect, /Object\.keys\(values\)\.length/);
+});
+
+// LF-100712 — o formulário aberto vai no contexto só enquanto está aberto.
+test('o contexto diz que formulário está aberto, e deixa de o dizer ao fechar', () => {
+    markFormOpen('lead_create', true);
+    assert.deepEqual(midaPageContext({ component: 'Leads/Index', url: '/leads', props: {} }), { path: '/leads', record: null, open_form: 'lead_create' });
+    markFormOpen('outro_form', false);
+    assert.equal(midaPageContext({ component: 'Leads/Index', url: '/leads', props: {} }).open_form, 'lead_create', 'fechar outro não limpa este');
+    markFormOpen('lead_create', false);
+    assert.deepEqual(midaPageContext({ component: 'Leads/Index', url: '/leads', props: {} }), { path: '/leads', record: null });
+});
+
+test('o ecrã das leads marca o formulário aberto enquanto o modal está montado', () => {
+    const leads = source('resources/js/Pages/Leads/Index.jsx');
+    assert.match(leads, /markFormOpen\("lead_create", showCreate\);\s*return \(\) => markFormOpen\("lead_create", false\);\s*\}, \[showCreate\]\);/);
+});
+
+test('o contexto leva só o mês/ano do URL, e só inteiros', () => {
+    assert.deepEqual(midaPageContext({ component: 'Comissoes/Consultor', url: '/comissoes?month=10&year=2026&search=Rui', props: {} }),
+        { path: '/comissoes', record: null, query: { month: 10, year: 2026 }, other_query: true });
+    assert.deepEqual(midaPageContext({ component: 'Comissoes/Consultor', url: '/comissoes?month=10&year=2026', props: {} }),
+        { path: '/comissoes', record: null, query: { month: 10, year: 2026 } });
+    assert.deepEqual(midaPageContext({ component: 'Comissoes/Consultor', url: '/comissoes?month=x', props: {} }), { path: '/comissoes', record: null });
+});
+
+// LF-100712 — cada formulário que o open_page pode preencher tem de dizer à
+// Mida quando está aberto; senão a guarda de repetição fica cega para ele.
+test('cada formulário de PREFILL_FORMS marca markFormOpen num ecrã', () => {
+    const php = source('app/Services/Mida/MidaNavigation.php');
+    const block = php.slice(php.indexOf('public const PREFILL_FORMS'), php.indexOf('public const RECORD_PAGES'));
+    const forms = [...block.matchAll(/'(\w+)' => \[\s*'route'/g)].map((m) => m[1]);
+    assert.ok(forms.length > 0, 'leu o catálogo');
+    const pages = readdirSync(resolve(root, 'resources/js/Pages'), { recursive: true })
+        .filter((f) => /\.(jsx|js|tsx)$/.test(f))
+        .map((f) => source('resources/js/Pages/' + f));
+    for (const form of forms) {
+        // A chamada que MARCA aberto (a de limpeza, com false, não chega).
+        const marks = new RegExp(`markFormOpen\\("${form}", (?!false\\))`);
+        assert.ok(pages.some((code) => marks.test(code)), `${form} sem markFormOpen`);
+    }
 });

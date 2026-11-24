@@ -445,6 +445,11 @@ return [
             // variable gives this default (EnvDefault); to turn transcription OFF write `(empty)` or a single space.
             'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', 'gpt-4o-mini-transcribe'),
             'transcription_language' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_LANGUAGE', 'pt'),
+            // LF-1919 FAIL 1: who transcribes the person. `speech` = the browser, with the chain's
+            // Azure Speech pt-PT recogniser (MIDA_SPEECH_KEY; then no transcription model is sent
+            // to Azure OpenAI); `realtime` = the transcription model above. Empty = `speech` where
+            // the Speech key exists, else `realtime` (MidaRealtimeSession::userTranscription).
+            'user_transcription' => EnvDefault::get('MIDA_USER_TRANSCRIPTION', ''),
             // Seconds the ephemeral secret lives (sent as expires_after; 10..7200). Empty =
             // Azure's default, and the browser then assumes the shortest plausible life.
             'secret_ttl' => EnvDefault::get('MIDA_REALTIME_SECRET_TTL', ''),
@@ -508,6 +513,23 @@ return [
         'knowledge' => [
             'top_k' => (int) env('MIDA_KNOWLEDGE_TOP_K', 5),
             'min_score' => (float) env('MIDA_KNOWLEDGE_MIN_SCORE', 0.25),
+        ],
+
+        // LF-101135 — quando o Azure dos embeddings falha na PERGUNTA (timeout, 5xx,
+        // 429, sem configuração), as pesquisas da Mida (produtos, manual, documentos
+        // internos, DRE, ASF/BdP/IMPIC) podem cair para uma pesquisa por palavras
+        // sobre os mesmos excertos, com os mesmos filtros, em vez de darem erro.
+        // Desligado por omissão = o comportamento de sempre (erro / «nada encontrado»).
+        // A ingestão e a resposta automática aos tickets nunca usam isto.
+        'search_fallback' => [
+            'keyword' => filter_var(EnvDefault::get('MIDA_SEARCH_KEYWORD_FALLBACK', false), FILTER_VALIDATE_BOOL),
+            // Fração dos termos da pergunta que um excerto tem de conter (0-1).
+            'keyword_min_score' => (float) EnvDefault::get('MIDA_SEARCH_KEYWORD_MIN_SCORE', 0.5),
+            // Só a pergunta (nunca a ingestão): segundos por pedido e tentativas
+            // (429). Por omissão os de sempre; com o fallback ligado, valores baixos
+            // fazem a Mida responder logo por palavras em vez de esperar.
+            'query_timeout' => (int) EnvDefault::get('MIDA_EMBEDDINGS_QUERY_TIMEOUT', 60),
+            'query_attempts' => (int) EnvDefault::get('MIDA_EMBEDDINGS_QUERY_ATTEMPTS', 3),
         ],
 
         // User-manual (how-to articles) retrieval tuning.
@@ -1064,6 +1086,20 @@ return [
             // low | medium | high — o custo por imagem depende disto (ver cost_per_image_eur).
             'quality' => EnvDefault::get('MARKETING_STUDIO_IMAGE_QUALITY', 'medium'),
             'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_TIMEOUT', 240),
+        ],
+        // LF-101136 — segunda via, usada só quando a primeira não responde
+        // (ligação/tempo, 429, 5xx). Outro deployment Azure com a mesma API de
+        // imagens (generations/edits). Deployment vazio = sem segunda via (hoje).
+        'image_fallback' => [
+            'endpoint' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_ENDPOINT', ''),
+            'api_key' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_API_KEY', ''),
+            'deployment' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_DEPLOYMENT', ''),
+            'api_version' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_API_VERSION', '2025-04-01-preview'),
+            // Vazio = não se envia `quality` (um modelo que não a conhece).
+            'quality' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_QUALITY', ''),
+            'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_TIMEOUT', 120),
+            // Imagens por pedido (1-4); menos do que as pedidas é aceite.
+            'max_n' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_MAX_N', 1),
         ],
         // Estimativa por imagem (EUR), por qualidade e formato do pedido
         // (square = 1024x1024; portrait = 1024x1536). Arredondada para cima a

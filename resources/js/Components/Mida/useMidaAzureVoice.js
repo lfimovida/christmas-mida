@@ -770,6 +770,56 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         return true;
     }, []);
 
+    /**
+     * LF-1919 FAIL 1 (t34 23/11): write down what the person says during a realtime
+     * session (MIDA_USER_TRANSCRIPTION=speech). The same pt-PT recogniser as the chain,
+     * on the microphone stream the realtime session already holds (no second
+     * getUserMedia, no second permission prompt). It only transcribes: nothing here
+     * sends the text anywhere or interrupts her (the realtime session does both).
+     * The token is renewed while the session lasts (it lives ~10 minutes; a long
+     * conversation reconnects with a fresh one). Resolves to a stop function.
+     *
+     * @param {MediaStream} stream
+     * @param {{ onPhrase: (text: string) => void, onError?: (failure: { code: string, message: string }) => void }} handlers
+     * @returns {Promise<() => void>}
+     */
+    const transcribe = useCallback(async (stream, { onPhrase, onError } = {}) => {
+        const { sdk, cfg } = await makeConfig();
+        const recognizer = new sdk.SpeechRecognizer(cfg, sdk.AudioConfig.fromStreamInput(stream));
+        let stopped = false;
+        let failed = false;
+        const fail = (code, message) => {
+            if (stopped || failed) return;
+            failed = true;
+            onError?.({ code: String(code ?? ""), message: String(message ?? "") });
+        };
+        recognizer.recognized = (_s, e) => {
+            if (stopped || e.result?.reason !== sdk.ResultReason.RecognizedSpeech) return;
+            const text = (e.result.text || "").trim();
+            if (text) onPhrase?.(text);
+        };
+        recognizer.canceled = (_s, e) => {
+            if (e.reason === sdk.CancellationReason.Error) fail(e.errorCode ?? "speech_canceled", e.errorDetails);
+        };
+        const renew = setInterval(() => {
+            getToken().then((t) => {
+                if (!stopped) recognizer.authorizationToken = t.token;
+            }).catch(() => {});
+        }, 60 * 1000);
+        const stop = () => {
+            if (stopped) return;
+            stopped = true;
+            clearInterval(renew);
+            try {
+                recognizer.stopContinuousRecognitionAsync(() => recognizer.close(), () => recognizer.close());
+            } catch {
+                /* já fechado */
+            }
+        };
+        recognizer.startContinuousRecognitionAsync(undefined, (err) => fail("speech_start_failed", err));
+        return stop;
+    }, [makeConfig, getToken]);
+
     // Unmount: release mic and speaker.
     useEffect(
         () => () => {
@@ -793,5 +843,6 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         speakNext,
         cancelSpeech,
         prewarm,
+        transcribe,
     };
 }

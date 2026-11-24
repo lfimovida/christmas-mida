@@ -104,6 +104,8 @@
         </td>
     </tr>
 
+    {{-- LF-100646: uma cópia interna nunca leva o link pessoal do cliente. --}}
+    @if(empty($data['client_link_removed']))
     {{-- ============ BOTÃO ============ --}}
     <tr>
         <td align="center" style="padding: 22px 32px 0;">
@@ -130,6 +132,9 @@
             </table>
         </td>
     </tr>
+    @else
+        @include('emails.partials.internal-copy-no-link')
+    @endif
 
     @include('emails.partials.rgpd-withdraw-footer')
 @endsection

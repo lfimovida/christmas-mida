@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { costLabel, costRows, reconciliationRows, limitRows, formatMoney, monthStatus, formatQuantity } from '../../resources/js/lib/midaMeetingFinance.js';
+import { costLabel, costRows, reconciliationRows, limitRows, limitState, limitAlertLabel, formatMoney, monthStatus, formatQuantity } from '../../resources/js/lib/midaMeetingFinance.js';
 
 test('financial presentation keeps decimals, separates currencies and never makes unknown free', () => {
     const rows = costRows({
@@ -153,4 +153,36 @@ test('compact monthly summary omits technical lines and guards its financial lin
     assert.match(hidden, /não representa o custo total/);
     assert.doesNotMatch(hidden, /azure_openai|input_token|Faturação importada|Abrir painel/);
     assert.match(plain(renderPage(Costs, { ...props, financeLink: true })), /Abrir painel financeiro detalhado/);
+});
+
+// LF-1922: the screen's monthly limit — 80% early warning, pill and bar.
+test('limitState: below, 80% near, reached, exceeded and unknown without coercing to zero', () => {
+    const at = (amount, status, basis = 'estimated') => limitState({ currency: 'USD', basis, threshold: '10.00', amount, status, source: 'screen' });
+    assert.deepEqual([at('7.00', 'below').text, at('7.00', 'below').width], ['Abaixo do limite', '70%']);
+    assert.deepEqual([at('8.00', 'near').text, at('8.00', 'near').tone], ['Perto do limite (80%)', 'warning']);
+    assert.equal(at('10.00', 'reached').text, 'Limite atingido');
+    assert.deepEqual([at('12.00', 'exceeded').text, at('12.00', 'exceeded').tone, at('12.00', 'exceeded').width, at('12.00', 'exceeded').percent], ['Limite ultrapassado', 'danger', '100%', 120]);
+    assert.deepEqual([at(null, 'indeterminate', 'invoiced').text, at(null, 'indeterminate').percent], ['Indeterminado: sem fatura', null]);
+    assert.equal(limitState(undefined).text, 'Sem limite definido');
+    assert.equal(limitRows({ reconciliation: { limits: [{ currency: 'USD', basis: 'estimated', threshold: '10', amount: '8', status: 'near' }] } })[0].status, 'Perto (80%)');
+    assert.deepEqual(['near', 'reached', 'exceeded'].map(limitAlertLabel), ['a 80%', 'atingido', 'ultrapassado']);
+});
+
+test('financial panel shows the limit form, role recipients, delivery off and the change history', async () => {
+    const { loadPage, renderPage, plain } = await import('./renderPage.mjs');
+    const Page = await loadPage('Mida/Financeiro/Index.jsx');
+    const text = plain(renderPage(Page, { auth: { user: { id: 1, name: 'Reader', roles: ['CEO'] } }, finance: {
+        from: '2026-11-01T00:00:00Z', until: '2026-12-01T00:00:00Z', lines: [], totals: { USD: '8.00' }, cost_status: 'estimated',
+        reconciliation: { synthetic: true, status: 'unknown', persisted: false, rows: [], totals: {}, credits: [], alerts: { delivery: 'disabled', count: 0 },
+            limits: [{ currency: 'USD', basis: 'estimated', threshold: '10.00', amount: '8.00', status: 'near', incomplete: false, delivery: 'disabled', source: 'screen' }] },
+        limit_settings: { currency: 'USD', delivery: 'disabled', roles: ['CEO'], current: { from: '2026-11-01T00:00:00Z', threshold: '10.00', basis: 'estimated' },
+            history: [{ at: '2026-11-23T10:00:00Z', from: '2026-11-01T00:00:00Z', threshold: '10.00', basis: 'estimated', by: 'Designer CEO' }] },
+    } }));
+    assert.match(text, /Perto do limite \(80%\)/);
+    assert.match(text, /8,00 USD \/ limite 10,00 USD/);
+    assert.match(text, /Limite mensal \(USD\)/);
+    assert.match(text, /Todos os CEO/);
+    assert.match(text, /Todos os SuperAdmin/);
+    assert.match(text, /Envio de emails: desligado/);
+    assert.match(text, /Limite 10,00 USD \(custo estimado\), a partir de novembro de 2026 · por Designer CEO/);
 });

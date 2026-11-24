@@ -219,6 +219,89 @@ export function userTurnMessage(itemId, stage, { text = "", transcription = true
     return { id, role: "user", content: USER_FAILED_TEXT, done: true };
 }
 
+// ── The person's words through Azure Speech (LF-1919 FAIL 1) ────────────────
+// MIDA_USER_TRANSCRIPTION=speech: the realtime resource transcribes nothing; the
+// chain's Azure Speech recogniser (pt-PT) listens to the same microphone in the
+// browser. Two listeners cut the audio into turns on their own, so each phrase
+// Azure Speech finishes is matched to a realtime turn here:
+//  - it fills the oldest turn still waiting for words;
+//  - with none waiting, it is the rest of the last turn while the person has not
+//    started a new one (Azure split one turn into two phrases);
+//  - otherwise it arrived before its turn was committed, and waits for that commit.
+// A turn that gets no words within USER_SPEECH_GRACE_MS of its commit says so,
+// instead of «…» forever (and stops holding up the saved history behind it).
+
+export const USER_SPEECH_GRACE_MS = 6000;
+
+/**
+ * @param {(itemId: string, stage: "completed"|"failed", text?: string) => void} emit
+ * @param {{ graceMs?: number, setTimer?: Function, clearTimer?: Function }} [opts]
+ */
+export function createSpeechTranscriptMatcher(emit, { graceMs = USER_SPEECH_GRACE_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+    let turns = [];          // committed turns, oldest first: { id, text, timer }
+    let early = [];          // phrases heard before their turn was committed
+    let lastOpen = false;    // the last turn may still grow (no new speech since its commit)
+    const fill = (turn, text) => {
+        turn.text = turn.text ? `${turn.text} ${text}` : text;
+        if (turn.timer !== null) clearTimer(turn.timer);
+        turn.timer = null;
+        emit(turn.id, "completed", turn.text);
+    };
+    return {
+        committed(itemId) {
+            const turn = { id: String(itemId), text: "", timer: null };
+            turns.push(turn);
+            if (turns.length > 20) turns = turns.slice(-20);
+            lastOpen = true;
+            if (early.length) {
+                const text = early.join(" ");
+                early = [];
+                fill(turn, text);
+                return;
+            }
+            turn.timer = setTimer(() => {
+                turn.timer = null;
+                if (turn.text) return;
+                // A phrase that still comes for it must not land on the turn before.
+                if (turns[turns.length - 1] === turn) lastOpen = false;
+                turns = turns.filter((t) => t !== turn);
+                emit(turn.id, "failed");
+            }, graceMs);
+        },
+        phrase(text) {
+            const clean = String(text ?? "").trim();
+            if (!clean) return;
+            const waiting = turns.find((t) => !t.text);
+            if (waiting) return fill(waiting, clean);
+            const last = turns[turns.length - 1];
+            if (last && lastOpen) return fill(last, clean);
+            early.push(clean);
+        },
+        /** The person started a new turn: earlier leftovers belong to no turn any more. */
+        speechStarted() {
+            lastOpen = false;
+            early = [];
+        },
+        /** The recogniser died: every turn still waiting says it could not be transcribed. */
+        fail() {
+            for (const t of turns) {
+                if (t.text) continue;
+                if (t.timer !== null) clearTimer(t.timer);
+                t.timer = null;
+                emit(t.id, "failed");
+            }
+            turns = turns.filter((t) => t.text);
+            lastOpen = false;
+        },
+        reset() {
+            for (const t of turns) if (t.timer !== null) clearTimer(t.timer);
+            turns = [];
+            early = [];
+            lastOpen = false;
+        },
+    };
+}
+
 // ── Hybrid speech (LF-1919 option 1) ────────────────────────────────────────
 
 /**

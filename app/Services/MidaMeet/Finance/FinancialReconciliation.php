@@ -175,15 +175,17 @@ final class FinancialReconciliation
             $result = $preview['result'];
             $result['persisted'] = true;
             $result['status'] = $preview['computed_status'];
+            $applicable = $this->applicableLimits($preview['records'], $summary);
             foreach ($result['limits'] as $index => $evaluation) {
-                if (! in_array($evaluation['status'], ['reached', 'exceeded'])) {
+                if (! in_array($evaluation['status'], ['near', 'reached', 'exceeded'])) {
                     continue;
                 }
-                $limit = array_values(array_filter($preview['records'], fn ($r) => $r->kind === 'limit' && $r->from === $summary['from'] && $r->until === $summary['until']))[$index];
-                $eventHash = hash('sha256', json_encode([$limit->identity_hash, $limit->version, $limit->from, $limit->until, $limit->currency, $evaluation['basis'], $evaluation['status']], JSON_THROW_ON_ERROR));
+                $limit = $applicable[$index];
+                // The evaluated month, not the limit's own period: a standing limit spans many months (LF-1922).
+                $eventHash = hash('sha256', json_encode([$limit->identity_hash, $limit->version, $summary['from'], $summary['until'], $limit->currency, $evaluation['basis'], $evaluation['status']], JSON_THROW_ON_ERROR));
                 DB::table('mida_finance_alerts')->insertOrIgnore([
                     'event_hash' => $eventHash, 'input_hash' => $preview['input_hash'], 'limit_identity' => $limit->identity_hash,
-                    'limit_version' => $limit->version, 'from' => $limit->from, 'until' => $limit->until,
+                    'limit_version' => $limit->version, 'from' => $summary['from'], 'until' => $summary['until'],
                     'currency' => $limit->currency, 'basis' => $evaluation['basis'], 'status' => $evaluation['status'],
                     'evaluation' => json_encode($evaluation, JSON_THROW_ON_ERROR), 'delivery' => 'disabled',
                 ]);
@@ -270,13 +272,23 @@ final class FinancialReconciliation
         return null;
     }
 
+    /**
+     * Limits for this period: imported ones for exactly this month, plus the screen's standing limit
+     * (LF-1922) set most recently at or before this month. Earlier months keep the limit they had.
+     */
+    private function applicableLimits(array $records, array $summary): array
+    {
+        $exact = array_filter($records, fn ($r) => $r->kind === 'limit' && $r->from === $summary['from'] && $r->until === $summary['until']);
+        $standing = array_filter($records, fn ($r) => $r->kind === 'limit' && $r->until === MonthlyLimitSettings::OPEN_UNTIL && $r->from <= $summary['from']);
+        usort($standing, fn ($a, $b) => strcmp($b->from, $a->from));
+
+        return array_values([...$exact, ...array_slice($standing, 0, 1)]);
+    }
+
     private function limits(array $records, array $summary, array $rows, array $totals): array
     {
         $evaluations = [];
-        foreach ($records as $limit) {
-            if ($limit->kind !== 'limit' || $limit->from !== $summary['from'] || $limit->until !== $summary['until']) {
-                continue;
-            }
+        foreach ($this->applicableLimits($records, $summary) as $limit) {
             $basis = $limit->payload['basis'];
             $amount = $totals[$limit->currency][$basis] ?? null;
             $scopedRows = array_values(array_filter($rows, fn ($r) => $r['currency'] === $limit->currency && ! in_array('account_scope_unmapped', $r['reasons'])));
@@ -295,9 +307,12 @@ final class FinancialReconciliation
                 $incomplete = true;
             }
             $comparison = $amount === null ? null : Decimal::cmp($amount, $limit->payload['threshold']);
-            $status = $comparison === null ? 'indeterminate' : ($comparison >= 0 ? ($comparison === 0 ? 'reached' : 'exceeded') : ($incomplete ? 'indeterminate' : 'below'));
+            // LF-1922: 80% early warning. A known amount is a lower bound, so «near» holds even when the base is incomplete.
+            $near = $comparison !== null && $comparison < 0 && Decimal::cmp($amount, Decimal::mul($limit->payload['threshold'], '0.8')) >= 0;
+            $status = $comparison === null ? 'indeterminate' : ($comparison >= 0 ? ($comparison === 0 ? 'reached' : 'exceeded') : ($near ? 'near' : ($incomplete ? 'indeterminate' : 'below')));
             $evaluations[] = ['currency' => $limit->currency, 'basis' => $basis, 'threshold' => $limit->payload['threshold'],
-                'amount' => $amount, 'status' => $status, 'incomplete' => $incomplete || $amount === null, 'delivery' => 'disabled'];
+                'amount' => $amount, 'status' => $status, 'incomplete' => $incomplete || $amount === null, 'delivery' => 'disabled',
+                'source' => $limit->until === MonthlyLimitSettings::OPEN_UNTIL ? 'screen' : 'import'];
         }
         return $evaluations;
     }

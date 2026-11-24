@@ -184,13 +184,14 @@ class MidaRealtimeVoiceTest extends TestCase
             'voice' => 'cedar',
             'turn_detection' => 'server_vad',
             'transcription' => false,
+            'user_transcription' => 'realtime',
             'speech' => 'realtime',
             'connect_timeout_ms' => 15000,
             'tool_timeout_ms' => 60000,
             'fallback' => 'speech',
             'lipsync' => ['silence' => 0.015, 'low' => 0.04, 'mid' => 0.08, 'high' => 0.14],
         ], $json);
-        $this->assertSame(['client_secret', 'expires_at', 'expires_in', 'calls_url', 'voice', 'session_id', 'turn_detection', 'transcription', 'speech', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($response->json()));
+        $this->assertSame(['client_secret', 'expires_at', 'expires_in', 'calls_url', 'voice', 'session_id', 'turn_detection', 'transcription', 'user_transcription', 'speech', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($response->json()));
         $this->assertStringNotContainsString(self::RESOURCE_KEY, $response->getContent());
     }
 
@@ -228,6 +229,7 @@ class MidaRealtimeVoiceTest extends TestCase
         config()->set('services.mida.realtime.secret_ttl', '120');
         config()->set('services.mida.realtime.instructions_extra', 'EXTRA_DE_TESTE');
         config()->set('services.mida.realtime.transcription_model', 'gpt-4o-transcribe-lf');
+        config()->set('services.mida.realtime.user_transcription', 'realtime');
         config()->set('services.mida.realtime.fallback', 'none');
         config()->set('services.mida.realtime.tool_timeout', '30');
 
@@ -428,6 +430,34 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->actingAs($user)->postJson('/web-api/mida/realtime/report', ['kind' => 'webrtc_failed'])->assertOk()->assertJsonPath('counted', false);
         $this->assertSame(1, $breaker->failures());
         $this->assertSame('closed', $breaker->state(), 'one person cannot open it alone');
+    }
+
+    /**
+     * LF-1919 FAIL 1 (t34 23/11): the DEV transcription deployment never existed, so the person's
+     * words never came back. With the Azure Speech key the browser transcribes them (pt-PT) and
+     * Azure OpenAI is asked for no transcription, even with a transcription model configured;
+     * MIDA_USER_TRANSCRIPTION=realtime brings that model back.
+     */
+    public function test_the_browser_transcribes_the_person_where_the_speech_key_exists(): void
+    {
+        $this->fakeAzure(now()->getTimestamp() + 60);
+        $user = $this->staff('FinancialDirector', 'rt-user-speech@synthetic.test');
+        config()->set('services.mida.speech.key', 'chave-speech-de-teste');
+        config()->set('services.mida.realtime.transcription_model', 'gpt-4o-mini-transcribe');
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk()
+            ->assertJsonPath('user_transcription', 'speech')
+            ->assertJsonPath('transcription', true);
+        Http::assertSent(fn (HttpRequest $request) => ! isset($request->data()['session']['audio']['input']['transcription']));
+
+        config()->set('services.mida.realtime.user_transcription', 'realtime');
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/session')->assertOk()
+            ->assertJsonPath('user_transcription', 'realtime');
+        Http::assertSent(fn (HttpRequest $request) => ($request->data()['session']['audio']['input']['transcription'] ?? null) === ['model' => 'gpt-4o-mini-transcribe', 'language' => 'pt']);
+
+        // The browser cannot invent transcription usage while it transcribes itself.
+        config()->set('services.mida.realtime.user_transcription', 'speech');
+        $this->assertFalse(app(MidaRealtimeSession::class)->recordUsage(['input_token_details' => ['audio_tokens' => 50]], 'transcription'));
     }
 
     /** t34 23/11 (DEV FAIL 1): why a transcription failed reaches the log, and never opens the breaker. */

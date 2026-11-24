@@ -375,7 +375,7 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
     // acima: token de 64 caracteres, sem autenticação, sem sessão.
     Route::get('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'show'])->name('public.real-estate-listing-contract.show');
-    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->middleware('throttle:public-token-upload')->name('public.real-estate-listing-contract.upload');
+    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->middleware(['throttle:public-token-upload', 'throttle:public-real-estate-listing-contract'])->name('public.real-estate-listing-contract.upload');
     Route::get('/contrato-angariacao/{token}/documento', [\App\Http\Controllers\RealEstateListingContractController::class, 'document'])->name('public.real-estate-listing-contract.document');
 
     // O proprietário envia os documentos do imóvel pedidos (LF-100242, decisão
@@ -1790,6 +1790,9 @@ Route::middleware('auth')->group(function () {
     Route::middleware('verified')->prefix('mida/financeiro')->group(function () {
         Route::get('/', [\App\Http\Controllers\MidaMeetingController::class, 'finance'])->name('mida-meetings.finance');
         Route::get('/estado', [\App\Http\Controllers\MidaMeetingController::class, 'financeState'])->name('mida-meetings.finance-state');
+        // LF-1922: authorised in the controller by MidaMeetingFinancePolicy::update (CEO/SuperAdmin, no Gate::before).
+        Route::post('/limite', [\App\Http\Controllers\MidaMeetingController::class, 'financeLimit'])
+            ->middleware('authz:update')->name('mida-meetings.finance-limit');
     });
 
     // LF-100512 — «Reuniões da Mida». Quem entra decide a MidaMeetingPolicy

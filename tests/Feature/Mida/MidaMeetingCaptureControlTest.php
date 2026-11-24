@@ -147,4 +147,63 @@ final class MidaMeetingCaptureControlTest extends TestCase
         Http::assertNothingSent();
         $this->actingAs($owner)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'stop_capture', 'retry_key' => 'stop'])->assertSessionHas('success');
     }
+
+    /** LF-100740 L1: released by the worker, the stop is refused here and the worker is not asked. */
+    public function test_stop_capture_after_release_is_refused_without_calling_the_worker(): void
+    {
+        foreach (['ended', 'failed'] as $status) {
+            foreach ([['worker_released_at' => now()], ['worker_released_at' => now(), 'data_purged_at' => now()]] as $fill) {
+                $meeting = $this->meeting($status);
+                $meeting->forceFill($fill)->save();
+                Http::fake(fn () => Http::response(['ok' => true], 200));
+                $this->actingAs($this->ceo)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'stop_capture', 'retry_key' => 'stop-1'])
+                    ->assertSessionHas('error', fn ($m) => str_starts_with($m, 'Não é possível interromper a captação nesta página porque a reunião já foi libertada pelo serviço.'));
+                Http::assertNothingSent();
+                // The existing access check still runs first, and nothing reaches the worker either.
+                $this->actingAs($this->other)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'stop_capture'])->assertForbidden();
+                Http::assertNothingSent();
+            }
+        }
+    }
+
+    /** Purged data does not remove the emergency stop: the worker may still hold the meeting. Nothing is stored again. */
+    public function test_stop_capture_with_purged_data_still_reaches_the_worker_and_stores_nothing(): void
+    {
+        $meeting = $this->meeting('ended');
+        $meeting->forceFill(['data_purged_at' => now(), 'participants' => null, 'join_url' => null])->save();
+        Http::fake(fn () => Http::response(['ok' => true, 'capture' => ['state' => 'stopped'], 'participants' => ['Ana']], 200));
+        $this->actingAs($this->ceo)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'stop_capture', 'retry_key' => 'stop-p'])->assertSessionHas('success');
+        Http::assertSent(fn (HttpRequest $r) => $r['action'] === 'stop_capture' && $r['generation'] === $meeting->generation && $r['request_id'] === 'stop-p'
+            && array_keys($r->data()) === ['action', 'generation', 'request_id']);
+        $fresh = $meeting->fresh();
+        $this->assertSame(0, $fresh->events()->count());
+        $this->assertNull($fresh->participants);
+        $this->assertNotNull($fresh->data_purged_at);
+        // A worker callback for the purged meeting is refused (410), so its state cannot come back either.
+        $this->postJson(route('mida-meet.callback.state', $meeting->uuid), ['status' => 'ended', 'generation' => $meeting->generation, 'participants' => ['Ana']],
+            ['Authorization' => 'Bearer callback', 'X-Mida-Meet-Delivery' => 'state:p1'])->assertStatus(410);
+        $this->assertNull($meeting->fresh()->participants);
+    }
+
+    public function test_stop_capture_after_the_end_still_reaches_the_worker_while_it_holds_the_meeting_and_is_idempotent(): void
+    {
+        foreach (['ended', 'failed'] as $status) {
+            $meeting = $this->meeting($status);
+            Http::fake(fn () => Http::response(['ok' => true], 200));
+            foreach ([1, 2] as $attempt) {
+                $this->actingAs($this->ceo)->post(route('mida-meetings.action', $meeting->uuid), ['action' => 'stop_capture', 'retry_key' => 'stop-1'])->assertSessionHas('success');
+            }
+            // The same retry key goes to the worker both times (its stop() answers a repeated id with the same result).
+            $this->assertCount(2, Http::recorded(fn (HttpRequest $r) => $r['generation'] === $meeting->generation && $r['request_id'] === 'stop-1'));
+            Http::assertSent(fn (HttpRequest $r) => $r['action'] === 'stop_capture' && $r['generation'] === $meeting->generation && $r['request_id'] === 'stop-1');
+        }
+    }
+
+    public function test_meeting_payload_says_whether_the_worker_released_the_meeting(): void
+    {
+        $meeting = $this->meeting('ended');
+        $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $meeting->uuid))->assertOk()->assertJsonPath('meeting.worker_released', false);
+        $meeting->forceFill(['worker_released_at' => now()])->save();
+        $this->actingAs($this->ceo)->getJson(route('mida-meetings.state', $meeting->uuid))->assertOk()->assertJsonPath('meeting.worker_released', true);
+    }
 }

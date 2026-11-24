@@ -56,6 +56,8 @@
         </td>
     </tr>
 
+    {{-- LF-100646: uma cópia interna nunca leva o link pessoal do cliente. --}}
+    @if(empty($data['client_link_removed']))
     {{-- ============ BOTÃO ============ --}}
     <tr>
         <td align="center" style="padding: 26px 32px 0;">
@@ -90,6 +92,9 @@
                  pertencer e em «você», quando o resto do email trata por «tu». --}}
         </td>
     </tr>
+    @else
+        @include('emails.partials.internal-copy-no-link')
+    @endif
 
     {{-- ============ CARD DE FECHO ============ --}}
     <tr>

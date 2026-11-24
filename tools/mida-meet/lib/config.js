@@ -39,6 +39,16 @@ export const config = {
         deployment: env('MIDA_AZURE_DEPLOYMENT'),
         apiVersion: env('MIDA_AZURE_API_VERSION', '2024-10-21'),
         embeddingDeployment: env('MIDA_AZURE_EMBEDDING_DEPLOYMENT'),
+        chatTimeoutMs: num('MIDA_AZURE_CHAT_TIMEOUT_MS', 30000) || 30000,
+    },
+    // LF-101133: second provider for answers and minutes when Azure fails (any OpenAI-compatible
+    // host, e.g. Mistral). Empty base URL, key or model = off, the behaviour before this card.
+    chatFallback: {
+        provider: env('MIDA_CHAT_FALLBACK_PROVIDER', 'mistral').trim() || 'mistral',
+        baseUrl: env('MIDA_CHAT_FALLBACK_BASE_URL').trim().replace(/\/$/, ''),
+        key: env('MIDA_CHAT_FALLBACK_API_KEY'),
+        model: env('MIDA_CHAT_FALLBACK_MODEL').trim(),
+        timeoutMs: num('MIDA_CHAT_FALLBACK_TIMEOUT_MS', 30000) || 30000,
     },
     speech: {
         key: env('MIDA_SPEECH_KEY'),

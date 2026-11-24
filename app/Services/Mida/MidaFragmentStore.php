@@ -809,6 +809,11 @@ final class MidaFragmentStore
                     $evidence = app(MidaToolEvidence::class);
                     $meta['tool_evidence'] = $evidence->withoutProcess($meta['tool_evidence'] ?? [], $processId);
                     $meta['tool_lead_ids'] = $evidence->leadIds($meta['tool_evidence']);
+                    // LF-100712 — a impressão da ação de página (HMAC que inclui o
+                    // id do processo aberto) sai com a retirada; fica só a marca.
+                    if (is_array($meta['action_done'] ?? null)) {
+                        unset($meta['action_done']['args_hash']);
+                    }
                     $meta['tool_real_estate_ids'] = $evidence->realEstateIds($meta['tool_evidence']);
                     $positions = [];
                     foreach ((array) ($meta['fragment_sources'] ?? []) as $position => $source) {
@@ -1128,6 +1133,11 @@ final class MidaFragmentStore
                 if ($kept === $original) {
                     continue;
                 }
+                // LF-100644 — the receipt is the only pointer a retry has: clear
+                // the title and the bytes first, drop the receipt last. Each
+                // statement commits on its own (MyISAM/legacy tables), so a
+                // failure in between leaves the receipt for the reconcile.
+                DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
                 if ($message->content_format !== 'fragments') {
                     DB::table('mida_messages')->where('id', $message->id)->update(['content' => 'Removido', 'tool_calls' => null]);
                 } else {
@@ -1143,17 +1153,21 @@ final class MidaFragmentStore
                         ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
                     $meta['tool_evidence'] = $kept;
                     $meta['tool_lead_ids'] = $evidence->leadIds($kept);
+                    // LF-100712 (L1) — a impressão da ação (HMAC que pode incluir o
+                    // nome e o telefone da lead no prefill) sai com ela; fica só a marca.
+                    if (is_array($meta['action_done'] ?? null)) {
+                        unset($meta['action_done']['args_hash']);
+                    }
                     $meta['tool_real_estate_ids'] = $evidence->realEstateIds($kept);
                     DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
                 }
-                DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
             }
         }, [], $owners);
     }
 
-    public function legacyTurn(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] User $user, #[SensitiveParameter] string $question, #[SensitiveParameter] string $answer, int $tokens, array $versions, array $toolEvidence = [], array $extraMetadata = []): MidaMessage
+    public function legacyTurn(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] User $user, #[SensitiveParameter] string $question, #[SensitiveParameter] string $answer, int $tokens, array $versions, array $toolEvidence = [], array $extraMetadata = [], array $assistantMetadata = []): MidaMessage
     {
-        return $this->locked(function () use ($conversation, $user, $question, $answer, $tokens, $versions, $toolEvidence, $extraMetadata) {
+        return $this->locked(function () use ($conversation, $user, $question, $answer, $tokens, $versions, $toolEvidence, $extraMetadata, $assistantMetadata) {
             $fresh = $user->fresh();
             if (! $fresh || $fresh->hasRole('Inactive') || ! DB::table('mida_conversations')->where('id', $conversation->id)->where('user_id', $user->id)->exists()) {
                 throw new \RuntimeException('A conversa já não está disponível.');
@@ -1163,7 +1177,8 @@ final class MidaFragmentStore
             $metadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
                 'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'tool_real_estate_ids' => app(MidaToolEvidence::class)->realEstateIds($toolEvidence), 'memory_ids' => $valid ? array_map('intval', array_keys($versions)) : [], 'memory_versions' => $valid ? $versions : []] + $extraMetadata;
             $conversation->messages()->create(['role' => 'user', 'content' => $valid ? $question : 'Removido', 'tool_calls' => $metadata]);
-            $message = $conversation->messages()->create(['role' => 'assistant', 'content' => $valid ? $answer : 'Removido', 'tokens_used' => $tokens, 'tool_calls' => $metadata]);
+            // LF-100712 — a marca de ação de página só na resposta, nunca na pergunta.
+            $message = $conversation->messages()->create(['role' => 'assistant', 'content' => $valid ? $answer : 'Removido', 'tokens_used' => $tokens, 'tool_calls' => $metadata + ($valid ? $assistantMetadata : [])]);
             if (! $valid) {
                 $conversation->update(['title' => 'Removido']);
             } else {

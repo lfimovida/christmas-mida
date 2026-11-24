@@ -15,7 +15,7 @@ use App\Support\SimulationScenarioType;
  *  - (b) coerência entre campos: a prestação bate com a anuidade de montante,
  *    taxa e prazo; numa taxa variável, a TAN menos o spread dá um indexante
  *    plausível;
- *  - o montante bate com o pedido no processo — só NOTA, não «Rever».
+ *  - o montante difere do pedido no processo — só NOTA, não «Rever» (LF-1596).
  *
  * Devolve, por campo da FINE, os motivos em pt-PT para a GC saber o que
  * conferir (`review`) e as notas informativas (`notes`). Puro: não sabe nada
@@ -27,7 +27,7 @@ class FineValueChecks
 
     public const REASON_INDEX = 'TAN não bate certo com indexante + spread';
 
-    public const REASON_PROCESS_AMOUNT = 'Montante diferente do pedido no processo';
+    public const NOTE_PROCESS_AMOUNT = 'O montante da FINE (%s) difere do montante do processo (%s). Confirme qual está correto.';
 
     /** Nome do campo nos motivos de intervalo. */
     private const FIELD_LABELS = [
@@ -141,15 +141,14 @@ class FineValueChecks
             }
         }
 
-        // O montante vs. o pedido no processo: só uma nota. O banco pode
-        // financiar menos (LTV) e o pedido pode estar desatualizado.
+        // O montante vs. o pedido no processo: só uma nota, mas SEMPRE que
+        // diferem (LF-1596). A FINE é a oferta real do banco e pode financiar
+        // menos (LTV) ou o pedido estar desatualizado; o que não pode é a coluna
+        // do mapa ficar com um montante que a gestora não sabe que mudou.
         $notes = [];
         $requested = isset($process['loan_amount']) && is_numeric($process['loan_amount']) ? (float) $process['loan_amount'] : null;
-        if ($amount !== null && $requested !== null && $requested > 0) {
-            $tolerance = (float) ($this->config['process_amount_tolerance'] ?? 0.30);
-            if (abs($amount - $requested) / $requested > $tolerance) {
-                $notes['montante_credito'][] = self::REASON_PROCESS_AMOUNT . ' (' . FineFieldMapper::formatMoneyPt($requested) . ')';
-            }
+        if ($amount !== null && $requested !== null && $requested > 0 && round($amount * 100) !== round($requested * 100)) {
+            $notes['montante_credito'][] = sprintf(self::NOTE_PROCESS_AMOUNT, self::formatAmountPt($amount), self::formatAmountPt($requested));
         }
 
         return ['review' => $reasons, 'notes' => $notes];
@@ -169,6 +168,20 @@ class FineValueChecks
             : ($this->config['default_range_profile'] ?? null);
 
         return $profile === null ? [] : (array) ($this->config['ranges'][$profile] ?? []);
+    }
+
+    /**
+     * Dinheiro em pt-PT para os avisos: sem grupo até 4 dígitos («1200 €»), com
+     * espaço duro a partir de 5 («120 000 €»), decimais só se houver cêntimos.
+     */
+    public static function formatAmountPt(float $n): string
+    {
+        $cents = (int) round($n * 100);
+        $int = intdiv(abs($cents), 100);
+        $dec = abs($cents) % 100;
+        $s = strlen((string) $int) >= 5 ? number_format($int, 0, '', "\u{00A0}") : (string) $int;
+
+        return ($cents < 0 ? '-' : '') . $s . ($dec ? ',' . str_pad((string) $dec, 2, '0', STR_PAD_LEFT) : '') . "\u{00A0}€";
     }
 
     /** Prestação constante (método francês) de um empréstimo, à taxa anual nominal $ratePct. */
