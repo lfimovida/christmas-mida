@@ -816,7 +816,14 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                 /* já fechado */
             }
         };
-        recognizer.startContinuousRecognitionAsync(undefined, (err) => fail("speech_start_failed", err));
+        // LF-101160: resolves once the recogniser is really listening (or failed), so the
+        // realtime session can wait for it before the person is heard.
+        await new Promise((resolve) => {
+            recognizer.startContinuousRecognitionAsync(resolve, (err) => {
+                fail("speech_start_failed", err);
+                resolve();
+            });
+        });
         return stop;
     }, [makeConfig, getToken]);
 
