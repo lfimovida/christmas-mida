@@ -88,7 +88,7 @@ export default function PrivacyPolicyPage() {
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-neutral-800">
                                     <li><strong>Dados de identificação:</strong> nome completo, número de identificação fiscal (NIF), data de nascimento</li>
-                                    <li><strong>Dados de contacto:</strong> endereço de correio electrónico, número de telefone, morada postal</li>
+                                    <li><strong>Dados de contacto:</strong> endereço de correio eletrónico, número de telefone, morada postal</li>
                                     <li><strong>Dados de simulação:</strong> informações fornecidas nos nossos simuladores de seguros (vida, saúde, acidentes pessoais, etc.) ou financiamentos (financiamentos de habitação, financiamentos a 100% e transferências de financiamentos)</li>
                                     <li><strong>Dados de navegação:</strong> endereço IP, tipo de navegador, páginas visitadas, tempo de permanência</li>
                                     <li><strong>Cookies e tecnologias similares:</strong> consulte a nossa <Link href={route("cookies")} className="text-accent-ink hover:underline">Política de Cookies</Link></li>
@@ -116,7 +116,7 @@ export default function PrivacyPolicyPage() {
                                     <li><strong>Melhoria dos serviços:</strong> análise de utilização do site para melhorar a experiência do utilizador</li>
                                     <li><strong>Obrigações legais:</strong> cumprimento de obrigações legais e regulamentares aplicáveis ao sector segurador, financeiro e da intermediação de crédito</li>
                                     <li><strong>Marketing:</strong> envio de comunicações comerciais (com o seu consentimento prévio) e publicidade no nosso site, apenas depois de aceitar os cookies respetivos (ver a <Link href={route("cookies")} className="text-accent-ink hover:underline">Política de Cookies</Link>)</li>
-                                    <li><strong>Prevenção de fraude:</strong> detecção e prevenção de actividades fraudulentas</li>
+                                    <li><strong>Prevenção de fraude:</strong> detecção e prevenção de atividades fraudulentas</li>
                                     <li>Gestão interna e administrativa das empresas do <strong>Grupo Liberdade Financeira Unipessoal Lda.</strong></li>
                                 </ul>
                             </section>
@@ -152,7 +152,7 @@ export default function PrivacyPolicyPage() {
                                     Os prestadores de serviços que tratam dados pessoais por nossa conta são:
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-neutral-800">
-                                    <li><strong>Outsmartis</strong> (Portugal): desenvolvimento e manutenção da plataforma</li>
+                                    <li><strong>Outsmartis</strong> (Portugal): desenvolvimento e manutenção da plataforma, incluindo o registo de erros técnicos (GlitchTip), alojado em servidores da Hetzner na União Europeia</li>
                                     <li><strong>Hetzner Online GmbH</strong> (Alemanha): alojamento da plataforma, da base de dados e dos documentos</li>
                                     <li><strong>Microsoft</strong> (Azure OpenAI e Azure Speech, num centro de dados na Suécia, União Europeia): inteligência artificial da assistente Mida, das fichas de informação (FINE) e da leitura de documentos (OCR), e a voz da Mida</li>
                                     <li><strong>Mistral AI</strong> (França, União Europeia): fornecedor alternativo de modelos de inteligência artificial, usado só se o principal falhar</li>
@@ -171,10 +171,10 @@ export default function PrivacyPolicyPage() {
                             <section className="mb-8">
                                 <h2 className="text-2xl font-bold text-primary mb-4">7. Inteligência Artificial</h2>
                                 <p className="text-neutral-800 leading-relaxed mb-4">
-                                    A nossa equipa usa a Mida, uma assistente de inteligência artificial, para ler documentos que nos envia (por exemplo, o Cartão de Cidadão, recibos de vencimento ou a ficha de informação normalizada), preparar textos e responder a perguntas sobre os processos. Os modelos de inteligência artificial são fornecidos pelos prestadores indicados acima, que não usam os seus dados para treinar os modelos.
+                                    A nossa equipa usa a Mida, uma assistente de inteligência artificial, para ler documentos que nos envia (por exemplo, o Cartão de Cidadão, recibos de vencimento ou a ficha de informação normalizada), preparar textos e responder a perguntas sobre os processos. Os modelos de inteligência artificial são fornecidos pelos prestadores indicados acima. A Microsoft (Azure OpenAI), o nosso fornecedor principal, não usa os dados que lhe enviamos para treinar os seus modelos.
                                 </p>
                                 <p className="text-neutral-800 leading-relaxed">
-                                    Nenhuma decisão com efeitos jurídicos ou que o afete de forma significativa é tomada só pela inteligência artificial: a Mida prepara, e é sempre uma pessoa da nossa equipa que decide e envia.
+                                    Nenhuma decisão com efeitos jurídicos ou que o afete de forma significativa (por exemplo, sobre o seu processo de crédito ou a sua apólice) é tomada só pela inteligência artificial: nessas decisões, a Mida prepara e é uma pessoa da nossa equipa que decide. A Mida pode produzir sozinha conteúdos sem esse efeito, como resumos e atas de reuniões ou respostas a pedidos de apoio da nossa equipa.
                                 </p>
                             </section>
 
@@ -211,7 +211,7 @@ export default function PrivacyPolicyPage() {
                                     Para exercer estes direitos, contacte-nos através de: <a href="mailto:geral@lfimovida.pt" className="text-accent-ink hover:underline">geral@lfimovida.pt</a>. Pode também retirar o consentimento dado para um processo através da ligação enviada com o pedido de consentimento. Respondemos no prazo de um mês, que pode ser prorrogado nos termos do RGPD.
                                 </p>
                                 <p className="text-neutral-800 leading-relaxed">
-                                    O titular dos dados poderá ainda apresentar reclamação junto da Comissão Nacional de Protecção de Dados (CNPD), caso considere que os seus dados estão a ser tratados em violação da legislação aplicável.
+                                    O titular dos dados poderá ainda apresentar reclamação junto da Comissão Nacional de Proteção de Dados (CNPD), caso considere que os seus dados estão a ser tratados em violação da legislação aplicável.
                                 </p>
                             </section>
 
@@ -226,7 +226,7 @@ export default function PrivacyPolicyPage() {
                                     <li>Monitorização regular dos sistemas</li>
                                 </ul>
                                 <p className="text-neutral-800 leading-relaxed">
-                                    Apesar da adopção de medidas de segurança adequadas, nenhuma transmissão de dados através da Internet ou sistema de armazenamento electrónico pode ser garantida como absolutamente segura.
+                                    Apesar da adoção de medidas de segurança adequadas, nenhuma transmissão de dados através da Internet ou sistema de armazenamento eletrónico pode ser garantida como absolutamente segura.
                                 </p>
                             </section>
 

@@ -51,3 +51,18 @@ test('a IA da Mida corre na UE: Azure na Suécia e Mistral como alternativo', ()
     assert.ok(!src.includes('Fireworks'), 'a Fireworks AI já não é subcontratante');
     assert.ok(!src.includes('pode ocorrer fora da União Europeia'), 'a frase antiga sobre IA fora da UE saiu');
 });
+
+// t42 a1 LOWs (24/11): decisão humana só onde há efeito; treino só o que está confirmado; GlitchTip; AO90.
+test('secção 7 diz onde decide uma pessoa e o que a Mida faz sozinha', () => {
+    assert.match(src, /nessas decisões, a Mida prepara e é uma pessoa da nossa equipa que decide/);
+    assert.match(src, /atas de reuniões ou respostas a pedidos de apoio/);
+    assert.ok(!src.includes('é sempre uma pessoa da nossa equipa que decide e envia'));
+});
+test('a promessa de não treinar só onde está confirmada; GlitchTip listado; grafia AO90', () => {
+    assert.match(src, /A Microsoft \(Azure OpenAI\), o nosso fornecedor principal, não usa os dados/);
+    assert.ok(!src.includes('que não usam os seus dados para treinar'));
+    assert.match(src, /GlitchTip/);
+    for (const old of ['electrónico', 'actividades', 'Protecção', 'adopção']) {
+        assert.ok(!src.includes(old), `grafia antiga: ${old}`);
+    }
+});
