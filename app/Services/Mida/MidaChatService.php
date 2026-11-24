@@ -465,6 +465,8 @@ class MidaChatService
         $memoryToolRan = false;
         $otherToolRan = false;
         $memoryNudged = false;
+        // LF-101157 — one extra round when a no-tool answer lists records it never consulted.
+        $groundingNudged = false;
         // A memory turn's text may be rewritten at the end: never stream the
         // model's own «esqueci…» live, the server's line is what the user sees.
         $memoryTurn = MidaMemoryClaims::forgetRequest($userText) || MidaMemoryClaims::rememberRequest($userText);
@@ -532,6 +534,18 @@ class MidaChatService
                 $messages[] = ['role' => 'system', 'content' => 'O utilizador pediu para esquecer uma preferência e a ferramenta forget não foi chamada: nada foi esquecido. '
                     .'Preferências guardadas (chaves): '.implode(', ', $keys).'. Chame agora forget com a chave certa; se não for claro qual é, pergunte ao utilizador qual quer esquecer. Não diga que esqueceu sem chamar a ferramenta. '
                     .'Se o pedido não for sobre uma destas preferências guardadas, ignore esta nota e responda ao pedido.'];
+
+                continue;
+            }
+            if (! $isToolTurn && ! $groundingNudged && ! $otherToolRan && ! $emailMode && $i < $maxIterations - 1
+                && MidaUngroundedRecords::ungrounded((string) ($response['content'] ?? ''), $messages)) {
+                // LF-101157 (DEV conv 5257: 8 invented proposals, 0 tool calls) —
+                // the rows are not sent back to the model, only the note; the
+                // answer the person keeps is the next round's (`done` replaces
+                // whatever was streamed).
+                $groundingNudged = true;
+                $bufferedDeltas = [];
+                $messages[] = ['role' => 'system', 'content' => MidaUngroundedRecords::NUDGE];
 
                 continue;
             }
@@ -794,6 +808,13 @@ class MidaChatService
             $final['content'] = MidaInternalCodes::humanize($final['content']);
             // LF-100940: a manual link the model put on an invented host goes back to the platform.
             $final['content'] = MidaPlatformLinks::relativize($final['content']);
+        }
+        // LF-101157 — still listing records nothing in this turn produced: the
+        // server's honest line replaces them, in the answer and in the history.
+        if (! $otherToolRan && ! $emailMode && is_string($final['content'] ?? null)
+            && MidaUngroundedRecords::ungrounded($final['content'], $messages)) {
+            $final['content'] = MidaUngroundedRecords::HONEST;
+            $bufferedDeltas = [];
         }
         // LF-100935 — the model's memory sentences are never the confirmation:
         // what remember/forget really did is written by the server, and a claim
