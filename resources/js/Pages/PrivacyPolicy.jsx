@@ -200,7 +200,7 @@ export default function PrivacyPolicyPage() {
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-neutral-800">
                                     <li><strong>Direito de acesso:</strong> pode solicitar informações sobre os dados que temos sobre si</li>
-                                    <li><strong>Direito de rectificação:</strong> pode solicitar a correcção de dados inexactos ou incompletos</li>
+                                    <li><strong>Direito de retificação:</strong> pode solicitar a correção de dados inexatos ou incompletos</li>
                                     <li><strong>Direito ao apagamento:</strong> pode solicitar a eliminação dos seus dados (quando aplicável)</li>
                                     <li><strong>Direito à limitação do tratamento:</strong> pode solicitar a suspensão do tratamento dos seus dados</li>
                                     <li><strong>Direito à portabilidade:</strong> pode solicitar a transferência dos seus dados para outro responsável</li>
