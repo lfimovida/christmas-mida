@@ -8,7 +8,8 @@ namespace App\Services\Mida;
  * DEV 24/11 (conversation 5257): «Que propostas de seguro estão em curso?» was
  * answered with a table of 8 proposals (2026/0001…, Ana Silva, 05/11/2026…) from
  * ONE model call: no tool ran, every row was invented. The prompt rules alone do
- * not stop that, so the server checks it: on a turn where no business tool ran,
+ * not stop that, so the server checks it (LF-101161: on every turn, against what
+ * the model was given including data-tool results, never page/memory tool results):
  * an answer whose rows (table rows or list items) carry identifying values —
  * record references (proposal, process, policy numbers: 4+ digits) — that appear nowhere in what the
  * model was given (system prompt, page, history, the question) is ungrounded.
