@@ -188,6 +188,14 @@ return [
         'ticket_drafts_enabled' => EnvDefault::get('MIDA_TICKET_DRAFTS_ENABLED', false),
 
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
+        // LF-1661 — enviar PDFs e fotografias no chat da Mida (upload, extração
+        // no servidor, CC só com o consentimento do titular assinado). Desligado:
+        // as rotas de anexos dão 404 e as mensagens recusam attachment_ids.
+        'chat_uploads_enabled' => EnvDefault::get('MIDA_CHAT_UPLOADS_ENABLED', false),
+        // LF-1661 (#996, C1) — o que UM pedido de upload pode gastar a extrair
+        // texto (todos os ficheiros juntos): segundos e chamadas à visão do Azure.
+        'chat_uploads_budget_seconds' => (int) EnvDefault::get('MIDA_CHAT_UPLOADS_BUDGET_SECONDS', 90),
+        'chat_uploads_budget_vision_calls' => (int) EnvDefault::get('MIDA_CHAT_UPLOADS_BUDGET_VISION_CALLS', 10),
         // LF-1676 fase 1 (demo 12/11) — a Mida conduz um separador do Chrome da
         // pessoa (extensão tools/mida-browser-extension) nos hosts da lista, com
         // a sessão dela. Desligado: a ferramenta não existe e as rotas dão 404.

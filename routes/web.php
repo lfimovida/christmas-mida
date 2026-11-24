@@ -565,6 +565,17 @@ Route::middleware('auth')->group(function () {
             Route::post('/conversations/{id}/messages/stream', [\App\Http\Controllers\MidaController::class, 'streamMessage'])->middleware('authz:ownedConversation')->name('conversations.messages.stream');
             Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->middleware('authz:ownedConversation')->name('conversations.title');
             Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->middleware('authz:ownedConversation')->name('conversations.destroy');
+            // LF-1661 — anexos (PDF/fotografias) no chat, atrás de MIDA_CHAT_UPLOADS_ENABLED.
+            // CitizenCardPrivacy: sem Debugbar nem Sentry (podem levar um CC), no-store.
+            Route::post('/conversations/{id}/attachments', [\App\Http\Controllers\MidaAttachmentController::class, 'store'])
+                ->middleware(['authz:ownedConversation', 'throttle:mida-attachments-upload', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('id')->name('attachments.store');
+            Route::get('/attachments/{attachment}/ficheiro', [\App\Http\Controllers\MidaAttachmentController::class, 'show'])
+                ->middleware(['authz:ownedAttachment', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('attachment')->name('attachments.show');
+            Route::post('/attachments/{attachment}/titular', [\App\Http\Controllers\MidaAttachmentController::class, 'linkCitizenCard'])
+                ->middleware(['authz:ownedAttachment', 'throttle:mida-attachments-link', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('attachment')->name('attachments.link-citizen-card');
             // LF-1676 fase 1 — a corrida no browser da pessoa (a flag desligada dá 404).
             Route::post('/browser-runs/{run}/step', [\App\Http\Controllers\MidaBrowserController::class, 'step'])->middleware(['authz:ownedRun', 'throttle:mida-browser-step'])->name('browser.step');
             Route::post('/browser-runs/{run}/stop', [\App\Http\Controllers\MidaBrowserController::class, 'stop'])->middleware('authz:ownedRun')->name('browser.stop');

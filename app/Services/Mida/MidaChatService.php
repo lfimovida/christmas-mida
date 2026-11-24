@@ -5,6 +5,7 @@ namespace App\Services\Mida;
 use App\Models\MidaConversation;
 use App\Models\MidaMessage;
 use App\Models\User;
+use App\Services\Mida\Attachments\MidaAttachmentPrompt;
 use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\Contracts\MidaStreamingProvider;
@@ -55,6 +56,16 @@ class MidaChatService
      * looking at a screen, and others are listening), and a spoken style.
      */
     private bool $meetingTurn = false;
+
+    /**
+     * LF-1661 — the text extracted on the server from the files attached to
+     * this conversation (MidaAttachmentPrompt), marked as untrusted document
+     * content, or null. Never the raw file; never persisted in the history.
+     */
+    private ?string $attachmentsBlock = null;
+
+    /** LF-1661 — a server-owned line about the attachments (the CC question, D5 b), or null. */
+    private ?string $attachmentsNotice = null;
 
     /** LF-1953 — the widget's spoken turn (hands-free voice): the answer will be read aloud. */
     private bool $voiceTurn = false;
@@ -325,6 +336,15 @@ class MidaChatService
         $this->meetingTurn = ! empty($client['meeting']);
         $this->voiceTurn = ! empty($client['voice']);
         $this->channelTurn = ! empty($client['channel']);
+        $this->attachmentsBlock = is_string($client['attachments_block'] ?? null) && $client['attachments_block'] !== '' ? $client['attachments_block'] : null;
+        $this->attachmentsNotice = is_string($client['attachments_notice'] ?? null) && $client['attachments_notice'] !== '' ? $client['attachments_notice'] : null;
+        // The processes whose unlocked Cartão de Cidadão is in the block (D5 b).
+        $attachmentProcesses = array_values(array_unique(array_filter(array_map('intval', (array) ($client['attachments_processes'] ?? [])))));
+        if ($this->attachmentsBlock === null) {
+            $attachmentProcesses = [];
+        }
+        $attachmentsRebuild = $client['attachments_rebuild'] ?? null;
+        unset($client['attachments_block'], $client['attachments_notice'], $client['attachments_processes'], $client['attachments_rebuild']);
         $this->channelName = $this->channelTurn ? (string) $client['channel'] : null;
 
         // Keep the authorising identity independent of a caller/provider that
@@ -369,11 +389,35 @@ class MidaChatService
         if ($pageProcess !== null && ! in_array($pageProcess, $carried, true)) {
             $carried[] = $pageProcess;
         }
+        // LF-1661 — an unlocked CC in the prompt is process data like a carried
+        // process: the question and the answer are linked to that process and
+        // bound to its lifecycle version, so a withdrawal or an erasure purges
+        // what Mida wrote from it (mida_message_proposals / fragments), and its
+        // earlier answers come back to the history while the CC stays readable.
+        foreach ($attachmentProcesses as $attachmentProcess) {
+            if (! in_array($attachmentProcess, $carried, true)) {
+                $carried[] = $attachmentProcess;
+            }
+            if (! in_array($attachmentProcess, $historyCarried, true)) {
+                $historyCarried[] = $attachmentProcess;
+            }
+        }
         $snapshots = $carried === [] ? [] : $store->snapshot($carried, $user);
         // A process this user can no longer read, or one that was withdrawn,
         // is never carried: its earlier messages stay out of the prompt.
         $carried = array_values(array_filter($carried, fn ($id) => isset($snapshots[$id])));
         $historyCarried = array_values(array_intersect($historyCarried, $carried));
+        $droppedAttachmentProcesses = array_values(array_diff($attachmentProcesses, $carried));
+        if ($droppedAttachmentProcesses !== []) {
+            // Withdrawn or no longer readable after the block was built: the
+            // CC text must not reach the model unlinked. Fail closed for those
+            // attachments only (rebuilt as withheld); without a rebuild, the
+            // whole block goes. The turn continues.
+            $rebuilt = is_callable($attachmentsRebuild) ? $attachmentsRebuild($droppedAttachmentProcesses) : null;
+            $this->attachmentsBlock = is_array($rebuilt) && is_string($rebuilt['block'] ?? null) && $rebuilt['block'] !== '' ? $rebuilt['block'] : null;
+            $this->attachmentsNotice = implode("\n\n", array_filter([$this->attachmentsNotice, \App\Services\Mida\Attachments\MidaAttachmentCitizenCard::UNAVAILABLE]));
+            Log::warning('Mida: Cartão de Cidadão anexado retido neste turno (o processo deixou de estar disponível)', ['processes' => count($droppedAttachmentProcesses)]);
+        }
         if ($pageProcess !== null && ! in_array($pageProcess, $carried, true)) {
             // Withdrawn or no longer readable between the check and the snapshot: no page record.
             $this->pageContext['record'] = null;
@@ -438,7 +482,8 @@ class MidaChatService
         $this->tools->forTurn($userText, $client);
         // Preview id => the action block the server renders into the answer.
         $writeActions = [];
-        $untrustedTool = false;
+        // LF-1661 — a document in the prompt may carry planted instructions.
+        $untrustedTool = $this->attachmentsBlock !== null;
 
         $maxIterations = (int) config('services.mida.max_tool_iterations', 6);
         $deadline = microtime(true) + (int) config('services.mida.timeout_seconds', 90);
@@ -627,6 +672,10 @@ class MidaChatService
                     }
                     $refusal = 'Esta ação ('.$previousAction['label'].') já foi feita na mensagem anterior e a página já está aberta. Não a repita: responda à mensagem atual do utilizador, com as ferramentas de consulta se precisar.';
                     $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $refusal], JSON_UNESCAPED_UNICODE)];
+                } elseif ($tc['name'] === 'remember' && $this->attachmentsBlock !== null) {
+                    // LF-1661 — a client's document is not a source of preferences.
+                    $notice = 'Não guardo memórias numa conversa com documentos anexados. Para guardar uma preferência, use uma conversa sem anexos.';
+                    $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $notice], JSON_UNESCAPED_UNICODE), 'privacy_notice' => $notice];
                 } elseif ($tc['name'] === 'remember' && ($requiredVersions !== [] || $toolEvidence !== [])) {
                     // Preferences must not be learned from a prompt containing client/process data.
                     $notice = 'Não guardo memórias a partir de dados de processos. Para guardar uma preferência de trabalho, use uma conversa sem contexto de processos.';
@@ -834,7 +883,7 @@ class MidaChatService
         }
         // Server-owned lines, ahead of whatever the model wrote: what a
         // confirmed write did, or which shown previews this message cancelled.
-        $serverNotice = implode("\n\n", array_filter([MidaWriteGate::executedNotice($this->tools->committedWrites()), $cancelled]));
+        $serverNotice = implode("\n\n", array_filter([MidaWriteGate::executedNotice($this->tools->committedWrites()), $cancelled, $this->attachmentsNotice]));
         $toolMetadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
             'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'tool_real_estate_ids' => app(MidaToolEvidence::class)->realEstateIds($toolEvidence)];
         // Later turns must not learn memories from an untrusted answer. Always
@@ -1312,6 +1361,14 @@ class MidaChatService
         $sent = self::withinBudget($history, (int) config('services.mida.history_max_tokens', 16000));
         $omitted = count($history) - count($sent);
         $history = $sent;
+        if ($this->attachmentsBlock !== null) {
+            // LF-1661 — right before the question, outside the history budget
+            // (MidaAttachmentPrompt already cut each file), and never persisted.
+            $question = array_pop($history);
+            $history[] = ['role' => 'system', 'content' => MidaAttachmentPrompt::RULE];
+            $history[] = ['role' => 'user', 'content' => $this->attachmentsBlock];
+            $history[] = $question;
+        }
 
         // Long-term memory is part of the prompt, not part of the history: it has
         // to survive the end of a conversation, which the history never does.

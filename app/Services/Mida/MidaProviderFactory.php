@@ -111,6 +111,8 @@ final class MidaProviderFactory
         \App\Services\Fine\FineReportWriter::class => 'fine_report',
         \App\Services\CitizenCard\CitizenCardExtractionService::class => 'vision_cc',
         \App\Services\CitizenCard\CitizenCardReader::class => 'vision_cc',
+        // LF-1661 D1 b) (André, 10/11) — images sent in the Mida chat are read by Azure vision.
+        \App\Services\Mida\Attachments\AzureMidaImageReader::class => self::AZURE_ONLY,
         // LF-1676 — the Real Vida page text Mida reads to pick the next link.
         \App\Services\Mida\Browser\MidaBrowser::class => 'browser',
         // LF-100716 — o juízo «útil para a L&F?» antes de uma corrida na web

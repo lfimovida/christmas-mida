@@ -426,6 +426,10 @@ class User extends Authenticatable implements MustVerifyEmail
                 ->update(['requested_by' => null]);
             // LF-100651 — contadores do limite diário da Mida (sem FK, mida_*).
             \Illuminate\Support\Facades\DB::table('mida_daily_usage')->where('user_id', $user->getKey())->delete();
+            // LF-1661 — anexos do chat da Mida (ficheiro e texto; sem FK, mida_*).
+            if (\Illuminate\Support\Facades\Schema::hasTable('mida_attachments')) {
+                \App\Services\Mida\Attachments\MidaAttachmentStore::purgeForUser((int) $user->getKey());
+            }
             // LF-1784 — o uso de IA por chamada desta pessoa (sem FK, mida_*).
             \Illuminate\Support\Facades\DB::table('mida_ai_usage')->where('user_id', $user->getKey())->delete();
             // LF-1843 — contas externas ligadas à Mida (sem cascata em MyISAM).

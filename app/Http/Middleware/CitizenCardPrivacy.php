@@ -10,6 +10,17 @@ class CitizenCardPrivacy
 {
     public function handle(Request $request, Closure $next)
     {
+        self::silence();
+
+        return $next($request)->header('Cache-Control', 'private, no-store');
+    }
+
+    /**
+     * Debugbar off and every Sentry event dropped for the rest of this request.
+     * LF-1661: also called by a Mida turn that carries attachments.
+     */
+    public static function silence(): void
+    {
         if (app()->bound('debugbar')) {
             app('debugbar')->disable();
         }
@@ -18,7 +29,5 @@ class CitizenCardPrivacy
                 $scope->addEventProcessor(static fn () => null);
             });
         }
-
-        return $next($request)->header('Cache-Control', 'private, no-store');
     }
 }
