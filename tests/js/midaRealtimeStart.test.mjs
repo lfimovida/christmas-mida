@@ -28,9 +28,10 @@ const body = (src, name) => {
 test("a start in flight blocks a second one (no second session minted)", () => {
     const start = body(realtime, "startListening");
     assert.match(start, /if \(sessionRef\.current \|\| startingRef\.current\) return;/);
-    assert.ok(start.indexOf("startingRef.current = true") < start.indexOf("await startSession()"), "flag set before the session starts");
-    assert.match(start, /finally \{\s*startingRef\.current = false;/, "cleared however the start ends");
-    assert.match(body(realtime, "stopListening"), /startingRef\.current = false;/, "an explicit stop lets the next tap start again");
+    assert.ok(start.indexOf("startingRef.current = token") < start.indexOf("await startSession()"), "flag set before the session starts");
+    // t43 LOW-1 on #1684: only this start's token is cleared, never a newer start's.
+    assert.match(start, /finally \{\s*if \(startingRef\.current === token\) startingRef\.current = false;/, "cleared however the start ends, only its own");
+    assert.match(body(realtime, "stopListening"), /startingRef\.current = null;/, "an explicit stop lets the next tap start again");
 });
 
 test("the Speech token and SDK warm up before the session is minted", () => {
@@ -53,4 +54,14 @@ test("transcribe() resolves when the recogniser really started, also on a failed
     const transcribe = body(azure, "transcribe");
     assert.match(transcribe, /await new Promise\(\(resolve\) => \{\s*recognizer\.startContinuousRecognitionAsync\(resolve, \(err\) => \{\s*fail\("speech_start_failed", err\);\s*resolve\(\);/);
     assert.ok(transcribe.indexOf("await new Promise") < transcribe.lastIndexOf("return stop;"));
+});
+
+test("t43 LOW-2: the recogniser's stop reaches the session before its start is awaited", () => {
+    const transcribe = body(azure, "transcribe");
+    const handover = transcribe.indexOf("onStop?.(stop);");
+    assert.ok(handover >= 0, "transcribe hands over its stop");
+    assert.ok(handover < transcribe.indexOf("await new Promise"), "before waiting for the start (a stalled start can still be stopped)");
+    const session = body(realtime, "startSession");
+    assert.match(session, /onStop: keepStop/);
+    assert.match(session, /const keepStop = \(stop\) => \{\s*if \(sessionRef\.current === session\) session\.stopTranscriber = stop;\s*else stop\(\);/);
 });

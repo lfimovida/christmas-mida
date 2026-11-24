@@ -92,7 +92,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
     // LF-101160: a start in flight (session POST, microphone, WebRTC). sessionRef is set only
     // after the microphone, so it alone let a second tap mint a second session (DEV: a 503 4 s
     // after a good one).
-    const startingRef = useRef(false);
+    const startingRef = useRef(null);
     const speakingRef = useRef(false);
     // Assistant transcript per response, accumulated from the deltas.
     const transcriptsRef = useRef(new Map());
@@ -149,7 +149,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
 
     // An explicit stop also ends a start in flight (it goes stale), so the next tap starts again.
     const stopListening = useCallback(() => {
-        startingRef.current = false;
+        startingRef.current = null;
         closeSession();
     }, [closeSession]);
 
@@ -336,11 +336,12 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                     session.transcription = false;
                     reportTranscriptionFailure(failure);
                 };
-                const transcriberReady = speakerRef.current.transcribe(mic, { onPhrase: (text) => session.matcher?.phrase(text), onError: onTranscriberError })
-                    .then((stop) => {
-                        if (sessionRef.current === session) session.stopTranscriber = stop;
-                        else stop();
-                    })
+                const keepStop = (stop) => {
+                    if (sessionRef.current === session) session.stopTranscriber = stop;
+                    else stop();
+                };
+                const transcriberReady = speakerRef.current.transcribe(mic, { onPhrase: (text) => session.matcher?.phrase(text), onError: onTranscriberError, onStop: keepStop })
+                    .then(keepStop)
                     .catch((e) => onTranscriberError({ code: "speech_unavailable", message: e?.response?.status ? `HTTP ${e.response.status}` : String(e?.message ?? e) }));
                 // LF-101160 (DEV: «Quantas notificações tenho por ler?» saved as «Notas
                 // notificações têm que perder.»): the recogniser connected only after the
@@ -492,11 +493,13 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
 
     const startListening = useCallback(async () => {
         if (sessionRef.current || startingRef.current) return;
-        startingRef.current = true;
+        // t43 LOW-1 on #1684: a token per start, so a stale start's finally never clears a newer one's flag.
+        const token = {};
+        startingRef.current = token;
         try {
             await startSession();
         } finally {
-            startingRef.current = false;
+            if (startingRef.current === token) startingRef.current = false;
         }
     }, [startSession]);
 
