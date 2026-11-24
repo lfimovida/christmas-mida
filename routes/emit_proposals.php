@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\ProposalEmissionController;
 use App\Http\Controllers\InsuranceProposalEmissionController;
+use App\Http\Controllers\InsuranceProposal2Controller;
 use App\Http\Controllers\FundingProposalEmissionController;
 use App\Http\Controllers\CCDocumentController;
 use App\Http\Controllers\EmissionCitizenCardController;
@@ -45,6 +46,18 @@ Route::middleware(['auth', 'proposal'])->group(function () {
             Route::get('/emitir', [FundingProposalEmissionController::class, 'emit'])->name('proposal.funding-emit');
 
             Route::post('/emitir-post', [FundingProposalEmissionController::class, 'emitPost'])->name('proposal.funding-emit-post');
+        });
+
+        // LF-1694 — proposta de seguro 2.0 (INSURANCE_PROPOSAL_2_ENABLED; 404
+        // com a flag desligada). A entrada semeia a sessão, por isso fica fora
+        // da guarda dos passos (uma sessão de financiamento recomeça aqui).
+        Route::get('/seguros/iniciar', [InsuranceProposal2Controller::class, 'start'])->name('proposal.insurance.start');
+
+        Route::group(['prefix' => 'seguros', 'middleware' => \App\Http\Middleware\EnsureInsuranceStepPrerequisites::class], function () {
+            Route::get('/tipo', [InsuranceProposal2Controller::class, 'type'])->name('proposal.insurance.type');
+            Route::post('/tipo', [InsuranceProposal2Controller::class, 'typePost'])->middleware('authz:assertCanIssueAs')->name('proposal.insurance.type-post');
+            Route::get('/tomador-2', [InsuranceProposal2Controller::class, 'holder'])->name('proposal.insurance.holder');
+            Route::post('/tomador-2', [InsuranceProposal2Controller::class, 'holderPost'])->name('proposal.insurance.holder-post');
         });
 
         // LF-100707 — a step whose earlier steps are not in the session goes

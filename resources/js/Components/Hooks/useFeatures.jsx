@@ -24,5 +24,7 @@ export const useFeatures = () => {
     homeV2Ceo: features?.homeV2Ceo === true,
     // LF-1681 — letra Geist da Plataforma 2.0 (PLATFORM_V2_TYPE_ENABLED).
     platformV2Type: features?.platformV2Type === true,
+    // LF-1694 — proposta de seguro 2.0 (INSURANCE_PROPOSAL_2_ENABLED).
+    insuranceProposal2: features?.insuranceProposal2 === true,
   };
 };

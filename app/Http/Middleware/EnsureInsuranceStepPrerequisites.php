@@ -58,9 +58,28 @@ class EnsureInsuranceStepPrerequisites
         'proposal.full-life-insurance-step-1',
     ];
 
+    /**
+     * LF-1694 — the 2.0 wizard (INSURANCE_PROPOSAL_2_ENABLED) writes the same
+     * session keys on its own pages. A 2.0 page whose earlier key is missing
+     * goes to the 2.0 page that owns that key; keys whose 2.0 page is not
+     * built yet keep the classic page. The classic pages are unchanged.
+     */
+    private const V2_PAGE_FOR = [
+        self::SECTOR => 'proposal.insurance.start',
+        self::TYPE => 'proposal.insurance.type',
+        self::QUESTION => 'proposal.insurance.holder',
+        self::HOLDER => 'proposal.insurance.holder',
+    ];
+
     public function handle(Request $request, Closure $next): Response
     {
         $route = (string) $request->route()?->getName();
+
+        // LF-1694 — flag off: the 2.0 pages are 404 (controller), never a redirect.
+        if (str_starts_with($route, 'proposal.insurance.') && ! \App\Support\Features::insuranceProposal2()) {
+            return $next($request);
+        }
+
         $proposal = $request->session()->get('proposal');
 
         if (! is_array($proposal)) {
@@ -81,6 +100,10 @@ class EnsureInsuranceStepPrerequisites
         $missing = $this->firstMissingStep($route, $steps);
         if ($missing === null) {
             return $next($request);
+        }
+
+        if (str_starts_with($route, 'proposal.insurance.')) {
+            $missing = self::V2_PAGE_FOR[$missing] ?? $missing;
         }
 
         return redirect()->route($missing)->with('warning', self::MESSAGE);
@@ -125,8 +148,12 @@ class EnsureInsuranceStepPrerequisites
             $holderChain[] = self::HOLDER;
         }
 
-        if ($step === self::TYPE) {
+        if ($step === self::TYPE || $step === 'proposal.insurance.type') {
             return [self::SECTOR];
+        }
+        // LF-1694 — 2.0 step 2 (question + holder on one page) reads the type.
+        if ($step === 'proposal.insurance.holder') {
+            return [self::SECTOR, self::TYPE];
         }
         if ($step === self::QUESTION) {
             return [self::SECTOR, self::TYPE];

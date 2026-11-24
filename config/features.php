@@ -164,6 +164,12 @@ return [
     | não aparece, as rotas respondem 404 e as definições dos números não
     | aparecem. Lê-se App\Support\Features::whatsappTeams().
     */
+    // LF-1694 — proposta de seguro 2.0: CC primeiro, 5 passos (desligada por omissão).
+    'insurance_proposal_2' => filter_var(
+        EnvDefault::get('INSURANCE_PROPOSAL_2_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
     'whatsapp_teams' => filter_var(
         EnvDefault::get('WHATSAPP_TEAMS_ENABLED', false),
         FILTER_VALIDATE_BOOLEAN

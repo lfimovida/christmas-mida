@@ -60,6 +60,20 @@ class AzureOpenAIImageGenerator implements ImageGenerator
         return (string) $this->config('deployment');
     }
 
+    /**
+     * LF-101156 — os NOMES das definições em falta (nunca os valores), para o
+     * aviso de uma segunda via configurada pela metade.
+     *
+     * @return list<string>
+     */
+    public function missingSettings(): array
+    {
+        return array_values(array_map(
+            fn (string $key) => $this->configKey.'.'.$key,
+            array_filter(['deployment', 'endpoint', 'api_key'], fn (string $key) => ! filled($this->config($key))),
+        ));
+    }
+
     public function generate(string $prompt, int $count, string $size, array $references = []): array
     {
         if (! $this->available()) {
