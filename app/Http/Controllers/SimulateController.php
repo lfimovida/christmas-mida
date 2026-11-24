@@ -1790,6 +1790,21 @@ class SimulateController extends Controller
         }
     }
 
+    /**
+     * LF-100808 — estas consultas são anónimas: numa falha da Real Vida (token
+     * vazio, resposta não-2xx, exceção) o visitante recebe a mesma resposta de
+     * uma falha da seguradora (503), nunca o corpo, o status ou a mensagem da
+     * exceção (que traz o URL/anfitrião da seguradora). O detalhe fica só no
+     * log, que já é escrito antes de cada retorno.
+     */
+    private function lookupFailure(): \Illuminate\Http\JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'error' => self::INSURER_UNAVAILABLE_MESSAGE,
+        ], 503);
+    }
+
     public function getPersonalAccidentsProfessions()
     {
         $cacheKey = 'rv_personal_accidents_professions';
@@ -1811,10 +1826,7 @@ class SimulateController extends Controller
 
             if (empty($token)) {
                 Log::error("Personal Accidents Professions: Token is empty");
-                return response()->json([
-                    'success' => false,
-                    'error' => 'Failed to retrieve authentication token.',
-                ], 401);
+                return $this->lookupFailure();
             }
 
             // Use APG API endpoint
@@ -1851,10 +1863,7 @@ class SimulateController extends Controller
                         'status' => $response->status(),
                         'body' => $response->body(),
                     ]);
-                    return response()->json([
-                        'success' => false,
-                        'error' => 'A lista de profissões está temporariamente indisponível. Tente novamente dentro de instantes.',
-                    ], 503);
+                    return $this->lookupFailure(); // LF-100808: a mesma resposta de qualquer falha
                 }
 
                 Cache::put($cacheKey, $data, now()->addHour());
@@ -1873,10 +1882,7 @@ class SimulateController extends Controller
                 'error' => $errorMessage
             ]);
 
-            return response()->json([
-                'success' => false,
-                'error' => 'Failed to fetch professions: ' . $errorMessage,
-            ], $response->status());
+            return $this->lookupFailure();
         } catch (InsurerNotConfiguredException) {
             // LF-100406: sem credenciais não se pede nada à Real Vida; o
             // WARNING já saiu. A página mostra o toast de erro que já tinha.
@@ -1888,10 +1894,7 @@ class SimulateController extends Controller
             Log::error("Personal Accidents Professions Exception: " . $e->getMessage(), [
                 'trace' => $e->getTraceAsString()
             ]);
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+            return $this->lookupFailure();
         }
     }
 
@@ -1941,10 +1944,7 @@ class SimulateController extends Controller
 
             if (empty($token)) {
                 Log::error("Personal Accidents Questions: Token is empty");
-                return response()->json([
-                    'success' => false,
-                    'error' => 'Failed to retrieve authentication token.',
-                ], 401);
+                return $this->lookupFailure();
             }
 
             $url = "https://sims.realvidaseguros.pt/sims/apg/question/{$professionId}";
@@ -1969,9 +1969,14 @@ class SimulateController extends Controller
                 // a das profissões: fica 10 min em vez de 1 h.
                 // Revisão do #1131: uma resposta 200 com um objeto de erro
                 // ({"error": …}) não são perguntas; só uma lista JSON entra.
-                if (is_array($data) && array_is_list($data)) {
-                    Cache::put($cacheKey, $data, $data === [] ? now()->addMinutes(10) : now()->addHour());
+                if (! is_array($data) || ! array_is_list($data)) {
+                    // LF-100808 — um 200 com um objeto de erro não são
+                    // perguntas: falha genérica, o corpo fica só no log de cima.
+                    Log::warning('Personal Accidents Questions: API returned a non-list payload', ['status' => $response->status()]);
+
+                    return $this->lookupFailure();
                 }
+                Cache::put($cacheKey, $data, $data === [] ? now()->addMinutes(10) : now()->addHour());
                 Log::info("Personal Accidents Questions Success", ['data' => $data]);
                 return response()->json([
                     'success' => true,
@@ -1987,10 +1992,7 @@ class SimulateController extends Controller
                 'error' => $errorMessage
             ]);
 
-            return response()->json([
-                'success' => false,
-                'error' => 'Failed to fetch questions: ' . $errorMessage,
-            ], $response->status());
+            return $this->lookupFailure();
         } catch (InsurerNotConfiguredException) {
             // LF-100406: sem credenciais não se pede nada à Real Vida; o
             // WARNING já saiu. A página mostra o toast de erro que já tinha.
@@ -2002,10 +2004,7 @@ class SimulateController extends Controller
             Log::error("Personal Accidents Questions Exception: " . $e->getMessage(), [
                 'trace' => $e->getTraceAsString()
             ]);
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+            return $this->lookupFailure();
         }
     }
 

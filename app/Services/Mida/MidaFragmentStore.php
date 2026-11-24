@@ -688,7 +688,7 @@ final class MidaFragmentStore
                     'process_versions' => $fragmentProcessVersions,
                     'memory_versions' => array_map('intval', $fragment['memory_versions'] ?? []),
                     'tool_evidence' => $fragment['tool_evidence'] ?? [],
-                ];
+                ] + (isset($fragment['kind']) ? ['kind' => $fragment['kind']] : []);
                 foreach ($emailDependencies ?? [] as $source) {
                     DB::table('mida_email_fragment_sources')->insertOrIgnore(['fragment_id' => $fragmentId, 'source_type' => $source['source_type'], 'source_id' => $source['source_id']]);
                 }
@@ -1448,7 +1448,7 @@ final class MidaFragmentStore
                     if ($message->getRawOriginal('content_format') === 'fragments') {
                         $invalidPositions = [];
                         $invalidReceipts = array_fill_keys(array_keys(array_filter($receiptValidity, static fn ($valid) => ! $valid)), true);
-                        $text = ($parts[$message->id] ?? collect())->filter(function ($part) use ($owner, $roleValid, $canRead, $lifecycles, $messageTools, $memoryStates, $memories, $pendingMemories, $pendingSchema, $receiptValidity, &$invalidPositions, &$invalidReceipts): bool {
+                        $shown = ($parts[$message->id] ?? collect())->filter(function ($part) use ($owner, $roleValid, $canRead, $lifecycles, $messageTools, $memoryStates, $memories, $pendingMemories, $pendingSchema, $receiptValidity, &$invalidPositions, &$invalidReceipts): bool {
                             if (! $owner || $owner->hasRole('Inactive') || ! $this->emailVisible($part, $owner)) {
                                 return false;
                             }
@@ -1489,7 +1489,14 @@ final class MidaFragmentStore
 
                             return $part->proposal_id === null || ($canRead($part->proposal_id, $owner)
                                 && isset($lifecycles[$part->proposal_id]) && (int) $lifecycles[$part->proposal_id]->version === (int) $part->lifecycle_version);
-                        })->pluck('content')->implode("\n\n");
+                        });
+                        // LF-1863: row lines the visible answer already lists are not repeated;
+                        // once the answer is withdrawn or invalid, the rows left are the answer.
+                        $kind = fn ($part) => $messageTools[$part->message_id]['fragment_sources'][(string) $part->position]['kind'] ?? null;
+                        if ($shown->contains(fn ($part) => $kind($part) === 'answer')) {
+                            $shown = $shown->reject(fn ($part) => $kind($part) === 'row');
+                        }
+                        $text = $shown->pluck('content')->implode("\n\n");
                         if ($invalidReceipts !== []) {
                             $meta = $message->tool_calls ?? [];
                             foreach ($invalidPositions as $position) {

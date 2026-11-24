@@ -325,29 +325,29 @@ class MidaMeetingController extends Controller
 
         if ($kind === 'minutes' && $meeting->minutes !== null) {
             if ($request->boolean('pdf')) {
-                return response($pdf->render($meeting, 'minutes', $meeting->minutes), 200, [
+                return \App\Support\NoStore::apply(response($pdf->render($meeting, 'minutes', $meeting->minutes), 200, [
                     'Content-Type' => 'application/pdf',
                     'Content-Disposition' => 'attachment; filename="'.$base.'-ata.pdf"',
-                ]);
+                ]));
             }
 
-            return response()->streamDownload(fn () => print ($meeting->minutes), "{$base}-ata.txt", [
+            return \App\Support\NoStore::apply(response()->streamDownload(fn () => print ($meeting->minutes), "{$base}-ata.txt", [
                 'Content-Type' => 'text/plain; charset=UTF-8',
-            ]);
+            ]));
         }
 
         $column = $kind === 'recording' ? 'recording_path' : ($kind === 'transcript' ? 'transcript_path' : null);
         $disk = Storage::disk(MeetingArtifacts::DISK);
         if ($column && $meeting->{$column} && $disk->exists($meeting->{$column})) {
             if ($request->boolean('pdf') && $kind === 'transcript') {
-                return response($pdf->render($meeting, 'transcript', $disk->get($meeting->{$column})), 200, [
+                return \App\Support\NoStore::apply(response($pdf->render($meeting, 'transcript', $disk->get($meeting->{$column})), 200, [
                     'Content-Type' => 'application/pdf',
                     'Content-Disposition' => 'attachment; filename="'.$base.'-transcricao.pdf"',
-                ]);
+                ]));
             }
             $ext = pathinfo($meeting->{$column}, PATHINFO_EXTENSION);
 
-            return $disk->download($meeting->{$column}, "{$base}-{$kind}.{$ext}");
+            return \App\Support\NoStore::apply($disk->download($meeting->{$column}, "{$base}-{$kind}.{$ext}"));
         }
 
         if (! $this->worker->configured()) {
@@ -369,18 +369,18 @@ class MidaMeetingController extends Controller
         if ($request->boolean('pdf') && in_array($kind, ['minutes', 'transcript'], true)) {
             $suffix = $kind === 'minutes' ? 'ata' : 'transcricao';
 
-            return response($pdf->render($meeting, $kind, $body->getContents()), 200, [
+            return \App\Support\NoStore::apply(response($pdf->render($meeting, $kind, $body->getContents()), 200, [
                 'Content-Type' => 'application/pdf',
                 'Content-Disposition' => 'attachment; filename="'.$base.'-'.$suffix.'.pdf"',
-            ]);
+            ]));
         }
 
-        return response()->streamDownload(function () use ($body) {
+        return \App\Support\NoStore::apply(response()->streamDownload(function () use ($body) {
             while (! $body->eof()) {
                 echo $body->read(1024 * 256);
                 flush();
             }
-        }, "{$base}-{$kind}.{$ext}", ['Content-Type' => $type]);
+        }, "{$base}-{$kind}.{$ext}", ['Content-Type' => $type]));
     }
 
     /**

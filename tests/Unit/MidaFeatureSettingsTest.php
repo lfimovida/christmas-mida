@@ -338,6 +338,50 @@ class MidaFeatureSettingsTest extends TestCase
         $this->assertNull($second);
     }
 
+    /** LF-101134 — Azure reading: an open provider named in MIDA_FINE_FALLBACK reads again. */
+    public function test_with_azure_reading_the_fine_an_open_fallback_reads_again(): void
+    {
+        // Shipped defaults (provider azure, fallback azure): exactly as before, no second read.
+        [$first, $second] = MidaProviderFactory::forFine(['maxTokens' => 4000], ['maxTokens' => 12000]);
+        $this->assertSame(AzureOpenAIProvider::class, $first::class);
+        $this->assertNull($second);
+
+        config()->set('services.mida.fine_fallback', 'mistral');
+        [$first, $second] = MidaProviderFactory::forFine(['maxTokens' => 4000], ['maxTokens' => 12000]);
+        $this->assertSame(AzureOpenAIProvider::class, $first::class);
+        $this->assertSame('mistral', $second?->name());
+        $this->assertSame('mistral-small-latest', $second->model(), 'its own default model (MISTRAL_MODEL)');
+
+        // A typo in the provider still means Azure, and the fallback still applies.
+        config()->set('services.mida.fine_provider', 'azzure');
+        $this->assertSame('mistral', MidaProviderFactory::forFine([], [])[1]?->name());
+        config()->set('services.mida.fine_provider', 'azure');
+
+        foreach (['none', 'azure', '', 'nonsense'] as $value) {
+            config()->set('services.mida.fine_fallback', $value);
+            $this->assertNull(MidaProviderFactory::forFine([], [])[1], "fallback [{$value}]: Azure alone, as before");
+        }
+
+        // No key for the named fallback: no second read (never a provider that cannot answer).
+        config()->set('services.mida.fine_fallback', 'mistral');
+        config()->set('services.mida.mistral.api_key', '');
+        $this->assertNull(MidaProviderFactory::forFine([], [])[1]);
+    }
+
+    /** Fireworks chosen but without its key: Azure reads, and an open fallback still backs it. */
+    public function test_a_fine_moved_to_azure_for_a_missing_key_keeps_an_open_fallback(): void
+    {
+        $this->set('fine', 'fireworks', '', 'mistral');
+        config()->set('services.mida.fireworks.api_key', '');
+
+        [$first, $second] = MidaProviderFactory::forFine([], []);
+        $this->assertSame(AzureOpenAIProvider::class, $first::class);
+        $this->assertSame('mistral', $second?->name());
+
+        config()->set('services.mida.fine_fallback', 'fireworks');
+        $this->assertNull(MidaProviderFactory::forFine([], [])[1], 'the keyless provider is never the second read either');
+    }
+
     /** @return list<string> */
     private function legNames(object $provider): array
     {

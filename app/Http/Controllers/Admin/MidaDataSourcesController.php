@@ -124,7 +124,7 @@ class MidaDataSourcesController extends Controller
         $record = $source->documents()->findOrFail($document);
         abort_unless(Storage::disk('private')->exists($record->path), 404);
 
-        return Storage::disk('private')->download($record->path, $record->filename, ['Content-Type' => 'application/pdf']);
+        return \App\Support\NoStore::apply(Storage::disk('private')->download($record->path, $record->filename, ['Content-Type' => 'application/pdf']));
     }
 
     private function source(MidaDataSource $source): array

@@ -199,6 +199,13 @@ final class MidaEmailContext
         }
         $to = $this->date($args['to'] ?? Carbon::now(config('app.timezone')));
         $from = $this->date($args['from'] ?? $to->copy()->subDays(30));
+        // LF-101146: the default «last 30 days» start is not the user's choice, so
+        // it never lands in the repeated autumn hour (which bounds() refuses): move
+        // it to the second before that hour, so the window still covers every
+        // email of the 30 days. A start or end the user gave is checked as before.
+        if (! isset($args['from']) && ($hour = EmailSummarySources::repeatedHour($from)) !== null) {
+            $from = Carbon::createFromTimestamp($hour[0] - 1, config('app.timezone'));
+        }
         $now = Carbon::now(config('app.timezone'));
         if ($from->gte($to) || $to->gt($now) || $from->lt($to->copy()->subDays(90)) || $from->diffInSeconds($to) > 90 * 86400) {
             throw ValidationException::withMessages(['email_context' => 'O período deve ter no máximo 90 dias e não pode estar no futuro.']);

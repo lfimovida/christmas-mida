@@ -494,6 +494,11 @@ return [
             'api_key' => env('MIDA_AZURE_API_KEY'),
             'deployment' => EnvDefault::get('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
             'api_version' => EnvDefault::get('MIDA_AZURE_API_VERSION', '2024-10-21'),
+            // LF-101015 — gpt-5 / o-series deployments refuse `max_tokens` and `temperature`:
+            // they take `max_completion_tokens` (reasoning included) and no temperature.
+            // auto = decided by the deployment name; true/false force it. Those models also
+            // need MIDA_AZURE_API_VERSION >= 2024-12-01-preview.
+            'reasoning_params' => EnvDefault::get('MIDA_AZURE_REASONING_PARAMS', 'auto'),
             // Embeddings deployment for the product-docs knowledge base. Shares
             // the same endpoint / api_key / api_version as the chat deployment.
             'embedding_deployment' => env('MIDA_AZURE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-small'),
