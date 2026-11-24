@@ -45,7 +45,7 @@ class MidaInsuranceProposalsMapTest extends TestCase
                 }
                 $seen['with']++;
                 $this->assertStringContainsString(self::LINE, $map, $label);
-                $this->assertStringContainsString('nunca responda com apólices (list_policies)', $map, $label);
+                $this->assertMatchesRegularExpression('/[Nn]unca responda (a perguntas sobre propostas de seguro )?com apólices \(list_policies\)/u', $map, $label);
                 if (in_array($role, MidaSystemPrompt::INSURANCE_PROPOSAL_EDITORS, true)) {
                     $this->assertStringContainsString('«Cancelar Proposta»', $map, $label);
                     $this->assertStringNotContainsString('Este perfil não cancela', $map, $label);
@@ -54,6 +54,49 @@ class MidaInsuranceProposalsMapTest extends TestCase
                     $this->assertStringNotContainsString('«Cancelar Proposta»', $map, $label);
                     $this->assertStringContainsString('Este perfil não cancela propostas de seguro', $map, $label);
                     $seen['nonEditor']++;
+                }
+            }
+        }
+        foreach ($seen as $kind => $n) {
+            $this->assertGreaterThan(0, $n, "nenhum perfil exercitou o caso {$kind}");
+        }
+    }
+
+    /**
+     * LF-101152 (Francisco's post-merge review of #1338): the line said «Não tem
+     * ferramenta que liste propostas de seguro» while list_insurance_proposals
+     * (LF-1953, #1643) was offered, so Mida refused the client's question. The
+     * map names the tool exactly when the registry offers it to that user, and
+     * says «não tem ferramenta» only when it does not.
+     */
+    public function test_the_map_and_the_offered_tools_never_contradict_on_insurance_proposals(): void
+    {
+        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
+        $seen = ['tool' => 0, 'noTool' => 0];
+        foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager', 'Trainee'] as $role) {
+            foreach ([true, false] as $insurance) {
+                $user = MidaEvalGrader::fakeUser($role);
+                $user->forceFill(['can_access_insurance' => $insurance]);
+                $label = "{$role} (seguros: ".($insurance ? 'sim' : 'não').')';
+                $offered = in_array('list_insurance_proposals', array_map(
+                    fn (array $d) => $d['function']['name'] ?? $d['name'] ?? null,
+                    $registry->definitionsForUser($user),
+                ), true);
+                $this->assertSame($offered, MidaSystemPrompt::listsInsuranceProposals($user), $label.': the prompt gate is the tool gate');
+                $map = MidaSystemPrompt::platformMap($user);
+                if (! str_contains($map, self::LINE)) {
+                    $this->assertFalse($offered, $label.': tool offered but the map has no proposals line');
+
+                    continue;
+                }
+                if ($offered) {
+                    $this->assertStringContainsString('use list_insurance_proposals', $map, $label);
+                    $this->assertStringNotContainsString('Não tem ferramenta que liste propostas', $map, $label);
+                    $seen['tool']++;
+                } else {
+                    $this->assertStringContainsString('Não tem ferramenta que liste propostas', $map, $label);
+                    $this->assertStringNotContainsString('list_insurance_proposals', $map, $label);
+                    $seen['noTool']++;
                 }
             }
         }

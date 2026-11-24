@@ -252,12 +252,24 @@ class MidaSystemPrompt
      * proposta segue «automaticamente para a Real Vida» e mandava qualquer
      * perfil a um botão «Anular» que não existe. Só para quem tem Rever.
      */
+    /** LF-101152 — the same gate as list_insurance_proposals in MidaToolRegistry (pageAllowed + roles). */
+    public static function listsInsuranceProposals(User $user): bool
+    {
+        return ReviewProposalsAccess::allows($user) && ! $user->hasRole('Trainee');
+    }
+
     public static function insuranceProposalsLine(User $user): string
     {
         $line = 'Propostas de seguro (não são apólices: a apólice só existe depois de aprovada): veem-se em /proposta/revisao, separador Propostas, '
             .'filtrando por estado (Pendente de Validação, de Aceitação, de Elementos, por Motivos Médicos, de Pagamento, Aprovada, Recusada, Cancelada). '
-            .'Não tem ferramenta que liste propostas de seguro: a perguntas sobre propostas de seguro em curso nunca responda com apólices (list_policies); '
-            .'diga que não as consegue listar e encaminhe para esse separador. '
+            // LF-101152 — the tool exists since LF-1953 (#1643) for everyone who
+            // reviews proposals except the Trainee (demo data there): the line
+            // follows the tool's own gate, so prompt and tool never contradict.
+            .(self::listsInsuranceProposals($user)
+                ? 'Para as listar e contar use list_insurance_proposals (estado, período, pesquisa): é a fonte de «as propostas que estamos a emitir», «propostas pendentes», «quantas propostas tenho»; '
+                    .'responda com os números e a lista. Nunca responda a perguntas sobre propostas de seguro com apólices (list_policies), que só tem apólices já emitidas. '
+                : 'Não tem ferramenta que liste propostas de seguro: a perguntas sobre propostas de seguro em curso nunca responda com apólices (list_policies); '
+                    .'diga que não as consegue listar e encaminhe para esse separador. ')
             .'Na plataforma, o estado da proposta é atualizado pela Coordenação Administrativa ou pela CEO no ecrã da proposta. ';
 
         return $line.(in_array($user->getRoleNames()->first(), self::INSURANCE_PROPOSAL_EDITORS, true)
