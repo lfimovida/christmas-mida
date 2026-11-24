@@ -40,20 +40,27 @@ class MidaKnowledgeService
         $topK = $topK ?? (int) config('services.mida.knowledge.top_k', 5);
         $minScore = $minScore ?? (float) config('services.mida.knowledge.min_score', 0.25);
 
-        $queryVector = $this->embedder->embedOne($query);
+        // LF-101135 — null: o Azure falhou e a segunda via está ligada (por palavras).
+        $queryVector = MidaKeywordSearch::queryVector($this->embedder, $query, 'product_docs');
         if ($queryVector === []) {
             return [];
         }
-        $queryNorm = $this->norm($queryVector);
+        $queryNorm = $queryVector === null ? 1.0 : $this->norm($queryVector);
         if ($queryNorm == 0.0) {
             return [];
+        }
+        $keyword = $queryVector === null;
+        if ($keyword) {
+            $minScore = MidaKeywordSearch::minScore();
         }
 
         return MidaDocumentChunk::with('document')
             ->whereNotNull('embedding')
             ->get()
-            ->map(function (MidaDocumentChunk $chunk) use ($queryVector, $queryNorm) {
-                $score = $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []);
+            ->map(function (MidaDocumentChunk $chunk) use ($queryVector, $queryNorm, $keyword, $query) {
+                $score = $keyword
+                    ? MidaKeywordSearch::score($query, $chunk->heading.' '.$chunk->content)
+                    : $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []);
 
                 return [
                     'heading' => $chunk->heading,
@@ -62,7 +69,7 @@ class MidaKnowledgeService
                     'citation' => optional($chunk->document)->citation() ?? 'Documento',
                     'doc_type' => optional($chunk->document)->doc_type ?? '',
                     'product' => optional($chunk->document)->product ?? '',
-                ];
+                ] + ($keyword ? ['match' => MidaKeywordSearch::MATCH] : []);
             })
             ->filter(fn (array $r) => $r['score'] >= $minScore)
             ->sortByDesc('score')
