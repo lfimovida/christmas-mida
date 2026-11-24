@@ -94,6 +94,8 @@ export const stopRecording = (id) => call('POST', `/bot/${encodeURIComponent(id)
 export const getBot = (id) => call('GET', `/bot/${id}/`);
 export const getAudioMixed = (recordingId) => call('GET', `/audio_mixed/?recording_id=${encodeURIComponent(recordingId)}`);
 export const deleteBot = (id) => call('DELETE', `/bot/${id}/`);
+// LF-1845: permanently deletes the bot's recording media at Recall (only for a bot no longer in a call).
+export const deleteMedia = (id) => call('POST', `/bot/${encodeURIComponent(id)}/delete_media/`);
 export const leaveCall = (id) => call('POST', `/bot/${id}/leave_call/`);
 export const sendChat = (id, message) => call('POST', `/bot/${id}/send_chat_message/`, { to: 'everyone', message: message.slice(0, 500) });
 

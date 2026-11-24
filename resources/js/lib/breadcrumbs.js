@@ -53,7 +53,9 @@ export { pageTitleFrom } from './pageTitle';
 
 /** A página inicial não leva breadcrumbs (mesma regra do carrossel no layout). */
 export function isHomepageComponent(component) {
-    return component === 'Homepage' || String(component ?? '').startsWith('Homepage/');
+    const name = String(component ?? '');
+    // LF-1687: Home2/<Papel> são as páginas iniciais 2.0 (a banda dá-lhes o «Bom dia»).
+    return component === 'Homepage' || name.startsWith('Homepage/') || name.startsWith('Home2/');
 }
 
 /**

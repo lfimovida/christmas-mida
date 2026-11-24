@@ -24,7 +24,8 @@ use InvalidArgumentException;
  *  - ticket_drafts   MIDA_TICKET_DRAFTS_*.
  *  - fine            MIDA_FINE_* (LF-100612): FINE extraction, built by forFine() —
  *                    the chosen provider first, Azure when it fails (FALLBACK
- *                    defaults to azure here, as before LF-1846).
+ *                    defaults to azure here, as before LF-1846). With Azure
+ *                    first, FALLBACK=mistral|fireworks|… reads again (LF-101134).
  *  - triage          MIDA_TRIAGE_*: the lost-email triage (LF-100456).
  *  - real_estate_text MIDA_REAL_ESTATE_TEXT_*: CPCV clause + listing text.
  *  - fine_report     MIDA_FINE_REPORT_*: the FINE report draft.
@@ -92,6 +93,8 @@ final class MidaProviderFactory
      */
     public const CONSUMERS = [
         \App\Services\Mida\MidaChatService::class => 'chat',
+        // LF-101089 — a Mida ao telefone com clientes: o mesmo modelo do chat, sem ferramentas.
+        \App\Services\Mida\Phone\MidaPhoneClientAssistant::class => 'chat',
         \App\Services\ProcessEmail\EmailAiSummarizer::class => 'email_summary',
         \App\Services\ProcessEmail\ProcessEmailSummarizer::class => 'email_summary',
         \App\Services\Tickets\MidaTicketSuggestionService::class => 'ticket_drafts',
@@ -121,6 +124,9 @@ final class MidaProviderFactory
         // LF-1558 — the Marketing Studio's image model (images/generations and
         // images/edits); the prompt can carry a house's data and its photo.
         \App\Services\MarketingStudio\AzureOpenAIImageGenerator::class => 'images',
+        // LF-1919 — gpt-realtime voice sessions: the session carries Mida's prompt for
+        // the user and the audio goes browser → Azure directly. Azure only.
+        \App\Services\Mida\MidaRealtimeSession::class => self::AZURE_ONLY,
     ];
 
     /**
@@ -184,9 +190,14 @@ final class MidaProviderFactory
      * default) with that host's key set: [that provider on MIDA_FINE_MODEL, the
      * MIDA_FINE_FALLBACK one] — `azure` by default, only when Azure is configured;
      * `none` = no second read. Anything else (`azure`, the default, a typo, no key):
-     * [Azure, null], the behaviour before the card. Unlike make(), a missing key
-     * moves the FINE to Azure: the FINE is a GC waiting on a dialog, not a chat that
-     * can say «not configured».
+     * Azure reads. Unlike make(), a missing key moves the FINE to Azure: the FINE is
+     * a GC waiting on a dialog, not a chat that can say «not configured».
+     *
+     * LF-101134 (André 23/11) — with Azure reading, MIDA_FINE_FALLBACK may name an
+     * open provider (e.g. `mistral`): that one reads again when Azure fails (timeout,
+     * 5xx, 429 after its retries), on its default model (MISTRAL_MODEL, …) with the
+     * open-provider options (short timeout, one attempt). Only with that provider's
+     * key; `azure` (the default), `none`, a typo or no key = [Azure, null], as before.
      *
      * The fallback is not a MidaFallbackProvider leg: a cut answer, an invalid
      * JSON or a timeout are failures only FineExtractionService can see.
@@ -197,11 +208,15 @@ final class MidaProviderFactory
     {
         $settings = self::settings('fine');
         $choice = strtolower(trim((string) config(self::FEATURES['fine'], 'fireworks')));
+        $fallback = $settings['fallback'];
         if (! in_array($choice, self::OPEN_PROVIDERS, true) || ! self::hasKey($choice)) {
-            return [self::leg('azure', $choice === 'azure' ? $settings['model'] : '', $azureOptions), null];
+            $second = in_array($fallback, self::OPEN_PROVIDERS, true) && self::hasKey($fallback)
+                ? self::leg($fallback, '', $fireworksOptions)
+                : null;
+
+            return [self::leg('azure', $choice === 'azure' ? $settings['model'] : '', $azureOptions), $second];
         }
 
-        $fallback = $settings['fallback'];
         $second = match (true) {
             $fallback === 'none', $fallback === $choice => null,
             in_array($fallback, self::OPEN_PROVIDERS, true) => self::hasKey($fallback) ? self::leg($fallback, '', $fireworksOptions) : null,

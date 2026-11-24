@@ -202,6 +202,55 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame(250.0, (float) $data['net_amount']);
     }
 
+    /** LF-101034: «o mês passado ainda não foi publicado» names the month that is. */
+    public function test_a_missing_month_names_the_latest_published_one_and_nothing_beyond_it(): void
+    {
+        $this->commissionFor($this->agent, 2026, 4, 90.00);
+        $this->commissionFor($this->agent, 2026, 5, 100.00);
+        $this->commissionFor($this->agent, 2026, 6, 250.00);   // not published
+        $this->commissionFor($this->otherAgent, 2026, 8, 999.00);
+        GeneralSetting::publishCommissionMonth(2026, 4);
+        GeneralSetting::publishCommissionMonth(2026, 5);
+        GeneralSetting::publishCommissionMonth(2026, 8);       // published, but only the other agent has it
+
+        // Unpublished month.
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 6], $this->agent);
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('ainda não foi publicada', $data['error']);
+        $this->assertStringContainsString('mais recente é 05/2026 (publicado)', $data['error']);
+
+        // Published month in which this agent has no commission: still his own latest, never the other agent's 08.
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 8], $this->agent);
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('mais recente é 05/2026', $data['error']);
+        $this->assertStringNotContainsString('999', json_encode($data));
+    }
+
+    /** Review t43: the CEO sees unpublished months, so the hint must not call one «publicado»; year beats month. */
+    public function test_for_the_ceo_the_hint_says_when_the_latest_month_is_unpublished(): void
+    {
+        $this->commissionFor($this->agent, 2025, 12, 80.00);
+        $this->commissionFor($this->agent, 2026, 1, 120.00);   // not published
+        GeneralSetting::publishCommissionMonth(2025, 12);
+
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 3, 'user_id' => $this->agent->id], $this->ceo);
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('mais recente é 01/2026 (ainda não publicado', $data['error']);
+        $this->assertStringNotContainsString('12/2025', $data['error']);
+    }
+
+    public function test_with_nothing_published_it_says_so(): void
+    {
+        $this->commissionFor($this->agent, 2026, 6, 250.00);   // not published
+
+        [$ok, $data] = $this->runTool('get_commission_summary', ['year' => 2026, 'month' => 6], $this->agent);
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('Ainda não há nenhuma comissão publicada', $data['error']);
+        $this->assertStringNotContainsString('06/2026', $data['error']);
+    }
+
     public function test_a_consultant_cannot_read_another_consultants_commission(): void
     {
         $this->commissionFor($this->otherAgent, 2026, 5, 777.77);

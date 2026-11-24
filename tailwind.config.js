@@ -1,6 +1,24 @@
 import defaultTheme from "tailwindcss/defaultTheme";
 import forms from "@tailwindcss/forms";
-import { legacy, semantic } from "./design-tokens.js";
+import plugin from "tailwindcss/plugin";
+import { legacy, semantic, typeScale } from "./design-tokens.js";
+
+// LF-1681 — `type-<estilo>` a partir de typeScale (design-tokens.js).
+const typeUtilities = plugin(({ addUtilities, theme }) => {
+    const rule = (size, line) => ({ fontSize: `${size}px`, lineHeight: `${line}px` });
+    const out = {};
+    for (const [name, t] of Object.entries(typeScale)) {
+        const r = { ...rule(t.size, t.line), fontWeight: String(t.weight) };
+        if (t.tracking) r.letterSpacing = `${t.tracking}em`;
+        if (t.uppercase) r.textTransform = "uppercase";
+        if (t.tabular) r.fontVariantNumeric = "tabular-nums";
+        for (const [bp, [size, line]] of Object.entries(t.responsive ?? {})) {
+            r[`@media (min-width: ${theme(`screens.${bp}`)})`] = rule(size, line);
+        }
+        out[`.type-${name}`] = r;
+    }
+    addUtilities(out);
+});
 
 /** @type {import('tailwindcss').Config} */
 export default {
@@ -62,5 +80,5 @@ export default {
     	}
     },
 
-    plugins: [forms, require("tailwindcss-animate")],
+    plugins: [forms, require("tailwindcss-animate"), typeUtilities],
 };

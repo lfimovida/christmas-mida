@@ -94,7 +94,7 @@ class VouchersController extends Controller
             $downloadName .= '.' . $extension;
         }
 
-        return Storage::disk($disk)->download($voucher->path, $downloadName);
+        return \App\Support\NoStore::apply(Storage::disk($disk)->download($voucher->path, $downloadName));
     }
 
     /**

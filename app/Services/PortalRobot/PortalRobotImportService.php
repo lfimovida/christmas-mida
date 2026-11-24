@@ -420,35 +420,61 @@ final class PortalRobotImportService
                 ->filter(fn (FundingRequiredDocument $s) => in_array(trim($s->title), $titles, true)));
         }
 
-        $filedByRobot = null;
         $missing = [];
         foreach ($slots as $s) {
-            $origins = Document::where('proposal_id', $proposal->id)
+            $filled = Document::where('proposal_id', $proposal->id)
                 ->where('funding_required_document_id', $s->id)
                 ->when($s->is_per_holder, fn ($q) => $q->where('account_holder_id', $holder->id))
                 ->whereNull('purged_at')
-                ->pluck('origin');
-            if ($origins->isEmpty()) {
+                ->exists();
+            if (! $filled) {
                 $missing[] = $s->title;
                 continue;
             }
-            $docs = array_keys(self::SLOT_TITLES, trim($s->title), true);
-            if (count($docs) < 2 || $origins->contains(fn ($o) => $o !== self::ORIGIN)) {
-                continue;
-            }
-            $filedByRobot ??= PortalRobotSessionService::filedByRobot($proposal);
-            // num espaço que não é por titular, conta o que o robô arquivou para qualquer titular
-            $filed = $s->is_per_holder
-                ? ($filedByRobot[$holder->id] ?? [])
-                : array_merge([], ...array_values($filedByRobot));
-            foreach ($docs as $doc) {
-                if (! isset($filed[$doc])) {
-                    $missing[] = self::DOC_LABELS[$doc];
-                }
-            }
+            array_push($missing, ...self::missingSharedHalves($proposal, $s, $s->is_per_holder ? $holder->id : null));
         }
 
         return array_values(array_unique($missing));
+    }
+
+    /** Títulos de espaço que servem dois documentos do robô. */
+    public static function sharedSlotTitles(): array
+    {
+        return array_keys(array_filter(array_count_values(self::SLOT_TITLES), fn ($n) => $n > 1));
+    }
+
+    /**
+     * Num espaço com ficheiros que serve DOIS documentos do robô, os nomes dos
+     * que ainda faltam (LF-100660 aviso à equipa, LF-1816 lembrete ao cliente).
+     * Só conta quando o espaço tem só ficheiros do robô: um carregamento à mão
+     * não diz qual dos dois é, por isso o espaço conta como entregue. Num espaço
+     * que não é por titular ($holderId null), conta o que o robô arquivou para
+     * qualquer titular. $submittedOnly: só os ficheiros já submetidos contam
+     * (o que a equipa recebeu), como no lembrete.
+     */
+    public static function missingSharedHalves(Proposal $proposal, FundingRequiredDocument|int $slot, ?int $holderId, bool $submittedOnly = false): array
+    {
+        $slot = $slot instanceof FundingRequiredDocument ? $slot : FundingRequiredDocument::find($slot);
+        $docs = $slot ? array_keys(self::SLOT_TITLES, trim((string) $slot->title), true) : [];
+        if (count($docs) < 2) {
+            return [];
+        }
+        $origins = Document::where('proposal_id', $proposal->id)
+            ->where('funding_required_document_id', $slot->id)
+            ->when($holderId !== null, fn ($q) => $q->where('account_holder_id', $holderId))
+            ->when($submittedOnly, fn ($q) => $q->whereNotNull('submitted_at'))
+            ->whereNull('purged_at')
+            ->pluck('origin');
+        if ($origins->isEmpty() || $origins->contains(fn ($o) => $o !== self::ORIGIN)) {
+            return [];
+        }
+        $filedByRobot = PortalRobotSessionService::filedByRobot($proposal);
+        $filed = $holderId !== null
+            ? ($filedByRobot[$holderId] ?? [])
+            : array_merge([], ...array_values($filedByRobot));
+
+        return array_values(array_map(fn ($doc) => self::DOC_LABELS[$doc],
+            array_filter($docs, fn ($doc) => ! isset($filed[$doc]))));
     }
 
     private static function notify(Proposal $proposal, AccountHolder $holder, PortalRobotRun $run): void

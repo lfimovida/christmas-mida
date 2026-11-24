@@ -285,6 +285,27 @@ class MidaPlatformMapTest extends TestCase
     }
 
     /**
+     * LF-100966 — a caixa de tickets (/tickets) é de todos: sem a linha no mapa a
+     * Mida dizia que não havia pedidos de suporte, ou lia notificações como tal.
+     */
+    public function test_support_tickets_are_in_every_map_and_are_not_notifications(): void
+    {
+        foreach (['CEO', 'FinancialDirector', 'NationalCoordinator', 'Consultant', 'CreditManager', 'Trainee'] as $role) {
+            $map = MidaSystemPrompt::platformMap(MidaEvalGrader::fakeUser($role));
+            $this->assertContains('/tickets', $this->mapPaths($map), $role);
+            $this->assertStringContainsString('as notificações não são pedidos de suporte', $map, $role);
+        }
+        $this->assertContains('/tickets', $this->getRoutes());
+
+        // /tickets mostra só os do próprio, a todos; gerir todos é /admin/tickets
+        // (role:SuperAdmin|CEO), só no mapa de quem o abre.
+        $this->assertContains('/admin/tickets', $this->mapPaths(MidaSystemPrompt::platformMap(MidaEvalGrader::fakeUser('CEO'))));
+        foreach (['Consultant', 'CreditManager', 'FinancialDirector'] as $role) {
+            $this->assertNotContains('/admin/tickets', $this->mapPaths(MidaSystemPrompt::platformMap(MidaEvalGrader::fakeUser($role))), $role);
+        }
+    }
+
+    /**
      * LF-1488 — «onde está o meu contrato?»: o cartão «O Meu Contrato» (LF-1161)
      * segue ConsultantContractAccess, por pessoa. A Mida só encaminha a quem o tem.
      */
@@ -318,6 +339,100 @@ class MidaPlatformMapTest extends TestCase
         $this->assertStringContainsString('O Meu Contrato', MidaSystemPrompt::platformMap($trainee));
 
         $this->assertContains('/academia/contrato', $this->getRoutes());
+    }
+
+    /**
+     * LF-100965 — quem não é formando não tem progresso próprio: o mapa diz-lho,
+     * para a Mida não apresentar o painel de acompanhamento dos formandos como
+     * «o seu progresso». O formando (role:Trainee em /academia/meu-progresso)
+     * não recebe a linha.
+     */
+    public function test_non_trainee_map_says_the_academy_tracking_cards_are_not_their_own_progress(): void
+    {
+        foreach (['CEO', 'FinancialDirector', 'NationalCoordinator', 'Consultant', 'CreditManager'] as $role) {
+            $map = MidaSystemPrompt::platformMap(MidaEvalGrader::fakeUser($role));
+            $this->assertStringContainsString('este perfil não é formando', $map, $role);
+            $this->assertStringContainsString('nunca o de quem pergunta', $map, $role);
+        }
+
+        \Spatie\Permission\Models\Role::findOrCreate('Trainee', 'web');
+        $trainee = \App\Models\User::factory()->create();
+        $trainee->assignRole('Trainee');
+        $this->assertStringNotContainsString('este perfil não é formando', MidaSystemPrompt::platformMap($trainee));
+    }
+
+    /**
+     * LF-100973 — ronda 15: a Mida não conhecia o módulo de Imobiliário e
+     * mandava a angariação para os processos de crédito.
+     */
+    public function test_the_real_estate_module_is_in_the_map_of_who_opens_it(): void
+    {
+        foreach ([...\App\Models\RealEstateProcess::allowedRoles()] as $role) {
+            $map = $this->mapFor($role);
+            $this->assertContains('/imobiliario/processos', $this->mapPaths($map), $role);
+            $this->assertContains('/imobiliario/processos/criar', $this->mapPaths($map), $role);
+            // t3z (#1316): «Reenviar pedido ao proprietário» é o do CONTRATO de
+            // angariação; o RGPD reenvia-se em «Detalhes do Proprietário».
+            $this->assertMatchesRegularExpression('/Detalhes do Proprietário» \(botão «Enviar RGPD»; «Reenviar pedido» se ainda não assinou; «Pedir novo consentimento»/u', $map, $role);
+            $this->assertMatchesRegularExpression('/contrato de angariação \(depois do RGPD assinado: «Pedir ao proprietário» \/ «Reenviar pedido ao proprietário»/u', $map, $role);
+            $this->assertStringContainsString('cartão CPCV', $map, $role);
+            $this->assertStringContainsString('NÃO são os processos de crédito', $map, $role);
+        }
+        foreach (['Trainee', 'CreditManager', 'MarketingDirector'] as $role) {
+            $user = MidaEvalGrader::fakeUser($role);
+            $this->assertFalse(\App\Http\Controllers\RealEstateProcessController::canOpen($user), $role);
+            $this->assertNotContains('/imobiliario/processos', $this->mapPaths($this->mapFor($role)), $role);
+        }
+        foreach (['CEO', 'Consultant', 'Trainee', 'CreditManager'] as $role) {
+            $user = MidaEvalGrader::fakeUser($role);
+            $this->assertSame(
+                \App\Support\HousingManagementAccess::allows($user),
+                in_array('/admin/imoveis', $this->mapPaths($this->mapFor($role)), true),
+                $role,
+            );
+            $this->assertContains('/imobiliario', $this->mapPaths($this->mapFor($role)), $role);
+        }
+        foreach (['/imobiliario', '/imobiliario/processos', '/imobiliario/processos/criar', '/admin/imoveis'] as $path) {
+            $this->assertContains($path, $this->getRoutes(), $path);
+        }
+    }
+
+    /**
+     * LF-1944 (Francisco, DEV 23/11): ao Agente Imobiliário sem a área de seguros a Mida oferecia os
+     * simuladores de seguros (404 para ele; /simular só lhe mostra o crédito) e nomeava /processos,
+     * que ele não abre. O mapa segue o que a plataforma oferece ao papel.
+     */
+    public function test_insurance_simulators_are_only_offered_with_the_insurance_area(): void
+    {
+        foreach (['RealEstateAgent', 'Consultant', 'CEO'] as $role) {
+            $without = $this->mapFor($role, false);
+            $this->assertStringNotContainsString('simuladores Vida Pleno', $without, $role);
+            $this->assertNotContains('/simular', $this->mapPaths($without), $role);
+            $this->assertNotContains('/simulacoes', $this->mapPaths($without), $role);
+
+            $with = $this->mapFor($role, true);
+            $this->assertStringContainsString('Seguros → /simular, /simulacoes (simuladores Vida Pleno', $with, $role);
+        }
+    }
+
+    public function test_the_real_estate_line_names_processos_only_to_who_opens_it(): void
+    {
+        $agent = MidaEvalGrader::fakeUser('RealEstateAgent');
+        $this->assertFalse(\App\Support\ProcessManagementAccess::allows($agent), 'premise: the agent has no /processos');
+        $this->assertTrue(\App\Http\Controllers\RealEstateProcessController::canOpen($agent), 'premise: the agent opens /imobiliario/processos');
+        foreach ([true, false] as $insurance) {
+            $map = $this->mapFor('RealEstateAgent', $insurance);
+            $this->assertNotContains('/processos', $this->mapPaths($map));
+            $this->assertNotContains('/processos/detalhe/{numero}', $this->mapPaths($map));
+            $this->assertStringContainsString('NÃO são os processos de crédito)', $map);
+        }
+
+        $both = array_values(array_filter([...\App\Models\RealEstateProcess::allowedRoles()],
+            fn ($role) => \App\Support\ProcessManagementAccess::allows(MidaEvalGrader::fakeUser($role))));
+        $this->assertNotEmpty($both, 'premise: some role opens both');
+        foreach ($both as $role) {
+            $this->assertStringContainsString('NÃO são os processos de crédito de /processos)', $this->mapFor($role), $role);
+        }
     }
 
     /**

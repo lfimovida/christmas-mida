@@ -69,6 +69,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'account_holders' => 'AccountHolder::where',
         'bank_fines' => 'BankFine::where',
         'bank_send_drafts' => 'BankSendDraft::where',
+        // LF-1712: entradas de agenda ligadas ao processo e às leads que o originaram.
+        'agenda_entries' => "\$p->where('subject_type', 'processo')->where('subject_id', \$proposal->id)",
         'documents' => 'Document::where',
         // LF-1101: os pedidos «Outros documentos» de um processo (proposal_id).
         'funding_required_documents' => "FundingRequiredDocument::where('proposal_id', \$proposal->id)",
@@ -77,6 +79,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_simulation_maps' => "DB::table('funding_simulation_maps')->where('proposal_id', \$proposal->id)->delete();",
         // LF-1560 — auditoria do robô dos portais (ids, estados, hashes dos PDFs).
         'portal_robot_runs' => "DB::table('portal_robot_runs')->where('proposal_id', \$proposal->id)->delete();",
+        // LF-101089 — as chamadas da Mida ao telefone (conversa cifrada, titular verificado).
+        'mida_phone_calls' => "DB::table('mida_phone_calls')->where('proposal_id', \$proposal->id)->delete();",
         // LF-1560 fatia 2 — sessões de login transmitido (ids, portal, estados, códigos).
         'portal_robot_sessions' => "DB::table('portal_robot_sessions')->where('proposal_id', \$proposal->id)->delete();",
         'lead_activities' => "DB::table('lead_activities')",
@@ -154,6 +158,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'purgeDocuments',
         'purgeFines',
         'deleteBankSendDrafts',
+        'deleteAgendaEntries',
         'purgeClientReport',
         'anonymiseProcessFreeText',
         'anonymiseOriginatingLeads',
@@ -161,6 +166,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anonymiseStatusHistories',
         'deleteSimulationMaps',
         'deletePortalRobotRuns',
+        'deleteMidaPhoneCalls',
         'anonymiseSupportTickets',
         'deleteStaffNotifications',
         'anonymiseWhatsAppMessages',
@@ -183,7 +189,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_email_fragment_sources' => 'email provenance links only, deleted explicitly with dependent fragments',
         'mida_process_lifecycles' => 'durable revocation/version metadata and SHA-256 hashes of randomized encrypted receipts (revoked_receipts), without customer text/query/name/value; retained to reject stale writers and late provider turns (policy: ProjectsTasks LF-100444)',
         'mida_memory_lifecycles' => 'durable memory source revocation/version metadata without private key/value; retained to reject stale writers (policy: ProjectsTasks LF-100444)',
-        'mida_write_action_targets' => 'index of the process/lead ids each mida_write_actions row touches (ids only); deleted with its action (MidaWriteGate::deleteActions: conversation delete, process/lead withdrawal) and by mida:prune-write-actions when orphaned',
+        'mida_write_action_targets' => 'index of the process/lead/real-estate process ids each mida_write_actions row touches (ids only); deleted with its action (MidaWriteGate::deleteActions: conversation delete, process/lead withdrawal, real-estate purge LF-1913) and by mida:prune-write-actions when orphaned',
         'mida_write_actions' =>'write-confirmation gate: APP_KEY-keyed HMACs of tool+arguments, of the preview, of the rendered action block and of the post-write state, a short reference, process/lead ids and timestamps, never arguments or customer text; deleted with the conversation (model event), by MidaFragmentStore::purge for the process and by purgeLeadEvidence for the lead; mida:prune-write-actions (daily) deletes unconsumed rows one day after their 10-minute expiry and rows whose conversation or user is gone; consumed rows live as long as their conversation',
         // LF-100443: conhecimento interno partilhado, sem documentos de clientes/processos.
         'mida_internal_documents' => 'PDFs de conhecimento interno partilhado; path privado sem associacao a um processo, nao destinado a documentos de clientes',
@@ -276,6 +282,13 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_message_fragments.content' => 'expurgada: MidaFragmentStore::purge e MidaEmailLifecycle::purgeFragment passam o conteúdo a NULL',
         'mida_message_fragments.state' => 'mantida: estado técnico active/purged, sem texto do titular; o expurgo marca purged',
         'bank_send_drafts.document_ids' => 'linha apagada (deleteBankSendDrafts)',
+        // LF-1712 — agenda de trabalho: nas entradas de um processo de crédito (e das leads que o originaram) a linha é apagada na retirada.
+        'agenda_entries.title' => 'linha apagada (deleteAgendaEntries) nas entradas de um processo ou da lead que o originou; título curto escrito pela equipa, sem campo de notas',
+        'agenda_entries.location' => 'linha apagada (deleteAgendaEntries) nas entradas de um processo ou da lead que o originou; local do compromisso (ex.: cartório)',
+        'agenda_entries.type' => 'mantida: tipo técnico (reuniao, chamada, …), sem dados do titular',
+        'agenda_entries.subject_type' => 'mantida: chave técnica do registo ligado (lead, processo, imovel)',
+        'agenda_entries.source' => 'mantida: origem técnica (manual, mida, sistema)',
+        'agenda_entries.status' => 'mantida: estado técnico (proposta, confirmada, feita, cancelada)',
         'bank_send_drafts.note' => 'linha apagada (deleteBankSendDrafts)',
         'bank_send_drafts.recipients' => 'linha apagada (deleteBankSendDrafts)',
         'documents.review_note' => self::PURGED_TEXT.' (purgeDocuments)',
@@ -391,6 +404,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'documents.cc_side' => 'mantida: frente/verso do CC pedido',
         'documents.document_side' => 'mantida: frente/verso',
         'documents.origin' => 'mantida: código técnico da origem do ficheiro (portal = obtido pelo robô dos portais, LF-1560), sem dado do titular',
+        'mida_phone_calls.call_ref' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.caller_hash' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.match' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.verify_method' => 'linha apagada (deleteMidaPhoneCalls)',
+        'mida_phone_calls.messages' => 'linha apagada (deleteMidaPhoneCalls); sem processo, pelo mida-phone:prune ao fim de 90 dias',
         'portal_robot_runs.source' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_runs.status' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_runs.refusal' => 'linha apagada (deletePortalRobotRuns)',
@@ -795,7 +813,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'roles' => 'papéis e permissões (Spatie), sem pessoas',
         'wallet_threshold_history' => 'dados de colaboradores da L&F, não de titulares',
         // --- reconciliação com o main (28/09) ---
-        'lead_deletions' => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado',
+        'lead_deletions' => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado; mida_memory_ids são só ids (LF-100644)',
         'mida_meetings' => self::MIDA_REUNIOES,
         'mida_meeting_events' => self::MIDA_REUNIOES,
         'mida_meeting_quotes' => self::MIDA_REUNIOES.' (métricas e snapshots técnicos, sem transcrição; limpeza explícita ao eliminar a reunião)',
@@ -1059,7 +1077,9 @@ class RgpdRetentionInventoryTest extends TestCase
     /** Preserve reachability checks when cleanup runs after the legal decision. */
     public function test_every_purge_step_is_reached_from_transactional_recovery(): void
     {
-        $this->assertStringContainsString('self::reconcileWithdrawal((int) $proposal->id, false);', $this->withdrawalMethod('withdraw'));
+        // LF-100642: withdraw() confirma o NIF e entrega a withdrawConfirmed(), que faz a retirada.
+        $this->assertStringContainsString('return self::withdrawConfirmed($consent, $request);', $this->withdrawalMethod('withdraw'));
+        $this->assertStringContainsString('self::reconcileWithdrawal((int) $proposal->id, false);', $this->withdrawalMethod('withdrawConfirmed'));
         preg_match_all('/DB::transaction\(function[^{]*\{(.*?)\n +\}, 3\);/s', $this->withdrawalMethod('reconcileWithdrawal'), $transactions);
         $this->assertCount(2, $transactions[1], 'a recuperação tem de conservar as fases transacionais primária e auxiliar');
         $this->assertStringContainsString('self::cleanupWithdrawal($proposal, $consent);', $transactions[1][0]);
@@ -1076,7 +1096,7 @@ class RgpdRetentionInventoryTest extends TestCase
 
     public function test_withdrawal_and_recovery_lock_the_process_before_mutation(): void
     {
-        $withdraw = $this->withdrawalMethod('withdraw');
+        $withdraw = $this->withdrawalMethod('withdrawConfirmed');
         $lock = strpos($withdraw, 'Proposal::whereKey($proposal->id)->lockForUpdate()');
         $rejection = strpos($withdraw, 'self::markConsentRejected(');
         $this->assertNotFalse($lock);
@@ -1286,6 +1306,33 @@ class RgpdRetentionInventoryTest extends TestCase
         $code = preg_replace('#/\*.*?\*/|//[^\n]*#s', '', $purge);
         $this->assertStringNotContainsString("'minutes'", $code, 'o mida-meetings:purge não pode mexer na ata');
         $this->assertStringNotContainsString('->delete()', str_replace('$events->delete()', '', $code), 'o mida-meetings:purge só apaga eventos, nunca a reunião');
+    }
+
+    /**
+     * LF-100644 — os outros apagamentos RGPD (não a retirada por processo)
+     * também têm de alcançar as cópias da pessoa, e pelo código, nunca pela
+     * cascata da FK (MyISAM em dev). Tabela => [ficheiro, marcador].
+     * O comportamento está em RgpdErasureCopiesTest; isto é a rede contra
+     * apagar a chamada.
+     */
+    private const OTHER_ERASURE_PURGES = [
+        'real_estate_leads (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->anonymiseRealEstateSource(\$lead);"],
+        'mida_messages / mida_message_fragments (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->purgeMidaLeadEvidence(\$lead, \$deletion);"],
+        'mida_messages / mida_message_fragments (repetição a partir de lead_deletions)' => ['app/Console/Commands/ReconcileMidaErasures.php', '$store->purgeLeadEvidence($messageIds, [$leadId])'],
+        'mida_memories (repetição a partir de lead_deletions)' => ['app/Console/Commands/ReconcileMidaErasures.php', '$row->eraseMidaMemories()'],
+        'candidate_notes (apagar candidato)' => ['app/Models/AcademyCandidate.php', "CandidateNote::where('candidate_id', \$candidate->id)->delete();"],
+        'academy_email_history (apagar candidato)' => ['app/Models/AcademyCandidate.php', "AcademyEmailHistory::where('candidate_id', \$candidate->id)->delete();"],
+    ];
+
+    public function test_lead_and_candidate_erasures_reach_every_copy_in_code(): void
+    {
+        foreach (self::OTHER_ERASURE_PURGES as $what => [$file, $marker]) {
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                preg_replace('/\s+/', '', file_get_contents(base_path($file))),
+                "O apagamento deixou de alcançar {$what} em {$file}: {$marker}",
+            );
+        }
     }
 
     /**

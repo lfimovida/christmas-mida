@@ -82,7 +82,7 @@ final class PlatformSource extends TimelineSource
                 ProcessManagementController::PROCESS_NOTE_EMAIL_FAILED_TYPE,
             ], true) || (bool) ($ctx['failed'] ?? false);
             $title = $l->email_type_key === ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE
-                ? 'Envio ao cliente falhou — ' . ProposalEmailLog::attemptedTypeName((string) ($ctx['attempted_type_key'] ?? ''), $typeNames)
+                ? ProposalEmailLog::failedRowTitle($l, $typeNames)
                 : ($typeNames[$l->email_type_key] ?? $fallback[$l->email_type_key] ?? Str::headline($l->email_type_key));
 
             // LF-1647: a retirada reutiliza os tipos recusado/expirado; o nome
@@ -118,7 +118,8 @@ final class PlatformSource extends TimelineSource
                 'preview'    => self::preview($ctx['body_preview'] ?? $l->subject),
                 'body'       => (string) ($ctx['body_preview'] ?? ''),
                 'recipients' => array_values(array_filter([$l->recipient_email && $l->recipient_email !== '—' ? $l->recipient_email : null])),
-                'status'     => $failed ? ['key' => 'failed', 'label' => 'Falhou', 'tone' => 'danger'] : null,
+                // LF-100438: um tipo desligado não «falhou» — não foi enviado.
+                'status'     => $failed ? ['key' => 'failed', 'label' => ($ctx['reason'] ?? null) === ProposalEmailLog::REASON_TYPE_OFF ? 'Não enviado' : 'Falhou', 'tone' => 'danger'] : null,
                 'meta'       => [
                     'subject'        => $l->subject,
                     'recipient_name' => $l->recipient_name,

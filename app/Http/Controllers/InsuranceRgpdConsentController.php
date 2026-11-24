@@ -10,6 +10,7 @@ use App\Models\Proposal;
 use App\Services\EmailNotificationService;
 use App\Services\Insurance\ContactPreferences;
 use App\Services\Insurance\InsuranceRgpdErasure;
+use App\Support\HolderIdentity;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -66,8 +67,11 @@ class InsuranceRgpdConsentController extends Controller
             // dd/mm/aaaa, as the rest of the platform shows a date to a person.
             'birth_date' => self::displayDate($person?->getRawOriginal('birth_date')),
             'email' => $consent->client_email,
-            'documents' => 'Cartão de Cidadão',
+            // LF-1925: the person's own identity document, as the wizard recorded it
+            // (HolderIdentity, the credit page's rule: nothing recorded = CC).
+            'documents' => HolderIdentity::label($person?->identity_document_type),
         ];
+        $ccRead = $this->ccReadFor($consent, $state);
 
         $proposal?->loadProposalDetails();
 
@@ -83,7 +87,10 @@ class InsuranceRgpdConsentController extends Controller
             'entity' => config('credit_intermediary.insurance_agent_entity'),
             // LF-1773 — the emission wizard already read this person's CC (date
             // and the consultant who declared the authorisation), or null.
-            'ccRead' => $this->ccReadFor($consent, $state),
+            'ccRead' => $ccRead,
+            // LF-1925: the automatic reading only reads a CC — the notice is for a CC
+            // person only; a wizard reading means the document was a CC.
+            'ccReadable' => ! $hidden && ($ccRead !== null || HolderIdentity::isCc($person?->identity_document_type)),
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
             // LF-1773 — «Como prefere ser contactado?», on the holder's page
@@ -100,11 +107,13 @@ class InsuranceRgpdConsentController extends Controller
             // weight, height and health questions (PersonRequest), never the
             // holder who is not insured.
             'healthData' => $consent->insured_person_id !== null || $this->holderIsInsured($consent, $proposal),
-            'ccReadingDeclined' => $consent->declinedCcReading(),
             // LF-1773 (D): deleted | pending | none — what happened to the CC copy.
             'ccReadContested' => $consent->emission_cc_read_contested_at !== null ? $consent->contestCopyState() : null,
             // U6: with a policy a refusal keeps it in force.
             'hasPolicy' => $proposal !== null && \App\Models\Policy::where('proposal_id', $proposal->id)->exists(),
+            // LF-101106 — only a policy in force is «mantém-se em vigor»; an annulled one (cancel_date
+            // set, the contact page's `policy_active` rule) changes the wording, never what is erased.
+            'policyActive' => $proposal !== null && \App\Models\Policy::where('proposal_id', $proposal->id)->whereNull('cancel_date')->exists(),
         ]);
     }
 
@@ -142,8 +151,6 @@ class InsuranceRgpdConsentController extends Controller
         if ($holder === null) {
             return null;
         }
-        // Client pages record both channels together: the newest WhatsApp row tells who answered last.
-        $latest = ClientContactConsent::latestRowsFor($holder)[ClientContactConsent::CHANNEL_WHATSAPP];
 
         return [
             ...ContactPreferences::maskedContact($holder),
@@ -155,9 +162,7 @@ class InsuranceRgpdConsentController extends Controller
             // Whether both «Não» would cancel the proposal, and whether it already is cancelled.
             'proposalState' => ContactPreferences::proposalState($holder),
             // The client's last own answer, for the lasting summary («Preferências registadas em …»).
-            'clientAnsweredAt' => $latest?->source === ClientContactConsent::SOURCE_CLIENT_PAGE
-                ? $latest->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i')
-                : null,
+            'clientAnsweredAt' => ClientContactConsent::latestClientAnswer($holder)?->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
         ];
     }
 
@@ -202,10 +207,40 @@ class InsuranceRgpdConsentController extends Controller
         if ($holder === null || ! is_array($request->input('contact'))) {
             return;
         }
+        // LF-1923: answers the holder left untouched may come from a stale page (another tab, the back button).
+        if ($request->boolean('contact.unchanged') && ! $this->unchangedContactStillApplies($consent, $holder, $request->input('contact'))) {
+            return;
+        }
 
         $result = ContactPreferences::saveByClient($holder, $request->input('contact'), $request, ClientContactConsent::CLIENT_QUESTIONS_FORMAL, 'formal');
         session()->flash('insurance_rgpd_contact_saved_at', now()->timezone('Europe/Lisbon')->format('d/m/Y H:i'));
         session()->flash('insurance_rgpd_contact_cancelled', $result['cancelled']);
+    }
+
+    /**
+     * LF-1923 — «Aceito» with the section untouched sends the answers the page
+     * started from. They count as the holder's own only while the consent is
+     * still pending, they are still the answers in force, and the latest answer
+     * is not already the holder's (ClientContactConsent::latestClientAnswer, as `clientAnsweredAt`).
+     *
+     * @param  array<string, mixed>  $contact
+     */
+    private function unchangedContactStillApplies(InsuranceRgpdConsent $consent, Policyholder $holder, array $contact): bool
+    {
+        $fresh = InsuranceRgpdConsent::find($consent->id);
+        if (! $fresh || ! $fresh->isPending() || $fresh->superseded_at !== null) {
+            return false;
+        }
+        $sent = [
+            ClientContactConsent::CHANNEL_EMAIL => filter_var($contact['email'] ?? null, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE),
+            ClientContactConsent::CHANNEL_WHATSAPP => filter_var($contact['whatsapp'] ?? null, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE),
+        ];
+        // Both «Não» never travel untouched: that state already came from the holder.
+        if (in_array(null, $sent, true) || ! in_array(true, $sent, true)) {
+            return false;
+        }
+        return ClientContactConsent::startingAnswersFor($holder) === $sent
+            && ClientContactConsent::latestClientAnswer($holder) === null;
     }
 
     /**
@@ -241,8 +276,6 @@ class InsuranceRgpdConsentController extends Controller
         $hadRead = $consent->emission_cc_read_at !== null;
         $request->validate([
             'terms_accepted' => ['accepted'],
-            // LF-1773 (B): the optional automatic CC reading (unticked = no).
-            'cc_reading' => ['nullable', 'boolean'],
             'cc_read_answer' => $hadRead ? ['required', 'in:confirm,contest'] : ['prohibited'],
         ], [
             'terms_accepted.accepted' => 'Tem de aceitar o tratamento dos seus dados para avançar.',
@@ -263,8 +296,7 @@ class InsuranceRgpdConsentController extends Controller
             }
             $fresh->update([
                 'signed_at' => now(),
-                // F10: «Confirmo» still asks the optional box; contesting never reads again.
-                'cc_reading_accepted' => ! $contest && $request->boolean('cc_reading'),
+                // LF-1925: «Aceito» covers the automatic CC reading; contesting the wizard reading blocks it.
                 'emission_cc_read_contested_at' => $contest ? now() : null,
                 'signed_ip' => $request->ip(),
                 'signed_user_agent' => substr((string) $request->userAgent(), 0, 255),
@@ -307,15 +339,17 @@ class InsuranceRgpdConsentController extends Controller
 
         $read = $consent->emissionCcRead();
         try {
-            EmailNotificationService::send('insurance_cc_read_contested', [
+            $sent = EmailNotificationService::send('insurance_cc_read_contested', [
                 'person' => $consent->client_name,
                 'alert' => InsuranceRgpdConsent::contestAlert((string) ($consent->client_name ?: $role), $read['consultant'] ?? null, $read['date'] ?? null, $consent->contestCopyState()),
                 'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
                 'at_formatted' => $consent->emission_cc_read_contested_at?->timezone('Europe/Lisbon')->format('d-m-Y H:i'),
                 'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
             ], $proposal);
+            $this->reportUnsentNotice('insurance_cc_read_contested', $sent, $consent);
         } catch (\Throwable $e) {
             Log::warning('insurance_cc_read_contested não enviado', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
+            report($e);
         }
     }
 
@@ -466,7 +500,7 @@ class InsuranceRgpdConsentController extends Controller
         }
 
         try {
-            EmailNotificationService::send('insurance_rgpd_consent_rejected', [
+            $sent = EmailNotificationService::send('insurance_rgpd_consent_rejected', [
                 // After the erasure the notice names the person by role only, as
                 // credit's (LF-100375): the email log and the bell outlive it.
                 'client_name' => $erased ? $role : $consent->client_name,
@@ -480,8 +514,23 @@ class InsuranceRgpdConsentController extends Controller
                 'emission_cc_read' => $consent->emissionCcRead(),
                 'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
             ], $proposal);
+            $this->reportUnsentNotice('insurance_rgpd_consent_rejected', $sent, $consent);
         } catch (\Throwable $e) {
             Log::warning('insurance_rgpd_consent_rejected não enviado', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
+            report($e);
+        }
+    }
+
+    /**
+     * LF-101093 — an internal notice whose email did not go out (the bell is
+     * written before the email, BaseNotification::via, so it stays) reaches
+     * the error tracker. A type switched off in Admin → Definições de Email is
+     * a choice, not a failure. No personal data in the message.
+     */
+    private function reportUnsentNotice(string $typeKey, bool $sent, InsuranceRgpdConsent $consent): void
+    {
+        if (! $sent && EmailNotificationService::isEnabled($typeKey)) {
+            report(new \RuntimeException("Insurance RGPD internal notice {$typeKey} did not go out (consent {$consent->id}, proposal {$consent->proposal_id})"));
         }
     }
 

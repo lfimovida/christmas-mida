@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use App\Support\NoStore;
 
 class LeadController extends Controller
 {
@@ -44,7 +45,7 @@ class LeadController extends Controller
      * duas decisões, e fundi-las faria uma alteração à visibilidade mudar em
      * silêncio quem distribui.
      */
-    private const DISTRIBUTOR_ROLES = [
+    public const DISTRIBUTOR_ROLES = [
         'CEO',
         'AdministrativeCoordinator',
         'Coordinator',
@@ -344,6 +345,16 @@ class LeadController extends Controller
      * Decide pela UNIÃO dos papéis (o `assignRole` acumula), não pelo primeiro.
      */
     private function canDistribute(User $user): bool
+    {
+        return self::distributes($user);
+    }
+
+    /**
+     * LF-1710 — a mesma regra, acessível ao motor «Precisa de ti»: quem
+     * distribui recebe «leads sem dono há mais de 24 h» em vez de «lead nova
+     * no centro». Uma só lista (DISTRIBUTOR_ROLES) para as duas pontas.
+     */
+    public static function distributes(User $user): bool
     {
         return $user->hasAnyRole(self::DISTRIBUTOR_ROLES);
     }
@@ -1463,7 +1474,7 @@ class LeadController extends Controller
             });
         }
 
-        return response()->streamDownload(function () use ($query, $columns, $withSimulation, $user) {
+        return NoStore::apply(response()->streamDownload(function () use ($query, $columns, $withSimulation, $user) {
             $handle = fopen('php://output', 'w');
             // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
             fwrite($handle, "\xEF\xBB\xBF");
@@ -1515,7 +1526,7 @@ class LeadController extends Controller
             });
 
             fclose($handle);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']));
     }
 
     /** Números no CSV com vírgula decimal (convenção PT do Excel). */
@@ -1537,7 +1548,10 @@ class LeadController extends Controller
      *   - marketing_consents — nome, email, IP, user-agent e os tokens, com um
      *     morph para a lead;
      *   - notifications — o BaseNotification::toArray() guarda o payload
-     *     INTEIRO no canal database, com nome, email e telefone.
+     *     INTEIRO no canal database, com nome, email e telefone;
+     *   - real_estate_leads — a lead imobiliária de origem (LF-100644);
+     *   - mida_messages / mida_message_fragments — o texto da Mida que leu a
+     *     lead (LF-100644).
      *
      * Fica uma linha de auditoria (quem apagou o quê e quando) SEM os dados
      * pessoais — só o email mascarado: ver LeadDeletion. Tudo ou nada
@@ -1564,7 +1578,7 @@ class LeadController extends Controller
         $personId = $lead->person_id;
 
         DB::transaction(function () use ($lead, $user, $validated, $personId) {
-            LeadDeletion::create([
+            $deletion = LeadDeletion::create([
                 'lead_id' => $lead->id,
                 'lead_email_masked' => LeadDeletion::maskEmail($lead->email),
                 'lead_created_at' => $lead->created_at,
@@ -1576,9 +1590,11 @@ class LeadController extends Controller
                 'created_at' => now(),
             ]);
 
+            $this->purgeMidaLeadEvidence($lead, $deletion);
             $this->purgeMarketingConsents($lead);
             $this->purgeStaffNotifications($lead);
             $this->purgeLinkedSimulations($lead);
+            $this->anonymiseRealEstateSource($lead);
 
             $lead->delete();
 
@@ -1688,6 +1704,212 @@ class LeadController extends Controller
             ->delete();
 
         DB::table('simulations')->whereIn('id', $simulationIds->all())->delete();
+    }
+
+    /**
+     * LF-100644 (auditoria run 2, #21) — a lead que veio de um pedido
+     * imobiliário (LeadCaptureService::captureFromRealEstate) tem a pessoa
+     * também em `real_estate_leads`: nome, email, telefone e notas na lista do
+     * agente, IP e user-agent do tracker. A FK é de `leads` para essa linha,
+     * por isso apagar a lead não lhe toca. Anonimiza-se como na retirada de
+     * consentimento (RgpdConsentWithdrawalService); a linha fica para as
+     * contas do agente, sem a pessoa.
+     *
+     * Só o PRIMEIRO pedido fica ligado por real_estate_lead_id: um segundo
+     * pedido da mesma pessoa junta-se à lead por email/telefone, de qualquer
+     * agente (LeadCaptureService::findDuplicate), e a linha dele não fica
+     * ligada. Por isso também saem os pedidos com o email ou o telefone desta
+     * lead — menos os ligados a outra lead e os contactos que outra lead ainda
+     * tem (esses pedidos podem ser dela).
+     *
+     * Revisão #65 — o dedupe junta por email OU telefone, e um telefone ou um
+     * email partilhado não prova que o pedido é desta pessoa. Um pedido não
+     * ligado só sai com dois de email/telefone/nome iguais aos da lead (um deles
+     * um contacto) e nenhum diferente; os outros ficam e vão para o log, para
+     * confirmação à mão (como as memórias por confirmar).
+     *
+     * Revisão #80 — o pedido ligado também não é prova: o dedupe liga a uma
+     * lead sem ligação o pedido de outra pessoa que só partilha o telefone
+     * (LeadCaptureService::capture). Passa pelo mesmo critério; se falhar,
+     * fica e vai para o mesmo log.
+     */
+    private function anonymiseRealEstateSource(Lead $lead): void
+    {
+        $ids = [];
+        $review = [];
+        $linkedId = (int) $lead->real_estate_lead_id;
+
+        $others = Lead::query()->where('id', '!=', $lead->id);
+        $leadEmail = $email = mb_strtolower(trim((string) $lead->email));
+        if ($email !== '' && (clone $others)->whereRaw('LOWER(email) = ?', [$email])->exists()) {
+            $email = '';
+        }
+        $leadPhone = $phone = Lead::normalisePhone($lead->phone);
+        if ($phone && (clone $others)->where('phone_normalized', $phone)->exists()) {
+            $phone = null;
+        }
+
+        // O ligado compara-se com os contactos da própria lead: a ligação é
+        // 1:1, um contacto partilhado com outra lead não o torna dela.
+        $linked = $linkedId ? DB::table('real_estate_leads')->where('id', $linkedId)->whereNull('erased_at')->first(['id', 'name', 'email', 'phone']) : null;
+        if ($linked) {
+            if (\App\Models\RealEstateLead::isPersonOfLead($linked, $lead, $leadEmail, $leadPhone, linked: true)) {
+                $ids[] = $linkedId;
+            } else {
+                $review[] = $linkedId;
+            }
+        }
+
+        if ($email !== '' || $phone) {
+            $linkedElsewhere = (clone $others)->whereNotNull('real_estate_lead_id')->pluck('real_estate_lead_id');
+            DB::table('real_estate_leads')
+                ->whereNotIn('id', array_merge($linkedElsewhere->all(), [$linkedId]))
+                ->where(fn ($q) => $q->whereNotNull('email')->orWhereNotNull('phone'))
+                ->get(['id', 'name', 'email', 'phone'])
+                ->each(function ($row) use (&$ids, &$review, $email, $phone, $lead) {
+                    $rowEmail = mb_strtolower(trim((string) $row->email));
+                    $rowPhone = (string) Lead::normalisePhone($row->phone);
+                    if (! ($email !== '' && $rowEmail === $email) && ! ($phone && $rowPhone === $phone)) {
+                        return;
+                    }
+                    if (\App\Models\RealEstateLead::isPersonOfLead($row, $lead, $email, $phone)) {
+                        $ids[] = (int) $row->id;
+                    } else {
+                        $review[] = (int) $row->id;
+                    }
+                });
+        }
+
+        if ($review !== []) {
+            Log::warning('LF-100644: pedidos imobiliários com um contacto da lead apagada ficaram por confirmar (a identidade não está provada)', [
+                'lead_id' => $lead->id,
+                'real_estate_lead_ids' => $review,
+            ]);
+        }
+
+        if ($ids === []) {
+            return;
+        }
+
+        DB::table('real_estate_leads')
+            ->whereIn('id', array_values(array_unique($ids)))
+            ->update([
+                'name' => null,
+                'email' => null,
+                'phone' => null,
+                'notes' => null,
+                'ip_address' => null,
+                'user_agent' => null,
+                // LF-100644 — a marca e os nulos no mesmo UPDATE: o trigger
+                // real_estate_leads_erased_fence não deixa um writer repô-los.
+                'erased_at' => now(),
+                'updated_at' => now(),
+            ]);
+    }
+
+    /**
+     * LF-100644 (auditoria run 2, #49) — o que a Mida respondeu depois de ler
+     * esta lead (list_leads) fica em texto em mida_messages/fragments. Sem
+     * isto só era escondido quando alguém reabrisse a conversa; aqui sai da
+     * base de dados, pelo mesmo expurgo da retirada de consentimento
+     * (MidaFragmentStore::purgeLeadEvidence), pelos recibos tool_lead_ids.
+     * As memórias da Mida que citam a pessoa saem como na retirada.
+     *
+     * Na transação só se lê e se guarda o que falta fazer: os ids das memórias
+     * ficam em lead_deletions. O resto corre depois do commit, porque espera
+     * por locks da Mida (um lock ocupado não pode virar um 500 num apagamento)
+     * e escreve na ligação separada (um rollback deixava a memória de volta,
+     * marcada como revogada). Se falhar, ou se o processo morrer antes, o
+     * mida:reconcile-erasures repete a partir de lead_deletions.
+     */
+    private function purgeMidaLeadEvidence(Lead $lead, LeadDeletion $deletion): void
+    {
+        $leadId = (int) $lead->id;
+        [$identifiers, $names] = $this->midaMemoryTerms($lead);
+
+        $messageIds = fn () => DB::table('mida_messages')
+            ->whereJsonContains('tool_calls->tool_lead_ids', $leadId)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        // LF-100644 — id => HMAC do que foi escolhido (LeadDeletion::eraseMidaMemories
+        // só apaga a linha se ainda for esta); as que o nome não prova ficam
+        // para confirmação, sem apagar.
+        [$memories, $review] = \App\Services\Mida\MidaPrivateQueries::run(function () use ($messageIds, $identifiers, $names): array {
+            $scoped = DB::table('mida_messages')->whereIn('id', $messageIds())->pluck('conversation_id')->unique()->values();
+            [$ids, $review] = \App\Services\RgpdConsentWithdrawalService::midaMemoryIdsMentioning($identifiers, $names, $scoped);
+
+            return [
+                DB::table('mida_memories')->whereIn('id', $ids)->get(['id', 'user_id', 'key', 'value'])
+                    ->mapWithKeys(fn ($m) => [(int) $m->id => LeadDeletion::memoryFingerprint($m)])->all(),
+                $review->map(fn ($id) => (int) $id)->all(),
+            ];
+        });
+        if ($memories !== [] || $review !== []) {
+            $deletion->update(['mida_memory_ids' => $memories ?: null, 'mida_memory_review_ids' => $review ?: null]);
+        }
+        if ($review !== []) {
+            Log::warning('LF-100644: memórias da Mida com o nome da lead ficam para confirmação', ['lead_id' => $leadId, 'memory_ids' => $review]);
+        }
+
+        DB::afterCommit(function () use ($deletion, $messageIds, $leadId): void {
+            try {
+                $deletion->eraseMidaMemories();
+            } catch (\Throwable) {
+                Log::warning('LF-100644: o apagamento das memórias da Mida falhou; o reconcile repete', ['lead_id' => $leadId]);
+            }
+            try {
+                \App\Services\Mida\MidaPrivateQueries::run(fn () => app(\App\Services\Mida\MidaFragmentStore::class)->purgeLeadEvidence($messageIds(), [$leadId]));
+            } catch (\Throwable) {
+                Log::warning('LF-100644: o expurgo do texto da Mida falhou; o reconcile repete', ['lead_id' => $leadId]);
+            }
+        });
+    }
+
+    /**
+     * O que identifica SÓ esta pessoa, para procurar nas memórias da Mida. Um
+     * apagamento de memória não se desfaz: o telefone da família, o email da
+     * empresa ou um nome repetido, que outra lead, um colaborador ou um titular
+     * de um processo ainda têm, não contam, nem os nomes que o sistema põe a uma
+     * lead sem nome.
+     *
+     * @return array{0: array<int, string>, 1: array<int, string>}
+     */
+    private function midaMemoryTerms(Lead $lead): array
+    {
+        $others = Lead::query()->where('id', '!=', $lead->id);
+        $identifiers = [];
+
+        $email = trim((string) $lead->email);
+        if ($email !== '' && ! (clone $others)->whereRaw('LOWER(email) = ?', [mb_strtolower($email)])->exists()
+            && ! DB::table('users')->whereRaw('LOWER(email) = ?', [mb_strtolower($email)])->exists()
+            && ! DB::table('account_holders')->whereRaw('LOWER(email) = ?', [mb_strtolower($email)])->exists()) {
+            $identifiers[] = $email;
+        }
+
+        // `phone` guarda-se em E.164 (+351…), mas uma memória cita-o como foi dito.
+        $national = (string) $lead->phone_normalized;
+        $knownPhones = DB::table('users')->whereNotNull('phone_number')->pluck('phone_number')
+            ->merge(DB::table('account_holders')->whereNotNull('phone_number')->pluck('phone_number'));
+        if ($national !== '' && ! (clone $others)->where('phone_normalized', $national)->exists()
+            && ! $knownPhones->contains(fn ($phone) => Lead::normalisePhone($phone) === $national)) {
+            array_push($identifiers, trim((string) $lead->phone), $national, preg_replace('/^(\d{3})(\d{3})(\d{3})$/', '$1 $2 $3', $national));
+        }
+        $identifiers = array_values(array_unique(array_filter($identifiers, fn ($v) => mb_strlen($v) >= 6)));
+
+        $name = trim(preg_replace('/\s+/u', ' ', (string) $lead->name));
+        $folded = mb_strtolower($name);
+        $names = [];
+        if (count(explode(' ', $name)) >= 2
+            && ! in_array($folded, array_map('mb_strtolower', [Lead::PLACEHOLDER_NAME, 'Interesse imobiliário']), true)
+            && ! (clone $others)->whereRaw('LOWER(TRIM(name)) = ?', [$folded])->exists()
+            && ! DB::table('users')->whereRaw('LOWER(TRIM(name)) = ?', [$folded])->exists()
+            && ! DB::table('account_holders')->whereRaw('LOWER(TRIM(name)) = ?', [$folded])->exists()) {
+            $names[] = $name;
+        }
+
+        return [$identifiers, $names];
     }
 
     // Transform / option helpers ------------------------------------------
@@ -1813,9 +2035,10 @@ class LeadController extends Controller
         return Lead::sourceLabel($source);
     }
 
-    private function interestLabel(string $interest): string
+    /** pt-PT do interesse da lead; estática para o motor «Precisa de ti» (LF-1710). */
+    public static function interestLabel(?string $interest): string
     {
-        return match ($interest) {
+        return match ((string) $interest) {
             'seguro' => 'Seguro',
             'financiamento' => 'Financiamento',
             'imobiliario' => 'Imobiliário',

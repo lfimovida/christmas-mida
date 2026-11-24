@@ -96,9 +96,9 @@ export function tts(text, { signal = null, timeoutMs = config.speech.ttsTimeoutM
 
 /**
  * Continuous pt-PT recognition over a push stream of 16 kHz mono S16LE (Recall's audio_mixed_raw).
- * onFinal({ text, offsetSec, durationSec }) fires per finalized phrase.
+ * onFinal({ text, offsetSec, durationSec }) fires per finalized phrase; onPartial(same shape) per interim hypothesis.
  */
-export function createRecognizer({ onFinal, onError, language = config.speech.sttLanguage }) {
+export function createRecognizer({ onFinal, onPartial = null, onError, language = config.speech.sttLanguage }) {
     const format = sdk.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1);
     const stream = sdk.AudioInputStream.createPushStream(format);
     const cfg = configureRecognition(sdk, { ...config.speech, language });
@@ -108,6 +108,11 @@ export function createRecognizer({ onFinal, onError, language = config.speech.st
         if (e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) {
             onFinal({ text: e.result.text, offsetSec: e.result.offset / 1e7, durationSec: e.result.duration / 1e7 });
         }
+    };
+    // LF-100584: partial hypotheses only say "someone is speaking now" (turn-taking, barge-in); never transcribed.
+    // LF-101019: the same partials let Meeting spot «Mida, …» before the phrase is final (flag).
+    rec.recognizing = (_s, e) => {
+        if (onPartial && e.result?.text) onPartial({ text: e.result.text, offsetSec: e.result.offset / 1e7, durationSec: e.result.duration / 1e7 });
     };
     rec.canceled = () => onError?.(new Error('STT canceled'));
     rec.startContinuousRecognitionAsync(() => {}, () => onError?.(new Error('STT start failed')));
