@@ -78,13 +78,6 @@ export const config = {
     greeting: 'Olá, sou a Mida, assistente virtual da LF. Esta reunião está a ser gravada e transcrita para a ata.',
     proactive: { minConfidence: 0.85, cooldownMs: 3 * 60 * 1000, everyNFinals: 4 },
     followUpWindowMs: 8000,
-    // LF-101019: answer a «Mida, …» seen in Azure's partial results as soon as that speaker stops
-    // (Recall speech_off), instead of waiting for the final, which on mixed meeting audio can take up
-    // to ~30 s. Off by default (MIDA_STT_EARLY_ANSWER=1 turns it on) until measured on DEV.
-    // The partial must stay unchanged for earlyAnswerDelayMs after speech_off; if it keeps changing for
-    // earlyAnswerMaxWaitMs the early answer is dropped and the final is handled as always.
-    stt: { earlyAnswer: flag('MIDA_STT_EARLY_ANSWER'), earlyAnswerDelayMs: num('MIDA_STT_EARLY_ANSWER_DELAY_MS', 400),
-        earlyAnswerMaxWaitMs: num('MIDA_STT_EARLY_ANSWER_MAX_WAIT_MS', 2500) },
     // LF-100584: when Mida takes the floor, and when she gives it back. VAD = Recall's per-participant
     // speech_on/speech_off; partials = Azure STT `recognizing` results.
     turn: {
@@ -104,6 +97,13 @@ export const config = {
         // The first phrase heard within this long after a barge-in is the interruption («não, continua» / a new question).
         interruptionWindowMs: num('MIDA_MEET_INTERRUPTION_WINDOW_MS', 15000),
     },
+    // LF-101019: answer a «Mida, …» seen in Azure's partial results as soon as that speaker stops
+    // (Recall speech_off), instead of waiting for the final, which on mixed meeting audio can take up
+    // to ~30 s. Off by default (MIDA_STT_EARLY_ANSWER=1 turns it on) until measured on DEV.
+    // The partial must stay unchanged for earlyAnswerDelayMs after speech_off; if it keeps changing for
+    // earlyAnswerMaxWaitMs the early answer is dropped and the final is handled as always.
+    stt: { earlyAnswer: flag('MIDA_STT_EARLY_ANSWER'), earlyAnswerDelayMs: num('MIDA_STT_EARLY_ANSWER_DELAY_MS', 400),
+        earlyAnswerMaxWaitMs: num('MIDA_STT_EARLY_ANSWER_MAX_WAIT_MS', 2500) },
 };
 
 export function assertConfig(c = config) {
