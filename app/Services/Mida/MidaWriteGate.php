@@ -667,9 +667,13 @@ final class MidaWriteGate
             return 0;
         }
         $deleted = DB::table('mida_write_actions')->whereNull('consumed_at')->where('expires_at', '<', now()->subDay())->delete();
-        $deleted += DB::table('mida_write_actions')->whereNotIn('conversation_id', DB::table('mida_conversations')->select('id'))->delete();
-
-        $deleted += DB::table('mida_write_actions')->whereNotIn('user_id', DB::table('users')->select('id'))->delete();
+        // t43 on #1663: an orphan can be minutes old, so its kept call (ARGS_KEY) goes with it.
+        $orphans = DB::table('mida_write_actions')->where(fn ($q) => $q->whereNotIn('conversation_id', DB::table('mida_conversations')->select('id'))
+            ->orWhereNotIn('user_id', DB::table('users')->select('id')))->pluck('id')->all();
+        foreach ($orphans as $id) {
+            Cache::forget(self::ARGS_KEY.$id);
+        }
+        $deleted += $orphans === [] ? 0 : DB::table('mida_write_actions')->whereIn('id', $orphans)->delete();
         DB::table('mida_write_action_targets')->whereNotIn('action_id', DB::table('mida_write_actions')->select('id'))->delete();
 
         return $deleted;
