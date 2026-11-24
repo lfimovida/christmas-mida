@@ -123,7 +123,7 @@ class MidaEmailDefaultWindowDstTest extends TestCase
             'direction' => 'in', 'matched_by' => 'token',
             'message_id_hash' => sha1('dst-default-'.$key),
             'subject' => 'Synthetic DST '.$key, 'body_text' => 'Synthetic content '.$key,
-            'sent_at' => $sentAt,
+            'sent_at' => $sentAt->copy()->setTimezone('Europe/Lisbon'), // sources store local wall time
         ]);
     }
 }
