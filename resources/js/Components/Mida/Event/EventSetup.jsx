@@ -98,7 +98,7 @@ export default function EventSetup({ done, status = {}, onStep, onStart, fallbac
                         <div className="rounded-lg border border-surface-accent-muted bg-surface-accent-subtle p-3 text-sm text-fg-primary">
                             1. Mude para o router 4G/5G (o outro operador).
                             <br />
-                            2. Se mesmo assim não houver rede: {video ? "carregue em «Vídeo da Mida». " : ""}o vídeo foi gravado no ensaio de 25/11 e também está guardado no portátil.
+                            2. Se mesmo assim não houver rede: {video ? "carregue em «Vídeo da Mida». " : ""}o vídeo foi gravado no ensaio e também está guardado no portátil.
                         </div>
                         {video && (
                             <Button asChild variant="secondary" className="mt-3">
@@ -109,7 +109,7 @@ export default function EventSetup({ done, status = {}, onStep, onStart, fallbac
                         )}
                     </Card>
                     <p className="text-xs text-fg-tertiary">
-                        Precisa de ajuda? A palavra-passe da conta do evento é dada pelo André no dia. Nada do que se diz é gravado em áudio; os nomes ficam só nesta conversa.
+                        Para voltar a entrar, abra outra vez a ligação do jantar neste portátil (não é preciso palavra-passe). Nada do que se diz é gravado em áudio; os nomes ficam só nesta conversa.
                     </p>
                 </div>
             </div>

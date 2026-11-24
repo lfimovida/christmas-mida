@@ -76,3 +76,35 @@ test('nextGuests adds a chip once per name and keeps the latest area', () => {
         { name: 'Rui', area: 'Seguros' },
     ]);
 });
+
+// LF-1737 autonomia (André 24/11: «I won't be there»): o palco recupera sozinho.
+const ck = await loadModule('Components/Mida/Event/eventChecklist.js');
+
+test('reconnect backs off 2s, 5s, 10s, then every 15s', () => {
+    assert.deepEqual([0, 1, 2, 3, 9].map(ck.reconnectDelay), [2000, 5000, 10000, 15000, 15000]);
+});
+
+test('the mic reopens by itself only when it is safe to', () => {
+    const base = { stage: true, eventVoice: true, listening: false, speaking: false, loading: false, testing: false, connection: 'ok' };
+    assert.equal(ck.shouldReopenMic(base), true);
+    for (const [k, v] of [['stage', false], ['eventVoice', false], ['listening', true], ['speaking', true], ['loading', true], ['testing', true], ['connection', 'offline'], ['connection', 'session']]) {
+        assert.equal(ck.shouldReopenMic({ ...base, [k]: v }), false, `${k}=${v}`);
+    }
+});
+
+test('the banner says what to do, and nothing when all is fine', () => {
+    assert.equal(ck.connectionBanner('ok'), '');
+    assert.match(ck.connectionBanner('offline'), /volta sozinha/);
+    assert.match(ck.connectionBanner('offline'), /Vídeo da Mida/);
+    assert.match(ck.connectionBanner('session'), /ligação do jantar/);
+    assert.equal(ck.isSessionLost(401), true);
+    assert.equal(ck.isSessionLost(419), true);
+    assert.equal(ck.isSessionLost(500), false);
+    assert.equal(ck.isSessionLost(undefined), false);
+});
+
+test('the setup page no longer says André hands over a password', () => {
+    const html = plain(renderPage(EventSetup, { done: NONE, status: {}, onStep: () => {}, onStart: () => {}, fallbackVideoUrl: 'https://example.test/v.mp4' }));
+    assert.doesNotMatch(html, /André/);
+    assert.match(html, /não é preciso palavra-passe/);
+});

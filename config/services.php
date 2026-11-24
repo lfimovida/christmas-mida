@@ -329,6 +329,12 @@ return [
         'event_accounts' => (string) EnvDefault::get('MIDA_EVENT_ACCOUNTS', ''),
         // O vídeo do ensaio, para «Se a internet falhar». Vazio = sem botão.
         'event_fallback_video_url' => (string) EnvDefault::get('MIDA_EVENT_FALLBACK_VIDEO_URL', ''),
+        // A janela do evento (hora de Lisboa, ex. «2026-11-26 12:00» / «2026-11-27»):
+        // fora dela o modo está desligado e a conta só pode sair, sem ninguém mexer.
+        'event_from' => (string) EnvDefault::get('MIDA_EVENT_FROM', ''),
+        'event_until' => (string) EnvDefault::get('MIDA_EVENT_UNTIL', ''),
+        // Mudar este valor invalida as ligações de entrada já dadas (mida:event-link).
+        'event_link_nonce' => (string) EnvDefault::get('MIDA_EVENT_LINK_NONCE', ''),
 
         // Quem, de entre quem VÊ a Mida (Definições Gerais → «Quem vê a Mida»),
         // tem também o avatar 3D e a voz (microfone + leitura em voz alta).

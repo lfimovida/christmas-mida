@@ -92,3 +92,42 @@ export function parseSseBlocks(raw) {
     }
     return { events, rest };
 }
+
+// ---------------------------------------------------------- recuperação --
+// LF-1737 (André 24/11: «I won't be there, needs to be autonomous»): ninguém
+// nosso está no jantar, por isso o palco recupera sozinho de uma falha de rede
+// ou da voz, e diz em palavras simples o que está a acontecer.
+
+/** Espera antes da próxima verificação da ligação: 2 s, 5 s, 10 s e depois 15 s. */
+export function reconnectDelay(attempt) {
+    const steps = [2000, 5000, 10000];
+    return steps[Math.max(0, attempt)] ?? 15000;
+}
+
+/**
+ * Reabrir o microfone? Só no palco, com voz, sem ela a falar ou a pensar, sem
+ * um teste em curso e com a ligação de pé (sem rede o reconhecimento falharia
+ * outra vez). Cobre o reconhecimento que parou por erro de rede e não voltou.
+ */
+export function shouldReopenMic({ stage, eventVoice, listening, speaking, loading, testing = false, connection = "ok" }) {
+    return !!(stage && eventVoice && !listening && !speaking && !loading && !testing && connection === "ok");
+}
+
+/** O que dizer na faixa do palco para cada estado da ligação ("ok" = nada). */
+export function connectionBanner(connection) {
+    if (connection === "offline") {
+        return "Sem internet. A Mida volta sozinha assim que a ligação voltar. Se demorar, mude para o router 4G/5G ou carregue em «Vídeo da Mida».";
+    }
+    if (connection === "session") {
+        return "A sessão do jantar terminou. Abra outra vez a ligação do jantar (a mesma de hoje) neste portátil.";
+    }
+    return "";
+}
+
+/** Uma resposta do servidor que diz que a sessão acabou (e não a rede). */
+export function isSessionLost(status) {
+    return status === 401 || status === 419;
+}
+
+/** A frase dita quando a ligação volta. */
+export const BACK_LINE = "Já voltei! Onde é que íamos? Podem repetir, por favor.";

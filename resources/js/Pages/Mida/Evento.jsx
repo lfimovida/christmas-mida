@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Head, usePage } from "@inertiajs/react";
-import { FaCompress, FaMicrophone, FaMicrophoneSlash } from "react-icons/fa";
+import { FaCompress, FaMicrophone, FaMicrophoneSlash, FaPlay } from "react-icons/fa";
 import { apiUrl } from "@/Utils/apiUrl";
 import { Button } from "@/Components/ui/button";
 import MidaAvatar from "@/Components/Mida/Avatar/MidaAvatar";
@@ -8,7 +8,9 @@ import { useMidaAzureVoice } from "@/Components/Mida/useMidaAzureVoice";
 import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
-import { GAMES, OPENING_LINE, nextGuests, parseSseBlocks } from "@/Components/Mida/Event/eventChecklist.js";
+import {
+    BACK_LINE, GAMES, OPENING_LINE, connectionBanner, isSessionLost, nextGuests, parseSseBlocks, reconnectDelay, safeVideoUrl, shouldReopenMic,
+} from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
  * LF-1737 — a Mida no jantar de Natal da L&F (27/11, Pinhão).
@@ -49,6 +51,12 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const [loading, setLoading] = useState(false);
     const [typed, setTyped] = useState("");
     const [micLevel, setMicLevel] = useState(0);
+    // LF-1737 autonomia: "ok" | "offline" (a rede ou o servidor falharam; volta sozinha) | "session" (a sessão acabou).
+    const [connection, setConnection] = useState("ok");
+    const connectionRef = useRef("ok");
+    connectionRef.current = connection;
+    const loadingRef = useRef(false);
+    loadingRef.current = loading;
 
     const avatarRef = useRef(null);
     const conversationRef = useRef(null);
@@ -106,7 +114,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
 
     const testSound = useCallback(() => {
         if (!eventVoice) {
-            markStep("sound", "fail", "Esta conta não tem a voz da Mida ligada. Peça ajuda ao André.");
+            markStep("sound", "fail", "A voz da Mida não está ligada neste servidor. Use o «Vídeo da Mida» (ou o vídeo guardado no portátil).");
             return;
         }
         markStep("sound", "checking");
@@ -125,7 +133,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
 
     const testMicrophone = useCallback(async () => {
         if (!eventVoice) {
-            markStep("mic", "fail", "Esta conta não tem a voz da Mida ligada. Peça ajuda ao André.");
+            markStep("mic", "fail", "A voz da Mida não está ligada neste servidor. Use o «Vídeo da Mida» (ou o vídeo guardado no portátil).");
             return;
         }
         markStep("mic", "checking", "Diga «teste» para o microfone.");
@@ -255,6 +263,10 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                 },
                 body: JSON.stringify({ message: text, voice: true }),
             });
+            if (isSessionLost(response.status)) {
+                setConnection("session");
+                throw new Error("session");
+            }
             if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
                 throw new Error(`Mida stream ${response.status}`);
             }
@@ -270,8 +282,11 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                 raw = parsed.rest;
                 parsed.events.forEach(handle);
             }
-        } catch {
+            setConnection("ok");
+        } catch (e) {
             if (turn === turnRef.current) setAnswer(ERROR_TEXT);
+            // A verificação abaixo descobre sozinha quando a ligação volta.
+            if (e?.message !== "session") setConnection("offline");
         } finally {
             if (turn === turnRef.current) setLoading(false);
         }
@@ -301,6 +316,64 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     useEffect(() => {
         if (stage && eventVoice && !voice.listening && !voice.speaking) voiceRef.current?.startListening?.();
     }, [stage, eventVoice]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // LF-1737: sem ninguém nosso no jantar, o palco recupera sozinho. Com a ligação em baixo,
+    // verifica o servidor (2 s, 5 s, 10 s, depois de 15 em 15 s, e já quando o portátil diz que
+    // voltou a rede); quando responde, a Mida diz que voltou e o microfone reabre.
+    useEffect(() => {
+        if (!stage || connection !== "offline") return undefined;
+        let attempt = 0;
+        let timer = null;
+        let alive = true;
+        const probe = async () => {
+            timer = null;
+            try {
+                const res = await window.axios.get(healthUrl, { timeout: 8000 });
+                if (!alive) return;
+                if (res.data?.ok === true) {
+                    setConnection("ok");
+                    setAnswer(BACK_LINE);
+                    if (eventVoice) voiceRef.current?.speak?.(BACK_LINE);
+                    return;
+                }
+            } catch (e) {
+                if (!alive) return;
+                if (isSessionLost(e?.response?.status)) {
+                    setConnection("session");
+                    return;
+                }
+            }
+            timer = setTimeout(probe, reconnectDelay(attempt++));
+        };
+        const now = () => {
+            if (timer) clearTimeout(timer);
+            probe();
+        };
+        timer = setTimeout(probe, reconnectDelay(attempt++));
+        window.addEventListener("online", now);
+        return () => {
+            alive = false;
+            if (timer) clearTimeout(timer);
+            window.removeEventListener("online", now);
+        };
+    }, [stage, connection, healthUrl, eventVoice]);
+
+    // LF-1737: o reconhecimento pode parar por um erro de rede e não voltar; de 4 em 4 s, se a
+    // Mida não está a falar nem a pensar, o microfone reabre sozinho (ninguém precisa de tocar).
+    useEffect(() => {
+        if (!stage || !eventVoice) return undefined;
+        const id = setInterval(() => {
+            const v = voiceRef.current;
+            if (shouldReopenMic({ stage: stageRef.current, eventVoice, listening: v?.listening, speaking: v?.speaking, loading: loadingRef.current,
+                testing: !!(micTestRef.current || soundTestRef.current), connection: connectionRef.current })) {
+                v?.startListening?.();
+            }
+        }, 4000);
+        return () => clearInterval(id);
+    }, [stage, eventVoice]);
+
+    const banner = connectionBanner(connection);
+    const video = safeVideoUrl(fallbackVideoUrl);
 
     const avatarState = loading ? "thinking" : voice.speaking ? "speaking" : voice.listening ? "listening" : "idle";
 
@@ -338,10 +411,22 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             <Head title="Mida · Jantar de Natal" />
             <div className="flex items-center justify-between gap-3 text-sm text-fg-on-band-secondary">
                 <span>Jantar de Natal L&amp;F · Pinhão · 27/11</span>
+                {video && (
+                    <Button asChild variant="ghost" size="sm" className="ml-auto border-line-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover">
+                        <a href={video} target="_blank" rel="noopener noreferrer">
+                            <FaPlay className="h-3 w-3" /> Vídeo da Mida
+                        </a>
+                    </Button>
+                )}
                 <Button type="button" variant="ghost" size="sm" onClick={stop} className="border-line-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover">
                     <FaCompress className="h-3 w-3" /> Sair do ecrã inteiro
                 </Button>
             </div>
+            {banner && (
+                <p role="alert" data-testid="event-connection" className="mx-auto mt-4 max-w-7xl rounded-xl border border-line-on-band bg-surface-on-band px-4 py-3 text-lg font-semibold text-fg-on-band">
+                    {banner}
+                </p>
+            )}
             <div className="mx-auto mt-6 grid max-w-7xl items-center gap-7 lg:grid-cols-2">
                 <div className="flex justify-center">
                     <MidaAvatar

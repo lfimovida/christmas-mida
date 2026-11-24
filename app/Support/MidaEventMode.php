@@ -10,7 +10,8 @@ use App\Models\User;
  * Quem o tem: as contas de MIDA_EVENT_ACCOUNTS (emails separados por vírgulas),
  * seja qual for o papel, e só com MIDA_EVENT_MODE_ENABLED ligada. Não há papel
  * novo nem permissão nova: a conta do evento é criada por uma pessoa com o
- * papel mais baixo que houver e posta na lista; a flag é desligada a 28/11.
+ * papel mais baixo que houver e posta na lista. Fora da janela
+ * MIDA_EVENT_FROM/UNTIL o modo está desligado sozinho (ninguém mexe a 28/11).
  * A conta vê a Mida, com voz e avatar, seja qual for o papel (MidaAccess), e
  * fica confinada às rotas da página do evento (RestrictMidaEventAccount);
  * com a flag desligada e o email ainda na lista, só pode sair.
@@ -40,9 +41,75 @@ final class MidaEventMode
 
     public const AREA_MAX = 80;
 
-    public static function enabled(): bool
+    /**
+     * Flag ligada E dentro da janela (MIDA_EVENT_FROM/UNTIL, hora de Lisboa).
+     * André 24/11: «I won't be there, needs to be autonomous» — o modo liga-se
+     * sozinho na janela e desliga-se sozinho no fim, sem ninguém mexer numa
+     * flag a 28/11. Uma data sem hora vale o dia inteiro (FROM 00:00, UNTIL
+     * 23:59:59). Um valor que não se lê fecha a janela (nunca a abre).
+     */
+    public static function enabled(?\DateTimeInterface $at = null): bool
     {
-        return (bool) config('services.mida.event_mode_enabled', false);
+        return (bool) config('services.mida.event_mode_enabled', false) && self::inWindow($at);
+    }
+
+    /** Sem FROM nem UNTIL, sem limite (como antes); um valor ilegível fecha. */
+    public static function inWindow(?\DateTimeInterface $at = null): bool
+    {
+        $at = $at ? \Carbon\CarbonImmutable::instance($at) : \Carbon\CarbonImmutable::now();
+        [$from, $until] = [self::bound('event_from', false), self::bound('event_until', true)];
+        if ($from === false || $until === false) {
+            return false;
+        }
+
+        return ($from === null || $at->gte($from)) && ($until === null || $at->lte($until));
+    }
+
+    /** O fim da janela (as ligações de entrada caducam aí), ou null. */
+    public static function until(): ?\Carbon\CarbonImmutable
+    {
+        $until = self::bound('event_until', true);
+
+        return $until === false ? null : $until;
+    }
+
+    /** @return \Carbon\CarbonImmutable|null|false null = sem limite; false = ilegível */
+    private static function bound(string $key, bool $end): \Carbon\CarbonImmutable|null|false
+    {
+        $raw = trim((string) config('services.mida.'.$key, ''));
+        if ($raw === '') {
+            return null;
+        }
+        $tz = (string) (config('app.timezone') ?: 'Europe/Lisbon');
+        try {
+            $value = \Carbon\CarbonImmutable::parse($raw, $tz);
+        } catch (\Throwable) {
+            return false;
+        }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw) === 1) {
+            $value = $end ? $value->endOfDay() : $value->startOfDay();
+        }
+
+        return $value;
+    }
+
+    /**
+     * A chave da ligação de entrada (MidaEventEntryController): muda com a
+     * APP_KEY, o fim da janela, a lista de contas e MIDA_EVENT_LINK_NONCE, por
+     * isso mudar qualquer um invalida as ligações já dadas.
+     */
+    public static function linkKey(): string
+    {
+        return substr(hash_hmac('sha256', implode('|', ['mida-event-link', (string) config('services.mida.event_link_nonce', ''),
+            (string) self::until()?->toIso8601String(), implode(',', self::accounts())]), (string) config('app.key')), 0, 32);
+    }
+
+    /** A conta do evento que a ligação abre: a primeira da lista, se existir. */
+    public static function entryAccount(): ?User
+    {
+        $email = self::accounts()[0] ?? null;
+
+        return $email === null ? null : User::whereRaw('LOWER(email) = ?', [$email])->first();
     }
 
     /** @return string[] emails em minúsculas, sem espaços nem entradas vazias */

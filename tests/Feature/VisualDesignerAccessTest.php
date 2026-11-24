@@ -184,7 +184,9 @@ class VisualDesignerAccessTest extends TestCase
             'mida.digest',
             // LF-1737 — a página do evento só abre à conta do evento (o
             // controlador dá 404 a qualquer outra, designer incluída); a
-            // fotografia da História da Mida segue quem usa a Mida.
+            // fotografia da História da Mida segue quem usa a Mida. A entrada
+            // (mida.event.enter) só responde a uma ligação assinada do evento.
+            'mida.event.enter',
             'mida.event.health',
             'mida.event.show',
             'mida.history.photo',

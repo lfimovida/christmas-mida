@@ -457,6 +457,11 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
         ->where('fineId', '[0-9]{1,18}'); // LF-100471
 });
 
+// LF-1737 — a entrada no jantar de Natal sem palavra-passe: uma ligação assinada
+// (php artisan mida:event-link) que só abre a conta do evento, dentro da janela.
+Route::get('/mida/evento/entrar', \App\Http\Controllers\MidaEventEntryController::class)
+    ->middleware(['signed:relative', 'throttle:20,1'])->name('mida.event.enter');
+
 Route::middleware('auth')->group(function () {
     // MIDA visual releases: disabled outside environments that opt in explicitly.
     Route::get('/mida/visual-assets/current', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'current'])->name('mida.visual-assets.current');
