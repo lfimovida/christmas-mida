@@ -246,6 +246,13 @@ class MidaMeetingController extends Controller
         if ($meeting->isFinished() && ! in_array($action, ['retry_minutes', 'stop_capture'], true)) {
             return back()->with('error', 'Esta reunião já terminou.');
         }
+        // LF-100740: libertada, o worker já apagou a reunião (DELETE só depois de o
+        // bot sair da chamada); não se lhe pergunta. Com os dados apagados mas sem
+        // libertação, a paragem segue: o worker pode ainda ter a reunião e os
+        // callbacks dela dão 410, por isso nada volta a ser gravado.
+        if ($action === 'stop_capture' && $meeting->worker_released_at) {
+            return back()->with('error', 'Não é possível interromper a captação nesta página porque a reunião já foi libertada pelo serviço. Se suspeitar que a gravação continua ativa, contacte o administrador.');
+        }
 
         $text = in_array($action, ['say', 'simulate'], true) ? trim((string) $validated['text']) : null;
 
@@ -508,6 +515,7 @@ class MidaMeetingController extends Controller
             'previous_minutes' => $m->previous_minutes,
             'minutes_retry_pending' => $this->pendingMinutesRetry($m) !== null,
             'minutes_retry_available' => $m->isFinished() && $m->minutes === null && ! $m->data_purged_at && ! $m->worker_released_at,
+            'worker_released' => $m->worker_released_at !== null,
             'artifacts' => [
                 'recording' => (bool) $m->recording_path,
                 'transcript' => (bool) $m->transcript_path,
