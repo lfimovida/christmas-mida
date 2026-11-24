@@ -4588,7 +4588,9 @@ class ProcessManagementController extends Controller
                             'funding_documents_request', $holder, $proposal
                         ),
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
-                        'birth_date' => $holder->birth_date,
+                        // LF-100916/LF-100918: masked like nif/phone; the save keeps the
+                        // stored value for these roles (updateAccountHolder).
+                        'birth_date' => $isCoordinator ? null : $holder->birth_date,
                         'first_holder' => $holder->first_holder,
                         // Set only for a titular added to a process already
                         // running (LF-100084) — his RGPD and documents are dated
@@ -7109,10 +7111,17 @@ class ProcessManagementController extends Controller
 
         $holder = $details->accountHolders()->findOrFail($holderId);
         $oldEmail = $holder->email;
-        $holder->name = $validated['name'];
-        $holder->email = $validated['email'];
-        $holder->phone_number = $validated['phone'];
-        $holder->birth_date = $birthDate;
+        // LF-100918: the coordinator roles see the holder masked («Nome
+        // (Anónimo)», anonymized@example.com, N/A, no birth date) and the card
+        // posts those values back on every save. They never saw the real ones,
+        // so for them the save keeps what is stored; only the rest of the card
+        // (the WhatsApp permission below) can change.
+        if (! ProcessManagementAccess::hidesDocumentPanels(Auth::user())) {
+            $holder->name = $validated['name'];
+            $holder->email = $validated['email'];
+            $holder->phone_number = $validated['phone'];
+            $holder->birth_date = $birthDate;
+        }
         $this->writeUnlessRgpdWithdrawn($proposal, function () use ($holder, $proposal, $validated, $request) {
             // LF-1646 (race): the consent columns are re-read HERE, under the
             // row lock, not taken from the copy loaded at the top of the
@@ -7179,7 +7188,8 @@ class ProcessManagementController extends Controller
         // invalidate it. The old token still resolves but the previous consent
         // is now in the wrong inbox — the consultant must click "Reenviar pedido"
         // to send a fresh request to the new address.
-        if (strcasecmp($oldEmail, $validated['email']) !== 0) {
+        // The STORED email (LF-100918): a coordinator's masked email is no change.
+        if (strcasecmp((string) $oldEmail, (string) $holder->email) !== 0) {
             \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
                 ->where('account_holder_id', $holder->id)
                 ->whereNull('signed_at')
