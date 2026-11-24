@@ -4,16 +4,31 @@ import { chat as azureChat } from './azure.js';
 import { config } from './config.js';
 import { SUMMARY_PROMPT, validateBlockOutput, normalizeBlock, assembleMinutes } from './grounded-minutes.js';
 
+/** Without both meeting dates a relative time may be at most one day (the worker's live ceiling). */
+export const DEFAULT_MAX_REL_SECONDS = 24 * 60 * 60;
+/** Recall's times run from the recording start, which trails our liveAt (meeting.js ingestFinalTranscript). */
+const DURATION_SLACK_SECONDS = 5 * 60;
+
 /**
- * A relative time (seconds) we can show, or null for unknown: finite, not negative, and an exact
- * whole number of seconds once rounded. Not a duration limit: beyond Number.MAX_SAFE_INTEGER the
- * mm:ss arithmetic itself breaks (1e300 printed as 1.6e+298:00), and a negative value used to be
- * clamped into a plausible-looking 00:00.
+ * LF-100703 — the ONE rule for a provider relative time (seconds): a JSON number (a string "5" is
+ * anomalous data), finite, >= 0 and <= `max`; anything else is unknown (null), shown as --:-- and
+ * sorted last. Same rule as MeetingPdf::time on the platform.
  */
-const relTime = (v) => (typeof v === 'number' && v >= 0 && Number.isSafeInteger(Math.round(v)) ? v : null);
+export const relTime = (v, max = DEFAULT_MAX_REL_SECONDS) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : null);
+
+/** The observed meeting duration plus slack, or one day when liveAt/endedAt are missing or invalid. */
+export function maxRelSeconds(meta = {}) {
+    const start = Date.parse(meta.liveAt), end = Date.parse(meta.endedAt);
+    return Number.isFinite(start) && Number.isFinite(end) && end >= start ? (end - start) / 1000 + DURATION_SLACK_SECONDS : DEFAULT_MAX_REL_SECONDS;
+}
+
+/** Unknown times sort after every known one (stable), as in the platform PDF. */
+const timeKey = (l) => (Number.isFinite(l.rel) ? l.rel : Infinity);
+const byTime = (a, b) => (timeKey(a) === timeKey(b) ? 0 : timeKey(a) - timeKey(b));
 
 const fmt = (sec) => {
-    if (relTime(sec) == null) return '--:--';
+    // Already validated by relTime against the meeting's own bound; here only printable or not.
+    if (!(typeof sec === 'number' && Number.isFinite(sec) && sec >= 0)) return '--:--';
     const s = Math.round(sec);
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
@@ -23,37 +38,75 @@ const fmt = (sec) => {
  * Merge consecutive lines of the same speaker (gap <= `gap` s, <= `maxChars`) into sentence-level lines.
  * ponytail: time/length heuristic, not sentence detection - revisit if blocks still read choppy.
  */
-export function groupLines(lines, { gap = 2.5, maxChars = 500 } = {}) {
+const CROSSTALK_BACK = 3;
+const CROSSTALK_SPAN = 30; // seconds: a cross-talk turn never spans more
+// A fragment that closes a sentence (. ? !, but not «...») is a finished turn: an answer after it belongs to it.
+const closesSentence = (text) => /[.?!]["»”)]*\s*$/.test(text) && !/(\.\.\.|…)["»”)]*\s*$/.test(text);
+
+/**
+ * `midaTimes`: when Mida spoke (relative seconds). Mida's lines are merged in after grouping
+ * (bestTranscript), so they are passed here as barriers: no join reaches back across one.
+ */
+export function groupLines(lines, { gap = 2.5, maxChars = 500, midaTimes = [] } = {}) {
     // Providers can deliver fragments out of order: sort by time first (stable), so nothing is joined backwards.
-    // An untimed fragment inherits the time of the one before it, which keeps it in its place.
-    let carry = -Infinity;
+    // An untimed fragment inherits the time of the one before it, which keeps it in its place;
+    // one before any timed fragment has no place, so it goes last (LF-100703).
+    let carry = Infinity;
     const sorted = lines.map((l, i) => { if (Number.isFinite(l.rel)) carry = l.rel; return { l, i, key: carry }; })
         .sort((a, b) => (a.key === b.key ? 0 : a.key - b.key) || a.i - b.i).map(({ l }) => l);
+    const barriers = midaTimes.filter(Number.isFinite);
     const out = [];
+    const endOf = (x) => (Number.isFinite(x.end) ? x.end : x.rel);
     for (const l of sorted) {
-        const last = out.at(-1);
-        const lastEnd = last && (Number.isFinite(last.end) ? last.end : last.rel);
-        if (last && !l.mida && !last.mida && last.speaker === l.speaker && Number.isFinite(l.rel) && Number.isFinite(lastEnd)
-            && l.rel >= last.rel && l.rel - lastEnd <= gap && last.text.length + l.text.length < maxChars) {
-            last.text = `${last.text} ${l.text}`.replace(/\s+([,.!?;:])/g, '$1');
-            last.end = Math.max(lastEnd, Number.isFinite(l.end) ? l.end : l.rel);
+        let target = null;
+        const prev = out.at(-1);
+        if (prev && prev.speaker === l.speaker) {
+            // Consecutive lines of the same speaker: joined as before LF-1780.
+            if (Number.isFinite(endOf(prev)) && Number.isFinite(l.rel) && l.rel - endOf(prev) <= gap) target = prev;
+        } else {
+            // LF-1780: in cross-talk two speakers' fragments interleave word by word («André: empresas já e
+            // vou contactar» between «Francisco: Sim.»). Reach back up to CROSSTALK_BACK lines for the same
+            // speaker's line, but only when that line was cut off mid-sentence, every line in between
+            // started while it was still being spoken (real overlap, not quick turn-taking), the new
+            // fragment follows the last line within half a second, and Mida did not speak in between.
+            // An ordinary question → answer → next question is never reordered.
+            for (let k = out.length - 2; k >= 0 && k >= out.length - 1 - CROSSTALK_BACK; k--) {
+                if (out[k].mida || out[k + 1].mida) break; // never join across Mida speaking
+                if (out[k].speaker !== l.speaker) continue;
+                const cand = out[k];
+                const candEnd = endOf(cand);
+                const between = out.slice(k + 1);
+                const overlapped = Number.isFinite(candEnd) && between.every((x) => Number.isFinite(x.rel) && x.rel <= candEnd);
+                const last = out.at(-1);
+                const follows = Number.isFinite(l.rel) && Number.isFinite(endOf(last)) && l.rel - endOf(last) <= 0.5 && l.rel - candEnd <= gap
+                    && l.rel - cand.rel <= CROSSTALK_SPAN; // a bad provider `end` must not reach back minutes
+                const midaBetween = barriers.some((t) => t >= cand.rel && t <= l.rel);
+                if (overlapped && follows && !midaBetween && !closesSentence(cand.text)) target = cand;
+                break;
+            }
+        }
+        if (target && !l.mida && !target.mida && l.rel >= target.rel && target.text.length + l.text.length < maxChars) {
+            target.text = `${target.text} ${l.text}`.replace(/\s+([,.!?;:])/g, '$1');
+            target.end = Math.max(endOf(target), Number.isFinite(l.end) ? l.end : l.rel);
         } else out.push({ ...l });
     }
     return out;
 }
 
-export function recallFinalLines(sid) {
+const midaTimesOf = (sid) => store.readJsonl(sid, 'live.jsonl').filter((l) => l.mida).map((l) => l.rel);
+
+export function recallFinalLines(sid, max = DEFAULT_MAX_REL_SECONDS, midaTimes = midaTimesOf(sid)) {
     const data = store.readJson(sid, 'recall-final.json');
     if (!Array.isArray(data)) return [];
     return groupLines(data.filter((seg) => String(seg.participant?.name || '').trim().toLowerCase() !== config.botName.toLowerCase()).map((seg) => {
         const words = seg.words || [];
         return {
-            rel: relTime(words[0]?.start_timestamp?.relative),
-            end: relTime(words.at(-1)?.end_timestamp?.relative),
+            rel: relTime(words[0]?.start_timestamp?.relative, max),
+            end: relTime(words.at(-1)?.end_timestamp?.relative, max),
             speaker: seg.participant?.name || 'Participante',
             text: words.map((w) => w.text).join(' ').replace(/\s+([,.!?;:])/g, '$1').trim(),
         };
-    }).filter((l) => l.text));
+    }).filter((l) => l.text), { midaTimes });
 }
 
 // Provider segmentation varies. Require its intervals (with 30 s tolerance) to cover
@@ -84,14 +137,15 @@ export function bestTranscript(sid, meta = {}) {
     const live = store.readJsonl(sid, 'live.jsonl');
     const liveHuman = live.filter((l) => !l.mida);
     const mida = live.filter((l) => l.mida);
-    const final = recallFinalLines(sid);
-    const rt = groupLines(store.readJsonl(sid, 'recall.jsonl'));
+    const midaTimes = mida.map((l) => l.rel);
+    const final = recallFinalLines(sid, maxRelSeconds(meta), midaTimes);
+    const rt = groupLines(store.readJsonl(sid, 'recall.jsonl'), { midaTimes });
     const humanWords = (ls) => ls.reduce((n, l) => n + l.text.split(/\s+/).length, 0);
     const liveWords = humanWords(liveHuman);
     let base = liveHuman, source = 'live (Azure STT)';
     if (final.length && humanWords(final) >= 0.6 * liveWords && coversLive(final, liveHuman)) { base = final; source = 'Recall (final)'; }
     else if (rt.length && humanWords(rt) >= 0.8 * liveWords && coversLive(rt, liveHuman)) { base = rt; source = 'Recall (tempo real)'; }
-    const lines = [...base, ...mida].sort((a, b) => (a.rel ?? 0) - (b.rel ?? 0));
+    const lines = [...base, ...mida].sort(byTime);
     return { lines, source, counts: { live: liveHuman.length, recallRealtime: rt.length, recallFinal: final.length, mida: mida.length } };
 }
 
@@ -104,13 +158,15 @@ export const transcriptText = (lines) => lines.map((l) => `[${fmt(l.rel)}] ${l.s
 // into ~15-minute blocks, each summarised on its own and merged without a second LLM pass.
 const BLOCK_SECONDS = 15 * 60;
 
+// Lines with no known time are not «said at the start»: they get their own last block (LF-100703).
 function blocksOf(lines) {
-    const blocks = [];
+    const blocks = [], untimed = [];
     for (const l of lines) {
-        const i = Math.floor((l.rel ?? 0) / BLOCK_SECONDS);
-        (blocks[i] ||= []).push(l);
+        if (!Number.isFinite(l.rel)) { untimed.push(l); continue; }
+        (blocks[Math.floor(l.rel / BLOCK_SECONDS)] ||= []).push(l);
     }
-    return blocks.filter(Boolean);
+    const timed = blocks.filter(Boolean);
+    return untimed.length ? [...timed, untimed] : timed;
 }
 
 /** `chat` is injectable (per-meeting token counting, fakes in tests). */

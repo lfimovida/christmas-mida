@@ -616,6 +616,7 @@ final class MidaFragmentStore
             $metadata = (array) ($message->tool_calls ?? []);
             $metadata['tool_evidence'] = array_values(array_filter($metadata['tool_evidence'] ?? [], fn ($receipt) => $evidence->valid([$receipt], $user)));
             $metadata['tool_lead_ids'] = $evidence->leadIds($metadata['tool_evidence']);
+            $metadata['tool_real_estate_ids'] = $evidence->realEstateIds($metadata['tool_evidence']);
             $metadata['source_role'] = MidaProvenance::roleFingerprint($user);
             $metadata['fragment_sources'] = $fragmentSources;
             $metadata['fragment_memory_ids'] = collect($fragmentSources)->flatMap(fn ($source) => array_map('intval', array_keys($source['memory_versions'])))->unique()->values()->all();
@@ -687,7 +688,7 @@ final class MidaFragmentStore
                     'process_versions' => $fragmentProcessVersions,
                     'memory_versions' => array_map('intval', $fragment['memory_versions'] ?? []),
                     'tool_evidence' => $fragment['tool_evidence'] ?? [],
-                ];
+                ] + (isset($fragment['kind']) ? ['kind' => $fragment['kind']] : []);
                 foreach ($emailDependencies ?? [] as $source) {
                     DB::table('mida_email_fragment_sources')->insertOrIgnore(['fragment_id' => $fragmentId, 'source_type' => $source['source_type'], 'source_id' => $source['source_id']]);
                 }
@@ -720,6 +721,7 @@ final class MidaFragmentStore
             $metadata['fragment_memory_ids'] = collect($fragmentSources)->flatMap(fn ($source) => array_map('intval', array_keys($source['memory_versions'])))->unique()->values()->all();
             $metadata['tool_evidence'] = array_values(array_filter($metadata['tool_evidence'] ?? [], fn ($receipt) => $receiptValidity[$receipt] ?? false));
             $metadata['tool_lead_ids'] = $evidence->leadIds($metadata['tool_evidence']);
+            $metadata['tool_real_estate_ids'] = $evidence->realEstateIds($metadata['tool_evidence']);
             $message->forceFill(['tool_calls' => $metadata])->saveQuietly();
             if ($validatedEpoch !== $this->withdrawalEpoch()) {
                 DB::table('mida_message_fragments')->where('message_id', $message->id)->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
@@ -727,6 +729,7 @@ final class MidaFragmentStore
                 $metadata['fragment_memory_ids'] = [];
                 $metadata['tool_evidence'] = [];
                 $metadata['tool_lead_ids'] = [];
+                $metadata['tool_real_estate_ids'] = [];
                 $message->forceFill(['tool_calls' => $metadata])->saveQuietly();
 
                 return 0;
@@ -806,6 +809,12 @@ final class MidaFragmentStore
                     $evidence = app(MidaToolEvidence::class);
                     $meta['tool_evidence'] = $evidence->withoutProcess($meta['tool_evidence'] ?? [], $processId);
                     $meta['tool_lead_ids'] = $evidence->leadIds($meta['tool_evidence']);
+                    // LF-100712 — a impressão da ação de página (HMAC que inclui o
+                    // id do processo aberto) sai com a retirada; fica só a marca.
+                    if (is_array($meta['action_done'] ?? null)) {
+                        unset($meta['action_done']['args_hash']);
+                    }
+                    $meta['tool_real_estate_ids'] = $evidence->realEstateIds($meta['tool_evidence']);
                     $positions = [];
                     foreach ((array) ($meta['fragment_sources'] ?? []) as $position => $source) {
                         if (array_key_exists((string) $processId, (array) ($source['process_versions'] ?? []))) {
@@ -1013,6 +1022,7 @@ final class MidaFragmentStore
                         $retained = collect($meta['fragment_sources'])->flatMap(fn ($source) => $source['tool_evidence'] ?? [])->unique()->values()->all();
                         $meta['tool_evidence'] = array_values(array_intersect($meta['tool_evidence'] ?? [], $retained));
                         $meta['tool_lead_ids'] = app(MidaToolEvidence::class)->leadIds($meta['tool_evidence']);
+                        $meta['tool_real_estate_ids'] = app(MidaToolEvidence::class)->realEstateIds($meta['tool_evidence']);
                         DB::table('mida_messages')->where('id', $fragmentMessage->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
                     }
                 }
@@ -1023,6 +1033,84 @@ final class MidaFragmentStore
     }
 
     /** Erase lead-derived bytes even when the lead acquired a process later. */
+    /**
+     * LF-1913 — the real-estate counterpart of purgeLeadEvidence: what Mida
+     * read or proposed about these real-estate processes (owner, buyers,
+     * offers) leaves the transcripts, and nothing may be confirmed for them.
+     * Real-estate processes have no process lifecycle (versions, erasure
+     * lease), so this follows the lead contract: receipts that name the
+     * process go, the fragments they backed are purged, a message without
+     * partition provenance (legacy or one fragment set) is removed whole, and
+     * the conversation title goes («Removido»). Only conversation-owner locks
+     * are taken, the same order as the lead purge.
+     *
+     * @return int messages changed
+     */
+    public function purgeRealEstateEvidence(array $realEstateIds): int
+    {
+        $realEstateIds = array_values(array_unique(array_filter(array_map('intval', $realEstateIds), static fn (int $id) => $id > 0)));
+        if ($realEstateIds === []) {
+            return 0;
+        }
+        app(MidaWriteGate::class)->purgeRealEstate($realEstateIds);
+        $messageIds = DB::table('mida_messages')->where(function ($query) use ($realEstateIds): void {
+            foreach ($realEstateIds as $id) {
+                $query->orWhereJsonContains('tool_calls->tool_real_estate_ids', $id);
+            }
+        })->pluck('id')->map(fn ($id) => (int) $id)->all();
+        if ($messageIds === []) {
+            return 0;
+        }
+        $owners = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
+            ->whereIn('mida_messages.id', $messageIds)->pluck('mida_conversations.user_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+
+        return $this->locked(function () use ($messageIds, $realEstateIds): int {
+            $evidence = app(MidaToolEvidence::class);
+            $changed = 0;
+            foreach (DB::table('mida_messages')->whereIn('id', $messageIds)->lockForUpdate()->get() as $message) {
+                $meta = json_decode((string) $message->tool_calls, true) ?: [];
+                $original = (array) ($meta['tool_evidence'] ?? []);
+                $kept = $evidence->withoutRealEstate($original, $realEstateIds);
+                $sources = (array) ($meta['fragment_sources'] ?? []);
+                $named = $kept !== $original;
+                foreach ($sources as $source) {
+                    $receipts = (array) ($source['tool_evidence'] ?? []);
+                    $named = $named || $evidence->withoutRealEstate($receipts, $realEstateIds) !== $receipts;
+                }
+                if (! $named) {
+                    continue;
+                }
+                $changed++;
+                if ($message->content_format !== 'fragments' || $sources === []) {
+                    // Indivisible: nothing tells which part came from which source.
+                    DB::table('mida_messages')->where('id', $message->id)->update(['content' => 'Removido', 'tool_calls' => null]);
+                    DB::table('mida_message_fragments')->where('message_id', $message->id)
+                        ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
+                } else {
+                    $positions = [];
+                    foreach ($sources as $position => $source) {
+                        $receipts = (array) ($source['tool_evidence'] ?? $original);
+                        if ($evidence->withoutRealEstate($receipts, $realEstateIds) !== $receipts) {
+                            $positions[] = (int) $position;
+                            $meta['fragment_sources'][$position]['tool_evidence'] = [];
+                        }
+                    }
+                    if ($positions !== []) {
+                        DB::table('mida_message_fragments')->where('message_id', $message->id)->whereIn('position', $positions)
+                            ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
+                    }
+                    $meta['tool_evidence'] = $kept;
+                    $meta['tool_lead_ids'] = $evidence->leadIds($kept);
+                    $meta['tool_real_estate_ids'] = $evidence->realEstateIds($kept);
+                    DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
+                }
+                DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
+            }
+
+            return $changed;
+        }, [], $owners);
+    }
+
     public function purgeLeadEvidence(array $messageIds, array $leadIds): void
     {
         // Nothing may be confirmed for a withdrawn lead, with or without messages.
@@ -1045,6 +1133,11 @@ final class MidaFragmentStore
                 if ($kept === $original) {
                     continue;
                 }
+                // LF-100644 — the receipt is the only pointer a retry has: clear
+                // the title and the bytes first, drop the receipt last. Each
+                // statement commits on its own (MyISAM/legacy tables), so a
+                // failure in between leaves the receipt for the reconcile.
+                DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
                 if ($message->content_format !== 'fragments') {
                     DB::table('mida_messages')->where('id', $message->id)->update(['content' => 'Removido', 'tool_calls' => null]);
                 } else {
@@ -1060,16 +1153,21 @@ final class MidaFragmentStore
                         ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
                     $meta['tool_evidence'] = $kept;
                     $meta['tool_lead_ids'] = $evidence->leadIds($kept);
+                    // LF-100712 (L1) — a impressão da ação (HMAC que pode incluir o
+                    // nome e o telefone da lead no prefill) sai com ela; fica só a marca.
+                    if (is_array($meta['action_done'] ?? null)) {
+                        unset($meta['action_done']['args_hash']);
+                    }
+                    $meta['tool_real_estate_ids'] = $evidence->realEstateIds($kept);
                     DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
                 }
-                DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
             }
         }, [], $owners);
     }
 
-    public function legacyTurn(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] User $user, #[SensitiveParameter] string $question, #[SensitiveParameter] string $answer, int $tokens, array $versions, array $toolEvidence = [], array $extraMetadata = []): MidaMessage
+    public function legacyTurn(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] User $user, #[SensitiveParameter] string $question, #[SensitiveParameter] string $answer, int $tokens, array $versions, array $toolEvidence = [], array $extraMetadata = [], array $assistantMetadata = []): MidaMessage
     {
-        return $this->locked(function () use ($conversation, $user, $question, $answer, $tokens, $versions, $toolEvidence, $extraMetadata) {
+        return $this->locked(function () use ($conversation, $user, $question, $answer, $tokens, $versions, $toolEvidence, $extraMetadata, $assistantMetadata) {
             $fresh = $user->fresh();
             if (! $fresh || $fresh->hasRole('Inactive') || ! DB::table('mida_conversations')->where('id', $conversation->id)->where('user_id', $user->id)->exists()) {
                 throw new \RuntimeException('A conversa já não está disponível.');
@@ -1077,9 +1175,10 @@ final class MidaFragmentStore
             $valid = $this->memoriesValid($versions, $user) && MidaProvenance::roleFingerprint($fresh) === MidaProvenance::roleFingerprint($user);
             $valid = $valid && app(MidaToolEvidence::class)->valid($toolEvidence, $fresh);
             $metadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
-                'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'memory_ids' => $valid ? array_map('intval', array_keys($versions)) : [], 'memory_versions' => $valid ? $versions : []] + $extraMetadata;
+                'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'tool_real_estate_ids' => app(MidaToolEvidence::class)->realEstateIds($toolEvidence), 'memory_ids' => $valid ? array_map('intval', array_keys($versions)) : [], 'memory_versions' => $valid ? $versions : []] + $extraMetadata;
             $conversation->messages()->create(['role' => 'user', 'content' => $valid ? $question : 'Removido', 'tool_calls' => $metadata]);
-            $message = $conversation->messages()->create(['role' => 'assistant', 'content' => $valid ? $answer : 'Removido', 'tokens_used' => $tokens, 'tool_calls' => $metadata]);
+            // LF-100712 — a marca de ação de página só na resposta, nunca na pergunta.
+            $message = $conversation->messages()->create(['role' => 'assistant', 'content' => $valid ? $answer : 'Removido', 'tokens_used' => $tokens, 'tool_calls' => $metadata + ($valid ? $assistantMetadata : [])]);
             if (! $valid) {
                 $conversation->update(['title' => 'Removido']);
             } else {
@@ -1115,7 +1214,7 @@ final class MidaFragmentStore
             }
             $question = $conversation->messages()->create(['role' => 'user', 'content' => $redact ? 'Removido' : $text,
                 'tool_calls' => ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
-                    'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'memory_ids' => $redact ? [] : array_map('intval', array_keys($memoryVersions)), 'memory_versions' => $redact ? [] : $memoryVersions, 'email_dependencies' => $emailDependencies, 'email_processes' => array_values($emailProcesses)]]);
+                    'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'tool_real_estate_ids' => app(MidaToolEvidence::class)->realEstateIds($toolEvidence), 'memory_ids' => $redact ? [] : array_map('intval', array_keys($memoryVersions)), 'memory_versions' => $redact ? [] : $memoryVersions, 'email_dependencies' => $emailDependencies, 'email_processes' => array_values($emailProcesses)]]);
             foreach ($accepted as $id) {
                 DB::table('mida_message_proposals')->insertOrIgnore(['mida_message_id' => $question->id, 'proposal_id' => $id]);
             }
@@ -1364,7 +1463,7 @@ final class MidaFragmentStore
                     if ($message->getRawOriginal('content_format') === 'fragments') {
                         $invalidPositions = [];
                         $invalidReceipts = array_fill_keys(array_keys(array_filter($receiptValidity, static fn ($valid) => ! $valid)), true);
-                        $text = ($parts[$message->id] ?? collect())->filter(function ($part) use ($owner, $roleValid, $canRead, $lifecycles, $messageTools, $memoryStates, $memories, $pendingMemories, $pendingSchema, $receiptValidity, &$invalidPositions, &$invalidReceipts): bool {
+                        $shown = ($parts[$message->id] ?? collect())->filter(function ($part) use ($owner, $roleValid, $canRead, $lifecycles, $messageTools, $memoryStates, $memories, $pendingMemories, $pendingSchema, $receiptValidity, &$invalidPositions, &$invalidReceipts): bool {
                             if (! $owner || $owner->hasRole('Inactive') || ! $this->emailVisible($part, $owner)) {
                                 return false;
                             }
@@ -1405,7 +1504,14 @@ final class MidaFragmentStore
 
                             return $part->proposal_id === null || ($canRead($part->proposal_id, $owner)
                                 && isset($lifecycles[$part->proposal_id]) && (int) $lifecycles[$part->proposal_id]->version === (int) $part->lifecycle_version);
-                        })->pluck('content')->implode("\n\n");
+                        });
+                        // LF-1863: row lines the visible answer already lists are not repeated;
+                        // once the answer is withdrawn or invalid, the rows left are the answer.
+                        $kind = fn ($part) => $messageTools[$part->message_id]['fragment_sources'][(string) $part->position]['kind'] ?? null;
+                        if ($shown->contains(fn ($part) => $kind($part) === 'answer')) {
+                            $shown = $shown->reject(fn ($part) => $kind($part) === 'row');
+                        }
+                        $text = $shown->pluck('content')->implode("\n\n");
                         if ($invalidReceipts !== []) {
                             $meta = $message->tool_calls ?? [];
                             foreach ($invalidPositions as $position) {
@@ -1415,6 +1521,7 @@ final class MidaFragmentStore
                                 ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
                             $meta['tool_evidence'] = array_values(array_filter($meta['tool_evidence'] ?? [], fn ($receipt) => ! isset($invalidReceipts[$receipt])));
                             $meta['tool_lead_ids'] = app(MidaToolEvidence::class)->leadIds($meta['tool_evidence']);
+                            $meta['tool_real_estate_ids'] = app(MidaToolEvidence::class)->realEstateIds($meta['tool_evidence']);
                             DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
                             DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
                             $message->setAttribute('tool_calls', $meta);

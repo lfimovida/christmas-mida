@@ -4,10 +4,11 @@ import { router } from "@inertiajs/react";
 import { navigationUrl } from "./navigation.js";
 import { midaPageContext } from "./pageContext.js";
 import { stashPrefill } from "./prefill.js";
+import { MIDA_OPEN_EVENT } from "./openEvent.js";
 import { runBrowserTask, browserTaskSummary, sendToExtension } from "./browserTask.js";
 import BrowserOpenConfirm from "./BrowserOpenConfirm.jsx";
 import { getLivePage } from "@/lib/livePageProps";
-import { actionReferences, lastShownAnswerId } from "./confirmation.js";
+import { confirmableAt, confirmableReferences, lastShownAnswerId } from "./confirmation.js";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress, FaHistory, FaPen, FaTrash } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
@@ -15,9 +16,12 @@ import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage, { MIDA_CLOSE_EVENT } from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
 import { useMidaAzureVoice } from "./useMidaAzureVoice";
+import { useMidaRealtimeVoice } from "./useMidaRealtimeVoice";
+import { createTurnSaver } from "./realtimeVoice.js";
 import MidaAvatar from "./Avatar/MidaAvatar";
 import MidaProactive from "./MidaProactive";
 import { Button } from "@/Components/ui/button";
+import { useMidaAttachments, attachmentsRefused, MidaAttachButtons, MidaPendingAttachments, MidaMessageAttachments } from "./attachments/MidaAttachments";
 
 /**
  * Mida — floating AI-agent widget. Mounted once at the app root so it appears
@@ -47,6 +51,10 @@ import { Button } from "@/Components/ui/button";
  * `speech` (midaSpeech page prop): the backend has an Azure Speech key, so voice
  * uses the neural pt-PT tier with real lip-sync instead of the browser APIs.
  *
+ * `realtime` (midaRealtime page prop, LF-1919): MIDA_VOICE_ENGINE=realtime and the
+ * Azure OpenAI realtime deployment is configured, so voice is gpt-realtime
+ * (speech-to-speech over WebRTC, tools on the server) instead of either tier above.
+ *
  * `userId` (authUserId page prop): QUEM está autenticado. Não abre nem fecha
  * nada — serve só para distinguir «mudou a PESSOA» de «mudou a página», e é a
  * pessoa que manda na conversa: ver o efeito da identidade. Nunca se infere a
@@ -69,7 +77,7 @@ const NO_VOICE = Object.freeze({
     cancelSpeech: noop,
 });
 
-export default function MidaWidget({ enabled = false, avatar = false, voice = false, speech = false, userId = null, visualAssets = null, visualAssetsEnabled = false }) {
+export default function MidaWidget({ enabled = false, avatar = false, voice = false, speech = false, realtime = false, userId = null, visualAssets = null, visualAssetsEnabled = false, chatUploads = false }) {
     const [currentVisualAssets, setCurrentVisualAssets] = useState(visualAssets);
     const avatarRef = useRef(null);
     // The full-screen stage mounts its OWN MidaAvatar, and both are alive at once (the sheet stays
@@ -177,6 +185,17 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const messagesRef = useRef(messages);
     messagesRef.current = messages;
     const [input, setInput] = useState("");
+    // LF-1687 — o cartão da Mida na página inicial 2.0 abre a conversa com a
+    // pergunta já na caixa (openMida); a pessoa é quem envia.
+    useEffect(() => {
+        const onOpen = (e) => {
+            const text = e?.detail?.text;
+            if (typeof text === "string" && text !== "") setInput(text);
+            handleOpenChange(true);
+        };
+        window.addEventListener(MIDA_OPEN_EVENT, onOpen);
+        return () => window.removeEventListener(MIDA_OPEN_EVENT, onOpen);
+    }, [handleOpenChange]);
     const [loading, setLoading] = useState(false);
     // When on, Mida reads each reply aloud (Tier-1 browser TTS).
     const [speakReplies, setSpeakReplies] = useState(false);
@@ -280,6 +299,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         setConversationId(id);
         return id;
     }, [conversationId]);
+    // LF-1661 fatia B — ficheiros no chat (flag MIDA_CHAT_UPLOADS_ENABLED → prop midaChatUploads).
+    const attachments = useMidaAttachments({ enabled: enabled && chatUploads, conversationId, ensureConversation });
 
     // `dictated` lets voice input bypass the `input` state (which would be stale
     // in this closure); typed sends call send() with no argument.
@@ -291,11 +312,16 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         return [m[0], buffer.slice(m[0].length)];
     };
 
-    const send = useCallback(async (dictated) => {
+    const send = useCallback(async (dictated, { tap = false } = {}) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
         if (!text || loading || historyBusy) {
             // Um ditado recusado aqui não pode marcar o próximo texto escrito
             // (ou o toque em «Confirmar») como voz.
+            lastInputVoiceRef.current = false;
+            return;
+        }
+        // LF-1661 — um ficheiro ainda a carregar iria na mensagem seguinte, não nesta.
+        if (attachments.busy) {
             lastInputVoiceRef.current = false;
             return;
         }
@@ -316,16 +342,20 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // mostrou, e nunca executa uma ação a partir de voz (MidaWriteGate).
         // A marca de voz é DESTE turno: lida e limpa aqui, para que um ditado
         // largado enquanto o turno carrega não mude a do turno em curso.
-        const turnVoice = lastInputVoiceRef.current;
-        lastInputVoiceRef.current = false;
+        // LF-1953 (t44 a1 LOW-3): a tap on «Confirmar» is never voice, even with a dictation
+        // still unsent in the box — and leaves that dictation's mark for when it is sent.
+        const turnVoice = tap ? false : lastInputVoiceRef.current;
+        if (!tap) lastInputVoiceRef.current = false;
         const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: turnVoice };
         // LF-1559 — a página em que a pessoa está (o servidor verifica o registo).
         // Com a flag desligada não sai nada da página (prop partilhado midaPlatformActions).
         const livePage = getLivePage();
         if (livePage.props?.midaPlatformActions) client.page = midaPageContext(livePage);
+        const sentFiles = attachments.take();
+        if (sentFiles.length) client.attachment_ids = sentFiles.map((a) => a.id);
 
         setInput("");
-        setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);
+        setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text, ...(sentFiles.length ? { attachments: sentFiles } : {}) }]);
         setLoading(true);
 
         try {
@@ -352,6 +382,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             }
         } catch (e) {
             if (gen !== turnGenRef.current) return;
+            if (!attachmentsRefused(e)) attachments.restore(sentFiles);
             const msg =
                 e.response?.data?.message ||
                 "Ocorreu um erro ao contactar a Mida. Tente novamente.";
@@ -365,7 +396,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 loadConversations();
             }
         }
-    }, [input, loading, historyBusy, ensureConversation, navigate, loadConversations]);
+    }, [input, loading, historyBusy, ensureConversation, navigate, loadConversations, attachments]);
 
     /**
      * Consume the server-sent stream of a reply. Returns false when the endpoint is not available,
@@ -527,16 +558,81 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // mid-sentence instead of the mic only reopening once she has finished.
         continuous: conversation,
         onSpeechEnd: () => {
+            // LF-1919 option 1: when this voice speaks for the hybrid engine, the realtime
+            // session decides whether the turn is over.
+            realtimeVoiceRef.current?.speakerIdle?.();
             if (conversationRef.current && open && !voiceRef.current?.listening) {
                 startListeningRef.current?.();
             }
         },
     });
+    // LF-1919 — gpt-realtime: what the person says goes to the model, never to
+    // send(); both sides of the spoken conversation are shown in the chat like
+    // a streamed reply, one bubble per utterance, updated as the transcript grows.
+    // LF-101111 — and each finished utterance is saved in the conversation, like a
+    // typed turn, in the order the chat shows it. The saver belongs to the person
+    // who spoke: after a change of identity its pending saves are dropped.
+    const ensureConversationRef = useRef(null);
+    ensureConversationRef.current = ensureConversation;
+    const newTurnSaver = (owner) => createTurnSaver(async (turn) => {
+        if (userRef.current !== undefined && userRef.current !== owner) return;
+        const id = await ensureConversationRef.current();
+        if (userRef.current !== undefined && userRef.current !== owner) return;
+        await window.axios.post(apiUrl(`/web-api/mida/conversations/${id}/realtime-turns`), turn);
+    });
+    const turnSaverRef = useRef(null);
+    if (!turnSaverRef.current) turnSaverRef.current = newTurnSaver(userId);
+    const realtimeVoice = useMidaRealtimeVoice({
+        onViseme: (id) => {
+            avatarRef.current?.applyViseme?.(id);
+            stageAvatarRef.current?.applyViseme?.(id);
+        },
+        continuous: conversation,
+        // LF-1919 option 1 (MIDA_VOICE_ENGINE=hybrid, MIDA_REALTIME_SPEECH=azure): the
+        // chain's Azure pt-PT voice speaks the realtime model's text.
+        speaker: speech ? azureVoice : null,
+        // LF-1953 part 3: a spoken write preview is saved in this conversation by the
+        // server; its block arrives here and is shown with «Confirmar M-XXXX».
+        conversationId: () => ensureConversationRef.current(),
+        onAction: ({ message_id: id, content }) => {
+            if (!Number.isInteger(id) || typeof content !== "string") return;
+            setMessages((m) => (m.some((x) => x.id === id) ? m : [...m, { id, role: "assistant", content }]));
+        },
+        onRealtimeMessage: (message) => {
+            const { id, role, content } = message;
+            setMessages((m) => (m.some((x) => x.id === id)
+                ? m.map((x) => (x.id === id ? { ...x, content } : x))
+                : [...m, { id, role, content }]));
+            turnSaverRef.current?.track(message);
+        },
+        // MIDA_REALTIME_FALLBACK=speech: no session could be minted, or WebRTC never
+        // came up. Only where today's speech chain exists (`speech`) does the widget
+        // switch to it — and it carries on with what the person asked: listening.
+        onFallback: () => {
+            if (!speech) return;
+            fallbackStartRef.current = true;
+            setRealtimeFallen(true);
+        },
+    });
+    const [realtimeFallen, setRealtimeFallen] = useState(false);
+    const fallbackStartRef = useRef(false);
+    // The session ended: what is done is saved, a bubble still waiting is not.
+    const realtimeListening = realtimeVoice.listening;
+    const realtimeWasListeningRef = useRef(false);
+    useEffect(() => {
+        if (realtimeWasListeningRef.current && !realtimeListening) turnSaverRef.current?.close();
+        realtimeWasListeningRef.current = realtimeListening;
+    }, [realtimeListening]);
     // Both hooks stay inert until one of their actions is called, so a role
     // without voice pays nothing for them beyond the state they hold.
-    const voiceTier = !voice ? NO_VOICE : speech ? azureVoice : browserVoice;
+    const voiceTier = !voice ? NO_VOICE : realtime && !realtimeFallen ? realtimeVoice : speech ? azureVoice : browserVoice;
     const voiceRef = useRef(null);
     voiceRef.current = voiceTier;
+    useEffect(() => {
+        if (!realtimeFallen || !fallbackStartRef.current) return;
+        fallbackStartRef.current = false;
+        voiceRef.current?.startListening?.();
+    }, [realtimeFallen]);
     const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, cancelSpeech } = voiceTier;
     const startListeningRef = useRef(null);
     startListeningRef.current = voiceTier.startListening;
@@ -545,6 +641,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     browserVoiceRef.current = browserVoice;
     const azureVoiceRef = useRef(null);
     azureVoiceRef.current = azureVoice;
+    const realtimeVoiceRef = useRef(null);
+    realtimeVoiceRef.current = realtimeVoice;
 
     // Cala e larga o microfone nos DOIS níveis. Qual deles estava a falar é
     // exactamente a informação que já se perdeu quando se chega aqui, por isso
@@ -556,6 +654,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         browserVoiceRef.current?.stopListening?.();
         azureVoiceRef.current?.cancelSpeech?.();
         azureVoiceRef.current?.stopListening?.();
+        realtimeVoiceRef.current?.cancelSpeech?.();
+        realtimeVoiceRef.current?.stopListening?.();
     }, []);
 
     // Explicit visual-preview navigation unmounts this otherwise persistent widget.
@@ -581,7 +681,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // dela (LF-100267) — a propriedade que se validou com áudio real no #346.
     const capabilitiesRef = useRef(null);
     useEffect(() => {
-        const signature = `${enabled}|${voice}|${speech}`;
+        const signature = `${enabled}|${voice}|${speech}|${realtime}`;
         if (capabilitiesRef.current === null) {
             capabilitiesRef.current = signature;   // primeira montagem: nada a largar
             return;
@@ -590,10 +690,12 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         capabilitiesRef.current = signature;
 
         releaseVoice();
+        // LF-1919 — new capabilities: realtime gets a fresh chance after a fallback.
+        setRealtimeFallen(false);
         setConversation(false);
         setStage(false);
         setOpen(false);
-    }, [enabled, voice, speech, releaseVoice]);
+    }, [enabled, voice, speech, realtime, releaseVoice]);
 
     // LF-100276 (adenda — Francisco, em testes, 22/09) — a CONVERSA é da
     // PESSOA, não da página.
@@ -628,6 +730,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // de voltar a encher a transcrição que estamos prestes a limpar.
         turnGenRef.current += 1;
         releaseVoice();
+        // LF-101111 — the spoken turns still waiting belonged to the previous person.
+        turnSaverRef.current = newTurnSaver(userId);
         // Tudo o que está preso à PESSOA. A conversa no servidor não é apagada
         // (é dela, e fica no histórico dela) — o que se corta é o acesso a ela
         // a partir deste separador.
@@ -816,6 +920,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     // The composer lives in BOTH the side sheet and the full-screen stage. It existed only inside
     // the sheet, which is why full screen had no way to type and no microphone button.
     const composer = (opaque = true) => (
+            <>
+            <MidaPendingAttachments attachments={attachments} />
             <form
                 onSubmit={(e) => {
                     e.preventDefault();
@@ -824,6 +930,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 className={`border-t p-3 flex items-end gap-2 ${opaque ? "bg-white" : "bg-white/85 backdrop-blur border-white/60"}`}
                 style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" }}
             >
+                <MidaAttachButtons attachments={attachments} disabled={loading || historyBusy} />
                 {sttSupported && (
                     <button
                         type="button"
@@ -851,18 +958,19 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={onKeyDown}
                     rows={1}
-                    placeholder="Escreva a sua mensagem…"
+                    placeholder={compact ? "Mensagem…" : "Escreva a sua mensagem…"}
                     className="flex-1 resize-none max-h-32 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
                 />
                 <button
                     type="submit"
-                    disabled={loading || historyBusy || !input.trim()}
+                    disabled={loading || historyBusy || attachments.busy || !input.trim()}
                     aria-label="Enviar"
                     className="flex items-center justify-center h-10 w-10 rounded-lg bg-neutral-900 text-white hover:bg-primary disabled:opacity-40 transition-colors"
                 >
                     <IoSend className="h-4 w-4" />
                 </button>
             </form>
+            </>
     );
 
     return (
@@ -1003,7 +1111,10 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                     </div>
                                 )}
                                 {messages.slice(-6).map((m) => (
-                                    <MidaMessage key={m.id} role={m.role} content={m.content} />
+                                    <Fragment key={m.id}>
+                                    <MidaMessage role={m.role} content={m.content} />
+                                    {chatUploads && m.attachments?.length > 0 && <MidaMessageAttachments items={m.attachments} />}
+                                    </Fragment>
                                 ))}
                                 {messages.length === 0 && (
                                     <p className="text-sm text-neutral-600">
@@ -1188,12 +1299,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         {messages.map((m, i) => (
                             <Fragment key={m.id}>
                                 <MidaMessage role={m.role} content={m.content} />
+                                {chatUploads && m.attachments?.length > 0 && <MidaMessageAttachments items={m.attachments} />}
                                 {/* Um toque confirma pela referência: é o caminho por voz e entre separadores. */}
-                                {i === messages.length - 1 && m.role === "assistant" && !loading && actionReferences(m.content).map((ref) => (
+                                {confirmableAt(messages, i) && !loading && confirmableReferences(m).map((ref) => (
                                     <div key={ref} className="flex justify-start">
                                         <button
                                             type="button"
-                                            onClick={() => send(`confirmo ${ref}`)}
+                                            onClick={() => send(`confirmo ${ref}`, { tap: true })}
                                             className="text-xs font-medium rounded-full border border-neutral-300 bg-white px-3 py-1 hover:bg-neutral-50"
                                         >
                                             Confirmar {ref}

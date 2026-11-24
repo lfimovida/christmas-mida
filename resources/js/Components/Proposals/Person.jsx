@@ -1,4 +1,6 @@
 import { useForm, router } from "@inertiajs/react";
+import ContactConsentQuestions from "@/Components/ContactConsent/ContactConsentQuestions";
+import { scrollToErrorIfFirstIn } from "@/lib/scrollToFirstError";
 import { useEffect, useRef, useState, forwardRef, useImperativeHandle } from "react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -52,9 +54,16 @@ const Person = forwardRef(function Person({
     insuranceTypeId = null,
     policyHolderIsCompany = false,
     ccFirst = null,
+    // LF-1694 — a proposta 2.0 grava o tomador pela sua própria rota, com a
+    // resposta «o tomador é a pessoa segura?» junta (extraFields).
+    postRoute = null,
+    extraFields = null,
+    // LF-1773 — set by the server on the policyholder's own step, only with
+    // INSURANCE_CONTACT_CONSENT_ENABLED.
+    asksContactConsent = false,
 }, ref) {
     // Initialize useForm for the current insured person
-    const { data, setData, post, processing, errors, reset } = useForm({
+    const { data, setData, post, processing, errors, reset, transform, clearErrors } = useForm({
         entity_type: isPolicyHolder ? (stepData?.entity_type || "") : "singular",
         name: stepData?.name || "",
         taxpayer_number: stepData?.taxpayer_number || "",
@@ -88,6 +97,11 @@ const Person = forwardRef(function Person({
             : null,
         // LF-1556 — «verifiquei os dados lidos do CC» (o servidor exige-o depois de uma leitura).
         cc_read_reviewed: false,
+        // LF-1773 — the client's answer on WhatsApp messages (policyholder's
+        // step only). Nothing pre-selected: null until the consultant answers.
+        ...(asksContactConsent
+            ? { contact_consent_whatsapp: typeof stepData?.contact_consent_whatsapp === "boolean" ? stepData.contact_consent_whatsapp : null }
+            : {}),
     });
 
     const cc = useCitizenCardFirst({ ccFirst, data, setData, fields: CC_FIRST_FIELDS, startWithForm: !!ccFirst?.stored });
@@ -223,6 +237,7 @@ const Person = forwardRef(function Person({
 
     // Track previous document type to detect changes
     const prevDocumentTypeRef = useRef(data.identity_document_type || "cc");
+    const formRef = useRef(null);
 
     // Handle document type change - just update the type
     const handleDocumentTypeChange = (e) => {
@@ -287,6 +302,7 @@ const Person = forwardRef(function Person({
     };
 
     const getPostRoute = () => {
+        if (postRoute) return postRoute;
         if (isPolicyHolder) return route("proposal.policyholder-post");
         else if (currentInsuredPerson === 1)
             return route("proposal.first-insured-person-post");
@@ -300,9 +316,21 @@ const Person = forwardRef(function Person({
 
     const submit = (e) => {
         e.preventDefault();
+        if (extraFields) transform((d) => ({ ...d, ...extraFields }));
         post(getPostRoute(), {
             onSuccess: () => {
                 reset();
+            },
+            // LF-1773 — the WhatsApp question sits at the bottom of a long step:
+            // when it is the first error, bring it into view and focus its
+            // radio group (errors above it keep today's behaviour).
+            onError: (formErrors) => {
+                // Only fields rendered BELOW the question may also be in error
+                // (some fields above mark no aria-invalid the DOM check could see).
+                const below = ["contact_consent_whatsapp", "cc_read_reviewed"];
+                if (formErrors.contact_consent_whatsapp && Object.keys(formErrors).every((key) => below.includes(key))) {
+                    scrollToErrorIfFirstIn(formRef.current, formRef.current?.querySelector('[data-testid="wizard-contact-consent"]'));
+                }
             },
         });
     };
@@ -346,7 +374,7 @@ const Person = forwardRef(function Person({
         : `a ${currentInsuredPerson}.ª pessoa segura`;
 
     return (
-        <form onSubmit={submit}>
+        <form ref={formRef} onSubmit={submit}>
             {cc.enabled && !isCompany && (
                 <CitizenCardFirstStep cc={cc} ccFirst={ccFirst} personLabel={ccPersonLabel} genders={genders} />
             )}
@@ -493,7 +521,8 @@ const Person = forwardRef(function Person({
                     title="EMAIL"
                     placeholder={emailPlaceholder}
                     onChange={(e) => setData("email", e.target.value)}
-                    errorMessage={errors.email && "Insira o seu email"}
+                    // An email that was typed but refused gets the server's reason, not «Insira».
+                    errorMessage={errors.email && (String(data.email ?? "").trim() ? errors.email : "Insira o seu email")}
                 />
                 <PhoneNumberInput
                     id="phone_number"
@@ -693,6 +722,10 @@ const Person = forwardRef(function Person({
                     </div>
                 )}
             </div>
+
+            {cc.showForm && asksContactConsent && (
+                <ContactConsentQuestions data={data} setData={setData} errors={errors} clearErrors={clearErrors} />
+            )}
 
             {cc.showForm && !isCompany && (
                 <CitizenCardReviewCheckbox

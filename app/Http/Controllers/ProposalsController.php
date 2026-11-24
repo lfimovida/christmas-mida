@@ -115,6 +115,48 @@ class ProposalsController extends Controller
     }
 
     /**
+     * LF-100916 — a User in these pages' props carries only what the screens
+     * show. User::$hidden keeps IBAN, NIF, birth date, phone and address on
+     * purpose (the staff card needs them), so a whole User model in a payload
+     * hands them to every viewer of the page (LF-100216, LF-100320).
+     *
+     * @param  list<string>  $extra  further columns the screen reads
+     */
+    private static function userForProps(?\App\Models\User $user, array $extra = []): ?array
+    {
+        if ($user === null) {
+            return null;
+        }
+        $out = ['id' => $user->id, 'name' => $user->name];
+        foreach ($extra as $column) {
+            $out[$column] = $user->{$column};
+        }
+
+        return $out;
+    }
+
+    private static function supervisorForProps(?\App\Models\User $supervisor): ?array
+    {
+        if ($supervisor === null) {
+            return null;
+        }
+
+        return self::userForProps($supervisor) + [
+            'role' => Role::where('name', $supervisor->getRoleNames()->first())->first()?->display_name,
+        ];
+    }
+
+    /** The status history with each author reduced to name + role labels. */
+    private static function historyForProps(iterable $histories): array
+    {
+        return collect($histories)->map(fn ($history) => array_merge($history->toArray(), [
+            'user' => $history->user === null ? null : self::userForProps($history->user) + [
+                'roles' => $history->user->roles->map(fn ($role) => ['name' => $role->name, 'display_name' => $role->display_name])->values()->all(),
+            ],
+        ]))->values()->all();
+    }
+
+    /**
      * The strip itself lives in App\Support\ClientIdentityScrubber (LF-100324:
      * the at-risk list needs the same one). Kept under this name so every call
      * site and comment in this controller still reads the same.
@@ -253,7 +295,8 @@ class ProposalsController extends Controller
             $proposalsQuery = Proposal::query()
                 ->with([
                     'status',
-                    'creator',
+                    // LF-100916 — the list shows the creator's name only.
+                    'creator:id,name',
                     'businessSector',
                     'insuranceProposal:id,proposal_id',
                     // LF-1374 — deliberately narrow: `name` is the only client
@@ -435,7 +478,8 @@ class ProposalsController extends Controller
             $policiesQuery = Policy::query()
                 ->with([
                     'policyStatus',
-                    'user',
+                    // LF-100916 — the list shows the owner's name only.
+                    'user:id,name',
                     'proposal',
                     'insuranceType',
                     'proposal.insuranceProposal:id,proposal_id',
@@ -998,10 +1042,8 @@ class ProposalsController extends Controller
             $proposal->proposalDetails->load(['insuredPeople.gender', 'insuredPeople.familyRelationship']);
         }
 
-        $proposal['supervisor'] = $proposal->creator->supervisor;
-        if ($proposal['supervisor']) {
-            $proposal['supervisor']['role'] = Role::where("name", $proposal->creator->supervisor->getRoleNames()->first())->first()->display_name;
-        }
+        // LF-100916 — only what the review card shows (name + role), never the whole User.
+        $proposal['supervisor'] = self::supervisorForProps($proposal->creator?->supervisor);
 
         // Anonymize data for Coordinator - only policyholder (tomador)
         //
@@ -1029,8 +1071,9 @@ class ProposalsController extends Controller
         $importantDocuments = \App\Models\Document::where('proposal_id', $proposal->id)
             ->where('document_type', 'important')
             ->orderByDesc('created_at')
-            ->get(['id', 'name', 'size'])
-            ->map(fn ($d) => ['id' => $d->id, 'name' => $d->name, 'size' => $d->size])
+            ->get(['id', 'name', 'size', 'purged_at'])
+            // LF-1773 (W2): purged by the RGPD erasure — removed, no links.
+            ->map(fn ($d) => ['id' => $d->id, 'name' => $d->name, 'size' => $d->size, 'purged' => self::purgedOn($d->purged_at)])
             ->all();
 
         // Load CC documents
@@ -1057,13 +1100,16 @@ class ProposalsController extends Controller
                       });
                 })
                 ->where('is_sensitive', true)
-                ->get();
+                ->get()
+                        ->sortBy(fn ($doc) => $doc->purged_at !== null ? 1 : 0)->values();
 
             $policyholderCCs = $policyholderCCs->map(function ($doc) {
                     return [
                         'id' => $doc->id,
                         'name' => $doc->name,
                         'size' => $doc->size,
+                        // LF-1773 (W2): a purged file shows as removed, with no size or links.
+                        'purged' => self::purgedOn($doc->purged_at),
                         'cc_side' => $doc->document_side ?? $doc->cc_side,
                         'document_side' => $doc->document_side ?? $doc->cc_side,
                         'identity_document_type' => $doc->identity_document_type ?? 'cc',
@@ -1104,13 +1150,16 @@ class ProposalsController extends Controller
                               });
                         })
                         ->where('is_sensitive', true)
-                        ->get();
+                        ->get()
+                        ->sortBy(fn ($doc) => $doc->purged_at !== null ? 1 : 0)->values();
 
                     $insuredCCs = $insuredCCs->map(function ($doc) {
                             return [
                                 'id' => $doc->id,
                                 'name' => $doc->name,
                                 'size' => $doc->size,
+                        // LF-1773 (W2): a purged file shows as removed, with no size or links.
+                        'purged' => self::purgedOn($doc->purged_at),
                                 'cc_side' => $doc->document_side ?? $doc->cc_side,
                                 'document_side' => $doc->document_side ?? $doc->cc_side,
                                 'identity_document_type' => $doc->identity_document_type ?? 'cc',
@@ -1134,7 +1183,9 @@ class ProposalsController extends Controller
         // Prepare titulars data for CC upload
         // Always populate titularsForCC so frontend can decide whether to show upload or display interface
         // Allow CEO, CreditManager, AdministrativeCoordinator, and proposal creator to upload CC documents
-        $canEditCC = (in_array($user_role, ['CEO', 'CreditManager', 'AdministrativeCoordinator']) || $proposal->creator_id == $user->id) && !$policy;
+        $canEditCC = (in_array($user_role, ['CEO', 'CreditManager', 'AdministrativeCoordinator']) || $proposal->creator_id == $user->id) && !$policy
+            // LF-1773 (U4): no uploads while the RGPD erasure is pending or once done (the server refuses them).
+            && ! \App\Services\Insurance\InsuranceRgpdErasure::pending($proposal) && ! \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal);
         $titularsForCC = [];
 
         if ($insuranceProposal) {
@@ -1154,47 +1205,14 @@ class ProposalsController extends Controller
                               });
                         })
                         ->where('is_sensitive', true)
-                        ->get();
-
-                $frontDoc = $policyholderCCs->first(function($doc) {
-                    return ($doc->cc_side === 'front' || $doc->document_side === 'front');
-                });
-                $backDoc = $policyholderCCs->first(function($doc) {
-                    return ($doc->cc_side === 'back' || $doc->document_side === 'back');
-                });
-                $singleDoc = $policyholderCCs->first(function($doc) {
-                    return ($doc->document_side === 'single');
-                });
-
-                // Determine document type from existing documents
-                $docType = $frontDoc?->identity_document_type ?? $backDoc?->identity_document_type ?? $singleDoc?->identity_document_type ?? 'cc';
+                        ->get()
+                        ->sortBy(fn ($doc) => $doc->purged_at !== null ? 1 : 0)->values();
 
                 $titularsForCC[] = [
                     'id' => $insuranceProposal->policyHolder->id,
                     'name' => $insuranceProposal->policyHolder->name,
                     'type' => 'policyholder',
-                    'identity_document_type' => $docType,
-                    'front' => $frontDoc ? [
-                        'id' => $frontDoc->id,
-                        'name' => $frontDoc->name,
-                        'size' => $frontDoc->size,
-                        'view_url' => route('documents.cc.view', $frontDoc->id),
-                        'download_url' => route('documents.cc.download', $frontDoc->id),
-                    ] : ($singleDoc ? [
-                        'id' => $singleDoc->id,
-                        'name' => $singleDoc->name,
-                        'size' => $singleDoc->size,
-                        'view_url' => route('documents.cc.view', $singleDoc->id),
-                        'download_url' => route('documents.cc.download', $singleDoc->id),
-                    ] : null),
-                    'back' => $backDoc ? [
-                        'id' => $backDoc->id,
-                        'name' => $backDoc->name,
-                        'size' => $backDoc->size,
-                        'view_url' => route('documents.cc.view', $backDoc->id),
-                        'download_url' => route('documents.cc.download', $backDoc->id),
-                    ] : null,
-                ];
+                ] + self::insuranceTitularDocuments($policyholderCCs);
             }
 
             // Insured people - always include all insured people for upload interface
@@ -1217,47 +1235,14 @@ class ProposalsController extends Controller
                               });
                         })
                         ->where('is_sensitive', true)
-                        ->get();
-
-                    $frontDoc = $insuredCCs->first(function($doc) {
-                        return ($doc->cc_side === 'front' || $doc->document_side === 'front');
-                    });
-                    $backDoc = $insuredCCs->first(function($doc) {
-                        return ($doc->cc_side === 'back' || $doc->document_side === 'back');
-                    });
-                    $singleDoc = $insuredCCs->first(function($doc) {
-                        return ($doc->document_side === 'single');
-                    });
-
-                    // Determine document type from existing documents
-                    $docType = $frontDoc?->identity_document_type ?? $backDoc?->identity_document_type ?? $singleDoc?->identity_document_type ?? 'cc';
+                        ->get()
+                        ->sortBy(fn ($doc) => $doc->purged_at !== null ? 1 : 0)->values();
 
                     $titularsForCC[] = [
                         'id' => $insuredPerson->id,
                         'name' => $insuredPerson->name,
                         'type' => 'insured_person',
-                        'identity_document_type' => $docType,
-                        'front' => $frontDoc ? [
-                            'id' => $frontDoc->id,
-                            'name' => $frontDoc->name,
-                            'size' => $frontDoc->size,
-                            'view_url' => route('documents.cc.view', $frontDoc->id),
-                            'download_url' => route('documents.cc.download', $frontDoc->id),
-                        ] : ($singleDoc ? [
-                            'id' => $singleDoc->id,
-                            'name' => $singleDoc->name,
-                            'size' => $singleDoc->size,
-                            'view_url' => route('documents.cc.view', $singleDoc->id),
-                            'download_url' => route('documents.cc.download', $singleDoc->id),
-                        ] : null),
-                        'back' => $backDoc ? [
-                            'id' => $backDoc->id,
-                            'name' => $backDoc->name,
-                            'size' => $backDoc->size,
-                            'view_url' => route('documents.cc.view', $backDoc->id),
-                            'download_url' => route('documents.cc.download', $backDoc->id),
-                        ] : null,
-                    ];
+                    ] + self::insuranceTitularDocuments($insuredCCs);
                 }
             }
         }
@@ -1324,6 +1309,8 @@ class ProposalsController extends Controller
         // be scrubbed before it leaves (same treatment as reviewPolicy). The
         // label the page prints where the name was is put back afterwards.
         $proposalPayload = $proposal->toArray();
+        $proposalPayload['creator'] = self::userForProps($proposal->creator);
+        $proposalPayload['assignee'] = self::userForProps($proposal->assignee); // t3z review of #1259
         $policyPayload = $policy?->toArray();
 
         if ($isCoordinator) {
@@ -1353,13 +1340,16 @@ class ProposalsController extends Controller
         return Inertia::render("Proposal/ReviewInsuranceProposal", [
             'proposal' => $proposalPayload,
             'statuses' => $statuses,
-            'statusHistory' => $proposalStatusHistories,
+            'statusHistory' => self::historyForProps($proposalStatusHistories),
             'policy' => $policyPayload,
             'numberHistory' => $numberHistory,
             'userRole' => $user_role,
             'canEdit' => in_array($user_role, ['AdministrativeCoordinator', 'CEO']) && !$policy,
             'canEditCC' => $canEditCC,
             'ccDocuments' => $isCoordinator ? [] : $ccDocuments, // Hide CC documents for Coordinator
+            // LF-1773 (W2): cancelled, or its RGPD erasure pending/done — no file actions on a purged document.
+            'ccPurgedLocked' => ProposalStatus::whereKey($proposal->proposal_status_id)->value('slug') === 'insurance-cancelled'
+                || \App\Services\Insurance\InsuranceRgpdErasure::pending($proposal) || \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal),
             'titularsForCC' => $isCoordinator ? [] : $titularsForCC, // Hide CC upload for Coordinator
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'isMock' => false, // Real proposal
@@ -1368,6 +1358,27 @@ class ProposalsController extends Controller
             // LF-249 — mesma regra de privacidade que os cartões de cidadão:
             // escondido do Coordenador.
             'importantDocuments' => $isCoordinator ? [] : $importantDocuments,
+            // LF-1773 — the client's contact authorisation (null for who does
+            // not see the client).
+            'contactConsent' => \App\Models\ClientContactConsent::insuranceEnabled() && $insuranceProposal?->policyHolder && \App\Http\Controllers\ContactConsentController::proposalShowsConsentTo($user, $proposal)
+                ? array_merge(\App\Support\ContactConsentSummary::for(
+                    $insuranceProposal->policyHolder,
+                    // a1 MED-2: no «Alterar» while the erasure waits either (the server refuses it).
+                    \App\Http\Controllers\ContactConsentController::proposalWritableBy($user, $proposal)
+                        && ! \App\Services\Insurance\InsuranceRgpdErasure::pending($proposal),
+                    route('proposal.insurance-contact-consent', ['id' => $proposal->id]),
+                // LF-1773 (W4): the RGPD erasure deleted the answers.
+                ), \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal) ? ['erased' => true, 'can_edit' => false] : [])
+                : null,
+            // LF-1113 fase 1b — consentimento RGPD por pessoa + correção de nome / data (null com as flags desligadas).
+            'insuranceRgpd' => \App\Http\Controllers\InsuranceRgpdController::detailPayload($proposal, $user, $isCoordinator, (bool) $policy),
+            // LF-100389 phase 2 — the proposal's WhatsApp conversation (the one
+            // its policy shows whole after issue). null with the flag off or for
+            // who does not see the contact authorisation on this page.
+            'teamWhatsApp' => \App\Services\TeamWhatsApp\TeamWhatsApp::panelForProposal($user, $proposal),
+            // LF-100389 (UX U18): «Ver apólice», only to whom may open the policy page.
+            'policyUrl' => $policy instanceof Policy && self::policyViewDenial($user, $policy) === null
+                ? route('proposal.review-policy', ['id' => $policy->id]) : null,
         ]);
     }
 
@@ -1475,6 +1486,13 @@ class ProposalsController extends Controller
         // Validate that the proposal is actually an insurance proposal
         if ($proposal->business_sector_id != 1) {
             abort(404);
+        }
+
+        // LF-1773 (a2 F1, 20/11): cancelled by an RGPD refusal, erased or about to be —
+        // no status change (approving would create the policy and the erasure
+        // could then never run).
+        if ($refusal = $this->rgpdRefusalBlocks($proposal, 'Não é possível alterar o estado')) {
+            return $refusal;
         }
 
         // Allow status changes from any status - removed restriction to enable workflow flexibility
@@ -1609,11 +1627,21 @@ class ProposalsController extends Controller
                 $clientEmail = $policyholder?->email;
 
                 if ($clientEmail && filter_var($clientEmail, FILTER_VALIDATE_EMAIL)) {
-                    \App\Services\EmailNotificationService::send('policy_created_client', [
+                    // LF-1773: unless the client said «Não» to email (held
+                    // back by EmailNotificationService), the email carries the
+                    // link to confirm or change the answers — also to clients
+                    // who never answered (19/11: a second chance). Off with
+                    // the flag.
+                    $emailAuthorised = \App\Models\ClientContactConsent::insuranceEnabled()
+                        && \App\Models\ClientContactConsent::currentFor($policyholder)[\App\Models\ClientContactConsent::CHANNEL_EMAIL] !== false;
+                    \App\Services\EmailNotificationService::send('policy_created_client', array_filter([
                         'policy_number' => $policyNumber,
                         'client_name' => $policyholder->name ?? null,
                         'proposal_id' => $proposal->id,
-                    ], $policy, $clientEmail);
+                        'contact_preferences_url' => $emailAuthorised
+                            ? route('public.contact-preferences.show', ['token' => $policyholder->contactPreferencesToken()])
+                            : null,
+                    ], fn ($v) => $v !== null), $policy, $clientEmail);
                 }
             } catch (\Exception $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to send policy created client notification: ' . $e->getMessage());
@@ -1653,6 +1681,9 @@ class ProposalsController extends Controller
                     'status' => $newStatus->name,
                     'notes' => $validatedData['notes'] ?? null,
                     'agent_name' => $agentName,
+                    // LF-101130: the policy is issued in this same click, so
+                    // the email names it instead of announcing the issue.
+                    'policy_number' => $policy?->number,
                 ], $proposal);
             } elseif (str_contains($newStatus->slug, 'rejected')) {
                 \App\Services\EmailNotificationService::send('proposal_rejected', [
@@ -1667,15 +1698,19 @@ class ProposalsController extends Controller
             \Illuminate\Support\Facades\Log::warning('Failed to send proposal status changed notification: ' . $e->getMessage());
         }
 
+        // LF-100389: the page is in tabs and this form lives only on Resumo (D1,
+        // 23/11), the page's first tab: the plain URL brings the user back to it.
+        $back = ['id' => $proposal->id];
+
         // For approval, redirect back to the proposal page with success data
         if ($newStatus->slug == 'insurance-approved' && $policy) {
-            return redirect()->route('proposal.review-insurance-specific', ['id' => $proposal->id])
+            return redirect()->route('proposal.review-insurance-specific', $back)
                 ->with('approval_success', true)
                 ->with('policy', $policy);
         }
 
         // Stay on the proposal page so the user keeps context (updated status + history)
-        return redirect()->route('proposal.review-insurance-specific', ['id' => $proposal->id]);
+        return redirect()->route('proposal.review-insurance-specific', $back);
     }
 
     /**
@@ -1889,10 +1924,8 @@ class ProposalsController extends Controller
 
         $statuses =  ProposalStatus::fundingStatuses();
 
-        $proposal['supervisor'] = $proposal->creator->supervisor;
-        if ($proposal['supervisor']) {
-            $proposal['supervisor']['role'] = Role::where("name", $proposal->creator->supervisor->getRoleNames()->first())->first()->display_name;
-        }
+        // LF-100916 — only what the review card shows (name + role), never the whole User.
+        $proposal['supervisor'] = self::supervisorForProps($proposal->creator?->supervisor);
 
         $proposalStatusHistories = $proposal->proposalStatusHistory()
             ->with([
@@ -1957,9 +1990,9 @@ class ProposalsController extends Controller
         }
 
         return Inertia::render("Proposal/ReviewFundingProposal", [
-            'proposal' => $proposal,
+            'proposal' => array_merge($proposal->toArray(), ['creator' => self::userForProps($proposal->creator)]),
             'statuses' => $statuses,
-            'statusHistory' => $proposalStatusHistories,
+            'statusHistory' => self::historyForProps($proposalStatusHistories),
             'banks' => Bank::all(),
             'userRole' => $user_role,
             'canEdit' => $canEdit,
@@ -2145,7 +2178,8 @@ class ProposalsController extends Controller
             $proposal = Proposal::findOrFail($id);
 
             // Validate that the proposal is actually an insurance proposal
-            if ($proposal->business_sector_id != 1) {
+            // (LF-100389: the one Proposal::isInsurance rule).
+            if (! $proposal->isInsurance()) {
                 abort(404, 'This is not an insurance proposal');
             }
 
@@ -2233,6 +2267,11 @@ class ProposalsController extends Controller
                 $insuranceProposal->delete();
             }
 
+            // LF-1113 fase 1b — consentimentos por pessoa e auditoria das correções.
+            // Explícito: a dev tem tabelas MyISAM, onde o cascade é um no-op.
+            DB::table('insurance_rgpd_consents')->where('proposal_id', $proposal->id)->delete();
+            DB::table('insurance_person_edits')->where('proposal_id', $proposal->id)->delete();
+
             // Delete proposal status history
             ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
 
@@ -2315,7 +2354,7 @@ class ProposalsController extends Controller
                 $proposal = Proposal::findOrFail($id);
 
                 // Validate that the proposal is actually a funding proposal
-                if ($proposal->business_sector_id != 2) {
+                if (! $proposal->isCredit()) {
                     abort(404, 'This is not a funding proposal');
                 }
 
@@ -2363,11 +2402,8 @@ class ProposalsController extends Controller
                 // Delete proposal status history
                 ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
 
-                // A conversa WhatsApp, como em ProcessManagementController::delete:
-                // a FK é nullOnDelete, e sem isto as linhas ficavam sem processo,
-                // com o telefone, o texto e — desde o LF-100371 — o caminho de um
-                // ficheiro do cliente que nenhum ecrã nem retirada voltaria a alcançar.
-                \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+                // A conversa WhatsApp (linhas e, depois do commit, os ficheiros)
+                // sai com o processo: Proposal::deleting → WhatsAppLedgerCleanup.
 
                 // The process emails (LF-100372): no foreign key either.
                 \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
@@ -2386,8 +2422,8 @@ class ProposalsController extends Controller
 
                 DB::commit();
 
-                // Os ficheiros da conversa (LF-100371), depois do commit.
-                \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+                // Os ficheiros da conversa (LF-100371) saem depois do commit pelo
+                // Proposal::deleting (WhatsAppLedgerCleanup).
                 \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
                 \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
                 \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
@@ -2693,6 +2729,57 @@ class ProposalsController extends Controller
     /**
      * Read-only detail page for imported policies (no proposal).
      */
+    /** Roles that may open a policy's detail page (LF-1374 added NationalCoordinator). */
+    public const POLICY_VIEW_ROLES = ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
+
+    /**
+     * Why $user may not open $policy's detail page: [status, message], or null
+     * when they may. One rule for the page and for whatever hangs off it (the
+     * team WhatsApp conversation, LF-100389), so the two can never diverge.
+     * Same order and codes as reviewPolicy always had.
+     */
+    public static function policyViewDenial(User $user, Policy $policy): ?array
+    {
+        $user_role = $user->getRoleNames()->first();
+
+        if (! in_array($user_role, self::POLICY_VIEW_ROLES, true)) {
+            return [404, ''];
+        }
+
+        // Consultant can only view their own policies
+        if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
+            return [403, 'Só pode ver as suas próprias apólices.'];
+        }
+
+        // LF-100341 — um coordenador não abre uma apólice da produção pessoal
+        // do CEO (ProductionScope), nem digitando o id.
+        if (! \App\Support\ProductionScope::viewerMaySee($user, $policy->user_id !== null ? (int) $policy->user_id : null)) {
+            return [404, ''];
+        }
+
+        // DE and DDJ can view their own and team's policies
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            $teamMemberIds = $user->getTeamViewScope()->pluck('id')->toArray();
+            $teamMemberIds[] = $user->id;
+
+            if (! in_array($policy->user_id, $teamMemberIds)) {
+                return [403, 'Só pode ver apólices da sua equipa.'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether $user sees the CLIENT of $policy (name, NIF) on its page: a
+     * coordinator does not, unless they own the policy (LF-1374 / LF-100353).
+     */
+    public static function policyShowsClientTo(User $user, Policy $policy): bool
+    {
+        return ! self::anonymisesClientData($user->getRoleNames()->first())
+            || ClientContactVisibility::ownsClient($user, $policy->user_id);
+    }
+
     public function reviewPolicy($id): Response
     {
         $user = Auth::user();
@@ -2700,32 +2787,14 @@ class ProposalsController extends Controller
 
         // LF-1374 — NationalCoordinator alongside Coordinator: the C's tab of
         // the national dashboard links here for every policy in the network.
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+        if (!in_array($user_role, self::POLICY_VIEW_ROLES, true)) {
             abort(404);
         }
 
         $policy = Policy::with(['policyStatus', 'insuranceType', 'user.roles', 'paymentSplitting', 'priceHistory'])->findOrFail($id);
 
-        // Consultant can only view their own policies
-        if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
-            abort(403, 'Só pode ver as suas próprias apólices.');
-        }
-
-        // LF-100341 — um coordenador não abre uma apólice da produção pessoal
-        // do CEO (ProductionScope), nem digitando o id.
-        if (! \App\Support\ProductionScope::viewerMaySee($user, $policy->user_id !== null ? (int) $policy->user_id : null)) {
-            abort(404);
-        }
-
-        // DE and DDJ can view their own and team's policies
-        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
-            $teamMembers = $user->getTeamViewScope();
-            $teamMemberIds = $teamMembers->pluck('id')->toArray();
-            $teamMemberIds[] = $user->id;
-
-            if (!in_array($policy->user_id, $teamMemberIds)) {
-                abort(403, 'Só pode ver apólices da sua equipa.');
-            }
+        if ($denial = self::policyViewDenial($user, $policy)) {
+            abort($denial[0], $denial[1]);
         }
 
         $numberHistory = \Illuminate\Support\Facades\DB::table('policy_number_changes as pnc')
@@ -2741,6 +2810,10 @@ class ProposalsController extends Controller
         // in the network. Strip them from the array that is sent.
         $isCoordinator = self::anonymisesClientData($user_role);
         $policyPayload = $policy->toArray();
+        // LF-100389 (R3): the payment status as the team reads it (Policy::PAYMENT_STATUS_LABELS).
+        $policyPayload['current_payment_status_label'] = $policy->paymentStatusLabel();
+        // LF-100916 — the page shows the agent's name, work email and agent code.
+        $policyPayload['user'] = self::userForProps($policy->user, ['email', 'agent_code']);
         // LF-100353 — the coordinator who OWNS the policy keeps their client
         // (the same owner rule as the at-risk list and its bell); the contact
         // below still follows ClientContactVisibility::allows(), unchanged.
@@ -2780,7 +2853,47 @@ class ProposalsController extends Controller
             // null quando não há razão para ligar (ou para Coordenadores):
             // o campo nem aparece na página.
             'clientContact' => $clientContact,
+            // LF-100389 — conversa WhatsApp da equipa de Seguros (null com a
+            // flag desligada ou para quem não vê o cliente desta apólice).
+            'teamWhatsApp' => \App\Services\TeamWhatsApp\TeamWhatsApp::panelForPolicy($user, $policy),
+            // LF-1773 — the client's contact authorisation (null for who does
+            // not see the client, or a policy with no in-app policyholder).
+            'contactConsent' => self::policyContactConsent($user, $policy),
+            // LF-100389 (UX U18): «Ver proposta Nº …», only to whom may open it.
+            'proposalLink' => self::policyProposalLink($user, $policy),
         ]);
+    }
+
+    /** The policy's insurance proposal, when this user may open its page. */
+    private static function policyProposalLink(User $user, Policy $policy): ?array
+    {
+        $proposal = $policy->proposal_id ? Proposal::query()->whereKey($policy->proposal_id)->insurance()->first() : null;
+        if ($proposal === null || \App\Support\InsuranceProposalViewAccess::refusal($user, $proposal) !== null) {
+            return null;
+        }
+
+        return [
+            'url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
+            'label' => 'Ver proposta ' . ($proposal->number ?: 'Nº ' . $proposal->id),
+        ];
+    }
+
+    private static function policyContactConsent(User $user, Policy $policy): ?array
+    {
+        if (! \App\Models\ClientContactConsent::insuranceEnabled()
+            || ! \App\Services\TeamWhatsApp\TeamWhatsApp::policyVisibleTo($user, $policy)) {
+            return null;
+        }
+        $holder = \App\Models\Policyholder::forPolicy($policy);
+        if ($holder === null) {
+            return null;
+        }
+
+        return \App\Support\ContactConsentSummary::for(
+            $holder,
+            \App\Services\TeamWhatsApp\TeamWhatsApp::policyWritableBy($user, $policy),
+            route('proposal.policy-contact-consent', ['id' => $policy->id]),
+        );
     }
 
     /**
@@ -2896,6 +3009,113 @@ class ProposalsController extends Controller
      * Reactivate a previously cancelled insurance proposal.
      * Only AdministrativeCoordinator and CEO can reactivate.
      */
+    /**
+     * One identity document of the insurance review page. LF-1773 (W2): a
+     * document purged by the RGPD erasure or a contested CC reading has no
+     * file left — it travels as removed (date only), never with its size or
+     * view/download links.
+     *
+     * @return array<string, mixed>
+     */
+    /** dd/mm/aaaa of a purge (documents.purged_at has no cast), or null. */
+    private static function purgedOn($purgedAt): ?string
+    {
+        return $purgedAt === null ? null : \Carbon\Carbon::parse($purgedAt)->timezone('Europe/Lisbon')->format('d/m/Y');
+    }
+
+    /**
+     * LF-101110: one insurance person's identity documents for the review page's edit view.
+     * The main slot (front/back) holds the person's non-CC document (passport, título de
+     * residência, other) when there is one, else the CC as before. A CC uploaded next to a
+     * non-CC document comes in `cc` (front/back), so both stay visible as what they are
+     * instead of the CC taking the passport's slot or the passport sitting in «Frente do CC».
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\Document>  $docs  live rows first
+     * @return array{identity_document_type: string, front: ?array, back: ?array, cc: ?array}
+     */
+    private static function insuranceTitularDocuments(\Illuminate\Support\Collection $docs): array
+    {
+        $isCc = fn ($doc) => ($doc->identity_document_type ?? 'cc') === 'cc';
+        $onSide = fn (string $side) => fn ($doc) => $doc->cc_side === $side || $doc->document_side === $side;
+        $payload = fn ($doc) => $doc ? self::insuranceCcDocPayload($doc) : null;
+
+        $other = $docs->first(fn ($doc) => ! $isCc($doc));
+        $ccDocs = $docs->filter($isCc);
+        $ccFront = $ccDocs->first($onSide('front'));
+        $ccBack = $ccDocs->first($onSide('back'));
+
+        if ($other) {
+            return [
+                'identity_document_type' => $other->identity_document_type,
+                'front' => $payload($other),
+                'back' => null,
+                'cc' => ($ccFront || $ccBack) ? ['front' => $payload($ccFront), 'back' => $payload($ccBack)] : null,
+            ];
+        }
+
+        return [
+            'identity_document_type' => 'cc',
+            // A legacy CC stored as a single file still shows in the front slot.
+            'front' => $payload($ccFront ?? $ccDocs->first($onSide('single'))),
+            'back' => $payload($ccBack),
+            'cc' => null,
+        ];
+    }
+
+    private static function insuranceCcDocPayload(\App\Models\Document $doc): array
+    {
+        if ($doc->purged_at !== null) {
+            return ['id' => $doc->id, 'purged' => self::purgedOn($doc->purged_at)];
+        }
+
+        return [
+            'id' => $doc->id,
+            'name' => $doc->name,
+            'size' => $doc->size,
+            'view_url' => route('documents.cc.view', $doc->id),
+            'download_url' => route('documents.cc.download', $doc->id),
+            // U1: the team's new copy after the person contested the emission reading.
+            'tag' => self::uploadedAfterContest($doc) ? 'Carregado depois da contestação' : null,
+        ];
+    }
+
+    private static function uploadedAfterContest(\App\Models\Document $doc): bool
+    {
+        $consent = \App\Models\InsuranceRgpdConsent::where('proposal_id', $doc->proposal_id)->whereNotNull('emission_cc_read_contested_at')
+            ->where(fn ($q) => $doc->policyholder_id ? $q->where('policyholder_id', $doc->policyholder_id) : $q->where('insured_person_id', $doc->insured_person_id))
+            ->first();
+        if ($consent === null) {
+            return false;
+        }
+        // A contested copy a disk has not let go of yet is not a new upload.
+        foreach ($consent->contested_cc_copies['pending'] ?? [] as $copy) {
+            if ((int) $copy['id'] === (int) $doc->id && $copy['path'] === $doc->path) {
+                return false;
+            }
+        }
+
+        return \Carbon\Carbon::parse($doc->updated_at ?? $doc->created_at)->gte($consent->emission_cc_read_contested_at);
+    }
+
+    /**
+     * LF-1773 — the proposal was cancelled by an RGPD refusal whose erasure is
+     * pending or done: the refusal answer for the review page and the
+     * reactivation, or null when nothing blocks.
+     */
+    private function rgpdRefusalBlocks(Proposal $proposal, string $prefix)
+    {
+        if (! \App\Services\Insurance\InsuranceRgpdErasure::pending($proposal) && ! \App\Services\Insurance\InsuranceRgpdErasure::erased($proposal)) {
+            return null;
+        }
+        $refused = \App\Models\InsuranceRgpdConsent::where('proposal_id', $proposal->id)->whereNotNull('rejected_at')->orderBy('rejected_at')->first();
+        $message = $prefix.': '.($refused ? \App\Models\InsuranceRgpdConsent::roleOf($proposal, $refused) : 'uma pessoa').' recusou o consentimento RGPD.';
+        if (request()->header('X-Inertia')) {
+            return redirect()->back()->withErrors(['error' => $message]);
+        }
+
+        return response()->json(['success' => false, 'message' => $message], 422);
+    }
+
     public function reactivateInsuranceProposal(Request $request, $id)
     {
         $user = Auth::user();
@@ -2916,6 +3136,11 @@ class ProposalsController extends Controller
                 return redirect()->back()->withErrors(['error' => 'Esta proposta já tem uma apólice associada.']);
             }
             return response()->json(['success' => false, 'message' => 'Proposal already has a policy.'], 400);
+        }
+
+        // LF-1773 (review F6): cancelled by an RGPD refusal — erased or about to be.
+        if ($refusal = $this->rgpdRefusalBlocks($proposal, 'Não é possível reativar')) {
+            return $refusal;
         }
 
         $cancelledStatus = ProposalStatus::where('slug', 'insurance-cancelled')->first();

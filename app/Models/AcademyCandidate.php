@@ -69,7 +69,52 @@ class AcademyCandidate extends Model
                     \App\Services\DocumentStorageService::deleteFile($document->path);
                     $document->delete();
                 });
+
+            // LF-100644 (auditoria run 2, #37) — as notas de entrevista (texto
+            // livre sobre a pessoa) e o histórico de emails também aqui: só a
+            // FK em cascata as apagava, e em MyISAM não há cascata.
+            CandidateNote::where('candidate_id', $candidate->id)->delete();
+            AcademyEmailHistory::where('candidate_id', $candidate->id)->delete();
         });
+    }
+
+    /**
+     * LF-100644 — apagar o candidato e escrever-lhe notas/histórico de emails
+     * passam pela mesma tranca (CandidateNote/AcademyEmailHistory::save). Um
+     * writer que leu o candidato antes do apagamento volta a confirmar, debaixo
+     * da tranca, que ele ainda existe; o apagamento só começa depois de a
+     * escrita em curso acabar. Tranca com nome (GET_LOCK) e não transação:
+     * candidate_notes é MyISAM.
+     */
+    public function delete()
+    {
+        return self::underLock((int) $this->getKey(), fn () => parent::delete());
+    }
+
+    /** Corre `$write` só se o candidato ainda existir, debaixo da tranca dele. */
+    public static function whileExists(int $id, callable $write): mixed
+    {
+        return self::underLock($id, function () use ($id, $write) {
+            if (! self::query()->whereKey($id)->exists()) {
+                throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(self::class, [$id]);
+            }
+
+            return $write();
+        });
+    }
+
+    private static function underLock(int $id, callable $callback): mixed
+    {
+        $db = \Illuminate\Support\Facades\DB::connection();
+        $name = 'academy-candidate:'.substr(hash('sha256', $db->getDatabaseName()), 0, 16).':'.$id;
+        if ((int) ($db->selectOne('SELECT GET_LOCK(?, 10) AS acquired', [$name])->acquired ?? 0) !== 1) {
+            throw new \RuntimeException('O candidato está ocupado; tente novamente.');
+        }
+        try {
+            return $callback();
+        } finally {
+            $db->select('SELECT RELEASE_LOCK(?)', [$name]);
+        }
     }
 
     /**

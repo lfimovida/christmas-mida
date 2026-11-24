@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use ZipArchive;
+use App\Support\ReceiptZip;
 
 class CommissionReceiptController extends Controller
 {
@@ -282,9 +282,9 @@ class CommissionReceiptController extends Controller
         try {
             $fileData = DocumentStorageService::getFileStream($receipt->document);
             
-            return response($fileData['contents'], 200)
+            return \App\Support\NoStore::apply(response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])
-                ->header('Content-Disposition', 'inline; filename="' . $receipt->file_name . '"');
+                ->header('Content-Disposition', 'inline; filename="' . $receipt->file_name . '"'));
         } catch (\Exception $e) {
             Log::error('Error viewing commission receipt: ' . $e->getMessage());
             abort(500, 'Error loading receipt');
@@ -311,9 +311,9 @@ class CommissionReceiptController extends Controller
         try {
             $fileData = DocumentStorageService::getFileStream($receipt->document);
             
-            return response($fileData['contents'], 200)
+            return \App\Support\NoStore::apply(response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])
-                ->header('Content-Disposition', 'attachment; filename="' . $receipt->file_name . '"');
+                ->header('Content-Disposition', 'attachment; filename="' . $receipt->file_name . '"'));
         } catch (\Exception $e) {
             Log::error('Error downloading commission receipt: ' . $e->getMessage());
             abort(500, 'Error downloading receipt');
@@ -572,8 +572,12 @@ class CommissionReceiptController extends Controller
                 throw new \Exception('Paid status not found');
             }
 
+            // LF-100957 — commissionStatus is read below for the status email;
+            // without eager-loading it, preventLazyLoading (on outside
+            // production) threw on the second commission and the whole batch
+            // rolled back with a 500.
             $commissions = Commission::whereIn('id', $validated['commission_ids'])
-                ->with('receipt')
+                ->with(['receipt', 'commissionStatus'])
                 ->get();
 
             $successCount = 0;
@@ -671,9 +675,11 @@ class CommissionReceiptController extends Controller
             }
 
             // Filter by receipt status
-            if ($validated['receipt_status'] === 'with_receipt') {
+            // LF-100891 — optional: the screen sends it only for «com recibo» (it was a 500 without it).
+            $receiptStatus = $validated['receipt_status'] ?? null;
+            if ($receiptStatus === 'with_receipt') {
                 $query->has('receipt');
-            } elseif ($validated['receipt_status'] === 'without_receipt') {
+            } elseif ($receiptStatus === 'without_receipt') {
                 $query->doesntHave('receipt');
             }
 
@@ -688,17 +694,7 @@ class CommissionReceiptController extends Controller
 
             $commissions = $query->get();
 
-            // Create ZIP file
-            $zipPath = storage_path('app/temp/receipts_' . now()->format('YmdHis') . '.zip');
-            $zipDir = dirname($zipPath);
-            if (!is_dir($zipDir)) {
-                mkdir($zipDir, 0755, true);
-            }
-
-            $zip = new ZipArchive();
-            if ($zip->open($zipPath, ZipArchive::CREATE) !== TRUE) {
-                throw new \Exception('Cannot create ZIP file');
-            }
+            $zip = new ReceiptZip('receipts');
 
             foreach ($commissions as $commission) {
                 if (!$commission->receipt || !$commission->receipt->document_id || !$commission->receipt->document) {
@@ -722,24 +718,24 @@ class CommissionReceiptController extends Controller
                         }
                     }
                     
-                    $fileName = sprintf(
-                        '%s_%02d_%d_receipt.%s',
-                        str_replace(' ', '_', $commission->user->name ?? 'unknown'),
-                        $commission->month,
-                        $commission->year,
-                        $extension
-                    );
-                    $zip->addFromString($fileName, $fileData['contents']);
+                    $zip->add(ReceiptZip::entryName($commission->user->name ?? null, (int) $commission->user_id, (int) $commission->month, (int) $commission->year, (int) $commission->id, $extension), $fileData['contents']);
                 } catch (\Exception $e) {
                     Log::warning("Skipping receipt for commission {$commission->id}: " . $e->getMessage());
                     continue;
                 }
             }
 
-            $zip->close();
+            if ($zip->count() === 0) {
+                $zip->discard();
 
-            return response()->download($zipPath)->deleteFileAfterSend(true);
+                return response('Não há recibos para exportar com estes filtros.', 404, ['Content-Type' => 'text/plain; charset=UTF-8']);
+            }
+
+            return $zip->download('recibos-comissoes-'.now()->format('Y-m-d').'.zip');
         } catch (\Exception $e) {
+            if (isset($zip)) {
+                $zip->discard();
+            }
             Log::error('Error exporting receipts: ' . $e->getMessage());
             abort(500, 'Error exporting receipts');
         }

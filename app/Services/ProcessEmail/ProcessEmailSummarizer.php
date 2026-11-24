@@ -87,6 +87,9 @@ class ProcessEmailSummarizer
             && ! empty(config('services.mida.azure.api_key'));
     }
 
+    /** LF-100590 (R2) — what the manager sees when an email left the day during the summary. */
+    public const EMAILS_CHANGED = 'Os emails deste dia mudaram durante o resumo: pede de novo.';
+
     /**
      * The emails of a process on a day (application time, Lisbon) that go to
      * the model, oldest first. LF-1550: all of them (at most MAX_PER_DAY + 1,
@@ -111,13 +114,44 @@ class ProcessEmailSummarizer
      * only the ones summarised, so a summary goes stale when any new email
      * arrives, even past MAX_EMAILS.
      *
-     * @return array{count: int, last_id: int}
+     * LF-100590 (R3 do #787) — and a hash of what promptFor() reads from each
+     * of them (sender side, bank, subject, text, time, attachment count): a
+     * change of content with the same count and newest id (bank_name written
+     * after recording, an attachment stored later, one email swapped for
+     * another) also leaves the summary stale. Computed in SQL, so no email
+     * text is loaded for it.
+     *
+     * @return array{count: int, last_id: int, hash: string}
      */
     public static function dayFingerprint(Proposal $proposal, string $day): array
     {
         $row = self::dayQuery($proposal, $day)->selectRaw('COUNT(*) AS c, MAX(id) AS m')->first();
 
-        return ['count' => (int) ($row->c ?? 0), 'last_id' => (int) ($row->m ?? 0)];
+        $parts = self::dayQuery($proposal, $day)
+            ->orderBy('id')
+            // selectRaw BEFORE withCount: with no columns set, withCount adds
+            // `process_emails.*` and every email body would be loaded.
+            ->selectRaw("id, CONCAT_WS('|', id, COALESCE(direction, ''), COALESCE(bank_name, ''), COALESCE(sent_at, ''), MD5(COALESCE(subject, '')), MD5(COALESCE(body_text, ''))) AS part")
+            ->withCount('attachments')
+            ->get()
+            ->map(fn ($e) => $e->part . '|' . (int) $e->attachments_count)
+            ->implode("\n");
+
+        return ['count' => (int) ($row->c ?? 0), 'last_id' => (int) ($row->m ?? 0), 'hash' => hash('sha256', $parts)];
+    }
+
+    /**
+     * LF-100590 (R2 do #787) — at write time, with the process row locked:
+     * every email the summary read is still on this process and day. An email
+     * unlinked while the model was answering must not leave its text behind
+     * in a summary nobody deletes afterwards.
+     *
+     * @param  list<int>  $readIds
+     */
+    private static function stillOnTheDay(Proposal $proposal, string $day, array $readIds): bool
+    {
+        return $readIds === []
+            || self::dayQuery($proposal, $day)->whereIn('id', $readIds)->count() === count(array_unique($readIds));
     }
 
     private static function dayQuery(Proposal $proposal, string $day)
@@ -148,7 +182,7 @@ class ProcessEmailSummarizer
             throw ValidationException::withMessages(['summary' => 'Este dia tem mais de ' . self::MAX_PER_DAY . ' emails: o resumo por IA não está disponível para ele.']);
         }
         $key = ['proposal_id' => $proposal->id, 'day' => Carbon::parse($day)->toDateString()];
-        $base = ['email_count' => $fingerprint['count'], 'last_email_id' => $fingerprint['last_id'], 'generated_by' => $by->id];
+        $base = ['email_count' => $fingerprint['count'], 'last_email_id' => $fingerprint['last_id'], 'content_hash' => $fingerprint['hash'], 'generated_by' => $by->id];
 
         if ($emails->count() <= self::MAX_EMAILS) {
             // One batch: exactly the old synchronous request.
@@ -163,8 +197,13 @@ class ProcessEmailSummarizer
                     ? self::closedMessage((int) $proposal->id) : 'Já não tens acesso aos emails deste processo: o resumo não foi feito.']);
             }
             $read = $emails->count();
+            $readIds = $emails->pluck('id')->map(fn ($v) => (int) $v)->all();
 
-            return self::writeUnlessWithdrawn($proposal, function () use ($key, $base, $summary, $read) {
+            return self::writeUnlessWithdrawn($proposal, function () use ($proposal, $day, $key, $base, $summary, $read, $readIds) {
+                if (! self::stillOnTheDay($proposal, $day, $readIds)) {
+                    throw ValidationException::withMessages(['summary' => self::EMAILS_CHANGED]);
+                }
+
                 return ProcessEmailSummary::updateOrCreate($key, $base + [
                     'summary' => mb_substr($summary, 0, 3000), 'status' => ProcessEmailSummary::STATUS_COMPLETED,
                     // #787 review MED-3 — a coverage on every new summary: null now means «saved before LF-1550».
@@ -274,13 +313,18 @@ class ProcessEmailSummarizer
                     return $this->ask($messages, $prompts, $guard);
                 });
 
-            self::writeUnlessWithdrawn($proposal, function () use ($id, $generation, $summary, $total, $overLimit, $missing, $batches, $fingerprint, $by) {
+            $readIds = $emails->pluck('id')->map(fn ($v) => (int) $v)->all();
+            self::writeUnlessWithdrawn($proposal, function () use ($id, $generation, $summary, $total, $overLimit, $missing, $batches, $fingerprint, $by, $proposal, $row, $readIds) {
                 $current = ProcessEmailSummary::whereKey($id)->lockForUpdate()->first();
                 if (! $current || $current->generation !== $generation || $current->status !== ProcessEmailSummary::STATUS_PENDING) {
                     return $current;
                 }
+                // LF-100590 (R2) — an email that left the day meanwhile: the run fails, nothing is written.
+                if (! self::stillOnTheDay($proposal, $row->day->toDateString(), $readIds)) {
+                    throw new \RuntimeException('emails changed');
+                }
                 $current->update(['summary' => mb_substr($summary, 0, 3000), 'status' => ProcessEmailSummary::STATUS_COMPLETED,
-                    'email_count' => $fingerprint['count'], 'last_email_id' => $fingerprint['last_id'],
+                    'email_count' => $fingerprint['count'], 'last_email_id' => $fingerprint['last_id'], 'content_hash' => $fingerprint['hash'],
                     'coverage' => ['total' => $total, 'selected' => $total - $overLimit - count($missing), 'failed' => count($missing),
                         'over_limit' => $overLimit, 'partial' => $overLimit > 0 || $missing !== [],
                         'batches' => $batches->count(), 'missing' => $missing]]

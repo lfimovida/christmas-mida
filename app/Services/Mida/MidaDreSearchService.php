@@ -49,17 +49,22 @@ class MidaDreSearchService
             return [];
         }
 
-        $queryVector = $this->embedder->embedOne($query);
+        // LF-101135 — null: the Azure embeddings failed and the keyword path is on.
+        $queryVector = MidaKeywordSearch::queryVector($this->embedder, $query, 'dre');
         if (! MidaDataSource::isEnabled('dre')) {
             return [];
         }
-        $queryNorm = $this->norm($queryVector);
+        $keyword = $queryVector === null;
+        $queryNorm = $keyword ? 1.0 : $this->norm($queryVector);
         if ($queryVector === [] || $queryNorm == 0.0) {
             return [];
         }
 
         $topK ??= (int) config('services.mida.dre.top_k', 5);
         $minScore ??= (float) config('services.mida.dre.min_score', 0.25);
+        if ($keyword) {
+            $minScore = MidaKeywordSearch::minScore();
+        }
 
         return MidaDreDocumentChunk::with('document')
             ->whereNotNull('embedding')
@@ -72,7 +77,7 @@ class MidaDreSearchService
                 fn ($query) => $query->where('official_identifier', $officialIdentifier)
             ))
             ->get()
-            ->map(function (MidaDreDocumentChunk $chunk) use ($queryVector, $queryNorm) {
+            ->map(function (MidaDreDocumentChunk $chunk) use ($queryVector, $queryNorm, $keyword, $query) {
                 $document = $chunk->document;
 
                 return [
@@ -89,8 +94,10 @@ class MidaDreSearchService
                     'official_url' => $document?->official_url ?? '',
                     'heading' => $chunk->heading,
                     'excerpt' => $chunk->content,
-                    'score' => $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []),
-                ];
+                    'score' => $keyword
+                        ? MidaKeywordSearch::score($query, ($document?->title ?? '').' '.$chunk->heading.' '.$chunk->content)
+                        : $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []),
+                ] + ($keyword ? ['match' => MidaKeywordSearch::MATCH] : []);
             })
             ->filter(fn (array $result) => $result['score'] >= $minScore)
             ->sortByDesc('score')

@@ -1,0 +1,7 @@
+{
+  "id": "lf-openclaw-doorway",
+  "name": "LF Mida doorway",
+  "description": "Claims every inbound message and answers it with Mida (signed POST to the platform); never runs a model.",
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

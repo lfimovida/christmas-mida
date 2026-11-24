@@ -275,6 +275,12 @@ class RealEstateProcess extends Model
 
     protected static function booted(): void
     {
+        // LF-100389 — a conversa WhatsApp da equipa vai com o processo (sem FK:
+        // o assunto é polimórfico).
+        static::deleted(function (RealEstateProcess $process) {
+            \App\Services\WhatsAppLedgerCleanup::subject(\App\Models\WhatsAppMessage::SUBJECT_REAL_ESTATE, (int) $process->id);
+        });
+
         static::saving(function (RealEstateProcess $process) {
             // Mesma regra do crédito: a etapa arrasta o lado da pendência,
             // excepto quando alguém o fixou à mão.
@@ -581,6 +587,43 @@ class RealEstateProcess extends Model
     }
 
     /** O consentimento que conta: o mais recente não substituído. */
+    /**
+     * LF-100646 — o email do proprietário foi corrigido: os links já entregues
+     * ficaram na caixa antiga. Roda-se o token em vez de substituir o pedido: um
+     * contrato recebido e por validar continua no mesmo pedido, e o próximo
+     * envio leva o link novo. O CPCV só se ia para o proprietário (pode ser do
+     * comprador); o RGPD por assinar já é substituído por quem chama.
+     *
+     * Um consentimento assinado não se pode reenviar, por isso o link de retirada
+     * novo vai para o endereço novo, depois do commit. Quem chama detém o lock
+     * do processo e a transação; devolve o consentimento a notificar.
+     */
+    public function rotateOwnerLinks(?string $previousEmail): ?RealEstateRgpdConsent
+    {
+        $rotate = fn ($query, string $model) => $query->orderBy('id')->get()
+            ->each(fn ($row) => $row->update(['token' => $model::generateUniqueToken()]));
+        $open = fn (string $model) => $model::where('real_estate_process_id', $this->id)->whereNull('superseded_at');
+
+        $rotate($open(RealEstateListingContractRequest::class)->whereNull('validated_at'), RealEstateListingContractRequest::class);
+        $rotate($open(RealEstatePropertyDocsRequest::class), RealEstatePropertyDocsRequest::class);
+        $rotate($open(RealEstateOfferChoiceRequest::class), RealEstateOfferChoiceRequest::class);
+        $signed = $rotate($open(RealEstateRgpdConsent::class)->whereNotNull('signed_at')->whereNull('rejected_at'), RealEstateRgpdConsent::class);
+
+        if (filled($previousEmail)) {
+            $rotate(
+                $open(RealEstateCpcvSignatureRequest::class)->whereNull('validated_at')->whereRaw('LOWER(TRIM(recipient_email)) = ?', [mb_strtolower(trim($previousEmail))]),
+                RealEstateCpcvSignatureRequest::class
+            );
+        }
+
+        $consent = $signed->last();
+        if (! $consent || \App\Http\Controllers\RealEstateRgpdConsentController::withdrawnAt($consent) !== null) {
+            return null;
+        }
+
+        return $consent;
+    }
+
     public function activeRgpdConsent(): ?RealEstateRgpdConsent
     {
         return $this->rgpdConsents()->whereNull('superseded_at')->latest('id')->first();

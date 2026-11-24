@@ -58,6 +58,12 @@ class EmailNotificationType extends Model
         'funding_approved_client',
         'funding_deeded_client',
         'funding_deed_scheduled_client', // LF-1112
+        // Seguros — a pessoa (tomador / pessoa segura) que consente (LF-1113 fase 1b)
+        'insurance_rgpd_consent_request',
+        // Seguros — o tomador, ao submeter: «proposta recebida — falta um passo» (LF-1773)
+        'insurance_proposal_received_client',
+        // Seguros — o tomador, «Reenviar pedido» depois de emitida a apólice (LF-101106)
+        'insurance_policy_issued_client',
         // Apólices — o cliente da apólice
         'policy_created_client',
         // Público — quem preencheu o formulário
@@ -90,6 +96,8 @@ class EmailNotificationType extends Model
         'real_estate_cpcv_signature_request',
         // Simulador de crédito — quem pediu a simulação
         'credit_simulation_sent',
+        // LF-1772 (fatia 2) — convite para reunião ao cliente da apólice / do processo
+        'team_meeting_invite',
     ];
 
     /**
@@ -120,6 +128,10 @@ class EmailNotificationType extends Model
     public const NO_COPY_KEYS = [
         'user_set_password',
         'trainee_set_password',
+        // LF-100642: uma cópia do código confirmava a retirada por outra pessoa.
+        // Não está em CLIENT_FACING_KEYS porque não passa por send() (sai por
+        // notifyNow); sem cópias, a página grava-o sempre como «form_email».
+        'rgpd_withdrawal_code',
     ];
 
     public function fixedPrimaryRecipient(): ?string

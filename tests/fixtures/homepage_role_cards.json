@@ -203,7 +203,8 @@
                 "real-estate.processes",
                 "documents",
                 "ranking.index",
-                "comissoes"
+                "comissoes",
+                "dashboard.leads"
             ]
         },
         "CreditManager": {
@@ -218,6 +219,7 @@
             },
             "routes": [
                 "dashboard",
+                "dashboard.leads",
                 "processes",
                 "bancos-mutuantes.index",
                 "proposal.start-funding",
@@ -264,6 +266,7 @@
             },
             "routes": [
                 "dashboard.expenses",
+                "dashboard.leads",
                 "dashboard.payments",
                 "commissions.financial",
                 "financial.escriturados",
@@ -386,6 +389,7 @@
             },
             "routes": [
                 "dashboard",
+                "dashboard.leads",
                 "ranking.index",
                 "simulate",
                 "simulations.history",
@@ -496,6 +500,7 @@
             },
             "routes": [
                 "dashboard",
+                "dashboard.leads",
                 "ranking.index",
                 "simulate",
                 "simulations.history",

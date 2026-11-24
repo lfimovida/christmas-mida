@@ -105,6 +105,12 @@ class VisualDesignerAccessTest extends TestCase
 
                     continue;
                 }
+                // LF-101103: cada pedido com o limitador vazio. As 12 rotas /publico/
+                // de `public-token-action` (10/min por link) levam aqui todas o
+                // token '1': desde o #1542 (LF-1773) as 11.ª e 12.ª davam 429 antes
+                // de chegarem a este middleware, e nada se media nelas. Um 429 com
+                // o limitador limpo continua a ser falha.
+                Cache::flush();
                 $response = $this->actingAs($designer)->call($method, $this->uriFor($route));
                 $checked++;
                 // 403 E a frase deste middleware: um 403 do próprio controlador
@@ -129,6 +135,9 @@ class VisualDesignerAccessTest extends TestCase
         // Também não tem sessão: exige o callback_token da reunião, a assinatura
         // HMAC do MIDA_MEET_WORKER_TOKEN, um nonce de uso único e a autoridade
         // atual do organizador. A sessão de uma designer não lhe dá acesso.
+        // LF-1843: a porta de canais da Mida (routes/mida_meet_callbacks.php): sem
+        // sessão, autentica pela assinatura HMAC do corpo e responde só ao
+        // utilizador ligado a essa conta externa, só a consultar.
         // LF-100445: o callback do worker dos vídeos da Academia, pelo mesmo
         // motivo (routes/academy_video_callbacks.php, token do pedido).
         // LF-1560: o callback do serviço de sessões dos portais AT/SS
@@ -140,7 +149,9 @@ class VisualDesignerAccessTest extends TestCase
             'api/mida-meet/{uuid}/assistant',
             'api/mida-meet/{uuid}/authority', 'api/mida-meet/{uuid}/events', 'api/mida-meet/{uuid}/minutes',
             'api/mida-meet/{uuid}/state',
-            'internal/portal-robot/sessions/{uuid}/{kind}', 'up',
+            'internal/portal-robot/sessions/{uuid}/{kind}', 'mida/channel/inbound',
+            // LF-101089 — the calls worker's client routes (signed like the channel doorway).
+            'mida/phone/end', 'mida/phone/lookup', 'mida/phone/turn', 'mida/phone/verify', 'up',
         ], $outsideGroups);
 
         $allowed = array_values(array_unique($allowed));
@@ -166,6 +177,7 @@ class VisualDesignerAccessTest extends TestCase
             'mida.conversations.destroy',
             'mida.conversations.messages',
             'mida.conversations.messages.stream',
+            'mida.conversations.realtime-turns',
             'mida.conversations.show',
             'mida.conversations.store',
             'mida.conversations.title',
@@ -176,6 +188,10 @@ class VisualDesignerAccessTest extends TestCase
             'mida.event.health',
             'mida.event.show',
             'mida.history.photo',
+            'mida.realtime.report',
+            'mida.realtime.session',
+            'mida.realtime.tool',
+            'mida.realtime.usage',
             'mida.speech.token',
             'mida.visual-assets.current',
             'mida.visual-assets.environment',

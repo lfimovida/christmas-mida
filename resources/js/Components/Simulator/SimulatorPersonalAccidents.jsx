@@ -16,6 +16,7 @@ import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 import { simulatorFailureContact } from "@/lib/simulatorFailureContact";
+import { withHoneypot } from "@/lib/publicHoneypot";
 import { pushUrlKeepingPage } from "@/lib/historyGuard";
 
 // `ageLimits` ({ min, max }) comes from SimulateController (ProductLimits) —
@@ -333,7 +334,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
                     headers: {
                         "Content-Type": "application/json",
                     },
-                    body: JSON.stringify(payload),
+                    body: JSON.stringify(withHoneypot(payload, isPublic)),
                 },
                 {
                     onRetry: () => {
@@ -355,6 +356,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false, ageLimits
             );
 
             const result = await response.json();
+
+            if (isPublic && response.ok && result.success === true && result.data === null) {
+                setLoading(false);
+                return;
+            }
 
             if (!response.ok || !result.success) {
                 setLoading(false);

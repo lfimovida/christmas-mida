@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Lead;
 use App\Models\MarketingConsent;
 use App\Models\ProposalRgpdConsent;
 use App\Models\User;
@@ -201,6 +202,40 @@ class MarketingConsentRegisterAlreadyConfirmedTest extends TestCase
         $this->assertSame(3, substr_count($csv, $when->format('Y-m-d H:i:s')));
     }
 
+    /**
+     * LF-1819 — validação de 13/11: «Confirmado anteriormente» não aparecia no
+     * ecrã de Administração nem no CSV. O ecrã lê confirmed_earlier; os dois CSV
+     * levam uma coluna «Nota» com o mesmo texto, só na linha que herda.
+     */
+    public function test_confirmed_earlier_reaches_the_admin_screen_and_both_csvs(): void
+    {
+        $ceo = $this->ceo();
+        $this->confirmed('ja@example.test', now()->subDays(10));
+        $this->request('ja@example.test');
+        $this->request('nunca@example.test');
+
+        $this->actingAs($ceo)->get(route('admin.marketing-consents.index'))
+            ->assertInertia(fn (AssertableInertia $p) => $p->where('consents.data', function ($rows) {
+                $rows = collect(json_decode(json_encode($rows), true));
+                $earlier = $rows->where('confirmed_earlier', true);
+
+                return $earlier->count() === 1 && $earlier->first()['email'] === 'ja@example.test';
+            }));
+
+        $admin = $this->csvRows($this->actingAs($ceo)->get(route('admin.marketing-consents.export'))->streamedContent());
+        $note = array_search('Nota', $admin[0], true);
+        $this->assertNotFalse($note);
+        $notes = array_values(array_filter(array_map(fn ($r) => ($r[$note] ?? '') !== '' ? $r[1] . '=' . $r[$note] : null, array_slice($admin, 1))));
+        $this->assertSame(['ja@example.test=Confirmado anteriormente'], $notes);
+
+        $centre = $this->csvRows($this->actingAs($ceo)->get(route('leads.consents.export'))->streamedContent());
+        $note = array_search('Nota', $centre[0], true);
+        $this->assertNotFalse($note);
+        $notes = array_values(array_filter(array_map(fn ($r) => ($r[$note] ?? '') !== '' ? $r[0] : null, array_slice($centre, 1))));
+        $this->assertSame(['ja@example.test'], $notes);
+        $this->assertStringContainsString('Confirmado anteriormente, a', implode(';', array_merge(...$centre)));
+    }
+
     /** CSV (;) → linhas com as colunas; o BOM sai da primeira. */
     private function csvRows(string $csv): array
     {
@@ -241,7 +276,7 @@ class MarketingConsentRegisterAlreadyConfirmedTest extends TestCase
     {
         $ceo = $this->ceo();
         $when = now()->subDays(10)->startOfSecond();
-        $this->confirmed('ja@example.test', $when);
+        $this->confirmed('ja@example.test', $when)->forceFill(['name' => 'Dono Confirmado'])->saveQuietly();
         MarketingConsent::createQuietly([
             'email' => 'ja@example.test', 'name' => 'Linha Recusada', 'source' => MarketingConsent::SOURCE_CONTACT,
             'consented' => false, 'consent_text' => MarketingConsent::CONSENT_TEXT,
@@ -259,14 +294,17 @@ class MarketingConsentRegisterAlreadyConfirmedTest extends TestCase
             ->keyBy(1);
         $this->assertSame('', $byName['Linha Recusada'][6], 'recusa sem data de outra linha');
         $this->assertSame('', $byName['Linha Retirada'][6], 'retirada sem data de outra linha');
-        $this->assertSame($when->format('Y-m-d H:i:s'), $byName['Pedido Novo'][6], 'o pedido herdado mantém a data');
+        // LF-100723: a linha herdada exporta o nome confirmado, nunca o do pedido.
+        $this->assertArrayNotHasKey('Pedido Novo', $byName->all());
+        $this->assertSame($when->format('Y-m-d H:i:s'), $byName['Dono Confirmado'][6], 'o pedido herdado mantém a data');
 
         // Admin → Consentimentos de Marketing: Nome;...;Confirmado em (índice 7).
         $byName = collect($this->csvRows($this->actingAs($ceo)->get(route('admin.marketing-consents.export'))->streamedContent()))
             ->keyBy(0);
         $this->assertSame('', $byName['Linha Recusada'][7]);
         $this->assertSame('', $byName['Linha Retirada'][7]);
-        $this->assertSame($when->format('Y-m-d H:i:s'), $byName['Pedido Novo'][7]);
+        $this->assertArrayNotHasKey('Pedido Novo', $byName->all());
+        $this->assertSame($when->format('Y-m-d H:i:s'), $byName['Dono Confirmado'][7]);
 
         // A página do Admin (coluna «Confirmado em») segue a mesma regra.
         $rows = null;
@@ -369,5 +407,52 @@ class MarketingConsentRegisterAlreadyConfirmedTest extends TestCase
         Notification::assertNothingSent();
         \Illuminate\Support\Facades\DB::commit();
         Notification::assertSentOnDemandTimes(MarketingConsentConfirmationNotification::class, 1);
+    }
+
+    /**
+     * LF-100723 — quem sabe um email já confirmado submete um formulário público
+     * com o seu nome e telefone. O pedido herda «Ativo» (LF-1648), mas a
+     * identidade não: as exportações levam o nome e o telefone que o dono do
+     * email confirmou, nunca os do pedido por confirmar.
+     */
+    public function test_an_unconfirmed_request_on_a_confirmed_email_never_exports_its_own_name_or_phone(): void
+    {
+        $ceo = $this->ceo();
+        $owner = Lead::create(['source' => 'pessoal', 'name' => 'Dono Verdadeiro', 'email' => 'dono@example.test', 'phone' => '+351912000111', 'interest' => 'seguro', 'status' => 'novo']);
+        $confirmed = MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, 'dono@example.test', true, $owner, 'Dono Verdadeiro');
+        $confirmed->forceFill(['confirmed_at' => now()->subDays(5)])->saveQuietly();
+
+        $forgedOrigin = Lead::create(['source' => 'pessoal', 'name' => 'Intruso Forjado', 'email' => 'outro@example.test', 'phone' => '939999888', 'interest' => 'seguro', 'status' => 'novo']);
+        $forged = MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, 'dono@example.test', true, $forgedOrigin, 'Intruso Forjado');
+        $this->assertNull($forged->fresh()->confirmed_at);
+
+        $admin = $this->actingAs($ceo)->get(route('admin.marketing-consents.export', ['status' => 'active']))->streamedContent();
+        $this->assertSame(2, substr_count($admin, 'dono@example.test'), 'o pedido continua a ler-se Ativo (LF-1648)');
+        $this->assertStringNotContainsString('Intruso Forjado', $admin);
+        $this->assertStringNotContainsString('939999888', $admin);
+        $this->assertSame(2, substr_count($admin, '+351912000111'), 'o telefone é o da linha confirmada');
+
+        $register = $this->actingAs($ceo)->get(route('leads.consents.export', ['state' => 'confirmed']))->streamedContent();
+        $this->assertSame(2, substr_count($register, 'dono@example.test'));
+        $this->assertStringNotContainsString('Intruso Forjado', $register);
+    }
+
+    /**
+     * LF-100723 (revisão) — o dono confirmou sem telefone na origem; o formulário
+     * forjado cria uma lead nova com esse email e o telefone do intruso. A linha
+     * herdada não vai buscar o telefone a essa lead.
+     */
+    public function test_the_inherited_row_never_takes_the_phone_of_a_later_lead_with_that_email(): void
+    {
+        $ceo = $this->ceo();
+        $this->confirmed('semtel@example.test', now()->subDays(5))->forceFill(['name' => 'Dono Sem Telefone'])->saveQuietly();
+
+        $forgedLead = Lead::create(['source' => 'centro_lf', 'name' => 'Intruso', 'email' => 'semtel@example.test', 'phone' => '939999777', 'interest' => 'seguro', 'status' => 'novo']);
+        MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, 'semtel@example.test', true, $forgedLead, 'Intruso');
+
+        $admin = $this->actingAs($ceo)->get(route('admin.marketing-consents.export', ['status' => 'active']))->streamedContent();
+        $this->assertSame(2, substr_count($admin, 'semtel@example.test'));
+        $this->assertStringNotContainsString('939999777', $admin);
+        $this->assertStringNotContainsString('Intruso', $admin);
     }
 }

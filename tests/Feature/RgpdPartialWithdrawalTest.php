@@ -47,6 +47,7 @@ class RgpdPartialWithdrawalTest extends TestCase
         Role::findOrCreate('CreditManager', 'web');
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
         $this->seed(EmailNotificationTypesSeeder::class);
+        $this->confirmRgpdWithdrawalWithNif();
         Notification::fake();
     }
 

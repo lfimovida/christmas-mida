@@ -50,6 +50,22 @@ function HistoryItem({ item, busy, canGenerate, onRegenerate, onEdit, onDelete }
                 <p className="text-sm text-red-700 mb-3" role="alert">{item.error}</p>
             )}
 
+            {item.status === "completed" && item.images.length > 0 && item.images.length < item.variations && (
+                // LF-101156 — a segunda via (ou o próprio modelo) pode devolver menos
+                // imagens do que as pedidas: dizê-lo, em vez de «4 variações» com 1.
+                <p className="text-sm text-neutral-700 mb-2" role="note" data-testid="studio-fewer-images">
+                    Foram geradas {item.images.length} de {item.variations} imagens: o serviço de imagens devolveu menos do que as pedidas. A quota e o custo contam só as imagens guardadas.
+                </p>
+            )}
+
+            {item.images.length > 0 && (
+                // LF-1912 — o modelo de imagem erra o texto que escreve na imagem
+                // («Casa nova, vida mela», «4 gartrós»): rever antes de publicar.
+                <p className="text-sm text-neutral-700 mb-2" role="note">
+                    Reveja o texto que aparece nas imagens antes de as publicar: o modelo de imagem pode trocar letras ou palavras. Se houver erros, use «Editar o pedido» ou «Voltar a gerar».
+                </p>
+            )}
+
             {item.images.length > 0 && (
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
                     {item.images.map((image) => (
@@ -261,10 +277,15 @@ export default function Estudio({ auth, available = false, unavailableMessage = 
                                         className={cn(fieldClass({ multiline: true }), "w-full")}
                                         rows={4}
                                         maxLength={2000}
-                                        placeholder="Ex.: Post a anunciar a nova moradia, com um título curto «Casa nova, vida nova» e luz de fim de tarde."
+                                        placeholder="Ex.: Post a anunciar a nova moradia, com luz de fim de tarde e espaço livre para um título."
+                                        aria-describedby="studio_prompt_help"
                                         value={form.prompt}
                                         onChange={(e) => setForm((f) => ({ ...f, prompt: e.target.value }))}
                                     />
+                                    {/* LF-1912 — descreve-se a imagem (não uma pergunta), e o texto dentro dela pode sair com erros. */}
+                                    <p id="studio_prompt_help" className="text-xs text-neutral-500 mt-1">
+                                        Descreva a imagem que quer (cena, ambiente, o que deve aparecer), não uma pergunta. O texto escrito dentro da imagem pode sair com erros: peça pouco texto e reveja-o antes de publicar.
+                                    </p>
                                     {form.house_id && (
                                         <p className="text-xs text-neutral-500 mt-1">
                                             Os dados da casa (tipologia, área, zona) e a primeira fotografia entram no pedido. A morada, o preço e o proprietário não.

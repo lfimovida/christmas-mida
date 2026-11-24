@@ -9,6 +9,7 @@ use App\Policies\MidaMeetingFinancePolicy;
 use App\Policies\MidaMeetingPolicy;
 use App\Services\MidaMeet\Finance\FinancialReconciliation;
 use App\Services\MidaMeet\Finance\FinancialSummary;
+use App\Services\MidaMeet\Finance\MonthlyLimitSettings;
 use App\Services\MidaMeet\MeetingArtifacts;
 use App\Services\MidaMeet\MeetingAuthority;
 use App\Services\MidaMeet\MeetingCapture;
@@ -72,8 +73,25 @@ class MidaMeetingController extends Controller
         $finance = $summary->aggregate($summary->month(MidaMeeting::query(), $month));
         $finance['reconciliation'] = app(FinancialReconciliation::class)->preview($finance)['result'];
         $finance['history'] = app(FinancialReconciliation::class)->history($finance['from'], $finance['until']);
+        $finance['limit_settings'] = app(MonthlyLimitSettings::class)->state();
 
         return $finance;
+    }
+
+    /** LF-1922: set the monthly limit (valid from this month until changed) and the alert recipient roles. */
+    public function financeLimit(Request $request): RedirectResponse
+    {
+        app(MidaMeetingFinancePolicy::class)->update($request->user())->authorize();
+        $data = $request->validate([
+            'threshold' => ['required', 'numeric', 'gt:0', 'max:1000000'],
+            'basis' => ['required', 'in:estimated,invoiced'],
+            'roles' => ['present', 'array'],
+            'roles.*' => ['distinct', 'in:'.implode(',', MonthlyLimitSettings::ROLES)],
+        ], [], ['threshold' => 'limite mensal', 'basis' => 'base de comparação', 'roles' => 'destinatários']);
+
+        app(MonthlyLimitSettings::class)->save($request->user(), number_format((float) $data['threshold'], 2, '.', ''), $data['basis'], $data['roles']);
+
+        return back()->with('success', 'Limite guardado.');
     }
 
     public function index(Request $request): Response
@@ -246,6 +264,13 @@ class MidaMeetingController extends Controller
         if ($meeting->isFinished() && ! in_array($action, ['retry_minutes', 'stop_capture'], true)) {
             return back()->with('error', 'Esta reunião já terminou.');
         }
+        // LF-100740: libertada, o worker já apagou a reunião (DELETE só depois de o
+        // bot sair da chamada); não se lhe pergunta. Com os dados apagados mas sem
+        // libertação, a paragem segue: o worker pode ainda ter a reunião e os
+        // callbacks dela dão 410, por isso nada volta a ser gravado.
+        if ($action === 'stop_capture' && $meeting->worker_released_at) {
+            return back()->with('error', 'Não é possível interromper a captação nesta página porque a reunião já foi libertada pelo serviço. Se suspeitar que a gravação continua ativa, contacte o administrador.');
+        }
 
         $text = in_array($action, ['say', 'simulate'], true) ? trim((string) $validated['text']) : null;
 
@@ -325,29 +350,29 @@ class MidaMeetingController extends Controller
 
         if ($kind === 'minutes' && $meeting->minutes !== null) {
             if ($request->boolean('pdf')) {
-                return response($pdf->render($meeting, 'minutes', $meeting->minutes), 200, [
+                return \App\Support\NoStore::apply(response($pdf->render($meeting, 'minutes', $meeting->minutes), 200, [
                     'Content-Type' => 'application/pdf',
                     'Content-Disposition' => 'attachment; filename="'.$base.'-ata.pdf"',
-                ]);
+                ]));
             }
 
-            return response()->streamDownload(fn () => print ($meeting->minutes), "{$base}-ata.txt", [
+            return \App\Support\NoStore::apply(response()->streamDownload(fn () => print ($meeting->minutes), "{$base}-ata.txt", [
                 'Content-Type' => 'text/plain; charset=UTF-8',
-            ]);
+            ]));
         }
 
         $column = $kind === 'recording' ? 'recording_path' : ($kind === 'transcript' ? 'transcript_path' : null);
         $disk = Storage::disk(MeetingArtifacts::DISK);
         if ($column && $meeting->{$column} && $disk->exists($meeting->{$column})) {
             if ($request->boolean('pdf') && $kind === 'transcript') {
-                return response($pdf->render($meeting, 'transcript', $disk->get($meeting->{$column})), 200, [
+                return \App\Support\NoStore::apply(response($pdf->render($meeting, 'transcript', $disk->get($meeting->{$column})), 200, [
                     'Content-Type' => 'application/pdf',
                     'Content-Disposition' => 'attachment; filename="'.$base.'-transcricao.pdf"',
-                ]);
+                ]));
             }
             $ext = pathinfo($meeting->{$column}, PATHINFO_EXTENSION);
 
-            return $disk->download($meeting->{$column}, "{$base}-{$kind}.{$ext}");
+            return \App\Support\NoStore::apply($disk->download($meeting->{$column}, "{$base}-{$kind}.{$ext}"));
         }
 
         if (! $this->worker->configured()) {
@@ -369,18 +394,18 @@ class MidaMeetingController extends Controller
         if ($request->boolean('pdf') && in_array($kind, ['minutes', 'transcript'], true)) {
             $suffix = $kind === 'minutes' ? 'ata' : 'transcricao';
 
-            return response($pdf->render($meeting, $kind, $body->getContents()), 200, [
+            return \App\Support\NoStore::apply(response($pdf->render($meeting, $kind, $body->getContents()), 200, [
                 'Content-Type' => 'application/pdf',
                 'Content-Disposition' => 'attachment; filename="'.$base.'-'.$suffix.'.pdf"',
-            ]);
+            ]));
         }
 
-        return response()->streamDownload(function () use ($body) {
+        return \App\Support\NoStore::apply(response()->streamDownload(function () use ($body) {
             while (! $body->eof()) {
                 echo $body->read(1024 * 256);
                 flush();
             }
-        }, "{$base}-{$kind}.{$ext}", ['Content-Type' => $type]);
+        }, "{$base}-{$kind}.{$ext}", ['Content-Type' => $type]));
     }
 
     /**
@@ -508,6 +533,7 @@ class MidaMeetingController extends Controller
             'previous_minutes' => $m->previous_minutes,
             'minutes_retry_pending' => $this->pendingMinutesRetry($m) !== null,
             'minutes_retry_available' => $m->isFinished() && $m->minutes === null && ! $m->data_purged_at && ! $m->worker_released_at,
+            'worker_released' => $m->worker_released_at !== null,
             'artifacts' => [
                 'recording' => (bool) $m->recording_path,
                 'transcript' => (bool) $m->transcript_path,

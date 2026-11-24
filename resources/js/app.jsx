@@ -172,7 +172,8 @@ createInertiaApp({
                 <Sentry.ErrorBoundary fallback={<AppErrorBoundaryFallback />}>
                     <App {...props} />
                 </Sentry.ErrorBoundary>
-                <Toaster />
+                {/* LF-100848 — o «×» dos avisos tem nome em português. */}
+                <Toaster toastOptions={{ closeButtonAriaLabel: 'Fechar aviso' }} />
                 {/* Irmã do <App>, DE PROPÓSITO: é isso que deixa a Mida continuar
                     a falar através de uma navegação Inertia. Os props dela vêm
                     do store da página actual — ver MidaMount. */}

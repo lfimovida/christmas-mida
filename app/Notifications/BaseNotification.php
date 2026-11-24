@@ -3,13 +3,21 @@
 namespace App\Notifications;
 
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Queue\SerializesModels;
 
-abstract class BaseNotification extends Notification implements ShouldQueue
+/**
+ * LF-100912 (LOW-2): ShouldBeEncrypted — a queued client notification carries
+ * token links (signing_url, docs_url, ...) and personal data. While the queue
+ * is sync nothing is stored; the day a worker is switched on, the jobs and
+ * failed_jobs rows hold it encrypted with APP_KEY. Drain the queue before an
+ * APP_KEY rotation (a row encrypted with the old key cannot be read).
+ */
+abstract class BaseNotification extends Notification implements ShouldQueue, ShouldBeEncrypted
 {
     use Queueable, SerializesModels;
 
@@ -84,6 +92,8 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         // LF-252: o aviso aos bancos que receberam o dossier sai precisamente
         // porque o processo foi retirado.
         'rgpd_withdrawal_bank_notice',
+        // LF-100642: a retirada é um direito também num processo já recusado.
+        'rgpd_withdrawal_code',
     ];
 
     /**
