@@ -345,6 +345,28 @@ class RgpdPurgeGapsTest extends TestCase
      * completo do titular sai nas memórias de quem teve conversas do processo;
      * a de um homónimo noutro utilizador fica.
      */
+    /** LF-100637 — a simulation left off the lead by an unproven contact goes too. */
+    public function test_withdrawal_reaches_the_simulations_left_off_the_originating_lead(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $lead = Lead::create([
+            'source' => 'centro_lf', 'name' => 'Cliente', 'email' => 'cliente-lf100637@invalid.example',
+            'phone' => '911111112', 'interest' => 'financiamento', 'status' => 'ganho', 'proposal_id' => $proposal->id,
+        ]);
+        $insert = fn (array $attributes) => DB::table('simulations')->insertGetId($attributes + [
+            'simulation_type' => 'health', 'is_public' => true, 'form_data' => json_encode(['nif' => '245678913']), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $unconfirmed = $insert(['email' => 'outro-lf100637@invalid.example', 'unconfirmed_lead_id' => $lead->id]);
+        // Same contacts, nothing ties it to her lead.
+        $untied = $insert(['email' => 'cliente-lf100637@invalid.example', 'phone' => '911111112']);
+
+        $this->withdraw($consent);
+
+        $this->assertNull(DB::table('simulations')->find($unconfirmed));
+        $this->assertNotNull(DB::table('simulations')->find($untied));
+        $this->assertNull($lead->fresh()->email);
+    }
+
     public function test_withdrawal_deletes_the_mida_memories_about_the_process(): void
     {
         [$proposal, $consent] = $this->makeConsentedProcess();
@@ -768,7 +790,114 @@ class RgpdPurgeGapsTest extends TestCase
         );
     }
 
-    private function plantRealEstateInquiry(): int
+    private const INQUIRY_PERSONAL = ['name', 'email', 'phone', 'notes', 'ip_address', 'user_agent'];
+
+    /**
+     * LF-100644, revisão #80 — a lead do processo (A, telefone 912345678) não
+     * tinha pedido ligado; o pedido de B chega, o dedupe junta-o à lead de A
+     * pelo contacto e liga-o. $lead são os dados de A; $inquiry os do pedido.
+     */
+    private function linkedInquiryOnWithdrawnProcess(array $lead, array $inquiry): array
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $leadA = Lead::create($lead + ['source' => 'centro_lf', 'phone' => '912345678', 'interest' => 'financiamento',
+            'status' => 'ganho', 'proposal_id' => $proposal->id]);
+        $inquiryId = $this->plantRealEstateInquiry($inquiry);
+        $this->assertSame($leadA->id, \App\Services\LeadCaptureService::captureFromRealEstate(\App\Models\RealEstateLead::find($inquiryId))->id, 'o dedupe devia juntar o pedido à lead de A');
+        $this->assertSame($inquiryId, (int) $leadA->fresh()->real_estate_lead_id, 'o dedupe devia ligar o pedido à lead de A');
+
+        return [$consent, $inquiryId, (array) DB::table('real_estate_leads')->find($inquiryId)];
+    }
+
+    public static function linkedInquiriesOnWithdrawal(): array
+    {
+        $a = ['name' => 'Joana Martins', 'email' => 'joana@teste.pt'];
+
+        return [
+            // Reprodução do #80 na retirada: só o telefone de B coincide com A.
+            'B só com o telefone de A' => [$a, ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], false],
+            'o próprio pedido de A' => [$a, [], true],
+            'só o email diferente' => [$a, ['email' => 'outra@teste.pt'], false],
+            'só o nome diferente' => [$a, ['name' => 'Outra Pessoa'], false],
+            'só o telefone, sem email nem nome' => [$a, ['name' => null, 'email' => null], false],
+            // Revisão t3y 17/11: o mesmo email E telefone com o nome completado é A.
+            'nome completado, o mesmo email e telefone' => [$a, ['name' => 'Joana Martins Silva'], true],
+            // Revisão 17/11 (B): o primeiro nome tem de coincidir.
+            'só o apelido de A, o mesmo email e telefone' => [$a, ['name' => 'Martins'], false],
+            'A registada só com o apelido, o mesmo email e telefone' => [['name' => 'Martins', 'email' => 'joana@teste.pt'], ['name' => 'Joana Martins'], false],
+            // A sem email, B só com o telefone de A: o nome contradiz.
+            'A sem email, B com o telefone de A' => [['name' => 'Joana Martins'], ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], false],
+            // Era o risco residual do dedupe (A ficava com o email e o nome de B).
+            // Desde o LF-100637 (#917), um match só pelo telefone não enche a lead
+            // de A, e o pedido de B fica para confirmação.
+            'A sem nome nem email, B com o telefone de A' => [['name' => 'Sem nome'], ['name' => 'Outra Pessoa', 'email' => 'outra@teste.pt'], false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('linkedInquiriesOnWithdrawal')]
+    public function test_withdrawal_erases_the_linked_inquiry_only_when_it_is_the_person_of_the_lead(array $lead, array $inquiry, bool $erased): void
+    {
+        \Illuminate\Support\Facades\Log::spy();
+        [$consent, $inquiryId, $before] = $this->linkedInquiryOnWithdrawnProcess($lead, $inquiry);
+
+        $this->withdraw($consent);
+
+        $row = (array) DB::table('real_estate_leads')->find($inquiryId);
+        foreach (self::INQUIRY_PERSONAL as $column) {
+            if ($erased) {
+                $this->assertNull($row[$column], "real_estate_leads.{$column} ficou com dados da pessoa.");
+            } else {
+                $this->assertSame($before[$column], $row[$column], "real_estate_leads.{$column} de outra pessoa foi apagado.");
+            }
+        }
+        // Revisão 17/11 (C): o pedido apagado na retirada fica marcado (erased_at,
+        // o trigger não deixa repor os dados); o que fica para confirmação não.
+        $this->assertSame($erased, $row['erased_at'] !== null, 'real_estate_leads.erased_at');
+        if (! $erased) {
+            \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context = []) => str_contains($message, 'LF-100644: pedidos imobiliários ligados')
+                && in_array($inquiryId, $context['real_estate_lead_ids'] ?? [], true))->once();
+        }
+    }
+
+    /**
+     * Revisão t3y 17/11 (#916) — o pedido do tracker (só IP e user agent) ligado
+     * à lead do processo sai na retirada: não tem contacto nenhum que o ligue a outra pessoa.
+     */
+    public function test_withdrawal_erases_the_linked_tracker_inquiry_without_contacts(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $inquiryId = $this->plantRealEstateInquiry(['name' => null, 'email' => null, 'phone' => null, 'notes' => null]);
+        Lead::create(['source' => 'imobiliario', 'name' => 'Joana Martins', 'email' => 'joana@teste.pt', 'phone' => '912345678',
+            'interest' => 'financiamento', 'status' => 'ganho', 'real_estate_lead_id' => $inquiryId, 'proposal_id' => $proposal->id]);
+
+        $this->withdraw($consent);
+
+        $row = (array) DB::table('real_estate_leads')->find($inquiryId);
+        foreach (self::INQUIRY_PERSONAL as $column) {
+            $this->assertNull($row[$column], "real_estate_leads.{$column} do tracker ficou com dados da pessoa.");
+        }
+    }
+
+    /**
+     * Revisão 17/11 (#916, C) — o pedido apagado na retirada fica marcado e o
+     * trigger real_estate_leads_erased_fence não deixa uma edição posterior
+     * (formulário do agente, dedupe) repor os dados da pessoa.
+     */
+    public function test_a_withdrawn_inquiry_cannot_be_refilled_by_a_later_edit(): void
+    {
+        [$consent, $inquiryId] = $this->linkedInquiryOnWithdrawnProcess(['name' => 'Joana Martins', 'email' => 'joana@teste.pt'], []);
+
+        $this->withdraw($consent);
+        \App\Models\RealEstateLead::findOrFail($inquiryId)->update(['name' => 'Joana Martins', 'email' => 'joana@teste.pt', 'phone' => '912345678']);
+
+        $row = (array) DB::table('real_estate_leads')->find($inquiryId);
+        $this->assertNotNull($row['erased_at']);
+        foreach (['name', 'email', 'phone'] as $column) {
+            $this->assertNull($row[$column], "real_estate_leads.{$column} voltou depois da retirada.");
+        }
+    }
+
+    private function plantRealEstateInquiry(array $overrides = []): int
     {
         $houseId = DB::table('houses')->insertGetId([
             'listing_type'  => 'buy',
@@ -783,7 +912,7 @@ class RgpdPurgeGapsTest extends TestCase
             'updated_at'    => now(),
         ]);
 
-        return DB::table('real_estate_leads')->insertGetId([
+        return DB::table('real_estate_leads')->insertGetId($overrides + [
             'house_id'   => $houseId,
             'name'       => 'Joana Martins',
             'email'      => 'joana@teste.pt',

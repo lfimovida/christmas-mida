@@ -7,6 +7,7 @@ use App\Models\CommissionFunding;
 use App\Models\CommissionStatus;
 use App\Models\GeneralSetting;
 use App\Models\User;
+use App\Support\ProcessManagementAccess;
 use App\Support\ProductionScope;
 use App\Support\ProductionStructure;
 use Illuminate\Database\Eloquent\Builder;
@@ -154,6 +155,13 @@ class CommissionsDashboardController extends Controller
             ? collect()
             : DB::table('fundings')->whereIn('number', $lines->pluck('number')->unique())->pluck('proposal_id', 'number');
 
+        // LF-100932 — o âmbito do painel é o dos extratos, o do detalhe do
+        // processo é o de /processos (ProcessManagementAccess::proposalsQuery).
+        // Para o coordenador diferem: só se liga o número quando o processo
+        // abre para quem vê o painel; senão fica em texto, como sem proposta.
+        $openable = $this->openableProposalIds($user, $proposalIdByNumber->filter()->unique()->values()->all());
+        $proposalIdByNumber = $proposalIdByNumber->map(fn ($id) => $id !== null && isset($openable[(int) $id]) ? $id : null);
+
         $processes = $lines
             ->groupBy('number')
             ->map(function ($rows, $number) use ($statementsById, $names, $paidStatusId, $proposalIdByNumber) {
@@ -204,6 +212,26 @@ class CommissionsDashboardController extends Controller
             'canOpenStatements' => $global,
             'scopeLabel' => $global ? 'Toda a empresa' : 'A sua estrutura',
         ]);
+    }
+
+    /**
+     * LF-100932 — os ids (como chaves) dos processos que este utilizador abre
+     * em process.detail.by-id: a mesma porta e a mesma consulta do detalhe.
+     *
+     * @param  list<int|string>  $proposalIds
+     * @return array<int, true>
+     */
+    private function openableProposalIds(User $user, array $proposalIds): array
+    {
+        if ($proposalIds === [] || ! ProcessManagementAccess::allows($user)) {
+            return [];
+        }
+
+        return ProcessManagementAccess::proposalsQuery($user)
+            ->whereKey($proposalIds)
+            ->pluck('proposals.id')
+            ->mapWithKeys(fn ($id) => [(int) $id => true])
+            ->all();
     }
 
     /**

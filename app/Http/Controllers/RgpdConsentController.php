@@ -12,6 +12,7 @@ use App\Services\EmailNotificationService;
 use App\Services\FundingDocumentRequestService;
 use App\Services\RgpdCancellationNotifier;
 use App\Services\RgpdConsentWithdrawalService;
+use App\Services\RgpdWithdrawalCode;
 use App\Support\ConsentDocumentScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,16 +22,25 @@ use Inertia\Response;
 
 class RgpdConsentController extends Controller
 {
+    /** LF-100642: o contacto da equipa nas mensagens do código de retirada. */
+    private const WITHDRAWAL_HELP = 'Se precisar de ajuda, escreva para financiamento@lfimovida.pt.';
+
     /**
      * LF-100480: um token substituído (pedido reenviado, email do titular
      * alterado) deixa de responder — 404, como um token que nunca existiu. Antes
      * o link antigo continuava a mostrar o formulário vivo. Só se substituem
-     * pedidos por assinar nem recusar, por isso nenhum consentimento já dado
-     * (e a sua retirada) fica inalcançável.
+     * pedidos por assinar nem recusar. LF-100646: corrigido o email, o token de
+     * um consentimento assinado roda, e a confirmação leva o link novo ao
+     * endereço novo; se não sair, a equipa é avisada. A retirada nunca fica sem
+     * caminho: o link antigo é que deixa de valer.
      */
-    private function consentForToken(string $token, array $with = []): ProposalRgpdConsent
+    private function consentForToken(string $token, array $with = [], bool $lock = false): ProposalRgpdConsent
     {
-        $consent = ProposalRgpdConsent::with($with)->where('token', $token)->firstOrFail();
+        $query = ProposalRgpdConsent::with($with)->where('token', $token);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+        $consent = $query->firstOrFail();
         abort_if($consent->superseded_at !== null && $consent->signed_at === null, 404);
 
         return $consent;
@@ -39,6 +49,9 @@ class RgpdConsentController extends Controller
     public function show(string $token): Response
     {
         $consent = $this->consentForToken($token, ['accountHolder']);
+        // LF-100646: a página mostra o endereço actual. Só nesta resposta; a coluna
+        // fica como prova do que foi assinado.
+        $consent->client_email = $consent->currentEmail();
 
         // Already-funded proposals can't be retired under RGPD because legal
         // retention duties (AML 7y, fiscal 10y) take precedence over Art. 17.
@@ -79,20 +92,35 @@ class RgpdConsentController extends Controller
         };
 
         $holder = $consent->accountHolder;
+        $showsClientData = in_array($state, ['pending', 'accepted'], true);
 
         return Inertia::render('Public/RgpdConsent', [
             'state' => $state,
             'token' => $consent->token,
-            'clientName' => $consent->client_name,
+            'clientName' => $showsClientData ? $consent->client_name : null,
             // Editable identity fields the holder confirms before consenting.
             // Pre-filled with the consultant's input (holder record); the
             // consent snapshot wins once the holder has saved corrections.
-            'clientData' => [
+            //
+            // LF-100642: os dados só viajam quando a página os mostra, e o NIF
+            // completo só enquanto o titular o confirma para assinar. No recibo
+            // basta o NIF mascarado.
+            // LF-100646 (adv-2 + LOW-3 t41): uma recusa/retirada não é rodada
+            // quando o email muda, por isso o link antigo continua a abrir. Uma
+            // recusada nunca chega a 'pending'/'accepted', logo esta regra já
+            // não leva os dados nem o endereço corrigido nesses links.
+            'clientData' => $showsClientData ? [
                 'name'  => $consent->client_name ?? $holder?->name ?? '',
                 'email' => $consent->client_email ?? $holder?->email ?? '',
-                'nif'   => $consent->client_nif ?? $holder?->nif ?? '',
+                'nif'   => $state === 'pending'
+                    ? ($consent->client_nif ?? $holder?->nif ?? '')
+                    : RgpdWithdrawalCode::maskNif($consent->client_nif ?? $holder?->nif),
                 'phone' => $consent->client_phone ?? $holder?->phone_number ?? '',
-            ],
+            ] : null,
+            // LF-100642: como se confirma a retirada nos estados que a oferecem.
+            'withdrawalConfirmation' => in_array($state, ['accepted', 'withdrawal_blocked'], true)
+                ? RgpdWithdrawalCode::pageProps($consent, $this->withdrawalCodeAddress($consent))
+                : null,
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
             'withdrawnAt' => ($wiped || $withdrewAfterSigning) ? RgpdConsentWithdrawalService::withdrawnAt($consent)?->toIso8601String() : null,
@@ -138,6 +166,45 @@ class RgpdConsentController extends Controller
                 'offered' => (bool) $holder?->first_holder,
             ],
         ]);
+    }
+
+    /**
+     * LF-100642: envia ao titular o código que confirma a retirada. Só onde a
+     * página oferece a retirada. Um envio falhado pede para tentar mais tarde;
+     * não abre o recurso ao NIF.
+     */
+    public function sendWithdrawalCode(string $token)
+    {
+        $consent = $this->consentForToken($token, ['accountHolder']);
+        abort_unless(
+            $consent->isSigned() && ! $consent->isRejected()
+                && ! RgpdConsentWithdrawalService::isAnonymised($consent)
+                && ! RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id)
+                && RgpdConsentWithdrawalService::partialWithdrawnAt($consent) === null,
+            404
+        );
+
+        $error = RgpdWithdrawalCode::send(
+            $consent,
+            $this->withdrawalCodeAddress($consent),
+            $consent->proposal,
+            $consent->client_name,
+            false,
+            self::WITHDRAWAL_HELP,
+        );
+
+        return $error !== null
+            ? back()->withErrors(['code' => $error])
+            : redirect()->route('public.rgpd.show', ['token' => $consent->token]);
+    }
+
+    /**
+     * LF-100642: o endereço atual do titular, que a equipa pode ter corrigido
+     * depois da assinatura; o da assinatura só na falta dele.
+     */
+    private function withdrawalCodeAddress(ProposalRgpdConsent $consent): ?string
+    {
+        return $consent->accountHolder?->email ?: $consent->client_email;
     }
 
     public function accept(Request $request, string $token)
@@ -207,57 +274,69 @@ class RgpdConsentController extends Controller
             // distinct from the pre-feature `null` ("never asked").
             $marketingConsent = $request->boolean('marketing_consent');
 
-            // LF-1494: freeze the company the partner signed for, so the proof
-            // that goes to the banks does not change when the process is edited.
-            $company = \App\Models\ProposalRgpdConsent::companyFor($consent->proposal);
-
-            $consent->update([
-                'company_name'         => $company['name'] ?? null,
-                'company_nif'          => $company['nif'] ?? null,
-                'company_email'        => $company['email'] ?? null,
-                'client_name'          => $validated['name'],
-                'client_email'         => $validated['email'],
-                'client_nif'           => $validated['nif'],
-                'client_phone'         => $validated['phone'],
-                'signed_at'            => now(),
-                'signed_ip'            => $request->ip(),
-                'signed_user_agent'    => substr((string) $request->userAgent(), 0, 255),
-                'marketing_consent'    => $marketingConsent,
-                'marketing_consent_at' => now(),
-            ]);
-
-            // Propagate the holder-confirmed data back to the account holder so
-            // the rest of the funding process (emails, document requests, staff
-            // views) uses the corrected/completed values rather than what the
-            // consultant originally typed.
-            if ($holder = $consent->accountHolder) {
-                $holder->name         = $validated['name'];
-                $holder->email        = $validated['email'];
-                $holder->phone_number = $validated['phone'];
-                $holder->nif          = $validated['nif'];
-
-                // WhatsApp consent, given (or withdrawn) by the titular himself
-                // on this page — LF-152.
-                //
-                // Only ever acted on when the field is actually PRESENT: absent
-                // has to mean "leave alone", never "withdraw". See the validation
-                // note above for why that distinction is load-bearing here and
-                // not for marketing_consent.
-                //
-                // Deliberately AFTER the phone write: the authorisation then
-                // applies to the number the client has just confirmed, which is
-                // the number the channel will actually message.
-                if (array_key_exists('whatsapp_opt_in', $validated)) {
-                    $holder->recordWhatsAppOptIn(
-                        (bool) $validated['whatsapp_opt_in'],
-                        AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
-                        AccountHolder::WHATSAPP_CONSENT_TEXT,
-                        null,
-                        $request->ip(),
-                    );
+            $accepted = DB::transaction(function () use (&$consent, $token, $validated, $request, $marketingConsent) {
+                Proposal::whereKey($consent->proposal_id)->lockForUpdate()->firstOrFail();
+                $consent = $this->consentForToken($token, ['accountHolder'], true);
+                abort_if($consent->proposal?->rgpdWithdrawn(), 404);
+                if (! $consent->isPending()) {
+                    return false;
                 }
+                // LF-1494: freeze the company the partner signed for, so the proof
+                // that goes to the banks does not change when the process is edited.
+                $company = \App\Models\ProposalRgpdConsent::companyFor($consent->proposal);
 
-                $holder->save();
+                $consent->update([
+                    'company_name'         => $company['name'] ?? null,
+                    'company_nif'          => $company['nif'] ?? null,
+                    'company_email'        => $company['email'] ?? null,
+                    'client_name'          => $validated['name'],
+                    'client_email'         => $validated['email'],
+                    'client_nif'           => $validated['nif'],
+                    'client_phone'         => $validated['phone'],
+                    'signed_at'            => now(),
+                    'signed_ip'            => $request->ip(),
+                    'signed_user_agent'    => substr((string) $request->userAgent(), 0, 255),
+                    'marketing_consent'    => $marketingConsent,
+                    'marketing_consent_at' => now(),
+                ]);
+
+                // Propagate the holder-confirmed data back to the account holder so
+                // the rest of the funding process (emails, document requests, staff
+                // views) uses the corrected/completed values rather than what the
+                // consultant originally typed.
+                if ($holder = AccountHolder::whereKey($consent->account_holder_id)->lockForUpdate()->first()) {
+                    $holder->name         = $validated['name'];
+                    $holder->email        = $validated['email'];
+                    $holder->phone_number = $validated['phone'];
+                    $holder->nif          = $validated['nif'];
+
+                    // WhatsApp consent, given (or withdrawn) by the titular himself
+                    // on this page — LF-152.
+                    //
+                    // Only ever acted on when the field is actually PRESENT: absent
+                    // has to mean "leave alone", never "withdraw". See the validation
+                    // note above for why that distinction is load-bearing here and
+                    // not for marketing_consent.
+                    //
+                    // Deliberately AFTER the phone write: the authorisation then
+                    // applies to the number the client has just confirmed, which is
+                    // the number the channel will actually message.
+                    if (array_key_exists('whatsapp_opt_in', $validated)) {
+                        $holder->recordWhatsAppOptIn(
+                            (bool) $validated['whatsapp_opt_in'],
+                            AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE,
+                            AccountHolder::WHATSAPP_CONSENT_TEXT,
+                            null,
+                            $request->ip(),
+                        );
+                    }
+
+                    $holder->save();
+                }
+                return true;
+            });
+            if (! $accepted) {
+                return redirect()->route('public.rgpd.show', ['token' => $consent->token]);
             }
 
             // The marketing answer reaches the OPERATIONAL register too (LF-100128).
@@ -320,62 +399,10 @@ class RgpdConsentController extends Controller
                 }
             }
 
-            // Send the individual confirmation email to the holder that just signed,
-            // serving both as UX feedback and as RGPD evidence (Art. 7.1).
-            try {
-                $proposal = $consent->proposal;
-                $proposal?->loadProposalDetails();
-                $details = $proposal?->proposalDetails;
-                $pendingCount = $proposal
-                    ? $proposal->proposalRgpdConsents()
-                        ->whereNull('signed_at')->whereNull('rejected_at')->whereNull('superseded_at')
-                        ->count()
-                    : 0;
-
-                EmailNotificationService::send(
-                    'rgpd_consent_confirmed',
-                    [
-                        'client_name'           => $consent->client_name,
-                        'client_email'          => $consent->client_email,
-                        'client_nif'            => $consent->client_nif,
-                        'client_phone'          => $consent->client_phone,
-                        'signed_at_formatted'   => optional($consent->fresh()->signed_at)->format('d-m-Y H:i:s'),
-                        'proposal_id'           => $consent->proposal_id,
-                        'proposal_number'       => $proposal?->number,
-                        'financing_type'        => $details?->financing_type,
-                        // Lets the template tailor the "next step" copy: if other
-                        // holders still need to sign, we say so; if it was the
-                        // last signature, we hint the docs request is coming.
-                        'remaining_signatures'  => $pendingCount,
-                        'rgpd_withdraw_url'     => route('public.rgpd.show', ['token' => $consent->token]),
-                        // O âmbito consentido, agora preenchido, e a resposta que
-                        // o cliente deu à caixa de marketing — até aqui só o
-                        // gestor a via, na prova (LF-225).
-                        'marketing_consent'     => $consent->fresh()->marketing_consent,
-                        // A saída, a um clique, para quem autorizou as comunicações
-                        // de marketing — e a rede de segurança para o caso de alguém
-                        // ter escrito na página o endereço de outra pessoa.
-                        'marketing_unsubscribe_url' => ($marketingRow && !empty($marketingRow->unsubscribe_token))
-                            ? $marketingRow->unsubscribeUrl()
-                            : null,
-                        'scope_documents'       => \App\Support\ConsentDocumentScope::forProposal($proposal),
-                        // Este email sai DEPOIS da assinatura: «depois de autorizares»
-                        // já não se aplica.
-                        'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
-                        // LF-1494: the company signed for, and no «pedido de
-                        // documentos em breve» while that type's list is paused.
-                        'company'               => \App\Models\ProposalRgpdConsent::companyFor($proposal, $consent->fresh()),
-                        'documents_paused'      => \App\Support\FundingDocumentsMode::paused($details?->financing_type),
-                    ],
-                    $proposal,
-                    $consent->client_email
-                );
-            } catch (\Throwable $e) {
-                Log::warning('Failed to send rgpd_consent_confirmed', [
-                    'consent_id' => $consent->id,
-                    'error'      => $e->getMessage(),
-                ]);
-            }
+            // Send the individual confirmation email to the holder that just signed.
+            $consent->sendConfirmedEmail(
+                ($marketingRow && !empty($marketingRow->unsubscribe_token)) ? $marketingRow->unsubscribeUrl() : null
+            );
 
             // Only advance the funnel when EVERY titular has a signed, live
             // consent. With multiple holders, the slowest one gates the
@@ -451,13 +478,43 @@ class RgpdConsentController extends Controller
         // handles document purge + PII anonymisation + staff notifications.
         // Pre-acceptance refusal keeps the original (lighter) path below.
         if ($consent->isSigned()) {
-            $validated = $request->validate([
-                'nif' => ['required', 'string'],
-            ], [
-                'nif.required' => 'Indica o NIF do titular para confirmares a retirada.',
-            ]);
+            // LF-100642: uma retirada já registada não pede confirmação nenhuma.
+            // Nas outras, o código de uso único enviado ao titular; o NIF só onde
+            // o código não pode chegar (RgpdWithdrawalCode::method).
+            $alreadyWithdrawn = $consent->isRejected()
+                || RgpdConsentWithdrawalService::isAnonymised($consent)
+                || RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id);
+            $address = $this->withdrawalCodeAddress($consent);
+            // LF-100646: o token relido antes da confirmação. A rotação mantém a
+            // linha, e o código vai pela linha e pelo endereço: um pedido lido antes
+            // da correção gastava o código que o titular recebeu no endereço novo.
+            abort_unless(hash_equals((string) ProposalRgpdConsent::whereKey($consent->id)->value('token'), $token), 404);
 
-            $result = RgpdConsentWithdrawalService::withdraw($consent, $validated['nif'], $request);
+            // LF-100646: os dois caminhos levam o token do link, para a retirada
+            // falhar (404) se uma correção de email o rodar a meio do pedido.
+            if ($alreadyWithdrawn) {
+                // Sem confirmação não se chama o serviço: num processo financiado
+                // ele registaria a retirada parcial. Só se diz o que já está registado.
+                $result = RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id)
+                    ? RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE
+                    : RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN;
+            } elseif (RgpdWithdrawalCode::method($address) === RgpdWithdrawalCode::METHOD_CODE) {
+                $validated = $request->validate(['code' => ['required', 'string']], ['code.required' => RgpdWithdrawalCode::CODE_REQUIRED_MESSAGE]);
+
+                if (($codeError = RgpdWithdrawalCode::verify($consent, $address, $validated['code'], self::WITHDRAWAL_HELP)) !== null) {
+                    return back()->withErrors(['code' => $codeError]);
+                }
+
+                $result = RgpdConsentWithdrawalService::withdrawConfirmed($consent, $request, $token);
+            } else {
+                $validated = $request->validate([
+                    'nif' => ['required', 'string'],
+                ], [
+                    'nif.required' => 'Indica o NIF do titular para confirmares a retirada.',
+                ]);
+
+                $result = RgpdConsentWithdrawalService::withdraw($consent, $validated['nif'], $request, $token);
+            }
 
             return match ($result) {
                 RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE,
@@ -502,9 +559,14 @@ class RgpdConsentController extends Controller
             // um cancelamento que feche entre a leitura de cima e a escrita não
             // pode ser pisado por uma cópia antiga.
             $alreadyClosed = false;
+            $recorded = false;
 
-            DB::transaction(function () use ($consent, $request, $rejectedStatusId, $isLateAddition, &$alreadyClosed, &$stageBeforeCancellation) {
+            DB::transaction(function () use (&$consent, $token, $request, $rejectedStatusId, $isLateAddition, &$alreadyClosed, &$stageBeforeCancellation, &$recorded) {
                 $lockedStage = Proposal::whereKey($consent->proposal_id)->lockForUpdate()->value('stage');
+                $consent = $this->consentForToken($token, [], true);
+                if (! $consent->isPending()) {
+                    return;
+                }
                 if ($lockedStage !== null) {
                     $stageBeforeCancellation = $lockedStage;
                     $alreadyClosed = in_array($lockedStage, Proposal::COMPLETED_STAGES, true);
@@ -515,6 +577,7 @@ class RgpdConsentController extends Controller
                     'rejected_ip'         => $request->ip(),
                     'rejected_user_agent' => substr((string) $request->userAgent(), 0, 255),
                 ]);
+                $recorded = true;
 
                 $proposal = $consent->proposal;
                 if (!$proposal) {
@@ -560,7 +623,7 @@ class RgpdConsentController extends Controller
                 }
             });
 
-            if ($alreadyClosed) {
+            if (! $recorded || $alreadyClosed) {
                 return redirect()->route('public.rgpd.show', ['token' => $consent->token]);
             }
 
@@ -625,12 +688,13 @@ class RgpdConsentController extends Controller
                     ->whereNotNull('signed_at')
                     ->whereNull('rejected_at')
                     ->whereNull('superseded_at')
-                    ->get(['client_email', 'client_name']);
+                    ->get(['account_holder_id', 'client_email', 'client_name']);
 
                 if ($signed->isNotEmpty()) {
                     RgpdCancellationNotifier::notify(
                         $consent->proposal,
-                        $signed->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])->all(),
+                        // LF-100646: o endereço actual; o do consentimento fica como prova.
+                        $signed->map(fn ($c) => ['email' => $c->currentEmail(), 'name' => $c->client_name])->all(),
                         $stageBeforeCancellation
                     );
                 }
@@ -680,17 +744,19 @@ class RgpdConsentController extends Controller
             // One transaction with the holder row locked: a double click (two
             // requests with the same value) reads the second before-value after
             // the first has committed, so it writes no second line.
-            DB::transaction(function () use ($consent, $validated, $request) {
+            DB::transaction(function () use (&$consent, $token, $validated, $request) {
                 // LF-100724 — a linha do PROCESSO primeiro, como a retirada
                 // (RgpdConsentWithdrawalService). A verificação lá de cima corre
                 // fora de qualquer bloqueio: uma retirada que acabasse entre ela e
                 // esta escrita via o opt-in e o IP voltarem depois do expurgo.
-                $proposal = $consent->proposal_id
-                    ? \App\Models\Proposal::whereKey($consent->proposal_id)->lockForUpdate()->first()
-                    : null;
-                if ($validated['whatsapp_opt_in'] && $proposal?->rgpdWithdrawn()) {
-                    abort(404);
+                // LF-100646 — e o consentimento relido já com o bloqueio: um link
+                // rodado entretanto deixa de valer.
+                if ($consent->proposal_id) {
+                    Proposal::whereKey($consent->proposal_id)->lockForUpdate()->first();
                 }
+                $consent = $this->consentForToken($token, ['accountHolder'], true);
+                abort_unless($consent->isSigned(), 404);
+                abort_if($validated['whatsapp_opt_in'] && $consent->proposal?->rgpdWithdrawn(), 404);
                 $holder = AccountHolder::whereKey($consent->account_holder_id)->lockForUpdate()->first();
                 if (! $holder) {
                     return;

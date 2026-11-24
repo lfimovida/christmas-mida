@@ -213,7 +213,7 @@ class WhatsAppMediaService
      */
     public static function dueForRetry(int $limit = 50)
     {
-        return WhatsAppMessage::where('media_status', self::STATUS_PENDING)
+        return WhatsAppMessage::allSectors()->where('media_status', self::STATUS_PENDING)
             ->whereNotNull('proposal_id')
             // Só o que claim() aceita: uma linha que já gastou as tentativas e
             // ficou presa (processo morto a meio da última) é de
@@ -232,7 +232,7 @@ class WhatsAppMediaService
      */
     public static function finishAbandoned(): int
     {
-        $rows = WhatsAppMessage::where('media_status', self::STATUS_PENDING)
+        $rows = WhatsAppMessage::allSectors()->where('media_status', self::STATUS_PENDING)
             ->where('media_attempts', '>=', self::MAX_ATTEMPTS)
             ->where(fn ($q) => $q->whereNull('media_next_attempt_at')->orWhere('media_next_attempt_at', '<=', now()))
             ->get();
@@ -259,7 +259,7 @@ class WhatsAppMediaService
                 return;
             }
 
-            $message = WhatsAppMessage::find($messageId);
+            $message = WhatsAppMessage::allSectors()->find($messageId);
             if (! $message || ! $message->proposal_id || ! self::validMediaId($message->media_id)) {
                 if ($message) {
                     self::finishFailed($message, 'invalid_media_id');
@@ -272,7 +272,7 @@ class WhatsAppMediaService
             // linha fica como a retirada a teria deixado, e não volta a tentar.
             $stage = Proposal::whereKey($message->proposal_id)->value('stage');
             if ($stage === null || $stage === 'Recusado RGPD') {
-                WhatsAppMessage::whereKey($message->id)->update(self::PURGED_COLUMNS + ['updated_at' => now()]);
+                WhatsAppMessage::allSectors()->whereKey($message->id)->update(self::PURGED_COLUMNS + ['updated_at' => now()]);
 
                 return;
             }
@@ -283,7 +283,7 @@ class WhatsAppMediaService
                 'message_id' => $messageId,
                 'error'      => $e->getMessage(),
             ]);
-            $message = WhatsAppMessage::find($messageId);
+            $message = WhatsAppMessage::allSectors()->find($messageId);
             if ($message && $message->media_status === self::STATUS_PENDING) {
                 self::retryLater($message, 'exception');
             }
@@ -298,7 +298,7 @@ class WhatsAppMediaService
      */
     private static function claim(int $messageId): bool
     {
-        return WhatsAppMessage::whereKey($messageId)
+        return WhatsAppMessage::allSectors()->whereKey($messageId)
             ->where('media_status', self::STATUS_PENDING)
             ->where('media_attempts', '<', self::MAX_ATTEMPTS)
             // A 1.ª tentativa (a do webhook) não espera pela hora marcada: essa
@@ -432,7 +432,7 @@ class WhatsAppMediaService
         try {
             $stored = DB::transaction(function () use ($message, $tmp, $mime, $size, $sha, $path, $disk, &$written) {
                 $stage = Proposal::whereKey($message->proposal_id)->lockForUpdate()->value('stage');
-                $fresh = WhatsAppMessage::whereKey($message->id)->lockForUpdate()->first();
+                $fresh = WhatsAppMessage::allSectors()->whereKey($message->id)->lockForUpdate()->first();
 
                 if ($stage === null || $stage === 'Recusado RGPD' || ! $fresh || $fresh->media_status !== self::STATUS_PENDING) {
                     return false;
@@ -619,7 +619,7 @@ class WhatsAppMediaService
             return;
         }
 
-        WhatsAppMessage::whereKey($message->id)
+        WhatsAppMessage::allSectors()->whereKey($message->id)
             ->where('media_status', self::STATUS_PENDING)
             ->update([
                 'media_attempts'        => max(0, (int) $message->media_attempts - 1),
@@ -654,7 +654,7 @@ class WhatsAppMediaService
     private static function finishFailed(WhatsAppMessage $message, string $code): void
     {
         $caption = self::captionOf($message);
-        WhatsAppMessage::whereKey($message->id)
+        WhatsAppMessage::allSectors()->whereKey($message->id)
             ->where('media_status', self::STATUS_PENDING)
             ->update([
                 'media_status'          => self::STATUS_FAILED,
@@ -669,7 +669,7 @@ class WhatsAppMediaService
     private static function finishRefused(WhatsAppMessage $message, string $reason, string $mime): void
     {
         $caption = self::captionOf($message);
-        WhatsAppMessage::whereKey($message->id)
+        WhatsAppMessage::allSectors()->whereKey($message->id)
             ->where('media_status', self::STATUS_PENDING)
             ->update([
                 'media_status'          => self::STATUS_REFUSED,
@@ -966,6 +966,13 @@ class WhatsAppMediaService
         'media_id'              => null,
         'media_error'           => null,
         'media_next_attempt_at' => null,
+        // LF-1465 — o que o cliente disse, escrito: sai com a mensagem.
+        'transcription_status'  => null,
+        'transcription_attempt' => null,
+        'transcription_started_at' => null,
+        'transcription_error'   => null,
+        'transcription'         => null,
+        'transcribed_at'        => null,
     ];
 
     /**
@@ -977,7 +984,7 @@ class WhatsAppMediaService
     {
         $disk = Storage::disk(DocumentStorageService::DISK);
 
-        WhatsAppMessage::where('account_holder_id', $holderId)
+        WhatsAppMessage::allSectors()->where('account_holder_id', $holderId)
             ->whereNotNull('media_type')
             ->get()
             ->each(function (WhatsAppMessage $m) use ($disk) {
@@ -987,7 +994,7 @@ class WhatsAppMediaService
                 }
             });
 
-        WhatsAppMessage::where('account_holder_id', $holderId)
+        WhatsAppMessage::allSectors()->where('account_holder_id', $holderId)
             ->whereNotNull('media_type')
             ->update(self::PURGED_COLUMNS + ['updated_at' => now()]);
     }

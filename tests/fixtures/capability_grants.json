@@ -1,0 +1,704 @@
+{
+    "academia.avaliar": [
+        "AcademyDirector",
+        "CEO",
+        "SuperAdmin"
+    ],
+    "academia.contratos_formandos": [
+        "AcademyDirector",
+        "CEO",
+        "SuperAdmin"
+    ],
+    "academia.formador": [
+        "AcademyDirector",
+        "CEO",
+        "SuperAdmin",
+        "Trainer"
+    ],
+    "academia.formando": [
+        "Trainee"
+    ],
+    "academia.gerir": [
+        "AcademyDirector",
+        "CEO",
+        "SuperAdmin"
+    ],
+    "academia.ver": [
+        "AcademyDirector",
+        "AdministrativeCoordinator",
+        "CEO",
+        "Coordinator",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator",
+        "SuperAdmin"
+    ],
+    "academia.ver_videos": [
+        "AcademyDirector",
+        "AdministrativeCoordinator",
+        "CEO",
+        "Coordinator",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator",
+        "SuperAdmin",
+        "Trainee",
+        "Trainer"
+    ],
+    "admin.consentimentos_marketing": [
+        "CEO",
+        "MarketingDirector",
+        "SuperAdmin"
+    ],
+    "admin.conteudo_homepage": [
+        "CEO",
+        "MarketingDirector",
+        "SuperAdmin"
+    ],
+    "admin.definicoes_comissoes": [
+        "CEO",
+        "FinancialDirector",
+        "SuperAdmin"
+    ],
+    "admin.definicoes_gerais": [
+        "CEO",
+        "SuperAdmin"
+    ],
+    "admin.documentos": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "OperationsDirector",
+        "SuperAdmin"
+    ],
+    "admin.documentos_exigidos": [
+        "CEO",
+        "CreditManager",
+        "SuperAdmin"
+    ],
+    "admin.emails": [
+        "CEO",
+        "MarketingDirector",
+        "SuperAdmin"
+    ],
+    "admin.manual": [
+        "CEO",
+        "MarketingDirector",
+        "OperationsDirector",
+        "SuperAdmin"
+    ],
+    "admin.mida_fontes": [
+        "SuperAdmin"
+    ],
+    "admin.noticias": [
+        "CEO",
+        "MarketingDirector",
+        "OperationsDirector",
+        "SuperAdmin"
+    ],
+    "admin.simulador_credito": [
+        "CEO",
+        "SuperAdmin"
+    ],
+    "admin.vales": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "FinancialDirector",
+        "OperationsDirector",
+        "SuperAdmin"
+    ],
+    "apolices.em_risco": [
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "OperationsDirector",
+        "SuperAdmin",
+        "TeamDirector"
+    ],
+    "apolices.em_risco_ver_todas": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "bancos.gerir": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "CreditManager",
+        "CreditTeamManager"
+    ],
+    "bancos.gerir_empresa": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "CreditManager"
+    ],
+    "calendario.ver": [
+        "AcademyDirector",
+        "AdministrativeCoordinator",
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "CreditManager",
+        "CreditTeamManager",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "MarketingDirector",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "RealEstateAgent",
+        "RealEstateManager",
+        "SouthCoordinator",
+        "SuperAdmin",
+        "TeamDirector",
+        "Trainee",
+        "Trainer"
+    ],
+    "clientes.contactos_completos": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "FinancialDirector"
+    ],
+    "comissoes.a_guardar": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "comissoes.diagnostico": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "comissoes.em_atraso": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "comissoes.gerar": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "comissoes.pagar": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "comissoes.painel": [
+        "CEO",
+        "Coordinator",
+        "FinancialDirector",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "SouthCoordinator"
+    ],
+    "comissoes.rever_publicar": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "comissoes.ver_equipa": [
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "TeamDirector"
+    ],
+    "comissoes.ver_financeiro": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "comissoes.ver_proprias": [
+        "Consultant",
+        "Coordinator",
+        "CreditTeamManager",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "OperationsDirector",
+        "TeamDirector",
+        "Trainee"
+    ],
+    "contabilidade.pacote": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "contratos_consultores.gerir": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "FinancialDirector"
+    ],
+    "divida_cancelados.gerir": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "documentos.ver": [
+        "AcademyDirector",
+        "AdministrativeCoordinator",
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "CreditManager",
+        "CreditTeamManager",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "MarketingDirector",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "RealEstateAgent",
+        "RealEstateManager",
+        "SouthCoordinator",
+        "SuperAdmin",
+        "TeamDirector",
+        "Trainee",
+        "Trainer"
+    ],
+    "documentos_identificacao.ver_todos": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "CreditManager",
+        "FinancialDirector",
+        "SuperAdmin"
+    ],
+    "email_processos.usar": [
+        "CEO",
+        "SuperAdmin"
+    ],
+    "email_processos.ver_todos": [
+        "CEO",
+        "CreditManager"
+    ],
+    "financeira.escriturados": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "financeira.pdeads": [
+        "CEO",
+        "FinancialDirector",
+        "OperationsDirector"
+    ],
+    "imobiliario.agente_leads_editar": [
+        "RealEstateAgent"
+    ],
+    "imobiliario.agente_painel": [
+        "RealEstateAgent",
+        "RealEstateManager"
+    ],
+    "imobiliario.gerir": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "MarketingDirector",
+        "OperationsDirector",
+        "RealEstateAgent",
+        "RealEstateManager",
+        "SuperAdmin"
+    ],
+    "imobiliario.processos": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "OperationsDirector",
+        "RealEstateAgent",
+        "RealEstateManager",
+        "SuperAdmin",
+        "TeamDirector"
+    ],
+    "imobiliario.processos_fechar": [
+        "CEO",
+        "RealEstateManager",
+        "SuperAdmin"
+    ],
+    "imobiliario.processos_ver_todos": [
+        "CEO",
+        "FinancialDirector",
+        "OperationsDirector",
+        "RealEstateManager",
+        "SuperAdmin"
+    ],
+    "leads.administrar": [
+        "CEO",
+        "CreditManager"
+    ],
+    "leads.centro": [
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "OperationsDirector",
+        "SuperAdmin",
+        "TeamDirector"
+    ],
+    "leads.distribuir": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "Coordinator",
+        "CreditManager",
+        "FinancialDirector",
+        "MarketingDirector",
+        "NationalCoordinator",
+        "OperationsDirector"
+    ],
+    "leads.painel": [
+        "AcademyDirector",
+        "AdministrativeCoordinator",
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "CreditManager",
+        "CreditTeamManager",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "MarketingDirector",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "RealEstateAgent",
+        "RealEstateManager",
+        "SouthCoordinator",
+        "SuperAdmin",
+        "TeamDirector",
+        "Trainee",
+        "Trainer"
+    ],
+    "leads.ver_todas": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "Coordinator",
+        "CreditManager",
+        "FinancialDirector",
+        "MarketingDirector",
+        "NationalCoordinator",
+        "OperationsDirector"
+    ],
+    "marketing.estudio": [
+        "CEO",
+        "MarketingDirector",
+        "SuperAdmin"
+    ],
+    "mida.modo_deus": [
+        "CEO",
+        "SuperAdmin"
+    ],
+    "mida.reunioes": [
+        "CEO",
+        "SuperAdmin"
+    ],
+    "mida.reunioes_financeiro": [
+        "CEO",
+        "SuperAdmin"
+    ],
+    "mida.usar": [
+        "3D Designer",
+        "CEO",
+        "MarketingDirector",
+        "SuperAdmin"
+    ],
+    "organograma.mudar_supervisor": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "FinancialDirector",
+        "NationalCoordinator",
+        "OperationsDirector"
+    ],
+    "organograma.ver": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "MarketingDirector",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator",
+        "SuperAdmin",
+        "TeamDirector",
+        "Trainee"
+    ],
+    "pagamentos.consultores": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "FinancialDirector",
+        "SuperAdmin"
+    ],
+    "pagamentos.internos": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "FinancialDirector",
+        "SuperAdmin"
+    ],
+    "paineis.analise": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "OperationsDirector",
+        "SuperAdmin"
+    ],
+    "paineis.carteiras": [
+        "CEO",
+        "Coordinator",
+        "FinancialDirector",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "SouthCoordinator",
+        "SuperAdmin"
+    ],
+    "paineis.contratos": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "FinancialDirector",
+        "SuperAdmin"
+    ],
+    "paineis.credito": [
+        "CEO",
+        "CreditManager",
+        "OperationsDirector",
+        "SuperAdmin"
+    ],
+    "paineis.cs": [
+        "CEO",
+        "Coordinator",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator"
+    ],
+    "paineis.ddjs": [
+        "CEO",
+        "Coordinator",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator"
+    ],
+    "paineis.des": [
+        "CEO",
+        "Coordinator",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator"
+    ],
+    "paineis.despesas": [
+        "CEO",
+        "FinancialDirector",
+        "SuperAdmin"
+    ],
+    "paineis.equipa": [
+        "CEO",
+        "JuniorDistrictDirector",
+        "TeamDirector"
+    ],
+    "paineis.fecho": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "paineis.pagamentos": [
+        "CEO",
+        "FinancialDirector",
+        "SuperAdmin"
+    ],
+    "paineis.producao": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "Coordinator",
+        "FinancialDirector",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator",
+        "SuperAdmin"
+    ],
+    "paineis.total": [
+        "CEO",
+        "FinancialDirector",
+        "SuperAdmin"
+    ],
+    "pos_formacao.acompanhar": [
+        "AcademyDirector",
+        "CEO",
+        "Coordinator",
+        "JuniorDistrictDirector",
+        "NorthCoordinator",
+        "SouthCoordinator",
+        "SuperAdmin",
+        "TeamDirector"
+    ],
+    "pos_formacao.administrar": [
+        "AcademyDirector",
+        "CEO",
+        "SuperAdmin"
+    ],
+    "processos.apagar": [
+        "CEO",
+        "CreditManager"
+    ],
+    "processos.atribuir": [
+        "CEO",
+        "Coordinator",
+        "CreditManager",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "SouthCoordinator",
+        "TeamDirector"
+    ],
+    "processos.criar": [
+        "CEO",
+        "Coordinator",
+        "CreditManager",
+        "CreditTeamManager",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator",
+        "TeamDirector"
+    ],
+    "processos.debug_lembretes": [
+        "CEO",
+        "CreditManager",
+        "CreditTeamManager"
+    ],
+    "processos.mudar_gestora": [
+        "CEO",
+        "CreditManager",
+        "JuniorDistrictDirector"
+    ],
+    "processos.mudar_parceiro": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "CreditManager",
+        "CreditTeamManager",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator",
+        "TeamDirector",
+        "Trainee"
+    ],
+    "processos.ver": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "CreditManager",
+        "CreditTeamManager",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator",
+        "TeamDirector",
+        "Trainee"
+    ],
+    "processos.ver_todos": [
+        "CEO",
+        "CreditManager",
+        "FinancialDirector",
+        "OperationsDirector"
+    ],
+    "propostas.atribuir": [
+        "CEO",
+        "CreditManager",
+        "JuniorDistrictDirector",
+        "TeamDirector"
+    ],
+    "propostas.rever": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "CreditTeamManager",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "TeamDirector",
+        "Trainee"
+    ],
+    "ranking.ver": [
+        "AcademyDirector",
+        "AdministrativeCoordinator",
+        "CEO",
+        "Consultant",
+        "Coordinator",
+        "CreditManager",
+        "CreditTeamManager",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "MarketingDirector",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "RealEstateAgent",
+        "RealEstateManager",
+        "SouthCoordinator",
+        "SuperAdmin",
+        "TeamDirector",
+        "Trainee",
+        "Trainer"
+    ],
+    "recrutamento.decidir": [
+        "AcademyDirector",
+        "CEO",
+        "SuperAdmin"
+    ],
+    "recrutamento.ver": [
+        "AcademyDirector",
+        "AdministrativeCoordinator",
+        "CEO",
+        "Coordinator",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "NorthCoordinator",
+        "OperationsDirector",
+        "SouthCoordinator",
+        "SuperAdmin",
+        "TeamDirector"
+    ],
+    "rvs.sincronizar": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "salarios.gerir": [
+        "CEO",
+        "FinancialDirector"
+    ],
+    "sistema.registar_utilizador": [
+        "SuperAdmin"
+    ],
+    "staff.gerir": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "OperationsDirector",
+        "TeamDirector"
+    ],
+    "staff.registar": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "FinancialDirector",
+        "NationalCoordinator",
+        "OperationsDirector"
+    ],
+    "staff.ver": [
+        "AdministrativeCoordinator",
+        "CEO",
+        "CreditTeamManager",
+        "FinancialDirector",
+        "JuniorDistrictDirector",
+        "NationalCoordinator",
+        "OperationsDirector",
+        "TeamDirector"
+    ],
+    "tickets.gerir": [
+        "CEO",
+        "SuperAdmin"
+    ],
+    "whatsapp.por_associar": [
+        "CEO",
+        "CreditManager"
+    ]
+}

@@ -10,6 +10,7 @@ use App\Models\RealEstateRgpdConsent;
 use App\Models\MarketingConsent;
 use App\Services\EmailNotificationService;
 use App\Services\RgpdConsentWithdrawalService;
+use App\Services\RgpdWithdrawalCode;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -27,9 +28,15 @@ use Inertia\Response;
  */
 class RealEstateRgpdConsentController extends Controller
 {
+    /** LF-100642: o contacto nas mensagens do código de retirada. */
+    private const WITHDRAWAL_HELP = 'Se precisar de ajuda, contacte o consultor responsável ou escreva para geral@lfimovida.pt.';
+
     public function show(string $token): Response
     {
         $consent = RealEstateRgpdConsent::with('process.house')->where('token', $token)->firstOrFail();
+        // LF-100646: a página mostra o endereço actual. Só nesta resposta; a coluna
+        // fica como prova do que foi assinado.
+        $consent->client_email = $consent->process?->owner_email ?: $consent->client_email;
 
         // Um pedido substituído (o email do proprietário foi corrigido) está na
         // caixa de correio errada: nem formulário nem dados — lê-se como expirado.
@@ -47,19 +54,26 @@ class RealEstateRgpdConsentController extends Controller
         $process = $consent->process;
 
         // Os dados só viajam quando a página os mostra: o formulário (pendente,
-        // pré-preenchido como no crédito) e o recibo (assinado).
-        $clientData = $state === 'expired' ? null : [
+        // pré-preenchido como no crédito) e o recibo (assinado). LF-100642: no
+        // recibo o NIF vai mascarado.
+        $clientData = in_array($state, ['pending', 'accepted'], true) ? [
             'name' => $consent->client_name ?? $process?->owner_name ?? '',
             'email' => $consent->client_email ?? $process?->owner_email ?? '',
-            'nif' => $consent->client_nif ?? $process?->owner_nif ?? '',
+            'nif' => $state === 'pending'
+                ? ($consent->client_nif ?? $process?->owner_nif ?? '')
+                : RgpdWithdrawalCode::maskNif($consent->client_nif ?? $process?->owner_nif),
             'phone' => $consent->client_phone ?? $process?->owner_phone ?? '',
-        ];
+        ] : null;
 
         return Inertia::render('Public/RealEstateRgpdConsent', [
             'state' => $state,
             'token' => $consent->token,
-            'clientName' => $state === 'expired' ? null : $consent->client_name,
+            'clientName' => $clientData === null ? null : $consent->client_name,
             'clientData' => $clientData,
+            // LF-100642: como se confirma a retirada, no estado que a oferece.
+            'withdrawalConfirmation' => $state === 'accepted'
+                ? RgpdWithdrawalCode::pageProps($consent, $this->withdrawalCodeAddress($consent))
+                : null,
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
             'withdrawnAt' => $withdrawnAt?->toIso8601String(),
@@ -91,7 +105,13 @@ class RealEstateRgpdConsentController extends Controller
 
             $marketingConsent = $request->boolean('marketing_consent');
 
-            DB::transaction(function () use ($consent, $validated, $request, $marketingConsent) {
+            $accepted = DB::transaction(function () use (&$consent, $token, $validated, $request, $marketingConsent) {
+                RealEstateProcess::whereKey($consent->real_estate_process_id)->lockForUpdate()->firstOrFail();
+                $consent = RealEstateRgpdConsent::with('process')->where('token', $token)
+                    ->whereNull('superseded_at')->lockForUpdate()->firstOrFail();
+                if (! $consent->isPending()) {
+                    return false;
+                }
                 $consent->update([
                     'client_name' => $validated['name'],
                     'client_email' => $validated['email'],
@@ -123,7 +143,12 @@ class RealEstateRgpdConsentController extends Controller
                         'description' => 'O proprietário assinou o consentimento RGPD na página pública.',
                     ]);
                 }
+                return true;
             });
+
+            if (! $accepted) {
+                return redirect()->route('public.real-estate-rgpd.show', ['token' => $consent->token]);
+            }
 
             $consent->refresh();
             $process = $consent->process?->fresh(['house']);
@@ -143,19 +168,7 @@ class RealEstateRgpdConsentController extends Controller
                 }
             }
 
-            try {
-                EmailNotificationService::send('real_estate_rgpd_consent_confirmed', [
-                    'client_name' => $consent->client_name,
-                    'client_email' => $consent->client_email,
-                    'client_nif' => $consent->client_nif,
-                    'client_phone' => $consent->client_phone,
-                    'process_number' => $process?->number,
-                    'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
-                    'marketing_consent' => $consent->marketing_consent,
-                ], $process, $consent->client_email);
-            } catch (\Throwable $e) {
-                Log::warning('real_estate_rgpd_consent_confirmed não enviado', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
-            }
+            $consent->sendConfirmedEmail();
 
             // The consent is what lets us ask for the contract, so this is the
             // moment it can go out — after the confirmation above, so the owner
@@ -186,7 +199,13 @@ class RealEstateRgpdConsentController extends Controller
         $consent = RealEstateRgpdConsent::with('process')->where('token', $token)->firstOrFail();
 
         if ($consent->isPending()) {
-            DB::transaction(function () use ($consent, $request) {
+            $rejected = DB::transaction(function () use (&$consent, $token, $request) {
+                RealEstateProcess::whereKey($consent->real_estate_process_id)->lockForUpdate()->firstOrFail();
+                $consent = RealEstateRgpdConsent::with('process')->where('token', $token)
+                    ->whereNull('superseded_at')->lockForUpdate()->firstOrFail();
+                if (! $consent->isPending()) {
+                    return false;
+                }
                 $consent->update([
                     'rejected_at' => now(),
                     'rejected_ip' => $request->ip(),
@@ -208,9 +227,12 @@ class RealEstateRgpdConsentController extends Controller
                         'description' => 'O proprietário recusou explicitamente o RGPD na página pública.',
                     ]);
                 }
+                return true;
             });
 
-            $this->notifyConsultant($consent->process?->fresh(['house']), $consent->fresh(), true);
+            if ($rejected) {
+                $this->notifyConsultant($consent->process?->fresh(['house']), $consent->fresh(), true);
+            }
         }
 
         return redirect()->route('public.real-estate-rgpd.show', ['token' => $consent->token]);
@@ -224,28 +246,52 @@ class RealEstateRgpdConsentController extends Controller
      * rgpd_withdrawal_requests (the proof, and one row per consent: a repeat is
      * a no-op) and tells the consultant, who handles the erasure.
      *
-     * The NIF the owner signed with confirms it is him, the same check as the
-     * credit page. A wrong NIF and an unknown token answer the way they always
-     * did (an error on the field / 404), so the page reveals nothing new.
+     * LF-100642: a one-time code sent to the owner confirms it is him, the same
+     * check as the credit page; the NIF he signed with only where the code cannot
+     * reach him (RgpdWithdrawalCode::method). A wrong value and an unknown token
+     * answer the way they always did (an error on the field / 404), so the page
+     * reveals nothing new.
      */
     public function withdraw(Request $request, string $token)
     {
         $consent = RealEstateRgpdConsent::with('process')->where('token', $token)->firstOrFail();
         abort_unless($consent->isSigned() && ! $consent->isRejected() && $consent->superseded_at === null, 404);
 
-        $validated = $request->validate([
-            'nif' => ['required', 'string'],
-        ], [
-            'nif.required' => 'Indica o teu NIF para confirmares a retirada.',
-        ]);
-
-        $expected = preg_replace('/\D/', '', (string) $consent->client_nif);
-        $supplied = preg_replace('/\D/', '', (string) $validated['nif']);
-        if ($expected === '' || ! hash_equals($expected, $supplied)) {
-            return back()->withErrors(['nif' => 'NIF não confere com o titular deste consentimento.']);
+        // Uma retirada já registada não pede confirmação nenhuma.
+        if (self::withdrawnAt($consent) !== null) {
+            return redirect()->route('public.real-estate-rgpd.show', ['token' => $consent->token]);
         }
 
-        $created = DB::transaction(function () use ($consent): bool {
+        $address = $this->withdrawalCodeAddress($consent);
+        // LF-100646: o token relido antes da confirmação. A rotação mantém a
+        // linha, e o código vai pela linha e pelo endereço: um pedido lido antes
+        // da correção gastava o código que o proprietário recebeu no endereço novo.
+        abort_unless(hash_equals((string) RealEstateRgpdConsent::whereKey($consent->id)->value('token'), $token), 404);
+        if (RgpdWithdrawalCode::method($address) === RgpdWithdrawalCode::METHOD_CODE) {
+            $validated = $request->validate(['code' => ['required', 'string']], ['code.required' => RgpdWithdrawalCode::CODE_REQUIRED_MESSAGE]);
+
+            if (($codeError = RgpdWithdrawalCode::verify($consent, $address, $validated['code'], self::WITHDRAWAL_HELP)) !== null) {
+                return back()->withErrors(['code' => $codeError]);
+            }
+        } else {
+            $validated = $request->validate([
+                'nif' => ['required', 'string'],
+            ], [
+                'nif.required' => 'Indica o teu NIF para confirmares a retirada.',
+            ]);
+
+            $expected = preg_replace('/\D/', '', (string) $consent->client_nif);
+            $supplied = preg_replace('/\D/', '', (string) $validated['nif']);
+            if ($expected === '' || ! hash_equals($expected, $supplied)) {
+                return back()->withErrors(['nif' => 'NIF não confere com o titular deste consentimento.']);
+            }
+        }
+
+        $created = DB::transaction(function () use (&$consent, $token): bool {
+            RealEstateProcess::whereKey($consent->real_estate_process_id)->lockForUpdate()->firstOrFail();
+            $consent = RealEstateRgpdConsent::with('process')->where('token', $token)
+                ->whereNull('superseded_at')->lockForUpdate()->firstOrFail();
+            abort_unless($consent->isSigned() && ! $consent->isRejected(), 404);
             $process = $consent->process;
             $inserted = DB::table('rgpd_withdrawal_requests')->insertOrIgnore([
                 'kind' => RgpdConsentWithdrawalService::PARTIAL_KIND_REAL_ESTATE,
@@ -285,6 +331,38 @@ class RealEstateRgpdConsentController extends Controller
         }
 
         return redirect()->route('public.real-estate-rgpd.show', ['token' => $consent->token]);
+    }
+
+    /**
+     * LF-100642: envia ao proprietário o código que confirma a retirada. Um
+     * envio falhado pede para tentar mais tarde; não abre o recurso ao NIF.
+     */
+    public function sendWithdrawalCode(string $token)
+    {
+        $consent = RealEstateRgpdConsent::with('process')->where('token', $token)->firstOrFail();
+        abort_unless($consent->isSigned() && ! $consent->isRejected() && $consent->superseded_at === null && self::withdrawnAt($consent) === null, 404);
+
+        $error = RgpdWithdrawalCode::send(
+            $consent,
+            $this->withdrawalCodeAddress($consent),
+            $consent->process,
+            $consent->client_name,
+            true,
+            self::WITHDRAWAL_HELP,
+        );
+
+        return $error !== null
+            ? back()->withErrors(['code' => $error])
+            : redirect()->route('public.real-estate-rgpd.show', ['token' => $consent->token]);
+    }
+
+    /**
+     * LF-100642: o endereço atual do proprietário, que o consultor pode ter
+     * corrigido depois da assinatura; o da assinatura só na falta dele.
+     */
+    private function withdrawalCodeAddress(RealEstateRgpdConsent $consent): ?string
+    {
+        return $consent->process?->owner_email ?: $consent->client_email;
     }
 
     /** When the owner withdrew this consent after signing (LF-252), or null. */

@@ -182,6 +182,37 @@ class TeamCommissionsVisibilityTest extends TestCase
         }
     }
 
+    /** LF-100606: «pessoas» conta pessoas distintas, não linhas de comissão. */
+    public function test_a_person_with_two_rows_in_a_month_counts_once_in_people(): void
+    {
+        // Segunda linha de setembro para a mesma consultora (não devia haver, mas a tabela não o impede).
+        $this->commission($this->cA1, 2026, 9, 10.00, 'pending-payment');
+
+        $props = $this->props($this->actingAs($this->deA)->get(route('commissions.team')));
+
+        $this->assertSame(2, $props['totals']['by_month']['2026-09']['people']);
+        // Os valores continuam a somar as duas linhas.
+        $this->assertEquals(313.30, $props['totals']['by_month']['2026-09']['net_amount']);
+        $byId = collect($props['members'])->keyBy('id');
+        $this->assertEquals(111.10, $byId[$this->cA1->id]['months']['2026-09']['net_amount']);
+    }
+
+    /** LF-100606: a mesma pessoa em dois meses conta em «pessoas» nos dois meses. */
+    public function test_a_person_with_rows_in_two_months_counts_in_people_in_both(): void
+    {
+        GeneralSetting::publishCommissionMonth(2026, 8);
+        // Só a cA1 tem linha em agosto; em setembro continua com a sua linha de sempre.
+        $this->commission($this->cA1, 2026, 8, 50.00, 'paid');
+
+        $props = $this->props($this->actingAs($this->deA)->get(route('commissions.team')));
+
+        $this->assertSame(1, $props['totals']['by_month']['2026-08']['people']);
+        $this->assertSame(2, $props['totals']['by_month']['2026-09']['people']);
+        $byId = collect($props['members'])->keyBy('id');
+        $this->assertEquals(50.00, $byId[$this->cA1->id]['months']['2026-08']['net_amount']);
+        $this->assertEquals(101.10, $byId[$this->cA1->id]['months']['2026-09']['net_amount']);
+    }
+
     public function test_a_junior_district_director_sees_his_structures_entire(): void
     {
         $props = $this->props($this->actingAs($this->ddjA)->get(route('commissions.team')));

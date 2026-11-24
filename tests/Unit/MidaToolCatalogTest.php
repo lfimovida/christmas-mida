@@ -39,6 +39,20 @@ class MidaToolCatalogTest extends TestCase
             {
                 return collect(array_filter([$this->fakeRole]));
             }
+
+            // The same answer as getRoleNames(), so a gate written with
+            // hasRole()/hasAnyRole() is tested without the roles tables.
+            public function hasRole($roles, ?string $guard = null): bool
+            {
+                return $this->hasAnyRole($roles);
+            }
+
+            public function hasAnyRole(...$roles): bool
+            {
+                $wanted = collect($roles)->flatten()->map(fn ($r) => is_string($r) ? $r : ($r->name ?? null));
+
+                return $this->fakeRole !== null && $wanted->contains($this->fakeRole);
+            }
         };
 
         // Role catalogue cases assume that the corresponding insurance page
@@ -79,6 +93,69 @@ class MidaToolCatalogTest extends TestCase
         }
     }
 
+    /**
+     * LF-101007 (quality round 31, DEV 16/11): «taxa de juro média dos processos
+     * aprovados este mês» → the CEO got two processes approved in August called
+     * «aprovados este mês» and the mean of eleven bank offers as «a taxa média».
+     * list_processes has no date filter and get_fine_summary returns offers, not
+     * the contracted rate; the descriptions are the only place that is said.
+     */
+    public function test_process_list_and_fine_descriptions_say_what_they_cannot_answer(): void
+    {
+        $descriptions = [];
+        foreach ($this->registry()->definitionsForUser($this->fakeUser('CEO')) as $definition) {
+            $descriptions[$definition['function']['name']] = $definition['function']['description'];
+        }
+
+        $this->assertStringContainsString('não há filtro por data', $descriptions['list_processes']);
+        $this->assertStringContainsString('NÃO diga que os processos são desse período', $descriptions['list_processes']);
+        $this->assertStringContainsString('NÃO faça a média dos cenários', $descriptions['get_fine_summary']);
+        $this->assertStringContainsString('não a taxa contratada', $descriptions['get_fine_summary']);
+        // Merge-up with LF-1862: the rows now carry deed_date, so a deed period is answerable.
+        $this->assertStringContainsString('deed_date', $descriptions['list_processes']);
+        $this->assertStringContainsString('«escriturados este mês»', $descriptions['list_processes']);
+    }
+
+    /**
+     * LF-101011 (8/12 demo, DEV 16/11): «O que tenho para hoje?» listed the last
+     * ten notifications and ended with ten «MailboxNewEmailNotification» lines.
+     * The answer is the «Para hoje» bubble: same service, same people.
+     */
+    public function test_the_day_digest_is_offered_to_whoever_sees_the_bubble(): void
+    {
+        foreach (['CEO', 'Consultant', 'Trainee', 'CreditTeamManager', 'FinancialDirector'] as $role) {
+            $this->assertContains('get_day_digest', $this->toolNames($role), $role);
+        }
+        $this->assertNotContains('get_day_digest', $this->toolNames(\App\Support\VisualDesignerAccess::ROLE));
+
+        $description = collect($this->registry()->definitionsForUser($this->fakeUser('CEO')))
+            ->firstWhere('function.name', 'get_day_digest')['function']['description'];
+        $this->assertStringContainsString('«o que tenho para hoje?»', $description);
+        $this->assertStringContainsString('Use-a PRIMEIRO', $description);
+    }
+
+    public function test_the_day_digest_returns_the_bubble_lines_without_hosts_or_severity_codes(): void
+    {
+        $this->app->instance(\App\Services\MidaDigest\MidaDigestService::class, new class extends \App\Services\MidaDigest\MidaDigestService {
+            public function forUser(User $user): array
+            {
+                return [
+                    ['key' => 'overdue', 'text' => 'Tem 4 apólices com recibos em atraso.', 'url' => 'https://lf.example/lembretes/apolices-em-risco?card=overdue', 'severity' => 'warn'],
+                    ['key' => 'notifications', 'text' => 'Tem 12 notificações por ler.', 'url' => 'https://lf.example/notificacoes', 'severity' => 'info'],
+                ];
+            }
+        });
+
+        $result = $this->registry()->execute('get_day_digest', [], $this->fakeUser('CEO'));
+
+        $this->assertTrue($result['ok'], json_encode($result));
+        $content = json_decode($result['content'], true);
+        $this->assertSame(2, $content['returned']);
+        $this->assertSame(['text' => 'Tem 4 apólices com recibos em atraso.', 'url' => '/lembretes/apolices-em-risco', 'warning' => true], $content['items'][0]);
+        $this->assertSame('/notificacoes', $content['items'][1]['url']);
+        $this->assertStringNotContainsString('Notification', $result['content']);
+    }
+
     public function test_tool_names_are_unique_for_a_role(): void
     {
         $names = $this->toolNames('CEO');
@@ -109,7 +186,7 @@ class MidaToolCatalogTest extends TestCase
             'list_at_risk_policies', 'search_policy_holder', 'get_process_pipeline_counts',
             'get_process_documents_status', 'get_fine_summary', 'list_leads',
             'get_leads_pipeline_counts', 'list_team_members', 'get_production_summary',
-            'list_upcoming_trainings',
+            'list_upcoming_trainings', 'list_required_documents',
         ] as $tool) {
             $this->assertContains($tool, $names);
         }
@@ -141,6 +218,8 @@ class MidaToolCatalogTest extends TestCase
         $this->assertNotContains('get_process_pipeline_counts', $names);
         $this->assertNotContains('get_process_documents_status', $names);
         $this->assertNotContains('list_team_members', $names);
+        // LF-101033: the required-documents list follows the process screens.
+        $this->assertNotContains('list_required_documents', $names);
 
         // But the academy tools, which are what a trainee actually needs, are there.
         $this->assertContains('get_academy_progress', $names);
@@ -387,5 +466,56 @@ class MidaToolCatalogTest extends TestCase
 
         $this->assertFalse($result['ok']);
         $this->assertStringContainsString('desconhecida', $result['content']);
+    }
+
+    /** LF-101025 — the trainee's own Academy pages: «Os Meus Documentos», «Os Meus Testes», «O meu contrato». */
+    public function test_the_trainee_academy_reads_follow_the_trainee_pages(): void
+    {
+        foreach (['list_my_academy_documents', 'list_my_quizzes', 'get_my_consultant_contract'] as $tool) {
+            $this->assertContains($tool, $this->toolNames('Trainee'), "Trainee {$tool}");
+            $this->assertNotContains($tool, $this->registry()->availableWriteTools($this->fakeUser('Trainee')), "{$tool} only reads");
+            foreach (['CEO', 'CreditManager', 'AcademyDirector', 'Trainer', 'OperationsDirector'] as $role) {
+                $this->assertNotContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+        }
+        // Who was a trainee and was converted keeps reading the contract (the menu's
+        // rule, ConsultantContractAccess::allows: a contract on the account), nothing
+        // else of the trainee area; the same role never converted gets no contract.
+        foreach (\App\Models\AcademyTrainee::POST_TRAINEE_ROLES as $role) {
+            $converted = array_map(fn (array $d) => $d['function']['name'],
+                $this->registry()->definitionsForUser($this->fakeUser($role, ['academy_contract_id' => 1])));
+            $this->assertContains('get_my_consultant_contract', $converted, "converted {$role}");
+            $this->assertNotContains('list_my_quizzes', $converted, $role);
+            $this->assertNotContains('list_my_academy_documents', $converted, $role);
+            $this->assertNotContains('get_my_consultant_contract', $this->toolNames($role), "{$role} never converted");
+        }
+    }
+
+    /** LF-101025 — the trainer's home and the videos' Q&A page reach the routes' roles only. */
+    public function test_the_trainer_academy_reads_follow_the_trainer_routes(): void
+    {
+        foreach (['get_trainer_dashboard', 'list_video_questions'] as $tool) {
+            foreach (['Trainer', 'AcademyDirector', 'CEO', 'SuperAdmin'] as $role) {
+                $this->assertContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            foreach (['Trainee', 'Consultant', 'CreditManager', 'OperationsDirector'] as $role) {
+                $this->assertNotContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            $this->assertNotContains($tool, $this->registry()->availableWriteTools($this->fakeUser('Trainer')), "{$tool} only reads");
+        }
+    }
+
+    /** LF-101025 — the Academy management pages: the read group of routes/academy.php, nothing wider. */
+    public function test_the_academy_management_reads_follow_the_academy_routes(): void
+    {
+        foreach (['get_academy_overview', 'list_academy_classes', 'list_academy_trainees'] as $tool) {
+            foreach (['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'NorthCoordinator', 'AdministrativeCoordinator'] as $role) {
+                $this->assertContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            foreach (['Trainer', 'Trainee', 'Consultant', 'CreditManager', 'TeamDirector', 'FinancialDirector'] as $role) {
+                $this->assertNotContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            $this->assertNotContains($tool, $this->registry()->availableWriteTools($this->fakeUser('CEO')), "{$tool} only reads");
+        }
     }
 }

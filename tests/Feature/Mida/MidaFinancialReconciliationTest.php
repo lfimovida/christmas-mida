@@ -247,11 +247,12 @@ final class MidaFinancialReconciliationTest extends TestCase
 
     public function test_late_invoice_correction_triggers_confirmed_basis_separately_from_estimate(): void
     {
-        $this->import([$this->record(), $this->record('limit', ['external_id' => 'confirmed', 'payload' => ['threshold' => '11', 'basis' => 'invoiced']]),
-            $this->record('limit', ['external_id' => 'estimate', 'payload' => ['threshold' => '11', 'basis' => 'estimated']])]);
+        // 10 of 13 stays under the 80% early warning (LF-1922), so the estimate is still «below».
+        $this->import([$this->record(), $this->record('limit', ['external_id' => 'confirmed', 'payload' => ['threshold' => '13', 'basis' => 'invoiced']]),
+            $this->record('limit', ['external_id' => 'estimate', 'payload' => ['threshold' => '13', 'basis' => 'estimated']])]);
         $finance = new FinancialReconciliation;
         $this->assertSame(['below'], array_values(array_unique(array_column($finance->reconcile($this->local())['limits'], 'status'))));
-        $this->import([$this->record(changes: ['version' => 2, 'payload' => ['amount' => '12', 'complete' => true, 'reason' => 'late_usage']])]);
+        $this->import([$this->record(changes: ['version' => 2, 'payload' => ['amount' => '14', 'complete' => true, 'reason' => 'late_usage']])]);
         $after = $finance->reconcile($this->local());
         $byBasis = array_column($after['limits'], null, 'basis');
         $this->assertSame('exceeded', $byBasis['invoiced']['status']);
@@ -412,7 +413,7 @@ final class MidaFinancialReconciliationTest extends TestCase
     public function test_unmapped_account_invoices_cannot_trigger_a_limit_for_the_local_account(): void
     {
         $this->import([$this->record(), $this->record(changes: ['external_id' => 'foreign', 'account' => 'other-account', 'payload' => ['amount' => '100', 'complete' => true]]),
-            $this->record('limit', ['payload' => ['threshold' => '11', 'basis' => 'invoiced']])]);
+            $this->record('limit', ['payload' => ['threshold' => '13', 'basis' => 'invoiced']])]);
         $result = (new FinancialReconciliation)->reconcile($this->local());
         $this->assertSame('below', $result['limits'][0]['status']);
         $this->assertSame(0, Decimal::cmp('10', $result['limits'][0]['amount']));

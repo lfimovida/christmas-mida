@@ -8,7 +8,7 @@ import { handleToast } from "@/Components/toast";
 import { Head, Link, router } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { KIND_LABELS, eventTime, meetingDate, meetingEvents, meetingSpeakers, mergeEvents, nextTab, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
+import { KIND_LABELS, eventTime, meetingControls, meetingDate, meetingEvents, meetingSpeakers, mergeEvents, nextTab, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
 
 const TABS = [["ata", "Ata"], ["transcricao", "Transcrição"], ["consumos", "Consumos"]];
 
@@ -25,6 +25,9 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
     const [sayText, setSayText] = useState("");
     const [simulateText, setSimulateText] = useState("");
     const [busy, setBusy] = useState(false);
+    // LF-100740: paragem pedida depois do fim, nesta página (um `blocked` não muda de estado).
+    // Só com sucesso real: um erro do worker volta como redirect com flash.error (onSuccess no Inertia).
+    const [stopRequestedAfterEnd, setStopRequestedAfterEnd] = useState(false);
     const [tab, setTab] = useState(initialMeeting.minutes ? "ata" : "transcricao");
     const captureRequest = useRef(null);
     const lastId = useRef(initialEvents.length ? initialEvents[initialEvents.length - 1].id : 0);
@@ -56,7 +59,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
             stopped = true;
             clearInterval(timer);
         };
-    }, [meeting?.uuid, meeting?.is_finished, meeting?.has_minutes, meeting?.minutes_retry_pending, auth.user.id]);
+    }, [meeting?.uuid, meeting?.is_finished, meeting?.has_minutes, meeting?.minutes_retry_pending, meeting?.capture?.state, meeting?.capture?.reason, auth.user.id]);
 
     const showMore = async () => {
         setLoadingMore(true);
@@ -81,13 +84,14 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
         if (["start_capture", "stop_capture"].includes(action)) payload.retry_key = captureRequest.current;
         router.post(route("mida-meetings.action", meeting.uuid), payload, {
             preserveScroll: true,
-            onSuccess: () => onDone && onDone(),
+            onSuccess: (page) => onDone && onDone(page),
             onError: (errors) => handleToast({ message: errors.text || errors.action || "Não foi possível.", type: "error" }),
             onFinish: () => setBusy(false),
         });
     };
 
     const controlsDisabled = busy || meeting.is_finished || !workerConfigured;
+    const { live: showLiveControls, stopCaptureAfterEnd, stopCaptureUnreachable } = meetingControls(meeting);
     const capture = meeting.capture || { state: "blocked", provider_confirmed: false };
     const captureConfirmed = capture.state === "capturing" && capture.provider_confirmed === true;
     const captureLabel = { requested: "Verificação pedida", joining: "A entrar sem captação", awaiting_authorization: "A aguardar autorização", authorized: "Autorização verificada", starting: "A iniciar captação", capturing: captureConfirmed ? "Captação ativa e confirmada" : "Captação por confirmar", stopping: "A parar captação", stopped: "Captação parada", closed: "Captação encerrada", blocked: "Captação bloqueada ou por confirmar" }[capture.state] || "Captação não verificada";
@@ -102,7 +106,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
             <AuthenticatedLayout user={auth.user} news={false}>
                 <div className="py-10">
                     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-                        <Link href={route("mida-meetings.index")} className="text-sm font-semibold text-accent hover:underline">
+                        <Link href={route("mida-meetings.index")} className="inline-flex items-center min-h-11 sm:min-h-0 text-sm font-semibold text-accent-ink hover:underline">
                             ← Reuniões da Mida
                         </Link>
 
@@ -122,7 +126,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                         </div>
 
                         {meeting.status === "failed" && meeting.failure_reason && (
-                            <p className="mb-4 rounded-md bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800" role="status">
+                            <p className="mb-4 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-sm text-red-800" role="status">
                                 <span className="font-semibold">Porque falhou: </span>{meeting.failure_reason}
                             </p>
                         )}
@@ -143,6 +147,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     <textarea readOnly aria-label="Texto para aviso externo" className="mt-2 w-full rounded-lg border-neutral-300" value={meeting.information.external_notice} rows={4} />
                                 </>}
                             </div>}
+                            {showLiveControls ? (<>
                             <div className="mb-4 rounded-lg border border-neutral-200 px-3 py-2 text-sm" aria-label="Controlo de captação">
                                 <span className="font-semibold">Estado da captação: </span>{captureLabel}
                                 <p className="mt-1 text-neutral-600">Silenciar só suspende as respostas da MIDA; não para a recolha.</p>
@@ -224,11 +229,30 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     </PrimaryButton>
                                 </form>
                             </div>
+                            </>) : (
+                                <div className="rounded-lg border border-neutral-200 px-3 py-2 text-sm" aria-label="Reunião terminada">
+                                    <p>{meeting.status === "failed" ? "A reunião falhou" : "A reunião terminou"}: os comandos ao vivo já não estão disponíveis. Os detalhes da reunião continuam abaixo.</p>
+                                    {stopCaptureAfterEnd && (stopRequestedAfterEnd ? (
+                                        <p className="mt-2 text-neutral-600" role="status">Paragem pedida.</p>
+                                    ) : (
+                                        <div className="mt-2">
+                                            <p className="text-neutral-600">A captação pode ainda não ter parado: pode pedir a paragem.</p>
+                                            <DangerButton type="button" className="mt-2" disabled={busy || !workerConfigured}
+                                                onClick={() => { captureRequest.current ||= window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`; act("stop_capture", null, (page) => { if (!page?.props?.flash?.error) setStopRequestedAfterEnd(true); }); }}>
+                                                Parar captação
+                                            </DangerButton>
+                                        </div>
+                                    ))}
+                                    {stopCaptureUnreachable && (
+                                        <p className="mt-2 text-neutral-600" role="status">Não é possível interromper a captação nesta página porque a reunião já foi libertada pelo serviço. Se suspeitar que a gravação continua ativa, contacte o administrador.</p>
+                                    )}
+                                </div>
+                            )}
                         </section>
 
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
                             <section className="lg:col-span-2 bg-white rounded-lg shadow-sm p-5" aria-label="Detalhe da reunião">
-                                <div role="tablist" aria-label="Detalhe da reunião" className="flex gap-2 border-b border-gray-200 mb-4"
+                                <div role="tablist" aria-label="Detalhe da reunião" className="flex gap-2 border-b border-neutral-200 mb-4"
                                     onKeyDown={(e) => {
                                         const next = nextTab(TABS.map(([key]) => key), tab, e.key);
                                         if (!next) return;
@@ -239,7 +263,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     {TABS.map(([key, label]) => (
                                         <button key={key} id={`meeting-tab-${key}`} type="button" role="tab" aria-selected={tab === key} aria-controls={`meeting-panel-${key}`}
                                             tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}
-                                            className={`px-3 py-2 text-sm font-semibold -mb-px border-b-2 ${tab === key ? "border-accent text-primary" : "border-transparent text-gray-500 hover:text-primary"}`}>
+                                            className={`px-3 py-2 text-sm font-semibold -mb-px border-b-2 ${tab === key ? "border-accent text-primary" : "border-transparent text-neutral-600 hover:text-primary"}`}>
                                             {label}
                                         </button>
                                     ))}
@@ -342,7 +366,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                         {[["minutes", "Descarregar ata (PDF)"], ["transcript", "Descarregar transcrição (PDF)"], ["recording", "Descarregar gravação"]].map(([kind, label]) => (
                                             <li key={kind}>
                                                 {meeting.artifacts?.[kind] ? (
-                                                    <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, kind]) + (kind === "recording" ? "" : "?pdf=1")}>
+                                                    <a className="inline-flex items-center min-h-11 sm:min-h-0 text-accent-ink hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, kind]) + (kind === "recording" ? "" : "?pdf=1")}>
                                                         {label}
                                                     </a>
                                                 ) : (

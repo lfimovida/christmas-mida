@@ -146,7 +146,7 @@ export default function CitizenCardSuggestions({ state, onConfirm }) {
             {CC_OCR_FIELDS.map((field) => {
                 const suggestion = result.suggestions?.[field];
                 return <div key={field} className="mt-3">
-                    <label className="flex items-center gap-2 font-semibold">
+                    <label className="flex min-h-11 sm:min-h-0 items-center gap-2 font-semibold">
                         <input type="checkbox" checked={selected[field] === true} disabled={state.saving} onChange={(e) => setSelected((s) => ({ ...s, [field]: e.target.checked }))} className="accent-accent" />
                         Guardar {labels[field].toLowerCase()}
                     </label>

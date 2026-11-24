@@ -368,7 +368,8 @@ class AtRiskAlertService
         if (count($policies) === 1) {
             $p = $policies[0];
             if ($p['policy_id']) {
-                return route('proposal.review-policy', ['id' => $p['policy_id']], false);
+                // LF-100389 (tabs): «Recibos», with the MB references (Resumo when there are none).
+                return route('proposal.review-policy', ['id' => $p['policy_id'], 'tab' => 'recibos'], false);
             }
 
             return route('reminders.at-risk', ['search' => $p['policy_number']], false);

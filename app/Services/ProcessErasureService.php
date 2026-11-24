@@ -144,6 +144,10 @@ class ProcessErasureService
     {
         ProcessManagementController::purgeFines($proposalId, $collected['fine_paths']);
 
+        // LF-1661: os anexos do chat da Mida ligados a este processo saem no
+        // beginErasure() (MidaFragmentStore -> applyMidaPurgePlan), o mesmo
+        // caminho da retirada; uma segunda chamada aqui só escondia a primeira.
+
         foreach (['private', 'public'] as $diskName) {
             foreach (['proposals', 'bank-attachments', 'client-report-insurance'] as $root) {
                 self::deleteDirectory($diskName, $root.'/'.$proposalId, $proposalId);

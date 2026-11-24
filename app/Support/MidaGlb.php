@@ -9,11 +9,43 @@ class MidaGlb
     /** Teto do chunk JSON (os GLB atuais da Mida têm 146 KB e 279 KB). */
     public const MAX_JSON_BYTES = 4 * 1024 * 1024;
 
+    /**
+     * Teto do que a geometria meshopt ocupa depois de descomprimida no browser
+     * (a Mida_v02 da Ingruyd: ~29 MB). Sem teto, um GLB pequeno podia pedir GBs.
+     */
+    public const MAX_MESHOPT_DECODED_BYTES = 128 * 1024 * 1024;
+
     public const WARNING_NO_ANIMATIONS = 'Sem animações: a Mida fica parada.';
 
     public const WARNING_NO_SKIN = 'Sem esqueleto (skin): o corpo não se pode animar.';
 
     public const WARNING_NO_MOUTH = 'Sem morph de boca: sem lip-sync.';
+
+    public const WARNING_NO_BLINK = 'Sem piscar (blink, ou eyeBlinkLeft + eyeBlinkRight): a Mida não pisca os olhos.';
+
+    /** Same order as MOUTH_OPEN_CANDIDATES in the viewer (glbReport.js): the first one present drives the mouth. */
+    public const MOUTH_OPEN_CANDIDATES = ['viseme_aa', 'aa_02', 'aa_ah_ax_01', 'jawOpen'];
+
+    /** Azure Speech emits viseme ids 0..21; the viewer finds each morph by its `_NN` suffix. */
+    public const VISEME_COUNT = 22;
+
+    private const SLOT_LABELS = [
+        'baseColorTexture' => 'cor base',
+        'metallicRoughnessTexture' => 'metal/rugosidade',
+        'normalTexture' => 'normal',
+        'occlusionTexture' => 'oclusão',
+        'emissiveTexture' => 'emissão',
+    ];
+
+    /**
+     * Image types the viewer can decode (drei's useGLTF, no KTX2 transcoder configured).
+     * KTX2 later = configure the transcoder in the viewer, then add 'image/ktx2' here and
+     * 'KHR_texture_basisu' to TEXTURE_SOURCE_EXTENSIONS.
+     */
+    public const SUPPORTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+
+    /** Texture extensions whose `source` the viewer loads instead of the core `source`. */
+    public const TEXTURE_SOURCE_EXTENSIONS = ['EXT_texture_webp'];
 
     /**
      * Throws only for a file that is truly broken (not a GLB, unparseable,
@@ -33,8 +65,7 @@ class MidaGlb
      */
     public static function validate(string $path, string $slot): array
     {
-        $json = self::validateStructure($path);
-        $warnings = [];
+        [$json, $warnings] = self::validateStructure($path);
 
         $clips = array_filter(array_column($json['animations'] ?? [], 'name'), 'is_string');
         $required = $slot === 'bust' ? ['idle', 'speaking'] : ['stand', 'talk']; // 'full' and 'model'
@@ -48,23 +79,81 @@ class MidaGlb
             $warnings[] = self::WARNING_NO_SKIN;
         }
 
-        $morphs = [];
-        foreach ($json['meshes'] as $mesh) {
-            if (! is_array($mesh) || ! is_array($mesh['extras']['targetNames'] ?? null)) {
-                continue;
-            }
-            $morphs = array_merge($morphs, array_filter($mesh['extras']['targetNames'], 'is_string'));
+        $morphsByMesh = [];
+        foreach ($json['meshes'] as $meshIndex => $mesh) {
+            $names = is_array($mesh) && is_array($mesh['extras']['targetNames'] ?? null) ? $mesh['extras']['targetNames'] : [];
+            $morphsByMesh[$meshIndex] = array_values(array_filter($names, 'is_string'));
         }
-        if (! array_intersect(['viseme_aa', 'aa_02', 'aa_ah_ax_01', 'jawOpen'], $morphs)) {
-            $warnings[] = self::WARNING_NO_MOUTH;
+        $morphs = array_values(array_unique(array_merge([], ...array_values($morphsByMesh))));
+
+        // LF-101082: the same lip-sync ladder as the viewer: 22 visemes -> one mouth-open morph -> none.
+        $visemes = array_unique(array_filter(array_map([self::class, 'visemeId'], $morphs), fn ($id) => $id !== null));
+        $mouthFallback = current(array_intersect(self::MOUTH_OPEN_CANDIDATES, $morphs)) ?: null;
+        if (! $visemes) {
+            $warnings[] = $mouthFallback
+                ? "Sem os 22 visemas da Azure (sufixos _00 a _21): o lip-sync só abre a boca ({$mouthFallback})."
+                : self::WARNING_NO_MOUTH;
+        } elseif ($missing = array_values(array_diff(range(0, self::VISEME_COUNT - 1), $visemes))) {
+            $warnings[] = 'Faltam visemas '.implode(', ', array_map(fn ($id) => sprintf('_%02d', $id), $missing)).': nesses sons a boca não mexe.';
+        }
+
+        $hasBlink = in_array('blink', $morphs, true) || (in_array('eyeBlinkLeft', $morphs, true) && in_array('eyeBlinkRight', $morphs, true));
+        if (! $hasBlink) {
+            $warnings[] = in_array('eyeBlinkLeft', $morphs, true) || in_array('eyeBlinkRight', $morphs, true)
+                ? 'Piscar só com um olho: faltam eyeBlinkLeft ou eyeBlinkRight.'
+                : self::WARNING_NO_BLINK;
+        }
+
+        // Mouth open in the rest pose: a mouth morph with a non-zero default weight (mesh `weights`).
+        foreach ($json['meshes'] as $meshIndex => $mesh) {
+            $weights = is_array($mesh) && is_array($mesh['weights'] ?? null) ? $mesh['weights'] : [];
+            foreach ($morphsByMesh[$meshIndex] as $k => $name) {
+                $weight = $weights[$k] ?? 0;
+                if (self::isMouthMorph($name) && (is_int($weight) || is_float($weight)) && $weight != 0) {
+                    $warnings[] = 'No modelo parado a boca já está aberta: o morph «'.mb_substr($name, 0, 80)."» tem peso {$weight}. Ponha os pesos da boca a 0 antes de exportar.";
+                }
+            }
+        }
+
+        // A clip that animates the mouth morphs fights the lip-sync for the mouth while she speaks.
+        foreach ($json['animations'] ?? [] as $animation) {
+            foreach ($animation['channels'] as $channel) {
+                $mesh = ($channel['target']['path'] ?? null) === 'weights' && isset($channel['target']['node'])
+                    ? ($json['nodes'][$channel['target']['node']]['mesh'] ?? null) : null;
+                if (is_int($mesh) && array_filter($morphsByMesh[$mesh] ?? [], [self::class, 'isMouthMorph'])) {
+                    $name = is_string($animation['name'] ?? null) ? mb_substr($animation['name'], 0, 80) : '(sem nome)';
+                    $warnings[] = "A animação «{$name}» mexe na boca (morphs): durante a fala luta com o lip-sync.";
+                    break;
+                }
+            }
         }
 
         return $warnings;
     }
 
+    /** Viseme id (0..21) of a morph name by its `_NN` suffix, as the viewer resolves them. */
+    private static function visemeId(string $name): ?int
+    {
+        if (! preg_match('/_(\d{2})$/', $name, $m)) {
+            return null;
+        }
+        $id = (int) $m[1];
+
+        return $id < self::VISEME_COUNT ? $id : null;
+    }
+
+    private static function isMouthMorph(string $name): bool
+    {
+        return self::visemeId($name) !== null || in_array($name, self::MOUTH_OPEN_CANDIDATES, true) || preg_match('/^(mouth|jaw)/i', $name) === 1;
+    }
+
     public static function validateEnvironment(string $path): void
     {
-        $json = self::validateStructure($path);
+        [$json, $textureWarnings] = self::validateStructure($path);
+        // The environment stays strict: a missing image is refused (LF-101082 only relaxes the avatar).
+        if ($textureWarnings) {
+            throw new InvalidArgumentException($textureWarnings[0]);
+        }
         $scene = $json['scene'] ?? 0;
         $roots = is_int($scene) ? ($json['scenes'][$scene]['nodes'] ?? null) : null;
         if (! is_array($roots) || ! $roots) {
@@ -100,6 +189,7 @@ class MidaGlb
         }
     }
 
+    /** @return array{0: array, 1: list<string>} the JSON and the missing-texture warnings */
     private static function validateStructure(string $path): array
     {
         $size = filesize($path);
@@ -143,13 +233,13 @@ class MidaGlb
             }
             $binLength = unpack('V', substr($binHeader, 0, 4))[1];
             if ($binLength % 4 !== 0 || 28 + $jsonLength + $binLength !== $size
-                || count($json['buffers']) !== 1
-                || ! is_array($json['buffers'][0])
+                || ! is_array($json['buffers'][0] ?? null)
                 || ! is_int($json['buffers'][0]['byteLength'] ?? null)
                 || $json['buffers'][0]['byteLength'] < 0
                 || $json['buffers'][0]['byteLength'] > $binLength) {
                 throw new InvalidArgumentException('O comprimento dos dados GLB é inválido.');
             }
+            self::validateExtraBuffers($json);
         } finally {
             fclose($stream);
         }
@@ -167,12 +257,11 @@ class MidaGlb
             throw new InvalidArgumentException('O GLB não pode referenciar recursos externos.');
         }
 
-        self::validateSemantics($json);
-
-        return $json;
+        return [$json, self::validateSemantics($json)];
     }
 
-    private static function validateSemantics(array $json): void
+    /** @return list<string> missing-texture warnings */
+    private static function validateSemantics(array $json): array
     {
         $buffers = $json['buffers'];
         $bufferViews = $json['bufferViews'] ?? [];
@@ -180,6 +269,7 @@ class MidaGlb
         if (! is_array($bufferViews) || ! array_is_list($bufferViews) || ! is_array($accessors) || ! array_is_list($accessors)) {
             throw new InvalidArgumentException('Os dados binários do GLB são inválidos.');
         }
+        $meshoptDecoded = 0;
         foreach ($bufferViews as $index => $view) {
             if (! is_array($view) || ! self::validIndex($view['buffer'] ?? null, count($buffers))
                 || ! is_array($buffers[$view['buffer']] ?? null)
@@ -192,6 +282,15 @@ class MidaGlb
                 || $offset + $length > $buffers[$view['buffer']]['byteLength']) {
                 throw new InvalidArgumentException('Os limites de um bufferView são inválidos.');
             }
+            if (self::isMeshoptFallback($buffers[$view['buffer']]) || isset($view['extensions']['EXT_meshopt_compression'])) {
+                self::validateMeshoptView($view, $buffers);
+                // The viewer allocates every decoded view on its own: overlapping views
+                // on one fallback buffer each cost their full byteLength (t44 on #1660).
+                $meshoptDecoded += $view['byteLength'];
+            }
+        }
+        if ($meshoptDecoded > self::MAX_MESHOPT_DECODED_BYTES) {
+            throw new InvalidArgumentException('A geometria comprimida do GLB é demasiado grande depois de descomprimida.');
         }
         foreach ($accessors as $index => $accessor) {
             if (! is_array($accessor) || ! self::nonNegativeInt($accessor['count'] ?? null)
@@ -292,8 +391,116 @@ class MidaGlb
                         }
                     }
                 }
+                if (array_key_exists('material', $primitive) && ! self::validIndex($primitive['material'], count($json['materials'] ?? []))) {
+                    throw new InvalidArgumentException('Uma mesh do GLB referencia um material inexistente.');
+                }
             }
         }
+
+        return self::validateTextures($json, count($bufferViews));
+    }
+
+    /**
+     * Every texture a material uses should resolve to an embedded PNG/JPEG/WebP image. GLTFLoader
+     * throws on a dangling one, so until LF-101082 the upload refused it (release #4, Indy's WebP
+     * export 16/11). The viewer now drops such a texture before loading (glbReport.js) and the
+     * material keeps its colour, so a missing image is a WARNING naming material + texture.
+     * Still refused: an invalid container, a sampler that does not exist, an image format the
+     * viewer cannot decode. Textures no material uses are never loaded and are left alone.
+     *
+     * @return list<string> warnings
+     */
+    private static function validateTextures(array $json, int $bufferViewCount): array
+    {
+        $materials = $json['materials'] ?? [];
+        $textures = $json['textures'] ?? [];
+        $images = $json['images'] ?? [];
+        $samplers = $json['samplers'] ?? [];
+        if (! is_array($materials) || ! array_is_list($materials) || ! is_array($textures) || ! array_is_list($textures)
+            || ! is_array($images) || ! array_is_list($images) || ! is_array($samplers) || ! array_is_list($samplers)) {
+            throw new InvalidArgumentException('As texturas do GLB são inválidas.');
+        }
+
+        $warnings = [];
+        foreach ($materials as $materialIndex => $material) {
+            if (! is_array($material)) {
+                throw new InvalidArgumentException('O GLB contém um material inválido.');
+            }
+            $name = is_string($material['name'] ?? null) && $material['name'] !== '' ? '«'.mb_substr($material['name'], 0, 80).'»' : "#{$materialIndex}";
+            foreach (self::textureIndices($material) as [$slot, $textureIndex]) {
+                $slotLabel = self::SLOT_LABELS[$slot] ?? $slot;
+                $missing = fn (string $what) => "O material {$name} não tem a imagem da {$what} ({$slotLabel}): a Mida carrega com a cor do material. Volte a exportar o GLB com as imagens incluídas.";
+                if (! self::validIndex($textureIndex, count($textures)) || ! is_array($textures[$textureIndex])) {
+                    $warnings[] = $missing('textura '.(is_int($textureIndex) ? $textureIndex : '?').' (inexistente)');
+
+                    continue;
+                }
+                $texture = $textures[$textureIndex];
+                $textureLabel = is_string($texture['name'] ?? null) && $texture['name'] !== '' ? 'textura «'.mb_substr($texture['name'], 0, 80).'»' : "textura {$textureIndex}";
+                if (array_key_exists('sampler', $texture) && ! self::validIndex($texture['sampler'], count($samplers))) {
+                    throw new InvalidArgumentException("O material {$name} usa uma textura com um sampler inexistente.");
+                }
+                $sources = [];
+                if (array_key_exists('source', $texture)) {
+                    $sources[] = $texture['source'];
+                }
+                foreach (self::TEXTURE_SOURCE_EXTENSIONS as $extension) {
+                    if (is_array($texture['extensions'] ?? null) && is_array($texture['extensions'][$extension] ?? null)) {
+                        $sources[] = $texture['extensions'][$extension]['source'] ?? null;
+                    }
+                }
+                if (! $sources) {
+                    // KTX2 (KHR_texture_basisu) is not decoded by the viewer yet: say that, not «missing».
+                    $warnings[] = is_array($texture['extensions']['KHR_texture_basisu'] ?? null)
+                        ? "O material {$name} usa a {$textureLabel} ({$slotLabel}) só em KTX2, que a Mida ainda não lê: carrega com a cor do material. Exporte as texturas em PNG, JPEG ou WebP."
+                        : $missing($textureLabel);
+
+                    continue;
+                }
+                foreach ($sources as $imageIndex) {
+                    if (! self::validIndex($imageIndex, count($images)) || ! is_array($images[$imageIndex])) {
+                        $warnings[] = $missing($textureLabel);
+
+                        continue 2;
+                    }
+                    $image = $images[$imageIndex];
+                    if (! self::validIndex($image['bufferView'] ?? null, $bufferViewCount)) {
+                        $imageLabel = is_string($image['name'] ?? null) && $image['name'] !== '' ? 'textura «'.mb_substr($image['name'], 0, 80).'»' : $textureLabel;
+                        $warnings[] = $missing($imageLabel);
+
+                        continue 2;
+                    }
+                    if (! in_array($image['mimeType'] ?? null, self::SUPPORTED_IMAGE_TYPES, true)) {
+                        throw new InvalidArgumentException('Uma imagem do GLB tem um formato não suportado: use PNG, JPEG ou WebP.');
+                    }
+                }
+            }
+        }
+
+        return $warnings;
+    }
+
+    /**
+     * The texture indices of a material: any `…Texture` textureInfo, in the core material or in
+     * its extensions (KHR_materials_sheen, _specular, _clearcoat, …).
+     *
+     * @return list<array{0: string, 1: mixed}> [slot key, texture index]
+     */
+    private static function textureIndices(array $node): array
+    {
+        $indices = [];
+        foreach ($node as $key => $value) {
+            if (! is_array($value)) {
+                continue;
+            }
+            if (is_string($key) && str_ends_with($key, 'Texture')) {
+                $indices[] = [$key, $value['index'] ?? null];
+            } else {
+                array_push($indices, ...self::textureIndices($value));
+            }
+        }
+
+        return $indices;
     }
 
     private static function validateNodeGraph(array $nodes): void
@@ -332,6 +539,63 @@ class MidaGlb
                     $stack[] = [$child, false];
                 }
             }
+        }
+    }
+
+    /**
+     * Buffer 0 is the GLB's BIN chunk. Any other buffer is accepted only as an
+     * EXT_meshopt_compression fallback: it has no bytes in the file, the viewer
+     * (drei useGLTF, MeshoptDecoder) decodes the compressed views into it. Its
+     * byteLength is what the browser allocates, hence the cap.
+     */
+    private static function validateExtraBuffers(array $json): void
+    {
+        $decoded = 0;
+        foreach (array_slice($json['buffers'], 1) as $buffer) {
+            if (! is_array($buffer) || ! self::isMeshoptFallback($buffer) || ! self::nonNegativeInt($buffer['byteLength'] ?? null)
+                || ! in_array('EXT_meshopt_compression', is_array($json['extensionsUsed'] ?? null) ? $json['extensionsUsed'] : [], true)) {
+                throw new InvalidArgumentException('O GLB só pode ter os seus próprios dados binários ou geometria comprimida com meshopt.');
+            }
+            $decoded += $buffer['byteLength'];
+        }
+        if ($decoded > self::MAX_MESHOPT_DECODED_BYTES) {
+            throw new InvalidArgumentException('A geometria comprimida do GLB é demasiado grande depois de descomprimida.');
+        }
+    }
+
+    private static function isMeshoptFallback(mixed $buffer): bool
+    {
+        return is_array($buffer) && ($buffer['extensions']['EXT_meshopt_compression']['fallback'] ?? false) === true;
+    }
+
+    /**
+     * An EXT_meshopt_compression bufferView: its compressed bytes lie inside a real
+     * buffer, and they decode to exactly byteStride × count = the view's byteLength.
+     * A view on a fallback buffer without the extension would have no data at all.
+     */
+    private static function validateMeshoptView(array $view, array $buffers): void
+    {
+        $m = $view['extensions']['EXT_meshopt_compression'] ?? null;
+        $fail = fn () => throw new InvalidArgumentException('O GLB contém geometria meshopt inválida.');
+        if (! is_array($m) || ! self::validIndex($m['buffer'] ?? null, count($buffers)) || self::isMeshoptFallback($buffers[$m['buffer']])) {
+            $fail();
+        }
+        $offset = $m['byteOffset'] ?? 0;
+        $stride = $m['byteStride'] ?? null;
+        $count = $m['count'] ?? null;
+        $mode = $m['mode'] ?? null;
+        if (! self::nonNegativeInt($offset) || ! self::positiveInt($m['byteLength'] ?? null)
+            || $offset + $m['byteLength'] > $buffers[$m['buffer']]['byteLength']
+            || ! self::positiveInt($stride) || ! self::positiveInt($count) || $stride * $count !== $view['byteLength']
+            || ! in_array($m['filter'] ?? 'NONE', ['NONE', 'OCTAHEDRAL', 'QUATERNION', 'EXPONENTIAL'], true)
+            || (($m['filter'] ?? 'NONE') !== 'NONE' && $mode !== 'ATTRIBUTES')   // the spec: filters only on attributes
+            || match ($mode) {
+                'ATTRIBUTES' => $stride % 4 !== 0 || $stride > 256,
+                'TRIANGLES' => $count % 3 !== 0 || ! in_array($stride, [2, 4], true),
+                'INDICES' => ! in_array($stride, [2, 4], true),
+                default => true,
+            }) {
+            $fail();
         }
     }
 

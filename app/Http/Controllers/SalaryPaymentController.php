@@ -10,7 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use ZipArchive;
+use App\Support\ReceiptZip;
 
 class SalaryPaymentController extends Controller
 {
@@ -311,9 +311,9 @@ class SalaryPaymentController extends Controller
             // Sem aspas nem quebras de linha no cabeçalho.
             $fileName = str_replace(['"', "\r", "\n"], '', $salaryPayment->receiptDocument->name ?? '') ?: 'recibo.pdf';
 
-            return response($fileData['contents'], 200)
+            return \App\Support\NoStore::apply(response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])
-                ->header('Content-Disposition', 'attachment; filename="' . $fileName . '"');
+                ->header('Content-Disposition', 'attachment; filename="' . $fileName . '"'));
         } catch (\Exception $e) {
             Log::error('Error downloading own salary receipt: ' . $e->getMessage());
             abort(500, 'Error downloading receipt');
@@ -345,9 +345,9 @@ class SalaryPaymentController extends Controller
             $fileData = DocumentStorageService::getFileStream($salaryPayment->receiptDocument);
             $fileName = $salaryPayment->receiptDocument->name ?? 'receipt.pdf';
             
-            return response($fileData['contents'], 200)
+            return \App\Support\NoStore::apply(response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])
-                ->header('Content-Disposition', 'inline; filename="' . $fileName . '"');
+                ->header('Content-Disposition', 'inline; filename="' . $fileName . '"'));
         } catch (\Exception $e) {
             Log::error('Error viewing salary receipt: ' . $e->getMessage());
             abort(500, 'Error loading receipt');
@@ -379,9 +379,9 @@ class SalaryPaymentController extends Controller
             $fileData = DocumentStorageService::getFileStream($salaryPayment->receiptDocument);
             $fileName = $salaryPayment->receiptDocument->name ?? 'receipt.pdf';
             
-            return response($fileData['contents'], 200)
+            return \App\Support\NoStore::apply(response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])
-                ->header('Content-Disposition', 'attachment; filename="' . $fileName . '"');
+                ->header('Content-Disposition', 'attachment; filename="' . $fileName . '"'));
         } catch (\Exception $e) {
             Log::error('Error downloading salary receipt: ' . $e->getMessage());
             abort(500, 'Error downloading receipt');
@@ -634,17 +634,7 @@ class SalaryPaymentController extends Controller
 
             $salaryPayments = $query->get();
 
-            // Create ZIP file
-            $zipPath = storage_path('app/temp/salary_receipts_' . now()->format('YmdHis') . '.zip');
-            $zipDir = dirname($zipPath);
-            if (!is_dir($zipDir)) {
-                mkdir($zipDir, 0755, true);
-            }
-
-            $zip = new ZipArchive();
-            if ($zip->open($zipPath, ZipArchive::CREATE) !== TRUE) {
-                throw new \Exception('Cannot create ZIP file');
-            }
+            $zip = new ReceiptZip('salary_receipts');
 
             foreach ($salaryPayments as $salaryPayment) {
                 if (!$salaryPayment->hasReceipt()) {
@@ -653,23 +643,23 @@ class SalaryPaymentController extends Controller
 
                 try {
                     $fileData = DocumentStorageService::getFileStream($salaryPayment->receiptDocument);
-                    $fileName = sprintf(
-                        '%s_%02d_%d_receipt.%s',
-                        str_replace(' ', '_', $salaryPayment->user->name),
-                        $salaryPayment->month,
-                        $salaryPayment->year,
-                        pathinfo($salaryPayment->receiptDocument->name, PATHINFO_EXTENSION) ?: 'pdf'
-                    );
-                    $zip->addFromString($fileName, $fileData['contents']);
+                    $zip->add(ReceiptZip::entryName($salaryPayment->user?->name, (int) $salaryPayment->user_id, (int) $salaryPayment->month, (int) $salaryPayment->year, (int) $salaryPayment->id, pathinfo((string) $salaryPayment->receiptDocument->name, PATHINFO_EXTENSION)), $fileData['contents']);
                 } catch (\Exception $e) {
                     Log::warning("Skipping receipt for salary payment {$salaryPayment->id}: " . $e->getMessage());
                 }
             }
 
-            $zip->close();
+            if ($zip->count() === 0) {
+                $zip->discard();
 
-            return response()->download($zipPath)->deleteFileAfterSend(true);
+                return response('Não há recibos para exportar com estes filtros.', 404, ['Content-Type' => 'text/plain; charset=UTF-8']);
+            }
+
+            return $zip->download('recibos-salarios-'.now()->format('Y-m-d').'.zip');
         } catch (\Exception $e) {
+            if (isset($zip)) {
+                $zip->discard();
+            }
             Log::error('Error exporting salary receipts: ' . $e->getMessage());
             abort(500, 'Error exporting receipts');
         }

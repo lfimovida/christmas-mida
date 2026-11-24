@@ -42,6 +42,16 @@ test.describe('acessibilidade — site público', () => {
     }
   });
 
+  // LF-100646 (#919): o título e o texto da página 404 eram brancos sobre o
+  // fundo #E6E6E6 da GuestLayout (1,2:1). O rodapé fica de fora: é o A1/A2.
+  for (const path of ['/publico/link-e2e-inexistente', '/pagina-e2e-inexistente']) {
+    test(`${path}: o texto da página 404 tem contraste suficiente`, async ({ page }) => {
+      await page.goto(path);
+      await expect(page.getByRole('heading', { level: 2 })).toBeVisible();
+      await expectNoA11yViolations(page, { exclude: ['footer'], disabledRules: { 'link-in-text-block': 'A2' } });
+    });
+  }
+
   test('G1 — a página inicial tem um <h1> que diz o que a L&F faz', async ({ page }) => {
     await gotoReady(page, '/inicio');
     await expect(page.getByRole('heading', { level: 1 })).toContainText(/seguros/i);

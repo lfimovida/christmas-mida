@@ -3,7 +3,7 @@
 import { Info } from "lucide-react";
 import { PiSealCheck, PiWarningDiamond, PiWarningOctagon } from "react-icons/pi";
 import { toast } from "sonner"
-import { flashToastPayload, toastId } from "@/lib/flashToast"
+import { flashToastPayload, toastId, toastTiming } from "@/lib/flashToast"
 import { serverFlash } from "@/lib/serverFlash"
 
 
@@ -29,7 +29,13 @@ export function handleToast(options) {
 // LF-100369 D1 — sem `id` explícito, o id é estável (tipo + texto): o toast
 // global do flash e o `handleToast` de uma página com o mesmo texto são UM
 // toast, não dois.
-function renderToast({ message, type, description, position, iconNew, id, action, duration, closeButton }) {
+// LF-100848 — os toasts são `unstyled`, por isso o «×» do sonner vem sem
+// estilo: canto superior direito, 44 px de toque no telemóvel (24 px visíveis).
+const CLOSE_BUTTON_CLASSES = 'absolute right-1 top-1 flex h-11 w-11 items-center justify-center rounded-lg text-neutral-500 hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400 sm:h-6 sm:w-6 [&>svg]:h-3.5 [&>svg]:w-3.5';
+
+// LF-100848 — avisos e erros ficam o tempo de serem lidos (lib/flashToast.toastTiming).
+function renderToast({ message, type, description, position, iconNew, id, action, duration: askedDuration, closeButton: askedClose }) {
+  const { duration, closeButton } = toastTiming({ type, message, description, action, duration: askedDuration, closeButton: askedClose });
   const toastKey = id ?? (typeof message === 'string' ? toastId({ type, message }) : undefined);
   if (type === 'success') {
     return toast.success(message, {
@@ -48,7 +54,8 @@ function renderToast({ message, type, description, position, iconNew, id, action
         description: 'text-neutral-600 w-full text-left text-xs ',
         title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800',
+        closeButton: CLOSE_BUTTON_CLASSES,
       },
       icon: (
         !iconNew ? (
@@ -76,7 +83,8 @@ function renderToast({ message, type, description, position, iconNew, id, action
         description: 'text-neutral-600 w-full text-left text-xs ',
         title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800',
+        closeButton: CLOSE_BUTTON_CLASSES,
       },
       icon: (
         !iconNew ? (
@@ -106,7 +114,8 @@ function renderToast({ message, type, description, position, iconNew, id, action
         description: 'text-neutral-600 w-full text-left text-xs ',
         title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800',
+        closeButton: CLOSE_BUTTON_CLASSES,
       },
       icon: (
         !iconNew ? (
@@ -135,7 +144,8 @@ function renderToast({ message, type, description, position, iconNew, id, action
         description: 'text-neutral-600 w-full text-left text-xs ',
         title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800',
+        closeButton: CLOSE_BUTTON_CLASSES,
       },
       icon: (
         !iconNew ? (

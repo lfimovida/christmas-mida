@@ -70,7 +70,8 @@ class AcademyDocumentsController extends Controller
                     $subQ->where('users.id', $user->id);
                 })
                 // Or visible to all academy (Visível para todos da academia - assigned_role null)
-                ->orWhereNull('assigned_role')
+                // LF-100495 (auditoria #12): null só é «todos» sem utilizadores atribuídos.
+                ->orWhere(fn ($all) => self::visibleToAllAcademy($all))
                 // Or visible to Trainee role (documentos dos formandos)
                 ->orWhere('assigned_role', 'Trainee')
                 // Or visible to Trainer role (documentos dos formadores)
@@ -167,7 +168,7 @@ class AcademyDocumentsController extends Controller
             return true;
         }
         // Visible to all academy (Visível para todos da academia)
-        if ($document->assigned_role === null) {
+        if (self::isVisibleToAllAcademy($document)) {
             return true;
         }
         if (in_array($document->assigned_role, ['Trainee', 'Trainer', 'AcademyDirector'], true)) {
@@ -263,7 +264,8 @@ class AcademyDocumentsController extends Controller
         } else {
             // Validate URL
             $validated = $request->validate([
-                'url' => 'required|url|max:2048',
+                // LF-100495 (auditoria #39): só http(s); o link vai para um href.
+                'url' => 'required|url:http,https|max:2048',
                 'name' => 'required|string|max:255',
                 'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
                 'assigned_role' => 'nullable|string',
@@ -369,7 +371,8 @@ class AcademyDocumentsController extends Controller
         } else {
             // Validate URL
             $validated = $request->validate([
-                'url' => 'required|url|max:2048',
+                // LF-100495 (auditoria #39): só http(s); o link vai para um href.
+                'url' => 'required|url:http,https|max:2048',
                 'name' => 'required|string|max:255',
                 'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
                 'assigned_role' => 'nullable|string',
@@ -440,7 +443,10 @@ class AcademyDocumentsController extends Controller
             }
 
             // If it's an external link, redirect to the URL
+            // LF-100495 (auditoria #39): só para http(s); linhas antigas com outro
+            // esquema (javascript:, data:…) não são servidas.
             if (!$document->path && $document->url) {
+                abort_unless(self::isWebUrl($document->url), 404, 'Documento não encontrado.');
                 return redirect($document->url);
             }
 
@@ -455,7 +461,9 @@ class AcademyDocumentsController extends Controller
             // Return inline response for preview. Filename includes the
             // extension when missing, plus the UTF-8 fallback for accents.
             $friendly = $this->friendlyDownloadName($document);
-            return response()->file($filePath, [
+            // LF-101035 — the constructor's Cache-Control below loses to the
+            // `public` that response()->file() sets afterwards; NoStore wins.
+            return \App\Support\NoStore::apply(response()->file($filePath, [
                 'Content-Type' => DocumentStorageService::mimeFor($document),
                 // Only the previewable types render inline; anything else is
                 // forced to attachment, so an uploaded .html/.svg cannot execute
@@ -469,7 +477,7 @@ class AcademyDocumentsController extends Controller
                 ),
                 'X-Content-Type-Options' => 'nosniff',
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
-            ]);
+            ]));
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             // No such academy document — a genuine 404, not a server error.
             abort(404, 'Documento não encontrado.');
@@ -512,7 +520,9 @@ class AcademyDocumentsController extends Controller
         }
 
         // If it's an external link, redirect to the URL
+        // LF-100495 (auditoria #39): só para http(s), como no view().
         if (!$document->path && $document->url) {
+            abort_unless(self::isWebUrl($document->url), 404, 'Documento não encontrado.');
             return redirect($document->url);
         }
 
@@ -521,7 +531,7 @@ class AcademyDocumentsController extends Controller
             abort(404, 'Documento não encontrado.');
         }
 
-        return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
+        return \App\Support\NoStore::apply(Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document)));
     }
 
     /**
@@ -533,7 +543,30 @@ class AcademyDocumentsController extends Controller
     private function traineeCanAccessDocument(Document $document): bool
     {
         return $document->candidate_id === null
-            && ($document->assigned_role === null || $document->assigned_role === 'Trainee');
+            && ($document->assigned_role === 'Trainee' || self::isVisibleToAllAcademy($document));
+    }
+
+    /**
+     * LF-100495 (auditoria #12): assigned_role null tem dois sentidos. Os
+     * formulários limpam o «Visível para» quando se escolhem utilizadores, e o
+     * null passa a querer dizer «só os escolhidos». Por isso null só é «Todos da
+     * Academia» quando o documento não tem utilizadores atribuídos.
+     */
+    private static function isVisibleToAllAcademy(Document $document): bool
+    {
+        return $document->assigned_role === null && $document->assignedUsers->isEmpty();
+    }
+
+    /** LF-100495: o mesmo predicado, em query. */
+    private static function visibleToAllAcademy($query)
+    {
+        return $query->whereNull('assigned_role')->whereDoesntHave('assignedUsers');
+    }
+
+    /** LF-100495 (auditoria #39): um link externo só é servido se for http(s). */
+    private static function isWebUrl(?string $url): bool
+    {
+        return is_string($url) && preg_match('#^https?://#i', $url) === 1;
     }
 
     /**
@@ -601,7 +634,8 @@ class AcademyDocumentsController extends Controller
                     $subQ->whereNull('candidate_id')
                         ->where(function ($roleQ) {
                             $roleQ->where('assigned_role', 'Trainee')
-                                ->orWhereNull('assigned_role');
+                                // LF-100495 (auditoria #12): null sem utilizadores atribuídos.
+                                ->orWhere(fn ($all) => self::visibleToAllAcademy($all));
                         });
                 });
             })
@@ -645,7 +679,8 @@ class AcademyDocumentsController extends Controller
                 // Or documents for Trainer role
                 ->orWhere('assigned_role', 'Trainer')
                 // Or documents visible to "Todos" (assigned_role is NULL)
-                ->orWhereNull('assigned_role');
+                // LF-100495 (auditoria #12): só sem utilizadores atribuídos.
+                ->orWhere(fn ($all) => self::visibleToAllAcademy($all));
             })
             ->with(self::listRelations());
 

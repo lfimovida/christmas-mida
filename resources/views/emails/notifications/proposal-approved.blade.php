@@ -60,7 +60,12 @@
 
     <tr>
         <td align="center" style="padding: 20px 32px 0;">
+            @if(!empty($data['policy_number']))
+            {{-- LF-101130: insurance — the policy was issued in the same approval. --}}
+            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">A apólice <strong>{{ $data['policy_number'] }}</strong> já foi emitida.</p>
+            @else
             <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Os próximos passos (emissão da apólice e agendamento) seguem na plataforma.</p>
+            @endif
         </td>
     </tr>
 

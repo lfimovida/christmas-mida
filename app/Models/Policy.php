@@ -8,7 +8,40 @@ use Illuminate\Database\Eloquent\Model;
 
 class Policy extends Model
 {
+    protected static function booted(): void
+    {
+        // LF-100389 — a conversa WhatsApp de uma apólice sem proposta vai com a
+        // apólice (sem FK: o assunto é polimórfico e, no DEV, policies é MyISAM).
+        // With a proposal the conversation is the proposal's and stays with it
+        // (what was keyed on the policy moves to the proposal).
+        static::deleted(function (Policy $policy) {
+            \App\Services\WhatsAppLedgerCleanup::policy($policy);
+            // LF-1773 — the log of emails to the client goes with the policy
+            // (no FK: policies is MyISAM on dev/prod).
+            InsuranceClientEmailLog::where('policy_id', $policy->id)->delete();
+        });
+    }
+
     use HasFactory;
+
+    /**
+     * LF-100389 (R3) — the values of current_payment_status (set by
+     * refreshPaymentStatus and the imports) and how the team reads them. The
+     * one list: the policy page gets the label from here.
+     */
+    public const PAYMENT_STATUS_LABELS = [
+        'all_paid' => 'Tudo pago',
+        'in_collection' => 'Em cobrança',
+        'some_overdue' => 'Com recibos em atraso',
+        'cancelled' => 'Cancelada',
+    ];
+
+    public function paymentStatusLabel(): ?string
+    {
+        $status = $this->current_payment_status;
+
+        return $status === null ? null : (self::PAYMENT_STATUS_LABELS[$status] ?? $status);
+    }
 
     protected $guarded = [];
 

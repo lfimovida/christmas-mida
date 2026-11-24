@@ -340,6 +340,9 @@ class RecruitmentFormCvTest extends TestCase
         $candidate->forceFill(['status' => $status])->save();
         $cv = $this->cvOf($candidate);
         $cv->forceFill(['created_at' => now()->subDays($daysAgo)])->save();
+        // LF-100803: the sweep also needs the candidate idle for the window;
+        // here nothing happened to them since the CV arrived.
+        AcademyCandidate::whereKey($candidate->id)->toBase()->update(['updated_at' => now()->subDays($daysAgo)]);
 
         return [$candidate, $cv];
     }
@@ -368,6 +371,26 @@ class RecruitmentFormCvTest extends TestCase
 
         // The candidate record itself stays.
         $this->assertSame(6, AcademyCandidate::count());
+    }
+
+    /**
+     * LF-100934 (audit round 6, V4): when the disk refuses to delete the file,
+     * the document row stays, so the next run finds the file and retries.
+     * Deleting the row would orphan a candidate's CV on disk for good.
+     */
+    public function test_a_cv_whose_file_cannot_be_deleted_keeps_its_row_for_the_next_run(): void
+    {
+        config(['academy.candidate_cv_retention_days' => 180]);
+        [, $cv] = $this->candidateWithCv('pending', 200);
+
+        $refusing = \Mockery::mock(Storage::disk('private'))->makePartial();
+        $refusing->shouldReceive('delete')->andReturn(false);
+        Storage::set('private', $refusing);
+
+        $this->artisan('academy:purge-candidate-cvs')->assertSuccessful();
+
+        $this->assertNotNull(Document::find($cv->id), 'The row must stay while the file is still on disk');
+        Storage::disk('private')->assertExists($cv->path);
     }
 
     public function test_the_sweep_keeps_the_cv_of_a_pending_candidate_who_has_a_trainee(): void
@@ -417,5 +440,43 @@ class RecruitmentFormCvTest extends TestCase
 
         $this->assertNull(Document::find($cv->id));
         Storage::disk('private')->assertMissing($cv->path);
+    }
+
+    // -- LF-100861: rules no test pinned (audit round 2, mutants on main a824dfb6b) --
+
+    /** Mutant C5 (row deleted although the bytes stayed): a CV the disk refuses to delete keeps its row, which is how the next run finds it. */
+    public function test_lf100861_a_cv_the_disk_refuses_to_delete_keeps_its_row(): void
+    {
+        config(['academy.candidate_cv_retention_days' => 180]);
+        [, $cv] = $this->candidateWithCv('pending', 200);
+
+        $disk = \Mockery::mock(Storage::disk('private'));
+        $disk->shouldReceive('delete')->andReturn(false);
+        Storage::set('private', $disk);
+
+        $this->artisan('academy:purge-candidate-cvs')->assertSuccessful();
+
+        $this->assertNotNull(Document::find($cv->id));
+    }
+
+    /**
+     * Mutant C7 of LF-100861 pinned the old CV-only filter. LF-100803 (André 17/11)
+     * replaced that rule: the sweep takes EVERY document of a candidate who never
+     * advanced (CC, certidões, CV), so the other file goes too.
+     */
+    public function test_lf100803_the_sweep_takes_every_document_of_a_never_advanced_candidate(): void
+    {
+        config(['academy.candidate_cv_retention_days' => 180]);
+        [, $cv] = $this->candidateWithCv('rejected', 200);
+        Storage::disk('private')->put('candidates/outro-documento.pdf', 'x');
+        $other = $cv->replicate();
+        $other->forceFill(['document_type' => 'outro', 'path' => 'candidates/outro-documento.pdf'])->save();
+        $other->forceFill(['created_at' => now()->subDays(200)])->save();
+
+        $this->artisan('academy:purge-candidate-cvs')->assertSuccessful();
+
+        $this->assertNull(Document::find($cv->id));
+        $this->assertNull(Document::find($other->id));
+        Storage::disk('private')->assertMissing('candidates/outro-documento.pdf');
     }
 }

@@ -71,14 +71,27 @@ export function normalizeBlock(output) {
 
 const at = (text, instante) => (instante ? `${text} (${instante})` : text);
 
+/**
+ * LF-100897 — the blocks' items in transcript order. Each block keeps the model's order, so the joined lists
+ * jumped back in time (02:52, 03:11, 00:55). Stable sort by instant; an item without one keeps the time of the
+ * item before it, so it stays next to what it was said with instead of drifting to an end.
+ */
+function inTimeOrder(items) {
+    let last = -1;
+    return items
+        .map((item, i) => { const s = item.instante ? toSeconds(item.instante) : null; if (s !== null) last = s; return { item, key: last, i }; })
+        .sort((x, y) => x.key - y.key || x.i - y.i)
+        .map(x => x.item);
+}
+
 export function assembleMinutes(notes, { participants, source, counts, lines }) {
     return {
         generatedAt: new Date().toISOString(), source, counts, lines, blocks: notes.length,
         titulo: 'Reunião — ata para revisão', participantes: participants,
         resumo: notes.map(n => n.resumo).filter(Boolean).join('\n\n'),
-        decisoes: notes.flatMap(n => n.decisoes).map(i => at(i.texto, i.instante)),
-        tarefas: notes.flatMap(n => n.tarefas).map(t => ({ tarefa: at(t.tarefa, t.instante), responsavel: t.responsavel, prazo: t.prazo })),
-        questoes_em_aberto: notes.flatMap(n => n.questoes_em_aberto).map(i => at(i.texto, i.instante)),
+        decisoes: inTimeOrder(notes.flatMap(n => n.decisoes)).map(i => at(i.texto, i.instante)),
+        tarefas: inTimeOrder(notes.flatMap(n => n.tarefas)).map(t => ({ tarefa: at(t.tarefa, t.instante), responsavel: t.responsavel, prazo: t.prazo })),
+        questoes_em_aberto: inTimeOrder(notes.flatMap(n => n.questoes_em_aberto)).map(i => at(i.texto, i.instante)),
         quality: { version: 'abstractive-v1', requiresHumanReview: true,
             notice: 'Resumo gerado automaticamente a partir de uma transcrição automática; confirmar nomes, responsáveis, prazos e decisões antes de aprovar.' },
     };

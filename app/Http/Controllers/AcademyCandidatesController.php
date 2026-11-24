@@ -569,7 +569,8 @@ class AcademyCandidatesController extends Controller
             return redirect()->back()->withErrors(['error' => 'Não é possível eliminar um candidato que já foi inscrito.']);
         }
 
-        // Delete candidate (cascade will handle related records: documents, notes, email history)
+        // Delete candidate: AcademyCandidate::booted apaga formandos, documentos,
+        // notas e histórico de emails pelo código (LF-100644: sem confiar na cascata).
         $candidate->delete();
 
         return redirect()->route('academy.candidates.index')

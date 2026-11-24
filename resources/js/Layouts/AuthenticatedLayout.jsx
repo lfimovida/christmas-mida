@@ -12,11 +12,17 @@ import GuidedTourMount from "@/Components/GuidedTour/GuidedTourMount";
 import { pageMatches } from "@/lib/guidedTour";
 import Breadcrumbs from "@/Components/Breadcrumbs";
 import { useEffect, useState } from "react";
+import ShellBand from "@/Components/Shell/ShellBand";
+import { isHomepageComponent } from "@/lib/breadcrumbs";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
     // LF-1437 — o 3D Designer é recusado nas notícias e nas notificações
     // (VisualDesignerAccess): o cabeçalho não lhe oferece essas entradas.
-    const { props: { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0, whatsappUnmatchedCount = null, guidedTours = null }, component } = usePage();
+    const { props: { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0, whatsappUnmatchedCount = null, guidedTours = null, features = null, canRegisterStaff = false }, component } = usePage();
+    // LF-1683 — Plataforma 2.0, B1: com PLATFORM_V2_SHELL_ENABLED, a banda
+    // escura substitui o herói e as migalhas. Desligada (por omissão), tudo
+    // como antes.
+    const shell2 = features?.platformV2Shell === true;
     // LF-1553 — «Ver visita guiada» abre a visita desta página, ou a da página
     // inicial quando esta não tem nenhuma. Sem visitas (flag desligada,
     // formando), a entrada não aparece.
@@ -31,7 +37,8 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     const isTrainee = user?.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Trainee');
     // LF-100369 F1 — o carrossel de novidades só na página inicial: em cada
     // ecrã empurrava o título da página para y≈500 px de 900.
-    const isHomepage = component === "Homepage" || String(component ?? "").startsWith("Homepage/");
+    // LF-1687: as páginas iniciais 2.0 (Home2/<Papel>) também são «a página inicial».
+    const isHomepage = isHomepageComponent(component);
     const showNews = news && !isTrainee && !restrictedToVisualAssets && isHomepage;
 
     useEffect(() => {
@@ -83,9 +90,67 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     };
 
 
+    // LF-1683 — as entradas do menu da conta na banda 2.0: as mesmas, com as
+    // mesmas condições, do menu de hoje (que fica intacto com a flag desligada).
+    const accountEntries = (
+        <>
+            {!restrictedToVisualAssets && (
+                <>
+                    <Dropdown.Link href={route("notifications.index")}>
+                        Notificações {unreadCount > 0 && `(${unreadCount})`}
+                    </Dropdown.Link>
+                    <Dropdown.Link href={route("tickets.index")}>
+                        Os meus tickets
+                    </Dropdown.Link>
+                </>
+            )}
+            {showWhatsAppUnmatched && (
+                <Dropdown.Link href={route("whatsapp-unmatched.index")}>
+                    WhatsApp por associar {whatsappPending > 0 && `(${whatsappPending})`}
+                </Dropdown.Link>
+            )}
+            <Dropdown.Link href={route("profile.edit")}>
+                Perfil
+            </Dropdown.Link>
+            {menuTour && (
+                <Dropdown.Link href={menuTour.url}>
+                    Ver visita guiada
+                </Dropdown.Link>
+            )}
+            {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
+                <Dropdown.Link href={route("payments.my-receipts")}>
+                    Os meus recibos
+                </Dropdown.Link>
+            )}
+            <Dropdown.Link href={route("logout")} method="post" as="button" onClick={logOut}>
+                Terminar Sessão
+            </Dropdown.Link>
+        </>
+    );
+    // Fundo de página 2.0 só quando a página não escolheu outro.
+    const pageBg = shell2 && bgColor === "bg-secondary" ? "bg-surface-page" : bgColor;
+
     return (
-        <div className={`w-full min-h-screen ${bgColor}`}>
+        <div className={`w-full min-h-screen ${pageBg}`}>
             <SeoHead noindex={true} />
+            {shell2 ? (
+                <ShellBand
+                    user={user}
+                    isHomepage={isHomepage}
+                    showNews={showNews}
+                    unreadCount={unreadCount}
+                    bellLabel={bellLabel}
+                    showNotifications={!restrictedToVisualAssets}
+                    showProcessEmail={showProcessEmail}
+                    emailUnread={emailUnread}
+                    emailLabel={emailLabel}
+                    accountMenuLabel={accountMenuLabel}
+                    accountBadge={whatsappPending}
+                    accountEntries={accountEntries}
+                    canRegisterStaff={canRegisterStaff === true && !restrictedToVisualAssets}
+                    onNewTicket={() => setShowTicketModal(true)}
+                />
+            ) : (<>
             {/* LF-100327 — os 450 px do herói só em janelas largas E altas
                 (≥ 1024 × ≥ 801). Num portátil baixo (1366×681) o herói de 450
                 mais o aviso de cookies enchiam o primeiro ecrã, e a 1.ª
@@ -334,10 +399,21 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
             {/* LF-1413 — breadcrumbs com «Voltar» em todas as páginas exceto a inicial. */}
             {!isHomepage && <Breadcrumbs />}
+            </>)}
 
-            <main className="overflow-x-clip">{children}</main>
+            <main className="overflow-x-clip lf-mida-clear">{children}</main>
 
-            <NewTicketModal show={showTicketModal} onClose={() => setShowTicketModal(false)} />
+            <NewTicketModal
+                show={showTicketModal}
+                onClose={() => {
+                    setShowTicketModal(false);
+                    // LF-1683 — na banda o «Novo ticket» vive num menu que já
+                    // fechou: o foco volta ao «+ Novo», não ao <body>.
+                    if (shell2) {
+                        setTimeout(() => document.querySelector('[data-tour="header-ticket"] button')?.focus(), 0);
+                    }
+                }}
+            />
 
             {/* LF-1553 — a visita guiada desta página (primeiro acesso ou pedida). */}
             <GuidedTourMount />

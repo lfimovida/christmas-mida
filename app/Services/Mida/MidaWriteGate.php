@@ -82,8 +82,23 @@ final class MidaWriteGate
     /** Unambiguous characters for the short action reference. */
     private const REFERENCE_ALPHABET = 'ACDEFHJKLMNPRTUVWXY34679';
 
+    /** mida_write_action_targets.kind for a real-estate process (LF-1913; the column is string(16)). */
+    public const TARGET_REAL_ESTATE = 'real_estate';
+
     private const TITLES = [
         'add_process_note' => 'Adicionar nota ao processo',
+        'decide_real_estate_offer' => 'Decidir uma proposta de compra no processo de Imobiliário',
+        'create_real_estate_process' => 'Criar processo de Imobiliário',
+        'request_real_estate_property_documents' => 'Pedir os documentos do imóvel ao proprietário (Imobiliário)',
+        'remind_real_estate_owner' => 'Enviar agora o lembrete ao proprietário (Imobiliário)',
+        'update_real_estate_priority' => 'Mudar a prioridade do processo de Imobiliário',
+        'update_real_estate_pending_side' => 'Mudar a pendência do processo de Imobiliário',
+        'send_real_estate_offers_to_owner' => 'Enviar as propostas ao proprietário para escolher (Imobiliário)',
+        'manage_real_estate_offer_link' => 'Abrir ou fechar o link de propostas dos compradores (Imobiliário)',
+        'send_real_estate_rgpd' => 'Enviar o pedido RGPD ao proprietário (Imobiliário)',
+        'add_real_estate_offer' => 'Registar proposta de compra no processo de Imobiliário',
+        'create_house' => 'Criar imóvel (rascunho)',
+        'add_real_estate_note' => 'Adicionar nota ao processo de Imobiliário',
         'update_process_priority' => 'Alterar a prioridade do processo',
         'update_process_stage' => 'Alterar a etapa do processo',
         'assign_process' => 'Atribuir o processo',
@@ -158,7 +173,8 @@ final class MidaWriteGate
 
         $processIds = array_values(array_map('intval', array_keys($result['process_versions'] ?? [])));
         $leadIds = self::leadIds($tool, $args, $decoded);
-        $id = app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, fn () => DB::transaction(function () use ($user, $conversationId, $tool, $args, $result, $processIds, $leadIds, $reference, $block) {
+        $realEstateIds = MidaToolEvidence::realEstateIdsOf($result);
+        $id = app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, fn () => DB::transaction(function () use ($user, $conversationId, $tool, $args, $result, $processIds, $leadIds, $realEstateIds, $reference, $block) {
             $id = (int) DB::table('mida_write_actions')->insertGetId([
             'user_id' => (int) $user->id,
             'conversation_id' => $conversationId,
@@ -176,7 +192,9 @@ final class MidaWriteGate
             ]);
             // Indexed targets: a withdrawal finds its rows without scanning.
             $targets = array_merge(array_map(fn ($pid) => ['action_id' => $id, 'kind' => 'process', 'target_id' => $pid], $processIds),
-                array_map(fn ($lid) => ['action_id' => $id, 'kind' => 'lead', 'target_id' => $lid], $leadIds));
+                array_map(fn ($lid) => ['action_id' => $id, 'kind' => 'lead', 'target_id' => $lid], $leadIds),
+                // LF-1913: a real-estate withdrawal finds its pending and consumed confirmations.
+                array_map(fn ($rid) => ['action_id' => $id, 'kind' => self::TARGET_REAL_ESTATE, 'target_id' => $rid], $realEstateIds));
             if ($targets !== []) {
                 DB::table('mida_write_action_targets')->insert($targets);
             }
@@ -237,6 +255,30 @@ final class MidaWriteGate
         $lines[] = 'Nada foi alterado. Para executar, toque em «Confirmar» ou escreva «confirmo '.$reference.'».';
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * LF-100947 — the model's own text without imitations of the lines only
+     * the server writes: an action block («**Ação por confirmar (M-XXXX): …**»
+     * with its «- …» lines and «Nada foi alterado…») and an executed notice
+     * («Ação M-XXXX executada: …»). Injected text (a lead name, a process
+     * note) could otherwise make Mida print a fake block next to the real
+     * one, and the widget makes a «Confirmar» button from every block header.
+     * Matched anywhere in a line, any case, «c»/«a» for «ç»/«ã»; the real
+     * blocks are appended after this runs (MidaChatService), as Mida Meet
+     * already strips them before speaking (MeetingAssistant).
+     */
+    public static function withoutLookalikes(string $text): string
+    {
+        $stripped = preg_replace([
+            '/[*_]*A[çc][ãa]o\h+por\h+confirmar\h*\(\h*M-[A-Z0-9]{4}\h*\)\h*:[^\n]*(?:\n\h*[-*•][^\n]*)*(?:\n\h*Nada\h+foi\h+alterado\b[^\n]*)?/iu',
+            '/[*_]*A[çc][ãa]o\h+M-[A-Z0-9]{4}\h+executada\b[^\n]*/iu',
+        ], '', $text);
+        if ($stripped === null || $stripped === $text) {
+            return $text;
+        }
+
+        return trim(preg_replace("/\n{3,}/", "\n\n", $stripped) ?? $stripped);
     }
 
     /**
@@ -530,6 +572,18 @@ final class MidaWriteGate
 
         return $this->deleteActions(DB::table('mida_write_action_targets')->where('kind', 'lead')
             ->whereIn('target_id', $leadIds)->pluck('action_id')->all());
+    }
+
+    /** LF-1913: real-estate withdrawal: nothing may be confirmed for these processes any more. */
+    public function purgeRealEstate(array $realEstateIds): int
+    {
+        $realEstateIds = array_map('intval', $realEstateIds);
+        if ($realEstateIds === [] || ! $this->purgeable()) {
+            return 0;
+        }
+
+        return $this->deleteActions(DB::table('mida_write_action_targets')->where('kind', self::TARGET_REAL_ESTATE)
+            ->whereIn('target_id', $realEstateIds)->pluck('action_id')->all());
     }
 
     /** Both tables exist: an unmigrated DB has nothing to purge and must not throw. */

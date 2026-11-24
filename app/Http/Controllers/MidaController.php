@@ -4,8 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\GeneralSetting;
 use App\Models\MidaConversation;
+use App\Services\Mida\Attachments\MidaTurnAttachments;
 use App\Services\Mida\MidaChatService;
 use App\Services\Mida\MidaErrorReporter;
+use App\Services\Mida\MidaRealtimeBreaker;
+use App\Services\Mida\MidaRealtimeSession;
 use App\Support\MidaAccess;
 use App\Support\MidaDailyLimit;
 use Illuminate\Http\JsonResponse;
@@ -133,6 +136,16 @@ class MidaController extends Controller
             $rate = $meta['rate'] ?? '0%';
         }
 
+        // LF-1919 option 1: the hybrid engine speaks with its own Azure voice when one is
+        // set (MIDA_HYBRID_AZURE_VOICE); a raw voice name has no catalogue style or pitch.
+        $hybridVoice = MidaRealtimeSession::engine() === MidaRealtimeSession::ENGINE_HYBRID ? MidaRealtimeSession::hybridAzureVoice() : '';
+        if ($hybridVoice !== '') {
+            $voice = $hybridVoice;
+            $style = null;
+            $meta = ['pitch' => '0%'];
+            $rate = preg_match('/^[+-]?\d{1,2}%$/', (string) GeneralSetting::getValue('mida_speech_rate', '')) ? $rate : '0%';
+        }
+
         return response()->json([
             'token' => $token,
             // Absoluto, em segundos unix, e vindo do próprio token: é isto que
@@ -151,6 +164,213 @@ class MidaController extends Controller
             'rate' => $rate,
             'pitch' => $meta['pitch'] ?? '0%',
         ]);
+    }
+
+    /**
+     * LF-1919 — an ephemeral Azure OpenAI gpt-realtime session for the browser
+     * (MIDA_VOICE_ENGINE=realtime). Same gate as speechToken; 404 the same way
+     * when the engine is not `realtime` or not configured here. The response
+     * carries the ephemeral secret, its expiry, the WebRTC calls URL and the
+     * voice — never the resource key (MidaRealtimeSession::mint).
+     */
+    public function realtimeSession(Request $request, MidaRealtimeSession $realtime): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::configured()) {
+            return response()->json(['message' => 'Voz em tempo real não configurada neste ambiente.'], 404);
+        }
+        $unavailable = fn () => response()->json([
+            'message' => 'A voz em tempo real não está disponível de momento.',
+            // MIDA_REALTIME_FALLBACK: the browser falls back to today's speech chain, or not.
+            'fallback' => MidaRealtimeSession::fallback(),
+        ], 503);
+
+        // The breaker is open (Azure failing): answer at once, without calling it
+        // and without spending the person's daily limit.
+        $breaker = app(MidaRealtimeBreaker::class);
+        if (! $breaker->allowsAttempt()) {
+            return $unavailable();
+        }
+
+        // LF-100651 — uma sessão de voz gasta do limite diário como uma mensagem.
+        if (! MidaDailyLimit::consume($request->user())) {
+            return response()->json(['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true], 429);
+        }
+
+        try {
+            $session = $realtime->mint($request->user());
+        } catch (RuntimeException|\Illuminate\Http\Client\ConnectionException) {
+            $breaker->recordFailure();
+
+            return $unavailable();
+        }
+        $breaker->recordSuccess();
+        $sid = MidaRealtimeSession::markSession($request->user());
+
+        $now = now()->getTimestamp();
+
+        return response()->json([
+            'client_secret' => $session['client_secret'],
+            'expires_at' => $session['expires_at'],
+            // Relative too, for the same reason as speechToken: a browser clock must
+            // never be able to extend the secret's life, only shorten it.
+            'expires_in' => max(0, $session['expires_at'] - $now),
+            'calls_url' => $session['calls_url'],
+            'voice' => $session['voice'],
+            // LF-101111: this session's id; its tool calls and saved turns carry it.
+            'session_id' => $sid,
+            // The non-secret knobs the browser needs (MIDA_REALTIME_*): turn detection,
+            // timeouts, fallback and lip-sync thresholds. Nothing else reaches it.
+        ] + MidaRealtimeSession::clientConfig());
+    }
+
+    /**
+     * LF-1919 — the usage of one realtime response, as the browser saw it in its
+     * `response.done` (the audio goes browser → Azure, so the server never sees
+     * the call). Clamped and recorded as client-reported (MidaRealtimeSession::
+     * recordUsage). Only after this person minted a session; throttled per user.
+     */
+    public function realtimeUsage(Request $request, MidaRealtimeSession $realtime): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
+            return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
+        }
+        $validated = $request->validate(['usage' => 'required|array', 'kind' => 'sometimes|in:response,transcription']);
+
+        return response()->json(['recorded' => $realtime->recordUsage($validated['usage'], $validated['kind'] ?? 'response')]);
+    }
+
+    /**
+     * LF-1919 — the browser says WebRTC never came up after a successful mint.
+     * Counts toward the breaker at most once per person per cooldown, only after
+     * this person minted a session, and can never reset or close it.
+     */
+    public function realtimeReport(Request $request): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
+            return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
+        }
+        $validated = $request->validate([
+            'kind' => 'required|string|in:webrtc_failed,transcription_failed',
+            'code' => 'nullable|string|max:100',
+            'message' => 'nullable|string|max:300',
+        ]);
+
+        // LF-1919 (t34 23/11): the person's words were not transcribed. Azure's code and
+        // message say why (a missing deployment on DEV); they carry no audio and no words
+        // of the person. Logged only: a transcription failure is not a broken session, so
+        // it never counts toward the breaker that switches the realtime voice off.
+        if ($validated['kind'] === 'transcription_failed') {
+            Log::warning('Mida realtime transcription failed', [
+                'code' => $validated['code'] ?? null,
+                'message' => $validated['message'] ?? null,
+            ]);
+
+            return response()->json(['counted' => false]);
+        }
+
+        $counted = app(MidaRealtimeBreaker::class)->reportClientFailure((int) $request->user()->id);
+        Log::info('Mida realtime client failure', ['kind' => 'webrtc_failed', 'counted' => $counted]);
+
+        return response()->json(['counted' => $counted]);
+    }
+
+    /**
+     * LF-1919 — one function call of a realtime voice session. Runs through the
+     * chat's registry path with the same role scoping; a write tool only ever
+     * returns its preview (MidaRealtimeSession::runTool). The output goes back to
+     * the model as the function_call_output.
+     */
+    public function realtimeTool(Request $request, MidaRealtimeSession $realtime): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled()) {
+            return response()->json(['message' => 'Voz em tempo real não configurada neste ambiente.'], 404);
+        }
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:100',
+            // The model's JSON string, as the realtime event carries it (or already an object).
+            'arguments' => 'nullable',
+            'call_id' => 'required|string|max:200',
+            // LF-101111: the minted session this call belongs to (its sources are recorded there).
+            'session_id' => 'required|string|max:64',
+        ]);
+        if (! MidaRealtimeSession::knownSession($request->user(), $validated['session_id'])) {
+            return response()->json(['message' => 'Sessão de voz desconhecida ou expirada.'], 404);
+        }
+        $arguments = $validated['arguments'] ?? [];
+        if (is_string($arguments)) {
+            $arguments = trim($arguments) === '' ? [] : json_decode($arguments, true);
+        }
+        if (! is_array($arguments)) {
+            return response()->json(['call_id' => $validated['call_id'], 'ok' => false,
+                'output' => json_encode(['error' => 'Argumentos inválidos.'], JSON_UNESCAPED_UNICODE), 'write_preview' => false]);
+        }
+
+        if (! MidaDailyLimit::consume($request->user())) {
+            return response()->json(['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true], 429);
+        }
+
+        $name = $validated['name'];
+        $startedAt = microtime(true);
+        try {
+            $result = $realtime->runTool($name, $arguments, $request->user(), $validated['session_id']);
+        } catch (\Throwable $e) {
+            app(MidaErrorReporter::class)->captureTurnFailure($e, $request->user(), null, 'realtime_tool');
+            $result = ['ok' => false, 'output' => json_encode(['error' => 'Não foi possível consultar esta informação.'], JSON_UNESCAPED_UNICODE), 'write_preview' => false];
+        }
+
+        // The shape of the chat's turn telemetry for one tool call: never arguments nor results.
+        Log::info('Mida realtime tool', [
+            'name' => \App\Services\Mida\MidaToolRegistry::isKnownTool($name) ? $name : 'unknown',
+            'duration_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+            'result_bytes' => strlen($result['output']),
+            'ok' => $result['ok'],
+            'write_preview' => $result['write_preview'],
+        ]);
+
+        return response()->json(['call_id' => $validated['call_id']] + $result);
+    }
+
+    /**
+     * LF-101111 — one finished utterance of a realtime voice session (the
+     * person's transcript or Mida's spoken reply), saved in the person's own
+     * conversation like a typed turn. Same voice gate, only after this person
+     * minted a session; no model call, so no daily limit. `saved: false` when a
+     * source the session read is no longer valid (MidaRealtimeSession::saveTurn).
+     */
+    public function realtimeTurn(Request $request, int $id, MidaRealtimeSession $realtime): JsonResponse
+    {
+        if (! MidaAccess::voiceForUser($request->user(), $request)) {
+            abort(404);
+        }
+        if (! MidaRealtimeSession::enabled() || ! MidaRealtimeSession::hasRecentSession($request->user())) {
+            return response()->json(['message' => 'Sem sessão de voz em tempo real.'], 404);
+        }
+        $validated = $request->validate([
+            'role' => 'required|string|in:user,assistant',
+            'content' => 'required|string|max:8000',
+            'session_id' => 'required|string|max:64',
+        ]);
+        $conversation = $this->ownedConversation($id);
+        // t41 a2: a turn is linked to the sources of the session it was spoken in, never another's.
+        if (! MidaRealtimeSession::knownSession($request->user(), $validated['session_id'])) {
+            return response()->json(['message' => 'Sessão de voz desconhecida ou expirada.', 'saved' => false], 404);
+        }
+        $message = $realtime->saveTurn($conversation, $request->user(), $validated['session_id'], $validated['role'], $validated['content']);
+
+        return response()->json(['saved' => $message !== null, 'id' => $message?->id]);
     }
 
     /** Pede um token novo ao STS do Azure. Lança quando o Azure recusa. */
@@ -227,9 +447,17 @@ class MidaController extends Controller
             ->whereIn('role', ['user', 'assistant'])
             ->orderBy('created_at')->orderBy('id')
             ->get(['id', 'conversation_id', 'role', 'content', 'content_format', 'tool_calls', 'created_at']);
+        // LF-1661 fatia B — os ficheiros de cada pergunta, para o histórico os
+        // mostrar (descarregar, ligar um CC). Só com a flag e só os do dono.
+        $attachments = \App\Http\Controllers\MidaAttachmentController::enabled()
+            ? \App\Models\MidaAttachment::where('conversation_id', $conversation->id)->where('user_id', Auth::id())
+                ->whereNotNull('message_id')->orderBy('id')->get()->groupBy('message_id')
+            : collect();
         return app(\App\Services\Mida\MidaFragmentStore::class)->readMessages($messages, fn () => response()->json([
             'conversation' => $conversation->only(['id', 'title']),
-            'messages' => $messages->map(fn ($message) => $message->only(['id', 'role', 'content', 'created_at'])),
+            'messages' => $messages->map(fn ($message) => $message->only(['id', 'role', 'content', 'created_at'])
+                + ($attachments->has($message->id) ? ['attachments' => $attachments[$message->id]
+                    ->map(fn ($a) => \App\Http\Controllers\MidaAttachmentController::present($a))->values()] : [])),
         ]), Auth::user());
     }
 
@@ -246,6 +474,27 @@ class MidaController extends Controller
         // to refuse the message: MidaPageContext types every piece itself,
         // resolves the route and re-checks the record for the user.
         'page' => 'sometimes|nullable|array',
+        // LF-1661 — ficheiros carregados antes (MidaAttachmentController::store):
+        // do mesmo utilizador, da mesma conversa e ainda não usados.
+        'attachment_ids' => 'sometimes|array|max:'.\App\Support\MidaUploadLimit::PER_MESSAGE,
+        'attachment_ids.*' => 'integer|distinct|min:1',
+        // LF-100712 — what the repeat guard reads (MidaChatService::targetStillOpen):
+        // the prefillable form open on screen, the month/year of the URL, and a
+        // values-free flag for any other filter. Listed WITHOUT type rules: a
+        // malformed key must never cost the user their message (422). client()
+        // and MidaPageContext type and range them, and drop what is invalid
+        // (the guard then fails open).
+        // With nested rules, validated() keeps only the listed keys: path and
+        // record are listed without constraints so they still pass untouched.
+        'page.path' => 'sometimes|nullable',
+        'page.record' => 'sometimes|nullable',
+        'page.record.type' => 'sometimes|nullable',
+        'page.record.id' => 'sometimes|nullable',
+        'page.open_form' => 'sometimes|nullable',
+        'page.query' => 'sometimes|nullable',
+        'page.query.month' => 'sometimes|nullable',
+        'page.query.year' => 'sometimes|nullable',
+        'page.other_query' => 'sometimes|nullable',
     ];
 
     private static function client(array $validated): array
@@ -259,6 +508,12 @@ class MidaController extends Controller
                     'type' => $validated['page']['record']['type'] ?? null,
                     'id' => $validated['page']['record']['id'] ?? null,
                 ] : null,
+                'open_form' => $validated['page']['open_form'] ?? null,
+                'query' => is_array($validated['page']['query'] ?? null) ? [
+                    'month' => $validated['page']['query']['month'] ?? null,
+                    'year' => $validated['page']['query']['year'] ?? null,
+                ] : null,
+                'other_query' => filter_var($validated['page']['other_query'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ] : null,
         ];
     }
@@ -268,6 +523,7 @@ class MidaController extends Controller
         $conversation = $this->ownedConversation($id);
 
         $validated = $request->validate(self::MESSAGE_RULES);
+        $attachmentIds = $this->requestedAttachments($validated, $conversation);
 
         // LF-100651 — limite diário por pessoa, gasto antes de chamar a IA. 429
         // com a mensagem: o widget mostra-a como resposta da Mida (⚠️ …).
@@ -275,15 +531,19 @@ class MidaController extends Controller
             return response()->json(['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true], 429);
         }
 
+        $turn = MidaTurnAttachments::claim($attachmentIds, $conversation, Auth::user());
         try {
-            $assistant = $chat->send($conversation, Auth::user(), $validated['message'], self::client($validated));
+            $assistant = $chat->send($conversation, Auth::user(), $validated['message'], $turn->client(self::client($validated)));
+            $turn->attachTo($assistant);
         } catch (RuntimeException $e) {
+            $turn->release();
             if (! $e instanceof \App\Services\Mida\MidaProviderException) {
                 app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
             }
 
             return response()->json(['message' => \App\Services\Mida\MidaProviderException::publicFailure($e)], 503);
         } catch (\Throwable $e) {
+            $turn->release();
             app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
 
             return response()->json([
@@ -328,6 +588,7 @@ class MidaController extends Controller
         $conversation = $this->ownedConversation($id);
 
         $validated = $request->validate(self::MESSAGE_RULES);
+        $attachmentIds = $this->requestedAttachments($validated, $conversation);
 
         $user = Auth::user();
 
@@ -336,8 +597,10 @@ class MidaController extends Controller
         // status 200: um status de erro faria o widget repetir a pergunta pela
         // rota normal (o caminho alternativo de quando não há stream).
         $allowed = MidaDailyLimit::consume($user);
+        // Reclamados aqui, no pedido: dois pedidos com os mesmos ids não passam ambos.
+        $turn = $allowed ? MidaTurnAttachments::claim($attachmentIds, $conversation, $user) : MidaTurnAttachments::none();
 
-        $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated, $allowed) {
+        $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated, $allowed, $turn) {
             $emit = function (string $event, array $data): void {
                 if (connection_aborted()) {
                     throw new RuntimeException('A conversa já não está disponível.');
@@ -357,7 +620,8 @@ class MidaController extends Controller
             }
 
             try {
-                $assistant = $chat->stream($conversation, $user, $validated['message'], $emit, self::client($validated));
+                $assistant = $chat->stream($conversation, $user, $validated['message'], $emit, $turn->client(self::client($validated)));
+                $turn->attachTo($assistant);
 
                 app(\App\Services\Mida\MidaFragmentStore::class)->emitMessage($assistant, $user,
                     fn ($fresh) => $emit('done', [
@@ -367,11 +631,13 @@ class MidaController extends Controller
                         'navigation' => $assistant->navigation,
                     ]));
             } catch (RuntimeException $e) {
+                $turn->release();
                 if (! $e instanceof \App\Services\Mida\MidaProviderException) {
                     app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
                 }
                 $emit('error', ['message' => \App\Services\Mida\MidaProviderException::publicFailure($e)]);
             } catch (\Throwable $e) {
+                $turn->release();
                 app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
 
                 $emit('error', ['message' => 'Ocorreu um erro ao processar o pedido. Tente novamente.']);
@@ -423,6 +689,35 @@ class MidaController extends Controller
         app(\App\Services\Mida\MidaFragmentStore::class)->deleteConversation($conversation);
 
         return response()->json(['deleted' => true]);
+    }
+
+    /**
+     * LF-1661 — os attachment_ids do pedido, verificados antes de gastar o
+     * limite diário: a flag ligada, e cada id um anexo deste utilizador, desta
+     * conversa e ainda não usado. Senão 422 e nada é gasto. A reclamação
+     * atómica vem depois (MidaTurnAttachments::claim).
+     *
+     * @return list<int>
+     */
+    private function requestedAttachments(array $validated, MidaConversation $conversation): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $validated['attachment_ids'] ?? [])));
+        if ($ids === []) {
+            return [];
+        }
+        if (! \App\Http\Controllers\MidaAttachmentController::enabled()) {
+            abort(response()->json(['message' => 'O envio de ficheiros à Mida não está disponível.'], 422));
+        }
+        $usable = \App\Models\MidaAttachment::whereIn('id', $ids)
+            ->where('user_id', Auth::id())
+            ->where('conversation_id', $conversation->id)
+            ->whereNull('sent_at')->whereNull('message_id')
+            ->count();
+        if ($usable !== count($ids)) {
+            abort(response()->json(['message' => MidaTurnAttachments::INVALID], 422));
+        }
+
+        return $ids;
     }
 
     private function ownedConversation(int $id): MidaConversation

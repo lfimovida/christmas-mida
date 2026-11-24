@@ -36,7 +36,7 @@ export default function OverdueReport({ auth, report, totals, filters }) {
     });
 
     return (
-        <ComissoesLayout auth={auth} news={true}>
+        <ComissoesLayout auth={auth} news={true} documentTitle="Prémios em atraso">
             <div className="mb-6 bg-blue-50 border-2 border-blue-300 rounded-lg p-4">
                 <h3 className="text-lg font-black text-blue-800 uppercase mb-1">
                     Pr&eacute;mios em atraso

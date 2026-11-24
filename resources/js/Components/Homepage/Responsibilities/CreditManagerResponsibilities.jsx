@@ -9,6 +9,7 @@ import EmitFundingCard from "../ResponsibilityCards/EmitFunding";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import RequiredDocumentsCard from "../ResponsibilityCards/RequiredDocuments";
+import LeadsCard from "../ResponsibilityCards/Leads";
 
 export default function CreditManagerResponsibilities() {
 
@@ -21,6 +22,8 @@ export default function CreditManagerResponsibilities() {
             <EmitFundingCard invertColors />
             {/* <SimulationComparisonCard invertColors /> */}
             <NationalRankingCard invertColors />
+            {/* LF-1931 (Francisco 17/11 #26) — abre /painel/leads, que já lhe desenha as Leads (LF-1796). */}
+            <LeadsCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             <SimulateCard invertColors />

@@ -110,12 +110,40 @@ class FineValueChecksProcessTest extends TestCase
         ]);
     }
 
+    /** LF-1596 — o aviso, em pt-PT: 4 dígitos sem grupo, 5+ com espaço duro. */
+    private static function note(int $fine, int $process): string
+    {
+        $f = fn (int $n) => (strlen((string) $n) >= 5 ? number_format($n, 0, '', "\u{00A0}") : (string) $n) . "\u{00A0}€";
+
+        return 'O montante da FINE (' . $f($fine) . ') difere do montante do processo (' . $f($process) . '). Confirme qual está correto.';
+    }
+
+    public function test_any_difference_from_the_process_amount_warns_even_a_small_one(): void
+    {
+        // 200 000 vs 210 000 está dentro dos 30 % antigos: agora avisa também.
+        $response = $this->analyze(210000)->assertOk();
+        $this->assertSame([self::note(200000, 210000)], $response->json('scenarios.0.mapped.valorEmprestimo.notes'));
+    }
+
+    public function test_equal_amounts_raise_no_amount_warning(): void
+    {
+        $response = $this->analyze(200000)->assertOk();
+        $this->assertNull($response->json('scenarios.0.mapped.valorEmprestimo.notes'));
+    }
+
+    public function test_four_digit_amounts_are_not_grouped_in_the_warning(): void
+    {
+        $this->content['montante_credito'] = ['value' => 1500, 'confidence' => 1];
+        $response = $this->analyze(1200)->assertOk();
+        $this->assertSame([self::note(1500, 1200)], $response->json('scenarios.0.mapped.valorEmprestimo.notes'));
+    }
+
     public function test_an_amount_far_from_the_request_comes_back_as_a_note(): void
     {
         $response = $this->analyze(90000)->assertOk()->assertJsonPath('success', true);
 
         $cell = $response->json('scenarios.0.mapped.valorEmprestimo');
-        $this->assertSame(['Montante diferente do pedido no processo (90000,00€)'], $cell['notes']);
+        $this->assertSame([self::note(200000, 90000)], $cell['notes']);
         $this->assertArrayNotHasKey('review', $cell);
         $this->assertEquals(1.0, $cell['confidence']);
         // A prestação é coerente: nada a apontar.
@@ -127,7 +155,7 @@ class FineValueChecksProcessTest extends TestCase
         $response = $this->analyze(null, 400000)->assertOk();
 
         $this->assertSame(
-            ['Montante diferente do pedido no processo (400000,00€)'],
+            [self::note(200000, 400000)],
             $response->json('scenarios.0.mapped.valorEmprestimo.notes')
         );
     }
@@ -137,7 +165,7 @@ class FineValueChecksProcessTest extends TestCase
         $response = $this->analyze(0.0, 400000)->assertOk();
 
         $this->assertSame(
-            ['Montante diferente do pedido no processo (400000,00€)'],
+            [self::note(200000, 400000)],
             $response->json('scenarios.0.mapped.valorEmprestimo.notes')
         );
     }

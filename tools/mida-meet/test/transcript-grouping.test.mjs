@@ -133,3 +133,8 @@ test('cross-talk: ellipsis, gap, three lines back, first match and span limits',
     // A bad provider `end` must not let a join reach back minutes.
     assert.equal(groupLines([f('Ana', 0, 'eu vou', 1000), f('Rui', 300, 'x', 301), f('Eva', 600, 'y', 600.1), f('Ana', 600.2, 'tratar', 600.5)]).length, 4);
 });
+
+test('LF-100703 (t44 J1): an untimed fragment before any timed one goes last, a later one keeps its place', () => {
+    const out = groupLines([{ speaker: 'Eva', rel: null, text: 'antes' }, frag('Ana', 0, 'Bom'), { speaker: 'Rui', rel: null, text: 'meio' }, frag('Ana', 30, 'fim')]);
+    assert.deepEqual(out.map((l) => l.text), ['Bom', 'meio', 'fim', 'antes']);
+});

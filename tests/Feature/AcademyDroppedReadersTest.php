@@ -200,6 +200,25 @@ class AcademyDroppedReadersTest extends TestCase
         $this->assertSame([$this->bruno->id], $ids);
     }
 
+    /**
+     * LF-1852 — atribuir um teste a uma turma com mais de uma inscrição
+     * rebentava com LazyLoadingViolationException (trainee/user carregados à
+     * preguiça) no envio dos avisos. Pela rota real, sem pré-carregar nada.
+     */
+    public function test_assigning_a_quiz_to_a_class_does_not_lazy_load_trainees(): void
+    {
+        $quiz = $this->makeQuiz();
+
+        $this->actingAs($this->director)
+            ->post(route('academy.quizzes.assign', $quiz->id), ['class_id' => $this->classA->id])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $assignment = AcademyQuizAssignment::where('quiz_id', $quiz->id)->firstOrFail();
+        $this->assertTrue((bool) $assignment->notification_sent);
+        $this->assertSame([$this->bruno->id], $assignment->fresh()->getTargetTrainees()->pluck('id')->values()->all());
+    }
+
     public function test_new_schedule_emails_skip_a_trainee_who_dropped(): void
     {
         Notification::fake();
