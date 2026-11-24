@@ -572,8 +572,12 @@ class CommissionReceiptController extends Controller
                 throw new \Exception('Paid status not found');
             }
 
+            // LF-100957 — commissionStatus is read below for the status email;
+            // without eager-loading it, preventLazyLoading (on outside
+            // production) threw on the second commission and the whole batch
+            // rolled back with a 500.
             $commissions = Commission::whereIn('id', $validated['commission_ids'])
-                ->with('receipt')
+                ->with(['receipt', 'commissionStatus'])
                 ->get();
 
             $successCount = 0;
