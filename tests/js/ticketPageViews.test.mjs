@@ -155,3 +155,11 @@ test('the MIDA reply uses LF tokens, not the old blue/amber classes', async () =
     assert.match(item, /bg-surface-accent-subtle/);
     assert.doesNotMatch(item, /bg-blue-100|text-blue-800|bg-amber-50/);
 });
+
+// Final review: an escalated ticket someone already closed offers no «Atribuir a mim».
+test('a closed escalated ticket has no Atribuir a mim', async () => {
+    const Show = await load();
+    const out = html(Show, manager({ ...escalated, ticket: { ...baseProps.ticket, status: 'fechado', is_closed: true } }));
+    assert.match(out, /Precisa de resposta da equipa/);
+    assert.doesNotMatch(out, /Atribuir a mim/);
+});

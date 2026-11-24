@@ -11,7 +11,7 @@ export default function TicketResponseCard({ automation, authorFeedback, ticket,
     if (!["queued", "answered", "escalated", "invalidated"].includes(state)) return null;
 
     const closed = ticket.is_closed || ticket.status === "fechado";
-    const canAssignMe = state === "escalated" && ticket.assigned_to !== userId && managers.some((m) => m.id === userId);
+    const canAssignMe = state === "escalated" && !closed && ticket.assigned_to !== userId && managers.some((m) => m.id === userId);
     const tone = state === "answered" ? "bg-surface-positive-subtle" : state === "escalated" ? "bg-surface-caution-subtle" : "bg-white";
     const title = {
         answered: "Respondido pela MIDA",
