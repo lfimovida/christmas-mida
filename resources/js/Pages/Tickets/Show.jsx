@@ -2,6 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import InputError from "@/Components/InputError";
 import PrimaryButton from "@/Components/PrimaryButton";
 import TicketStatusBadge from "@/Components/Tickets/TicketStatusBadge";
+import TicketResponseCard from "@/Components/Tickets/TicketResponseCard";
 import { toastFlash } from "@/Components/toast";
 import { formatTicketDate, formatTicketFileSize } from "@/lib/tickets";
 import { Head, Link, router, useForm } from "@inertiajs/react";
@@ -79,8 +80,22 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
     };
 
     const canReply = canManage || !ticket.is_closed;
-    const automationState = ["queued", "answered", "escalated", "invalidated"].includes(midaAutomation?.state) ? midaAutomation.state : null;
-    const automationLabel = { queued: "Análise MIDA pendente", answered: "Resposta MIDA", escalated: "Suporte humano necessário", invalidated: "Análise MIDA invalidada" }[automationState];
+    // The author's verdict on the latest MIDA answer, for the managers' «Resposta» card.
+    const authorFeedback = [...comments].reverse().find((c) => c.is_mida && c.feedback)?.feedback ?? null;
+    // «Fechar ticket» / «Atribuir a mim»: the same PATCH as «Gerir»; one request per click,
+    // even when two clicks land in the same tick.
+    const [quickBusy, setQuickBusy] = useState(false);
+    const quickPending = useRef(false);
+    const quickManage = (data) => {
+        if (quickPending.current) return;
+        quickPending.current = true;
+        setQuickBusy(true);
+        router.patch(route("admin.tickets.update", ticket.id), data, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Ticket atualizado."),
+            onFinish: () => { quickPending.current = false; setQuickBusy(false); },
+        });
+    };
     const fieldClass = "w-full rounded-lg border-neutral-200 focus:border-accent focus:ring-accent text-sm";
 
     return (
@@ -197,15 +212,16 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
 
                             {canManage && (
                                 <aside className="space-y-6">
-                                    {automationState && (
-                                        <section className={`rounded-lg shadow-sm p-5 space-y-2 ${automationState === "escalated" ? "bg-amber-50" : "bg-white"}`} aria-label="Estado da análise automática MIDA">
-                                            <div className="flex items-start justify-between gap-2">
-                                                <h2 className="text-sm font-bold uppercase text-neutral-600">{automationLabel}</h2>
-                                                {midaAutomation.completed_at && <span className="text-xs text-neutral-600">{formatTicketDate(midaAutomation.completed_at)}</span>}
-                                            </div>
-                                            {midaAutomation.explanation && <p className="text-sm text-neutral-800 whitespace-pre-wrap break-words">{midaAutomation.explanation}</p>}
-                                        </section>
-                                    )}
+                                    <TicketResponseCard
+                                        automation={midaAutomation}
+                                        authorFeedback={authorFeedback}
+                                        ticket={ticket}
+                                        userId={auth.user.id}
+                                        managers={managers}
+                                        busy={quickBusy}
+                                        onClose={() => quickManage({ status: "fechado" })}
+                                        onAssignMe={() => quickManage({ status: ticket.status, assigned_to: auth.user.id })}
+                                    />
                                     <form onSubmit={submitManage} className="bg-white rounded-lg shadow-sm p-5 space-y-4" aria-label="Gerir ticket">
                                         <h2 className="text-sm font-bold uppercase text-neutral-600">Gerir</h2>
                                         <div>
