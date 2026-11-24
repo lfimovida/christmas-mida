@@ -463,6 +463,40 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->assertFalse($hinted($provider->turns() - 1), 'a cancelled preview gives nothing');
     }
 
+    /** t43 a2 LOW on #1663: each condition of confirmationHint() is held by a test. */
+    public function test_the_call_hint_needs_a_presented_unexpired_action_of_this_conversation(): void
+    {
+        [$user, $conversation, $json] = $this->voicePreviewInConversation();
+        $gate = app(\App\Services\Mida\MidaWriteGate::class);
+        $text = 'confirmo '.$json['action']['reference'];
+        $row = fn () => DB::table('mida_write_actions')->where('reference', $json['action']['reference']);
+        $this->assertNotNull($gate->confirmationHint($text, $user, (int) $conversation->id), 'control');
+
+        $presented = $row()->value('presented_at');
+        $row()->update(['presented_at' => null]);
+        $this->assertNull($gate->confirmationHint($text, $user, (int) $conversation->id), 'not presented');
+        $row()->update(['presented_at' => $presented]);
+
+        $other = \App\Models\MidaConversation::create(['user_id' => $user->id, 'title' => 'Outra']);
+        $this->assertNull($gate->confirmationHint($text, $user, (int) $other->id), 'another conversation');
+
+        $row()->update(['expires_at' => now()->subMinute()]);
+        $this->assertNull($gate->confirmationHint($text, $user, (int) $conversation->id), 'expired');
+    }
+
+    /** t43 a2 LOW on #1663: pruning an orphan action forgets its kept call. */
+    public function test_pruning_an_orphan_forgets_its_kept_call(): void
+    {
+        [, $conversation, $json] = $this->voicePreviewInConversation();
+        $id = (int) DB::table('mida_write_actions')->where('reference', $json['action']['reference'])->value('id');
+        $this->assertNotNull(\Illuminate\Support\Facades\Cache::get('mida.write_action.args.'.$id));
+        DB::table('mida_conversations')->where('id', $conversation->id)->delete();   // MyISAM-style: no cascade
+        app(\App\Services\Mida\MidaWriteGate::class)->prune();
+
+        $this->assertSame(0, DB::table('mida_write_actions')->where('id', $id)->count());
+        $this->assertNull(\Illuminate\Support\Facades\Cache::get('mida.write_action.args.'.$id));
+    }
+
     public function test_a_voice_tool_call_into_someone_elses_conversation_is_refused_and_registers_nothing(): void
     {
         $user = $this->staff('FinancialDirector', 'rt-tap-a@synthetic.test');
