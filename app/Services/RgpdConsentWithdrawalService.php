@@ -960,9 +960,36 @@ class RgpdConsentWithdrawalService
             return;
         }
 
-        $leads = \App\Models\Lead::where('proposal_id', $proposal->id)->get(['id', 'real_estate_lead_id']);
+        $leads = \App\Models\Lead::where('proposal_id', $proposal->id)->get(['id', 'name', 'email', 'phone', 'real_estate_lead_id']);
         if ($leads->isEmpty()) {
             return;
+        }
+
+        // LF-100644, revisão #80 — o pedido ligado à lead pode ser de outra
+        // pessoa (o dedupe liga-o por um contacto partilhado): só sai se for da
+        // pessoa da lead (RealEstateLead::isPersonOfLead), comparado ANTES de a
+        // lead ser anonimizada aqui em baixo. Os outros ficam e vão para o log.
+        $inquiries = [];
+        $review = [];
+        foreach ($leads->whereNotNull('real_estate_lead_id') as $lead) {
+            $row = DB::table('real_estate_leads')->where('id', $lead->real_estate_lead_id)
+                ->where(fn ($q) => $q->whereNotNull('name')->orWhereNotNull('email')->orWhereNotNull('phone')
+                    ->orWhereNotNull('notes')->orWhereNotNull('ip_address')->orWhereNotNull('user_agent'))
+                ->first(['id', 'name', 'email', 'phone']);
+            if (! $row) {
+                continue;
+            }
+            if (\App\Models\RealEstateLead::isPersonOfLead($row, $lead, mb_strtolower(trim((string) $lead->email)), \App\Models\Lead::normalisePhone($lead->phone), linked: true)) {
+                $inquiries[] = (int) $row->id;
+            } else {
+                $review[] = (int) $row->id;
+            }
+        }
+        if ($review !== []) {
+            Log::warning('LF-100644: pedidos imobiliários ligados às leads do processo retirado ficaram por confirmar (a identidade não está provada)', [
+                'proposal_id' => $proposal->id,
+                'real_estate_lead_ids' => $review,
+            ]);
         }
 
         DB::table('leads')
@@ -1045,8 +1072,7 @@ class RgpdConsentWithdrawalService
             DB::table('simulations')->whereIn('id', $simulationIds->all())->delete();
         }
 
-        $inquiries = $leads->pluck('real_estate_lead_id')->filter()->values();
-        if ($inquiries->isNotEmpty()) {
+        if ($inquiries !== []) {
             DB::table('real_estate_leads')
                 ->whereIn('id', $inquiries)
                 ->update([
@@ -1056,6 +1082,9 @@ class RgpdConsentWithdrawalService
                     'notes' => null,
                     'ip_address' => null,
                     'user_agent' => null,
+                    // Revisão 17/11 (#916) — como no apagamento da lead: a marca e
+                    // os nulos no mesmo UPDATE, o trigger não deixa repô-los.
+                    'erased_at' => now(),
                     'updated_at' => now(),
                 ]);
         }
@@ -1394,6 +1423,72 @@ class RgpdConsentWithdrawalService
                     && (! is_array($toolCalls) || ! array_key_exists('memory_ids', $toolCalls));
             })
             ->pluck('id');
+    }
+
+    /**
+     * LF-100644 — o apagamento no Centro de Leads usa a mesma procura de
+     * memórias: identificadores exatos (email/telefone) em qualquer conta, o
+     * nome só nas contas das conversas que leram a lead.
+     * Quem chama garante que os termos são só desta pessoa
+     * (LeadController::midaMemoryTerms).
+     *
+     * Devolve [a apagar, a confirmar]: uma memória que a procura apanhou só
+     * pelo nome sem provar que é desta pessoa fica, e vai para confirmação.
+     *
+     * @return array{0: \Illuminate\Support\Collection<int, int>, 1: \Illuminate\Support\Collection<int, int>}
+     */
+    public static function midaMemoryIdsMentioning(array $identifiers, array $names, $scopedConversations): array
+    {
+        $ids = self::midaMemoryIds($identifiers, $names, $scopedConversations);
+        if ($names === [] || $ids->isEmpty()) {
+            return [$ids, collect()];
+        }
+
+        $confirmed = DB::table('mida_memories')->whereIn('id', $ids)->get(['id', 'value'])
+            ->filter(fn ($memory) => self::mentionsAny((string) $memory->value, $identifiers)
+                || self::mentionsWholeName((string) $memory->value, $names))
+            ->pluck('id')->values();
+
+        return [$confirmed, $ids->diff($confirmed)->values()];
+    }
+
+    /**
+     * «Ana Silva» não é «Ana Silva Costa», «Ana Silva-Costa», «Ana Silva e
+     * Costa» nem «Maria Ana Silva». Sem separar nomes de frases, uma palavra com
+     * maiúscula colada ao nome (ou ligada por de/da/do/dos/das/e, hífen ou
+     * apóstrofo) conta como parte de um nome mais longo. «Cliente Ana Silva»
+     * também cai aqui: uma memória que fica é reparável, uma apagada não.
+     *
+     * Essa regra só se lê com as maiúsculas de um nome: em «ana silva costa» ou
+     * «ANA SILVA COSTA» não se distingue a continuação do nome de uma frase
+     * («ana silva amanhã»). Sem «Ana Silva» escrito como nome, o texto não
+     * prova a identidade e a memória fica.
+     *
+     * @param  array<int, string>  $names
+     */
+    private static function mentionsWholeName(string $text, array $names): bool
+    {
+        $text = Str::ascii($text);
+
+        foreach ($names as $name) {
+            $words = array_map(fn ($w) => preg_quote($w, '/'), preg_split('/\s+/u', Str::ascii($name), -1, PREG_SPLIT_NO_EMPTY) ?: []);
+            if ($words === [] || ! preg_match_all('/(?<![\p{L}\p{N}])'.implode('\s+', $words).'(?![\p{L}\p{N}])/iu', $text, $matches, PREG_OFFSET_CAPTURE)) {
+                continue;
+            }
+            foreach ($matches[0] as [$match, $offset]) {
+                if (! preg_match('/^(?:[A-Z][a-z]\S*|[A-Z]|d[aeo]s?|e)(?:\s+(?:[A-Z][a-z]\S*|[A-Z]|d[aeo]s?|e))*$/', $match)) {
+                    continue;
+                }
+                $before = substr($text, 0, $offset);
+                $after = substr($text, $offset + strlen($match));
+                if (! preg_match('/^(?:\s+(?:(?:d[aeo]s?|e)\s+|d[\'`])?[A-Z]|\s*[-\'`]\s*\p{L})/u', $after)
+                    && ! preg_match('/(?:(?:^|[^\p{L}])[A-Z]\p{L}*\s+(?:d[aeo]s?\s+)?|\p{L}\s*[-\'`]\s*)$/u', $before)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static function midaMemoryIds(array $numbers, array $names, $scopedConversations): \Illuminate\Support\Collection

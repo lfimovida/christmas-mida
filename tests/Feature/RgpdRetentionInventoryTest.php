@@ -813,7 +813,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'roles' => 'papéis e permissões (Spatie), sem pessoas',
         'wallet_threshold_history' => 'dados de colaboradores da L&F, não de titulares',
         // --- reconciliação com o main (28/09) ---
-        'lead_deletions' => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado',
+        'lead_deletions' => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado; mida_memory_ids são só ids (LF-100644)',
         'mida_meetings' => self::MIDA_REUNIOES,
         'mida_meeting_events' => self::MIDA_REUNIOES,
         'mida_meeting_quotes' => self::MIDA_REUNIOES.' (métricas e snapshots técnicos, sem transcrição; limpeza explícita ao eliminar a reunião)',
@@ -1306,6 +1306,33 @@ class RgpdRetentionInventoryTest extends TestCase
         $code = preg_replace('#/\*.*?\*/|//[^\n]*#s', '', $purge);
         $this->assertStringNotContainsString("'minutes'", $code, 'o mida-meetings:purge não pode mexer na ata');
         $this->assertStringNotContainsString('->delete()', str_replace('$events->delete()', '', $code), 'o mida-meetings:purge só apaga eventos, nunca a reunião');
+    }
+
+    /**
+     * LF-100644 — os outros apagamentos RGPD (não a retirada por processo)
+     * também têm de alcançar as cópias da pessoa, e pelo código, nunca pela
+     * cascata da FK (MyISAM em dev). Tabela => [ficheiro, marcador].
+     * O comportamento está em RgpdErasureCopiesTest; isto é a rede contra
+     * apagar a chamada.
+     */
+    private const OTHER_ERASURE_PURGES = [
+        'real_estate_leads (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->anonymiseRealEstateSource(\$lead);"],
+        'mida_messages / mida_message_fragments (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->purgeMidaLeadEvidence(\$lead, \$deletion);"],
+        'mida_messages / mida_message_fragments (repetição a partir de lead_deletions)' => ['app/Console/Commands/ReconcileMidaErasures.php', '$store->purgeLeadEvidence($messageIds, [$leadId])'],
+        'mida_memories (repetição a partir de lead_deletions)' => ['app/Console/Commands/ReconcileMidaErasures.php', '$row->eraseMidaMemories()'],
+        'candidate_notes (apagar candidato)' => ['app/Models/AcademyCandidate.php', "CandidateNote::where('candidate_id', \$candidate->id)->delete();"],
+        'academy_email_history (apagar candidato)' => ['app/Models/AcademyCandidate.php', "AcademyEmailHistory::where('candidate_id', \$candidate->id)->delete();"],
+    ];
+
+    public function test_lead_and_candidate_erasures_reach_every_copy_in_code(): void
+    {
+        foreach (self::OTHER_ERASURE_PURGES as $what => [$file, $marker]) {
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                preg_replace('/\s+/', '', file_get_contents(base_path($file))),
+                "O apagamento deixou de alcançar {$what} em {$file}: {$marker}",
+            );
+        }
     }
 
     /**
