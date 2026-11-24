@@ -9,6 +9,7 @@ use App\Policies\MidaMeetingFinancePolicy;
 use App\Policies\MidaMeetingPolicy;
 use App\Services\MidaMeet\Finance\FinancialReconciliation;
 use App\Services\MidaMeet\Finance\FinancialSummary;
+use App\Services\MidaMeet\Finance\MonthlyLimitSettings;
 use App\Services\MidaMeet\MeetingArtifacts;
 use App\Services\MidaMeet\MeetingAuthority;
 use App\Services\MidaMeet\MeetingCapture;
@@ -72,8 +73,25 @@ class MidaMeetingController extends Controller
         $finance = $summary->aggregate($summary->month(MidaMeeting::query(), $month));
         $finance['reconciliation'] = app(FinancialReconciliation::class)->preview($finance)['result'];
         $finance['history'] = app(FinancialReconciliation::class)->history($finance['from'], $finance['until']);
+        $finance['limit_settings'] = app(MonthlyLimitSettings::class)->state();
 
         return $finance;
+    }
+
+    /** LF-1922: set the monthly limit (valid from this month until changed) and the alert recipient roles. */
+    public function financeLimit(Request $request): RedirectResponse
+    {
+        app(MidaMeetingFinancePolicy::class)->update($request->user())->authorize();
+        $data = $request->validate([
+            'threshold' => ['required', 'numeric', 'gt:0', 'max:1000000'],
+            'basis' => ['required', 'in:estimated,invoiced'],
+            'roles' => ['present', 'array'],
+            'roles.*' => ['distinct', 'in:'.implode(',', MonthlyLimitSettings::ROLES)],
+        ], [], ['threshold' => 'limite mensal', 'basis' => 'base de comparação', 'roles' => 'destinatários']);
+
+        app(MonthlyLimitSettings::class)->save($request->user(), number_format((float) $data['threshold'], 2, '.', ''), $data['basis'], $data['roles']);
+
+        return back()->with('success', 'Limite guardado.');
     }
 
     public function index(Request $request): Response
