@@ -28,7 +28,7 @@ class MidaEventLink extends Command
     {
         if ($this->option('create') && MidaEventMode::entryAccount() === null && ($email = MidaEventMode::accounts()[0] ?? null) !== null) {
             $user = User::create([
-                'name' => 'Mida · Jantar de Natal',
+                'name' => MidaEventMode::ACCOUNT_NAME,
                 'email' => $email,
                 'email_verified_at' => now(),
                 'password' => Str::password(48),
@@ -45,7 +45,7 @@ class MidaEventLink extends Command
             $until !== null && $until->isPast() ? 'MIDA_EVENT_UNTIL já passou.' : null,
             ($account = MidaEventMode::entryAccount()) === null ? 'A conta de MIDA_EVENT_ACCOUNTS não existe.' : null,
             $account !== null && ! MidaEventMode::isSafeEntryAccount($account)
-                ? 'A primeira conta de MIDA_EVENT_ACCOUNTS não é uma conta de evento (tem de ser só Consultant, sem equipa): a ligação não abre contas de pessoas.' : null,
+                ? 'A primeira conta de MIDA_EVENT_ACCOUNTS não é uma conta de evento (criada por --create: nome «'.MidaEventMode::ACCOUNT_NAME.'», só Consultant, sem equipa nem permissões diretas): a ligação não abre contas de pessoas.' : null,
         ]);
         if ($problems !== []) {
             foreach ($problems as $problem) {

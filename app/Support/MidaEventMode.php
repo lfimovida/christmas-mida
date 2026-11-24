@@ -113,16 +113,26 @@ final class MidaEventMode
     }
 
     /**
-     * A ligação sem palavra-passe só abre uma conta feita para o evento: papel
-     * Consultant e só esse, sem ninguém debaixo dela. Uma pessoa real posta por
+     * A ligação sem palavra-passe só abre uma conta feita para o evento: com o
+     * nome ACCOUNT_NAME, papel Consultant e só esse, sem permissões diretas e
+     * sem ninguém debaixo dela. Uma pessoa real posta por
      * engano no topo da lista (um CEO, um diretor) nunca é aberta por um QR:
      * quem o tivesse falaria com a Mida como essa pessoa (t44, #1096).
      */
     public static function isSafeEntryAccount(User $user): bool
     {
-        return $user->getRoleNames()->values()->all() === ['Consultant']
+        return $user->name === self::ACCOUNT_NAME
+            && $user->getRoleNames()->values()->all() === ['Consultant']
+            && $user->getDirectPermissions()->isEmpty()
             && ! $user->subordinates()->exists();
     }
+
+    /**
+     * O nome que `mida:event-link --create` dá à conta do evento. Um consultor
+     * real (Consultant sem equipa) nunca o tem, por isso também nunca é aberto
+     * pela ligação, mesmo posto por engano no topo da lista (t43).
+     */
+    public const ACCOUNT_NAME = 'Mida · Jantar de Natal';
 
     /** @return string[] emails em minúsculas, sem espaços nem entradas vazias */
     public static function accounts(): array
