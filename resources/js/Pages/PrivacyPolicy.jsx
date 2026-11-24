@@ -7,7 +7,7 @@ import LoginIconLink from "@/Components/Guest/LoginIconLink";
 // LF-100369 G4 — data FIXA da última alteração ao texto (era `new Date()`:
 // a página dizia que as condições mudavam todos os dias). Atualizar à mão
 // sempre que o texto desta página mudar.
-const LAST_UPDATED = "18 de novembro de 2026";
+const LAST_UPDATED = "24 de novembro de 2026";
 
 export default function PrivacyPolicyPage() {
     return (
@@ -154,8 +154,8 @@ export default function PrivacyPolicyPage() {
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-neutral-800">
                                     <li><strong>Outsmartis</strong> (Portugal): desenvolvimento e manutenção da plataforma</li>
                                     <li><strong>Hetzner Online GmbH</strong> (Alemanha): alojamento da plataforma, da base de dados e dos documentos</li>
-                                    <li><strong>Microsoft</strong> (Azure OpenAI e Azure Speech): inteligência artificial da assistente Mida, incluindo a leitura de documentos e a voz</li>
-                                    <li><strong>Fireworks AI</strong> (EUA): fornecedor alternativo de modelos de inteligência artificial</li>
+                                    <li><strong>Microsoft</strong> (Azure OpenAI e Azure Speech, num centro de dados na Suécia, União Europeia): inteligência artificial da assistente Mida, das fichas de informação (FINE) e da leitura de documentos (OCR), e a voz da Mida</li>
+                                    <li><strong>Mistral AI</strong> (França, União Europeia): fornecedor alternativo de modelos de inteligência artificial, usado só se o principal falhar</li>
                                     <li><strong>Recall.ai</strong> (EUA, servidores na União Europeia): participação da Mida nas reuniões online cuja gravação autorizou</li>
                                     <li><strong>Meta</strong> (WhatsApp, anúncios e formulários do Facebook e Instagram, Meta Pixel): mensagens consigo e publicidade</li>
                                     <li><strong>Google</strong> (Google Ads): publicidade, apenas depois de aceitar os cookies respetivos</li>
@@ -241,7 +241,7 @@ export default function PrivacyPolicyPage() {
                                     <li>Outros mecanismos legais reconhecidos</li>
                                 </ul>
                                 <p className="text-neutral-800 leading-relaxed">
-                                    Em concreto, a Microsoft (parte do processamento de inteligência artificial pode ocorrer fora da União Europeia), a Fireworks AI, a Recall.ai, a Meta, a Google e a OneSignal são empresas com sede ou serviços nos Estados Unidos. Estas transferências assentam no Quadro de Privacidade de Dados UE-EUA, quando a empresa aderiu a ele, ou nas cláusulas contratuais tipo da Comissão Europeia.
+                                    Em concreto, a Microsoft (empresa com sede nos Estados Unidos, embora a inteligência artificial e a voz da Mida corram num centro de dados na Suécia), a Recall.ai, a Meta, a Google e a OneSignal são empresas com sede ou serviços nos Estados Unidos. Estas transferências assentam no Quadro de Privacidade de Dados UE-EUA, quando a empresa aderiu a ele, ou nas cláusulas contratuais tipo da Comissão Europeia.
                                 </p>
                             </section>
 

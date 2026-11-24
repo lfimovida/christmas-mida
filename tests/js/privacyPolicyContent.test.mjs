@@ -18,7 +18,7 @@ test('contacto de dados = geral@lfimovida.pt (sem DPO nomeado)', () => {
 });
 
 test('lista cada subcontratante em uso', () => {
-    for (const name of ['Outsmartis', 'Hetzner', 'Microsoft', 'Azure OpenAI', 'Fireworks AI', 'Recall.ai', 'Meta', 'WhatsApp', 'Google', 'OneSignal', 'Bunny.net', 'correio eletrónico']) {
+    for (const name of ['Outsmartis', 'Hetzner', 'Microsoft', 'Azure OpenAI', 'Mistral AI', 'Recall.ai', 'Meta', 'WhatsApp', 'Google', 'OneSignal', 'Bunny.net', 'correio eletrónico']) {
         assert.ok(src.includes(name), `prestador em falta: ${name}`);
     }
 });
@@ -42,4 +42,12 @@ test('não promete o que não existe (formação, aviso por e-mail)', () => {
 test('secções numeradas em sequência', () => {
     const nums = [...src.matchAll(/text-primary mb-4">(\d+)\. /g)].map((m) => Number(m[1]));
     assert.deepEqual(nums, nums.map((_, i) => i + 1));
+});
+
+// LF-100017 decisão O (24/11): Azure OpenAI na Suécia; Mistral (UE) é o alternativo; a Fireworks (EUA) sai.
+test('a IA da Mida corre na UE: Azure na Suécia e Mistral como alternativo', () => {
+    assert.match(src, /Azure OpenAI e Azure Speech, num centro de dados na Suécia/);
+    assert.match(src, /Mistral AI<\/strong> \(França, União Europeia\)/);
+    assert.ok(!src.includes('Fireworks'), 'a Fireworks AI já não é subcontratante');
+    assert.ok(!src.includes('pode ocorrer fora da União Europeia'), 'a frase antiga sobre IA fora da UE saiu');
 });
