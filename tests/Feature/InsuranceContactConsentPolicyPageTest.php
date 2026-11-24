@@ -9,7 +9,8 @@ use App\Models\Policy;
 use App\Models\Policyholder;
 use App\Models\PolicyStatus;
 use App\Models\Proposal;
-use App\Models\TeamWhatsAppMessage;
+use App\Models\WhatsAppMessage;
+use App\Services\TeamWhatsApp\Conversation;
 use App\Models\User;
 use App\Services\TeamWhatsApp\TeamWhatsApp;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -281,13 +282,13 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
         $owner = $this->insuranceUser('Consultant');
         [$policy, $holder] = $this->policyWithHolder($owner);
         ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::CONSULTANT_QUESTIONS, $owner);
-        TeamWhatsApp::recordSimulatedInbound('seguros', TeamWhatsApp::SUBJECT_POLICY, $policy->id, null, 'Olá');
+        TeamWhatsApp::recordSimulatedInbound(Conversation::of(TeamWhatsApp::SUBJECT_POLICY, $policy->id), null, 'Olá');
 
         $panel = $this->props($owner, $policy)['teamWhatsApp'];
         $this->assertFalse($panel['can_write']);
-        $this->assertFalse($panel['consent']['ok']);
-        $this->assertStringContainsString('o cliente não autorizou este canal', $panel['consent']['label']);
-        $this->assertSame('Sem mensagens nem convites por WhatsApp: o cliente não autorizou este canal.', $panel['write_blocked_label']);
+        // LF-100389 UX review (U2): one final blocker, with the «Alterar» the owner has on this page.
+        $this->assertNull($panel['consent']);
+        $this->assertSame(TeamWhatsApp::NO_WHATSAPP_LABEL . TeamWhatsApp::ALTERAR_HINT, $panel['write_blocked_label']);
 
         $this->actingAs($owner)
             ->post(route('team-whatsapp.send', ['subject' => 'apolice', 'id' => $policy->id]), ['body' => 'Olá de volta'])
@@ -297,7 +298,7 @@ class InsuranceContactConsentPolicyPageTest extends TestCase
                 'platform' => 'zoom', 'join_url' => 'https://zoom.us/j/123', 'starts_at' => now()->addDay()->format('Y-m-d\TH:i'),
             ])
             ->assertForbidden();
-        $this->assertSame(0, TeamWhatsAppMessage::where('direction', 'outbound')->count());
+        $this->assertSame(0, WhatsAppMessage::allSectors()->where('direction', 'outbound')->count());
     }
 
     public function test_whatsapp_yes_or_not_asked_keeps_the_composer(): void

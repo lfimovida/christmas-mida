@@ -2,7 +2,10 @@
 // (design-tokens.js / DESIGN.md). Ainda não usados em nenhum ecrã: entram com
 // a casca (B) e as páginas iniciais (C), cada uma atrás de uma flag.
 export { Card } from "./card";
-export { KpiTile, sparklinePoints } from "./kpi-tile";
+export { KpiTile } from "./kpi-tile";
+export { Sparkline, sparklinePoints, SPARKLINE_TONES } from "./sparkline";
+export { ProgressBar, PROGRESS_TONES, clampPercent } from "./progress-bar";
+export { BarColumns, barHeights } from "./bar-columns";
 export { ActionRow } from "./action-row";
 export { StatusPill, PILL_TONES } from "./status-pill";
 export { WithAside } from "./aside";

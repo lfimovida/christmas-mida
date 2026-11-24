@@ -1006,7 +1006,7 @@ class WhatsAppService
             }
 
             // A file with no row behind it is removed here, since nothing points to it.
-            if ($storedPath !== null && ! WhatsAppMessage::where('media_path', $storedPath)->exists()) {
+            if ($storedPath !== null && ! WhatsAppMessage::allSectors()->where('media_path', $storedPath)->exists()) {
                 \Illuminate\Support\Facades\Storage::disk(DocumentStorageService::DISK)->delete($storedPath);
             }
 

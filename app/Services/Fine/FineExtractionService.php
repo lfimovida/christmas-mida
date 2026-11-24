@@ -763,7 +763,9 @@ class FineExtractionService
         $tpm = (int) config('services.fine.tokens_per_minute', 0);
         // LF-100612 — a fatia é da quota do deployment do AZURE: com o
         // Fireworks a ler só acrescentava esperas (fine-benchmark de 04/11).
-        if ($tpm <= 0 || $this->reader->name() === 'fireworks') {
+        // LF-101134 (a1 t40) — o mesmo para qualquer provider aberto (Mistral
+        // como recurso do Azure): só as leituras do Azure entram na janela.
+        if ($tpm <= 0 || $this->reader->name() !== 'azure') {
             return true;
         }
 
@@ -1159,6 +1161,7 @@ class FineExtractionService
 
             // Revisão #879 — o deployment do Azure é partilhado: esta parte entra
             // na janela de FINE_TOKENS_PER_MINUTE como qualquer outra parte do Azure.
+            // LF-101134: pace() só reserva quando o recurso é o Azure.
             if ($estimate !== null) {
                 $clock = $notBefore ?? 0.0;
                 $this->pace($estimate, 0.0, $clock);

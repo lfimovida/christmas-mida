@@ -79,6 +79,13 @@ class AppServiceProvider extends ServiceProvider
             fn () => \App\Services\Mida\MidaProviderFactory::forFeature(\App\Services\Mida\MidaProviderFactory::AZURE_ONLY)
         );
 
+        // LF-1661 (D1 b) — fotografias do chat lidas pelo modelo de visão do
+        // Azure da Mida; os testes trocam por um falso.
+        $this->app->bind(
+            \App\Services\Mida\Attachments\Contracts\MidaImageReader::class,
+            \App\Services\Mida\Attachments\AzureMidaImageReader::class
+        );
+
         // LF-1465 — a transcrição das notas de voz do WhatsApp (Azure Speech);
         // os testes trocam-no por um falso.
         $this->app->bind(
@@ -87,10 +94,22 @@ class AppServiceProvider extends ServiceProvider
         );
 
         // LF-1558 — o Estúdio de Marketing desenha pelo Azure OpenAI; os testes
-        // ligam um falso a este contrato.
+        // ligam um falso a este contrato. LF-101136: com uma segunda via
+        // configurada (MARKETING_STUDIO_IMAGE_FALLBACK_DEPLOYMENT) passa por ela
+        // quando a primeira não responde; sem ela, o mesmo de sempre.
         $this->app->bind(
             \App\Services\MarketingStudio\Contracts\ImageGenerator::class,
-            \App\Services\MarketingStudio\AzureOpenAIImageGenerator::class
+            function () {
+                $primary = new \App\Services\MarketingStudio\AzureOpenAIImageGenerator;
+                if (! filled(config('services.marketing_studio.image_fallback.deployment'))) {
+                    return $primary;
+                }
+
+                return new \App\Services\MarketingStudio\FallbackImageGenerator(
+                    $primary,
+                    new \App\Services\MarketingStudio\AzureOpenAIImageGenerator('services.marketing_studio.image_fallback'),
+                );
+            }
         );
 
         // Ticket decisions require JSON, with no fallback request or automatic retry.
@@ -509,6 +528,13 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(30)->by('token-upload:'.$tokenKey($request))->response($tooManyUploads),
             Limit::perMinute(120)->by('token-upload-ip:'.$request->ip())->response($tooManyUploads),
         ]);
+        // LF-100646 — o contrato de angariação é UM ficheiro de uma pessoa (o
+        // raciocínio do CPCV): 5 por minuto no link, 30 no IP. Soma-se ao
+        // public-token-upload na mesma rota; corre o mais apertado. Chave com hash.
+        RateLimiter::for('public-real-estate-listing-contract', fn (Request $request) => [
+            Limit::perMinute(5)->by('re-contract-token:'.$tokenKey($request))->response($tooManyUploads),
+            Limit::perMinute(30)->by('re-contract-ip:'.$request->ip())->response($tooManyUploads),
+        ]);
         // Ações de um clique (aceitar/recusar RGPD, submeter, escolher): uma
         // pessoa faz uma ou duas; 10 por minuto no link, 60 no IP.
         RateLimiter::for('public-token-action', fn (Request $request) => [
@@ -644,6 +670,10 @@ class AppServiceProvider extends ServiceProvider
             // LF-324 — gravar e importar os rascunhos da emissão na conta.
             'proposal-drafts-store' => 30,
             'proposal-drafts-import' => 60,
+            // LF-1661 — anexos do chat da Mida (o limite diário de ficheiros é à parte).
+            'mida-attachments-upload' => 20,
+            'mida-attachments-link' => 10,
+            'mida-attachments-holders' => 60,
             // LF-100389 — escrever na conversa WhatsApp das equipas (os 60/minuto do throttle:60,1).
             'team-whatsapp' => 60,
             // LF-1772 fatia 2 — o cliente dá / retira o consentimento de gravação (página pública).

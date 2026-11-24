@@ -8,7 +8,12 @@
 /** The data channel the realtime API listens on (Azure and OpenAI GA). */
 export const DATA_CHANNEL = "oai-events";
 
+/** LF-1919 — what the person sees for a realtime service error (its raw text stays in the console). */
+export const REALTIME_ERROR_MESSAGE = "A voz em tempo real teve um problema. Tente de novo.";
+
 /** Our own endpoints: the ephemeral session and the server-side tool runner. */
+// LF-101160: longest wait for the Speech recogniser to be listening before the realtime voice connects.
+export const TRANSCRIBER_READY_MAX_MS = 2500;
 export const SESSION_URL = "/web-api/mida/realtime/session";
 export const TOOL_URL = "/web-api/mida/realtime/tool";
 /** Usage of each response.done (recorded server-side as client-reported). */
@@ -217,6 +222,89 @@ export function userTurnMessage(itemId, stage, { text = "", transcription = true
     const clean = String(text ?? "").trim();
     if (stage === "completed" && clean) return { id, role: "user", content: clean, done: true };
     return { id, role: "user", content: USER_FAILED_TEXT, done: true };
+}
+
+// ── The person's words through Azure Speech (LF-1919 FAIL 1) ────────────────
+// MIDA_USER_TRANSCRIPTION=speech: the realtime resource transcribes nothing; the
+// chain's Azure Speech recogniser (pt-PT) listens to the same microphone in the
+// browser. Two listeners cut the audio into turns on their own, so each phrase
+// Azure Speech finishes is matched to a realtime turn here:
+//  - it fills the oldest turn still waiting for words;
+//  - with none waiting, it is the rest of the last turn while the person has not
+//    started a new one (Azure split one turn into two phrases);
+//  - otherwise it arrived before its turn was committed, and waits for that commit.
+// A turn that gets no words within USER_SPEECH_GRACE_MS of its commit says so,
+// instead of «…» forever (and stops holding up the saved history behind it).
+
+export const USER_SPEECH_GRACE_MS = 6000;
+
+/**
+ * @param {(itemId: string, stage: "completed"|"failed", text?: string) => void} emit
+ * @param {{ graceMs?: number, setTimer?: Function, clearTimer?: Function }} [opts]
+ */
+export function createSpeechTranscriptMatcher(emit, { graceMs = USER_SPEECH_GRACE_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+    let turns = [];          // committed turns, oldest first: { id, text, timer }
+    let early = [];          // phrases heard before their turn was committed
+    let lastOpen = false;    // the last turn may still grow (no new speech since its commit)
+    const fill = (turn, text) => {
+        turn.text = turn.text ? `${turn.text} ${text}` : text;
+        if (turn.timer !== null) clearTimer(turn.timer);
+        turn.timer = null;
+        emit(turn.id, "completed", turn.text);
+    };
+    return {
+        committed(itemId) {
+            const turn = { id: String(itemId), text: "", timer: null };
+            turns.push(turn);
+            if (turns.length > 20) turns = turns.slice(-20);
+            lastOpen = true;
+            if (early.length) {
+                const text = early.join(" ");
+                early = [];
+                fill(turn, text);
+                return;
+            }
+            turn.timer = setTimer(() => {
+                turn.timer = null;
+                if (turn.text) return;
+                // A phrase that still comes for it must not land on the turn before.
+                if (turns[turns.length - 1] === turn) lastOpen = false;
+                turns = turns.filter((t) => t !== turn);
+                emit(turn.id, "failed");
+            }, graceMs);
+        },
+        phrase(text) {
+            const clean = String(text ?? "").trim();
+            if (!clean) return;
+            const waiting = turns.find((t) => !t.text);
+            if (waiting) return fill(waiting, clean);
+            const last = turns[turns.length - 1];
+            if (last && lastOpen) return fill(last, clean);
+            early.push(clean);
+        },
+        /** The person started a new turn: earlier leftovers belong to no turn any more. */
+        speechStarted() {
+            lastOpen = false;
+            early = [];
+        },
+        /** The recogniser died: every turn still waiting says it could not be transcribed. */
+        fail() {
+            for (const t of turns) {
+                if (t.text) continue;
+                if (t.timer !== null) clearTimer(t.timer);
+                t.timer = null;
+                emit(t.id, "failed");
+            }
+            turns = turns.filter((t) => t.text);
+            lastOpen = false;
+        },
+        reset() {
+            for (const t of turns) if (t.timer !== null) clearTimer(t.timer);
+            turns = [];
+            early = [];
+            lastOpen = false;
+        },
+    };
 }
 
 // ── Hybrid speech (LF-1919 option 1) ────────────────────────────────────────
@@ -440,11 +528,22 @@ export function createRealtimeDispatcher(h) {
             case "response.function_call_arguments.done":
                 call("onFunctionCall", { callId: evt.call_id, name: evt.name, arguments: evt.arguments ?? "{}" });
                 break;
-            case "error":
+            case "error": {
+                const raw = `${evt.error?.code ?? ""} ${evt.error?.message ?? ""}`;
                 // A cancel with nothing to cancel is expected around barge-in: not an error for the person.
-                if (/no active response|response_cancel_not_active/i.test(`${evt.error?.code ?? ""} ${evt.error?.message ?? ""}`)) break;
-                call("onError", evt.error?.message || "Erro na voz em tempo real.");
+                if (/no active response|response_cancel_not_active/i.test(raw)) break;
+                // LF-1919 (André 23/11): at barge-in the service truncates the answer at the point
+                // it thinks was played; when that is past the end of the audio it reports
+                // «Audio content of 5550ms is already shorter than 5820ms». Nothing was lost (the
+                // whole answer was played), so it is not an error for the person either. The
+                // client never sends conversation.item.truncate, so there is no audio_end_ms of
+                // ours to clamp.
+                if (/already shorter than/i.test(raw)) break;
+                // Anything else: the person gets a sentence in Portuguese; the service's own
+                // text (English, internal) goes only to the console.
+                call("onError", REALTIME_ERROR_MESSAGE, evt.error?.message || evt.error?.code || "");
                 break;
+            }
             default:
                 break;
         }

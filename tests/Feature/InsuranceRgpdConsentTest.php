@@ -814,6 +814,37 @@ class InsuranceRgpdConsentTest extends TestCase
         return trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
     }
 
+    // LF-100389: the reply and the history line follow the button (rgpdSendLabel):
+    // «enviado» while no request went out for that person, «reenviado» once one did.
+    public function test_the_first_request_answers_sent_and_a_later_one_resent(): void
+    {
+        $proposal = $this->threePeople();
+        $holder = $this->consentOf($proposal, 'Tiago Tomador');
+        $eduardo = $this->consentOf($proposal, 'Eduardo Segundo');
+        // Never went out: the holder's request is «Por enviar» (pending), Eduardo has none at all.
+        $holder->forceFill(['sent_at' => null])->save();
+        InsuranceRgpdConsent::where('proposal_id', $proposal->id)->where('insured_person_id', $eduardo->insured_person_id)->delete();
+        $resend = fn (string $type, int $id) => $this->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => $type, 'personId' => $id]));
+
+        $this->actingAs($this->consultant)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('insuranceRgpd.people.0.state', 'pending')
+                ->where('insuranceRgpd.people.2.state', 'none'));
+
+        $resend('policyholder', $holder->policyholder_id)->assertOk()->assertExactJson(['message' => 'Pedido de consentimento enviado.']);
+        $resend('insured_person', $eduardo->insured_person_id)->assertOk()->assertExactJson(['message' => 'Pedido de consentimento enviado.']);
+        // Now it went out: the same button reads «Reenviar pedido».
+        $resend('policyholder', $holder->policyholder_id)->assertOk()->assertExactJson(['message' => 'Pedido de consentimento reenviado.']);
+
+        $lines = DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->orderBy('id')->pluck('description')
+            ->filter(fn ($l) => str_starts_with($l, 'Pedido de consentimento RGPD'))->values()->all();
+        $this->assertSame([
+            'Pedido de consentimento RGPD enviado: Tomador',
+            'Pedido de consentimento RGPD enviado: 2.ª pessoa segura',
+            'Pedido de consentimento RGPD reenviado: Tomador',
+        ], $lines);
+    }
+
     private function makePolicyFor(Proposal $proposal): void
     {
         $proposal->loadProposalDetails();

@@ -178,9 +178,12 @@ class LeadConsentController extends Controller
                     $deciding = MarketingConsent::decidingForEmails($consents->pluck('email'));
                     foreach ($consents as $consent) {
                         $row = $this->registerRow($consent, $leads, $deciding);
+                        // LF-100723 — a linha que herda «Confirmado» exporta o nome
+                        // que o dono do email confirmou, não o do pedido por confirmar.
+                        $heir = $this->inheritedFrom($consent, $deciding);
                         fputcsv($handle, CsvValue::row([
                             $row['email'],
-                            $row['name'],
+                            $heir ? $heir->name : $row['name'],
                             $row['channel'],
                             $row['source_label'],
                             $row['state_label'],

@@ -94,6 +94,12 @@ class MidaConversation extends Model
                 app(\App\Services\Mida\MidaWriteGate::class)->deleteActions(
                     DB::table('mida_write_actions')->where('conversation_id', $conversation->id)->pluck('id')->all());
             }
+            // LF-1661 — os anexos (ficheiro cifrado e texto extraído) saem com a
+            // conversa, ficheiro primeiro; um delete que o disco recusou deixa a
+            // linha sem nome nem texto para o mida:purge-attachments repetir.
+            if (\Illuminate\Support\Facades\Schema::hasTable('mida_attachments')) {
+                \App\Services\Mida\Attachments\MidaAttachmentStore::purgeForConversation((int) $conversation->id);
+            }
             $conversation->messages()->delete();
         });
     }

@@ -99,11 +99,12 @@ class DocumentUploadController extends Controller implements HasMiddleware
      * desatualizado — ex.: a gestão aprovou a documentação entretanto
      * (LF-100442, «Avançar sem submissão do cliente»).
      */
-    private static function underRgpdLock(Proposal $proposal, callable $write): mixed
+    private static function underRgpdLock(Proposal $proposal, string $token, callable $write): mixed
     {
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($proposal, $write) {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($proposal, $token, $write) {
             $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
-            if (! $locked || $locked->rgpdWithdrawn()) {
+            // Email correction and withdrawal revoke the original request under this same lock.
+            if (! $locked || ! hash_equals((string) $locked->docs_request_token, $token) || $locked->rgpdWithdrawn()) {
                 abort(404);
             }
 
@@ -608,7 +609,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
         // escolhido, e isso não pode fechar esta secção.
         $slotId = $request->input('required_document_id');
         if (is_numeric($slotId) && ($slot = FundingRequiredDocument::find((int) $slotId)) && $slot->isPropertySlot()) {
-            return $this->uploadProperty($request, $proposal, $slot);
+            return $this->uploadProperty($request, $proposal, $slot, $token);
         }
 
         // Num processo fechado também não se aceitam ficheiros novos (dados
@@ -693,7 +694,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
             $identityType = null;
         }
 
-        return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $proposal, $requiredDoc, $validated, $identityType) {
+        return self::underRgpdLock($proposal, $token, function (Proposal $locked) use ($request, $requiredDoc, $validated, $identityType) {
             // Relido debaixo do bloqueio, como no deleteUpload: o processo pode
             // ter sido encerrado entre a verificação acima e este ponto.
             if ($closed = self::closedRequestRefusal($locked, 'file')) {
@@ -718,7 +719,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
             try {
                 FundingDocumentRequestService::storeUploadedDocument(
                     $request->file('file'),
-                    $proposal,
+                    $locked,
                     $requiredDoc,
                     $validated['account_holder_id'] ?? null,
                     $validated['cc_side'] ?? null,
@@ -726,7 +727,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
                 );
             } catch (\Throwable $e) {
                 Log::error('Failed to store funding document upload', [
-                    'proposal_id'  => $proposal->id,
+                    'proposal_id'  => $locked->id,
                     'required_doc' => $requiredDoc->id,
                     'error'        => $e->getMessage(),
                 ]);
@@ -744,7 +745,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
      * guardas da página (retirada → 404 antes daqui; fechado; RGPD pendente),
      * relidas debaixo do bloqueio do processo; nunca toca no ciclo da análise.
      */
-    private function uploadProperty(Request $request, Proposal $proposal, FundingRequiredDocument $slot)
+    private function uploadProperty(Request $request, Proposal $proposal, FundingRequiredDocument $slot, string $token)
     {
         if ($refusal = PropertyDocumentRequestService::pageRefusal($proposal)) {
             return self::backToRequest()->withErrors(['file' => $refusal]);
@@ -757,7 +758,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
             'file.mimes' => __(self::FILE_TYPE_MESSAGE),
         ]);
 
-        return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $slot) {
+        return self::underRgpdLock($proposal, $token, function (Proposal $locked) use ($request, $slot) {
             if ($refusal = PropertyDocumentRequestService::pageRefusal($locked)) {
                 return self::backToRequest()->withErrors(['file' => $refusal]);
             }
@@ -791,7 +792,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
             return self::backToRequest()->withErrors(['property_submit' => $refusal]);
         }
 
-        return self::underRgpdLock($proposal, function (Proposal $locked) {
+        return self::underRgpdLock($proposal, $token, function (Proposal $locked) {
             if ($refusal = PropertyDocumentRequestService::pageRefusal($locked)) {
                 return self::backToRequest()->withErrors(['property_submit' => $refusal]);
             }
@@ -836,7 +837,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
                 return self::backToRequest()->withErrors(['file' => $refusal]);
             }
 
-            return self::underRgpdLock($proposal, function (Proposal $locked) use ($propertyDoc) {
+            return self::underRgpdLock($proposal, $token, function (Proposal $locked) use ($propertyDoc) {
                 if ($refusal = PropertyDocumentRequestService::pageRefusal($locked)) {
                     return self::backToRequest()->withErrors(['file' => $refusal]);
                 }
@@ -895,7 +896,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
         // «Avançar sem submissão» (LF-100442) tomam: sem isto, um CC que a
         // gestora validou entre a leitura acima e o apagamento era apagado de
         // um processo já aprovado, sem ninguém saber.
-        return self::underRgpdLock($proposal, function (Proposal $locked) use ($document) {
+        return self::underRgpdLock($proposal, $token, function (Proposal $locked) use ($document) {
             if ($closed = self::closedRequestRefusal($locked, 'file')) {
                 return $closed;
             }
@@ -990,7 +991,7 @@ class DocumentUploadController extends Controller implements HasMiddleware
             return self::backToRequest()->withErrors(['submit' => __('Não há documentos novos para submeter. Carrega pelo menos 1 documento.')]);
         }
 
-        return self::underRgpdLock($proposal, function (Proposal $locked) {
+        return self::underRgpdLock($proposal, $token, function (Proposal $locked) {
             // LF-100442: a gestão pode ter avançado a documentação (aprovando-a)
             // entre a leitura do início do pedido e este bloqueio. Com a cópia
             // antiga, o submitForReview() via docs_approved_at vazio e voltava a

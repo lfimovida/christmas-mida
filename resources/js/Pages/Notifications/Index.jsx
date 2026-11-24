@@ -3,6 +3,7 @@ import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Button } from "@/Components/ui/button";
 import { rgpdConsentTitle, rgpdConsentMessage } from "@/lib/rgpdConsentLabels";
+import { atRiskNoticeUrl, insuranceNotificationTab } from "@/lib/insuranceDetailTabs";
 
 export default function NotificationsIndex({ auth, notifications, highlightId = null }) {
     const { unreadNotificationsCount = 0 } = usePage().props;
@@ -531,10 +532,18 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'proposal_assigned':
             case 'proposal_approved':
             case 'proposal_rejected':
-            case 'insurance_rgpd_request_failed': {
+            case 'insurance_rgpd_request_failed':
+            // U20: they had no case, so a click did nothing.
+            case 'insurance_rgpd_consent_rejected':
+            case 'insurance_cc_read_contested':
+            case 'insurance_rgpd_erasure_reminder':
+            case 'insurance_contact_refused_all': {
                 const proposalId = data.proposal_id || notification.data?.related_model_id;
+                // LF-100389 (R1): on the tab holding what the notice is about
+                // («Pedido RGPD não enviado» → «Pessoas e RGPD»); Resumo otherwise.
+                const tab = insuranceNotificationTab(notificationType);
                 if (proposalId) {
-                    router.visit(route('proposal.review-insurance-specific', { id: proposalId }));
+                    router.visit(route('proposal.review-insurance-specific', { id: proposalId, ...(tab ? { tab } : {}) }));
                 } else {
                     router.visit(route('proposal.review'));
                 }
@@ -643,8 +652,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'policy_payment_at_risk':
                 // A apólice (quando é só uma) ou «Apólices em Risco» — o destino
-                // vem do servidor, como caminho relativo (LF-100307).
-                router.visit(data.url || route('reminders.at-risk'));
+                // vem do servidor, como caminho relativo (LF-100307). LF-100389:
+                // a apólice abre em «Recibos», também nos avisos de antes dos separadores.
+                router.visit(atRiskNoticeUrl(data.url) || route('reminders.at-risk'));
                 break;
 
             case 'mida_meeting_information':

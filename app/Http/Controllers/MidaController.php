@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\GeneralSetting;
 use App\Models\MidaConversation;
+use App\Services\Mida\Attachments\MidaTurnAttachments;
 use App\Services\Mida\MidaChatService;
 use App\Services\Mida\MidaErrorReporter;
 use App\Services\Mida\MidaRealtimeBreaker;
@@ -450,9 +451,17 @@ class MidaController extends Controller
             ->whereIn('role', ['user', 'assistant'])
             ->orderBy('created_at')->orderBy('id')
             ->get(['id', 'conversation_id', 'role', 'content', 'content_format', 'tool_calls', 'created_at']);
+        // LF-1661 fatia B — os ficheiros de cada pergunta, para o histórico os
+        // mostrar (descarregar, ligar um CC). Só com a flag e só os do dono.
+        $attachments = \App\Http\Controllers\MidaAttachmentController::enabled()
+            ? \App\Models\MidaAttachment::where('conversation_id', $conversation->id)->where('user_id', Auth::id())
+                ->whereNotNull('message_id')->orderBy('id')->get()->groupBy('message_id')
+            : collect();
         return app(\App\Services\Mida\MidaFragmentStore::class)->readMessages($messages, fn () => response()->json([
             'conversation' => $conversation->only(['id', 'title']),
-            'messages' => $messages->map(fn ($message) => $message->only(['id', 'role', 'content', 'created_at'])),
+            'messages' => $messages->map(fn ($message) => $message->only(['id', 'role', 'content', 'created_at'])
+                + ($attachments->has($message->id) ? ['attachments' => $attachments[$message->id]
+                    ->map(fn ($a) => \App\Http\Controllers\MidaAttachmentController::present($a))->values()] : [])),
         ]), Auth::user());
     }
 
@@ -469,6 +478,27 @@ class MidaController extends Controller
         // to refuse the message: MidaPageContext types every piece itself,
         // resolves the route and re-checks the record for the user.
         'page' => 'sometimes|nullable|array',
+        // LF-1661 — ficheiros carregados antes (MidaAttachmentController::store):
+        // do mesmo utilizador, da mesma conversa e ainda não usados.
+        'attachment_ids' => 'sometimes|array|max:'.\App\Support\MidaUploadLimit::PER_MESSAGE,
+        'attachment_ids.*' => 'integer|distinct|min:1',
+        // LF-100712 — what the repeat guard reads (MidaChatService::targetStillOpen):
+        // the prefillable form open on screen, the month/year of the URL, and a
+        // values-free flag for any other filter. Listed WITHOUT type rules: a
+        // malformed key must never cost the user their message (422). client()
+        // and MidaPageContext type and range them, and drop what is invalid
+        // (the guard then fails open).
+        // With nested rules, validated() keeps only the listed keys: path and
+        // record are listed without constraints so they still pass untouched.
+        'page.path' => 'sometimes|nullable',
+        'page.record' => 'sometimes|nullable',
+        'page.record.type' => 'sometimes|nullable',
+        'page.record.id' => 'sometimes|nullable',
+        'page.open_form' => 'sometimes|nullable',
+        'page.query' => 'sometimes|nullable',
+        'page.query.month' => 'sometimes|nullable',
+        'page.query.year' => 'sometimes|nullable',
+        'page.other_query' => 'sometimes|nullable',
     ];
 
     private static function client(array $validated): array
@@ -482,6 +512,12 @@ class MidaController extends Controller
                     'type' => $validated['page']['record']['type'] ?? null,
                     'id' => $validated['page']['record']['id'] ?? null,
                 ] : null,
+                'open_form' => $validated['page']['open_form'] ?? null,
+                'query' => is_array($validated['page']['query'] ?? null) ? [
+                    'month' => $validated['page']['query']['month'] ?? null,
+                    'year' => $validated['page']['query']['year'] ?? null,
+                ] : null,
+                'other_query' => filter_var($validated['page']['other_query'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ] : null,
         ];
     }
@@ -491,6 +527,7 @@ class MidaController extends Controller
         $conversation = $this->ownedConversation($id);
 
         $validated = $request->validate(self::MESSAGE_RULES);
+        $attachmentIds = $this->requestedAttachments($validated, $conversation);
 
         // LF-100651 — limite diário por pessoa, gasto antes de chamar a IA. 429
         // com a mensagem: o widget mostra-a como resposta da Mida (⚠️ …).
@@ -498,15 +535,19 @@ class MidaController extends Controller
             return response()->json(['message' => MidaDailyLimit::MESSAGE, 'limit_reached' => true], 429);
         }
 
+        $turn = MidaTurnAttachments::claim($attachmentIds, $conversation, Auth::user());
         try {
-            $assistant = $chat->send($conversation, Auth::user(), $validated['message'], self::client($validated));
+            $assistant = $chat->send($conversation, Auth::user(), $validated['message'], $turn->client(self::client($validated)));
+            $turn->attachTo($assistant);
         } catch (RuntimeException $e) {
+            $turn->release();
             if (! $e instanceof \App\Services\Mida\MidaProviderException) {
                 app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
             }
 
             return response()->json(['message' => \App\Services\Mida\MidaProviderException::publicFailure($e)], 503);
         } catch (\Throwable $e) {
+            $turn->release();
             app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
 
             return response()->json([
@@ -551,6 +592,7 @@ class MidaController extends Controller
         $conversation = $this->ownedConversation($id);
 
         $validated = $request->validate(self::MESSAGE_RULES);
+        $attachmentIds = $this->requestedAttachments($validated, $conversation);
 
         $user = Auth::user();
 
@@ -559,8 +601,10 @@ class MidaController extends Controller
         // status 200: um status de erro faria o widget repetir a pergunta pela
         // rota normal (o caminho alternativo de quando não há stream).
         $allowed = MidaDailyLimit::consume($user);
+        // Reclamados aqui, no pedido: dois pedidos com os mesmos ids não passam ambos.
+        $turn = $allowed ? MidaTurnAttachments::claim($attachmentIds, $conversation, $user) : MidaTurnAttachments::none();
 
-        $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated, $allowed) {
+        $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated, $allowed, $turn) {
             $emit = function (string $event, array $data): void {
                 if (connection_aborted()) {
                     throw new RuntimeException('A conversa já não está disponível.');
@@ -580,7 +624,8 @@ class MidaController extends Controller
             }
 
             try {
-                $assistant = $chat->stream($conversation, $user, $validated['message'], $emit, self::client($validated));
+                $assistant = $chat->stream($conversation, $user, $validated['message'], $emit, $turn->client(self::client($validated)));
+                $turn->attachTo($assistant);
 
                 app(\App\Services\Mida\MidaFragmentStore::class)->emitMessage($assistant, $user,
                     fn ($fresh) => $emit('done', [
@@ -590,11 +635,13 @@ class MidaController extends Controller
                         'navigation' => $assistant->navigation,
                     ]));
             } catch (RuntimeException $e) {
+                $turn->release();
                 if (! $e instanceof \App\Services\Mida\MidaProviderException) {
                     app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
                 }
                 $emit('error', ['message' => \App\Services\Mida\MidaProviderException::publicFailure($e)]);
             } catch (\Throwable $e) {
+                $turn->release();
                 app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
 
                 $emit('error', ['message' => 'Ocorreu um erro ao processar o pedido. Tente novamente.']);
@@ -646,6 +693,35 @@ class MidaController extends Controller
         app(\App\Services\Mida\MidaFragmentStore::class)->deleteConversation($conversation);
 
         return response()->json(['deleted' => true]);
+    }
+
+    /**
+     * LF-1661 — os attachment_ids do pedido, verificados antes de gastar o
+     * limite diário: a flag ligada, e cada id um anexo deste utilizador, desta
+     * conversa e ainda não usado. Senão 422 e nada é gasto. A reclamação
+     * atómica vem depois (MidaTurnAttachments::claim).
+     *
+     * @return list<int>
+     */
+    private function requestedAttachments(array $validated, MidaConversation $conversation): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $validated['attachment_ids'] ?? [])));
+        if ($ids === []) {
+            return [];
+        }
+        if (! \App\Http\Controllers\MidaAttachmentController::enabled()) {
+            abort(response()->json(['message' => 'O envio de ficheiros à Mida não está disponível.'], 422));
+        }
+        $usable = \App\Models\MidaAttachment::whereIn('id', $ids)
+            ->where('user_id', Auth::id())
+            ->where('conversation_id', $conversation->id)
+            ->whereNull('sent_at')->whereNull('message_id')
+            ->count();
+        if ($usable !== count($ids)) {
+            abort(response()->json(['message' => MidaTurnAttachments::INVALID], 422));
+        }
+
+        return $ids;
     }
 
     private function ownedConversation(int $id): MidaConversation

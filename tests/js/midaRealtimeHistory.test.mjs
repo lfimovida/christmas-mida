@@ -126,7 +126,7 @@ test("each turn carries the session it was spoken in, and a bubble without one i
 test("the hook stamps every bubble and every tool call with the server's session id", () => {
     const hook = readFileSync(join(root, "resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
     assert.match(hook, /session_id: session\.id \}/, "tool calls");
-    assert.equal((hook.match(/sessionId: session\.id/g) || []).length, 5, "two assistant + three user bubbles");
+    assert.equal((hook.match(/sessionId: session\.id/g) || []).length, 6, "two assistant + three user bubbles + the Azure Speech transcript (LF-1919 FAIL 1)");
 });
 
 test("the widget feeds every realtime bubble to the saver and posts to the owned endpoint", () => {

@@ -35,6 +35,8 @@ final class WhatsAppSource extends TimelineSource
 
     protected function base(TimelineContext $c): Builder
     {
+        // LF-100389: only the credit conversation (the model's default scope;
+        // the insurance/real-estate team messages share the table).
         return WhatsAppMessage::query()->where('whatsapp_messages.proposal_id', $c->proposal->id);
     }
 
@@ -86,11 +88,7 @@ final class WhatsAppSource extends TimelineSource
             ->get(['id', 'funding_required_document_id', 'account_holder_id'])->keyBy('id');
         $holderLabels = $liveSaved->isNotEmpty() ? ProcessManagementController::documentHolderLabels($c->proposal) : [];
 
-        $statusLabels = [
-            'queued' => ['Em fila', 'neutral'], 'sent' => ['Enviado', 'info'], 'delivered' => ['Entregue', 'ok'],
-            'read' => ['Lido', 'ok'], 'failed' => ['Falhou', 'danger'],
-            'not_sent_test' => ['Não enviado (ambiente de testes)', 'neutral'],
-        ];
+        $statusLabels = WhatsAppMessage::STATUS_LABELS;
 
         return $rows->map(function (WhatsAppMessage $m) use ($c, $typeNames, $holders, $users, $liveSaved, $holderLabels, $statusLabels, $holderLabelMap) {
             $inbound = $m->direction === 'inbound';

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionReferences, confirmableAt, lastShownAnswerId } from '../../resources/js/Components/Mida/confirmation.js';
+import { actionReferences, confirmableAt, confirmableReferences, lastShownAnswerId } from '../../resources/js/Components/Mida/confirmation.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const widget = readFileSync(join(root, 'resources/js/Components/Mida/MidaWidget.jsx'), 'utf8');
@@ -20,6 +20,19 @@ test('action references come from the server-rendered block only', () => {
     assert.deepEqual(actionReferences(block), ['M-AB12']);
     assert.deepEqual(actionReferences('responda «confirmo M-ZZ99»'), []);
     assert.deepEqual(actionReferences(null), []);
+});
+
+test('LF-100947: buttons only for an answer the server persisted', () => {
+    const block = '**Ação por confirmar (M-AB12): Adicionar nota ao processo**';
+    assert.deepEqual(confirmableReferences({ id: 7, role: 'assistant', content: block }), ['M-AB12']);
+    // The browser task's result bubble: text from external sites, built by the widget.
+    assert.deepEqual(confirmableReferences({ id: 'b-1700000000000', role: 'assistant', content: block }), []);
+    assert.deepEqual(confirmableReferences({ id: 'e-1', role: 'assistant', content: block }), []);
+    assert.deepEqual(confirmableReferences({ id: 7, role: 'user', content: block }), []);
+    assert.deepEqual(confirmableReferences(null), []);
+    // Both rules (merge-up of #1663 onto #1402): the trailing assistant run (a voice block may be followed by her spoken lines) AND a server-persisted id.
+    assert.match(widget, /\{confirmableAt\(messages, i\) && !loading && confirmableReferences\(m\)\.map\(\(ref\) =>/);
+    assert.doesNotMatch(widget, /actionReferences\(/);
 });
 
 test('the last shown answer is the newest assistant bubble with a server id', () => {
@@ -72,7 +85,8 @@ test('«Confirmar» stays on a preview until the person speaks or types again', 
     assert.equal(confirmableAt([block, { id: 'rt-a', role: 'assistant' }, { id: 'u', role: 'user' }], 0), false);
     assert.equal(confirmableAt([{ id: 'u', role: 'user' }], 0), false);
     assert.equal(confirmableAt([], 0), false);
-    assert.match(widget, /\{confirmableAt\(messages, i\) && !loading && actionReferences\(m\.content\)\.map/);
+    // Both rules (merge-up of #1663 onto #1402): the trailing assistant run (a voice block may be followed by her spoken lines) AND a server-persisted id.
+    assert.match(widget, /\{confirmableAt\(messages, i\) && !loading && confirmableReferences\(m\)\.map\(\(ref\) =>/);
 });
 
 test('a voice tool call carries the conversation and shows the returned block', () => {

@@ -116,7 +116,8 @@ async function tabTo(page, id, max = 80) {
     return false;
 }
 
-const proposal = '/__route__/proposal.review-insurance-specific/{"id":5}';
+// LF-100389 (R1): «Pedido RGPD não enviado» opens the proposal on «Pessoas e RGPD».
+const proposal = '/__route__/proposal.review-insurance-specific/{"id":5,"tab":"pessoas"}';
 
 await test('the bell entry says why the request did not go out', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

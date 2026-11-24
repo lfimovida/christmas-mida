@@ -40,7 +40,9 @@ export function destinationAllowed(value) {
         if (localHttp(u)) return true;
         if (u.protocol !== 'https:' || (u.port && u.port !== '443')) return false;
         return config.callbackOrigins.includes(u.origin) || config.mediaHosts.includes(u.hostname.toLowerCase())
-            || u.origin === origin(config.recall.base) || u.origin === origin(config.azure.endpoint);
+            || u.origin === origin(config.recall.base) || u.origin === origin(config.azure.endpoint)
+            // LF-101133: the second chat provider, only when it is fully configured.
+            || (Boolean(config.chatFallback?.baseUrl && config.chatFallback.key && config.chatFallback.model) && u.origin === origin(config.chatFallback.baseUrl));
     } catch { return false; }
 }
 

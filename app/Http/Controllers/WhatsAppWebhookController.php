@@ -168,7 +168,8 @@ class WhatsAppWebhookController extends Controller
             return;
         }
 
-        $message = WhatsAppMessage::where('wa_message_id', $waId)
+        // Every sector's sends (LF-100389: the insurance templates too).
+        $message = WhatsAppMessage::allSectors()->where('wa_message_id', $waId)
             ->where('direction', 'outbound')
             ->first();
         if (! $message) {
@@ -221,7 +222,7 @@ class WhatsAppWebhookController extends Controller
             return;
         }
 
-        if (WhatsAppMessage::where('wa_message_id', $waId)->exists()
+        if (WhatsAppMessage::allSectors()->where('wa_message_id', $waId)->exists()
             || WhatsAppUnmatchedMessage::where('wa_message_id', $waId)->exists()) {
             return;
         }
@@ -578,6 +579,8 @@ class WhatsAppWebhookController extends Controller
             return null;
         }
 
+        // LF-100389: a quoted insurance/real-estate message never routes to a
+        // credit holder (the model's default scope reads credit only).
         $quoted = WhatsAppMessage::where('wa_message_id', $quotedId)->first();
         if (! $quoted?->proposal_id) {
             return null;
@@ -625,6 +628,9 @@ class WhatsAppWebhookController extends Controller
         // replies into that process. A message a person tied to a process from
         // «WhatsApp por associar» (user_id set by the association) counts as
         // that conversation too, so the next messages follow it.
+        // LF-100389: only credit conversations bind (default scope: the team
+        // panels of insurance and real estate share the table and may use the
+        // same phone).
         $last = WhatsAppMessage::where('phone', $phone)
             ->whereNotNull('proposal_id')
             ->where(function ($q) {

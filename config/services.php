@@ -188,6 +188,14 @@ return [
         'ticket_drafts_enabled' => EnvDefault::get('MIDA_TICKET_DRAFTS_ENABLED', false),
 
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
+        // LF-1661 — enviar PDFs e fotografias no chat da Mida (upload, extração
+        // no servidor, CC só com o consentimento do titular assinado). Desligado:
+        // as rotas de anexos dão 404 e as mensagens recusam attachment_ids.
+        'chat_uploads_enabled' => EnvDefault::get('MIDA_CHAT_UPLOADS_ENABLED', false),
+        // LF-1661 (#996, C1) — o que UM pedido de upload pode gastar a extrair
+        // texto (todos os ficheiros juntos): segundos e chamadas à visão do Azure.
+        'chat_uploads_budget_seconds' => (int) EnvDefault::get('MIDA_CHAT_UPLOADS_BUDGET_SECONDS', 90),
+        'chat_uploads_budget_vision_calls' => (int) EnvDefault::get('MIDA_CHAT_UPLOADS_BUDGET_VISION_CALLS', 10),
         // LF-1676 fase 1 (demo 12/11) — a Mida conduz um separador do Chrome da
         // pessoa (extensão tools/mida-browser-extension) nos hosts da lista, com
         // a sessão dela. Desligado: a ferramenta não existe e as rotas dão 404.
@@ -445,6 +453,11 @@ return [
             // variable gives this default (EnvDefault); to turn transcription OFF write `(empty)` or a single space.
             'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', 'gpt-4o-mini-transcribe'),
             'transcription_language' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_LANGUAGE', 'pt'),
+            // LF-1919 FAIL 1: who transcribes the person. `speech` = the browser, with the chain's
+            // Azure Speech pt-PT recogniser (MIDA_SPEECH_KEY; then no transcription model is sent
+            // to Azure OpenAI); `realtime` = the transcription model above. Empty = `speech` where
+            // the Speech key exists, else `realtime` (MidaRealtimeSession::userTranscription).
+            'user_transcription' => EnvDefault::get('MIDA_USER_TRANSCRIPTION', ''),
             // Seconds the ephemeral secret lives (sent as expires_after; 10..7200). Empty =
             // Azure's default, and the browser then assumes the shortest plausible life.
             'secret_ttl' => EnvDefault::get('MIDA_REALTIME_SECRET_TTL', ''),
@@ -494,6 +507,11 @@ return [
             'api_key' => env('MIDA_AZURE_API_KEY'),
             'deployment' => EnvDefault::get('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
             'api_version' => EnvDefault::get('MIDA_AZURE_API_VERSION', '2024-10-21'),
+            // LF-101015 — gpt-5 / o-series deployments refuse `max_tokens` and `temperature`:
+            // they take `max_completion_tokens` (reasoning included) and no temperature.
+            // auto = decided by the deployment name; true/false force it. Those models also
+            // need MIDA_AZURE_API_VERSION >= 2024-12-01-preview.
+            'reasoning_params' => EnvDefault::get('MIDA_AZURE_REASONING_PARAMS', 'auto'),
             // Embeddings deployment for the product-docs knowledge base. Shares
             // the same endpoint / api_key / api_version as the chat deployment.
             'embedding_deployment' => env('MIDA_AZURE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-small'),
@@ -503,6 +521,23 @@ return [
         'knowledge' => [
             'top_k' => (int) env('MIDA_KNOWLEDGE_TOP_K', 5),
             'min_score' => (float) env('MIDA_KNOWLEDGE_MIN_SCORE', 0.25),
+        ],
+
+        // LF-101135 — quando o Azure dos embeddings falha na PERGUNTA (timeout, 5xx,
+        // 429, sem configuração), as pesquisas da Mida (produtos, manual, documentos
+        // internos, DRE, ASF/BdP/IMPIC) podem cair para uma pesquisa por palavras
+        // sobre os mesmos excertos, com os mesmos filtros, em vez de darem erro.
+        // Desligado por omissão = o comportamento de sempre (erro / «nada encontrado»).
+        // A ingestão e a resposta automática aos tickets nunca usam isto.
+        'search_fallback' => [
+            'keyword' => filter_var(EnvDefault::get('MIDA_SEARCH_KEYWORD_FALLBACK', false), FILTER_VALIDATE_BOOL),
+            // Fração dos termos da pergunta que um excerto tem de conter (0-1).
+            'keyword_min_score' => (float) EnvDefault::get('MIDA_SEARCH_KEYWORD_MIN_SCORE', 0.5),
+            // Só a pergunta (nunca a ingestão): segundos por pedido e tentativas
+            // (429). Por omissão os de sempre; com o fallback ligado, valores baixos
+            // fazem a Mida responder logo por palavras em vez de esperar.
+            'query_timeout' => (int) EnvDefault::get('MIDA_EMBEDDINGS_QUERY_TIMEOUT', 60),
+            'query_attempts' => (int) EnvDefault::get('MIDA_EMBEDDINGS_QUERY_ATTEMPTS', 3),
         ],
 
         // User-manual (how-to articles) retrieval tuning.
@@ -1059,6 +1094,24 @@ return [
             // low | medium | high — o custo por imagem depende disto (ver cost_per_image_eur).
             'quality' => EnvDefault::get('MARKETING_STUDIO_IMAGE_QUALITY', 'medium'),
             'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_TIMEOUT', 240),
+        ],
+        // LF-101136 — segunda via, usada só quando a primeira não responde
+        // (ligação/tempo, 429, 5xx). Outro deployment Azure com a mesma API de
+        // imagens (generations/edits). Deployment vazio = sem segunda via (hoje).
+        'image_fallback' => [
+            'endpoint' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_ENDPOINT', ''),
+            'api_key' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_API_KEY', ''),
+            'deployment' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_DEPLOYMENT', ''),
+            'api_version' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_API_VERSION', '2025-04-01-preview'),
+            // Vazio = não se envia `quality` (um modelo que não a conhece).
+            'quality' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_QUALITY', ''),
+            'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_TIMEOUT', 120),
+            // Imagens por pedido (1-4); menos do que as pedidas é aceite.
+            'max_n' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_MAX_N', 1),
+            // LF-101156 — custo por imagem (EUR) da segunda via, para o teto mensal.
+            // Vazio/0 = o valor mais caro de cost_per_image_eur (prudente: nunca
+            // reserva menos do que a segunda via pode custar).
+            'cost_per_image_eur' => (float) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_COST_PER_IMAGE_EUR', 0),
         ],
         // Estimativa por imagem (EUR), por qualidade e formato do pedido
         // (square = 1024x1024; portrait = 1024x1536). Arredondada para cima a

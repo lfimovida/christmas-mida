@@ -36,9 +36,30 @@ final class TeamMeetings
 
     public const MAX_AHEAD_DAYS = 365;
 
-    public static function consentFor(string $subjectType, int $subjectId): ?TeamRecordingConsent
+    /**
+     * The record's consent: the one on its own key, else one a policy of the
+     * proposal got before it was linked (LF-100389 phase 2) — asked once.
+     */
+    public static function consentFor(Conversation $conversation): ?TeamRecordingConsent
     {
-        return TeamRecordingConsent::where('subject_type', $subjectType)->where('subject_id', $subjectId)->first();
+        foreach ($conversation->recordKeys() as [$type, $id]) {
+            $consent = TeamRecordingConsent::where('subject_type', $type)->where('subject_id', $id)->first();
+            if ($consent !== null) {
+                return $consent;
+            }
+        }
+
+        return null;
+    }
+
+    /** Meetings of the record (its own key and the linked policies' keys). */
+    private static function ofRecord(Conversation $conversation)
+    {
+        return TeamMeeting::query()->where(function ($q) use ($conversation) {
+            foreach ($conversation->recordKeys() as [$type, $id]) {
+                $q->orWhere(fn ($k) => $k->where('subject_type', $type)->where('subject_id', $id));
+            }
+        });
     }
 
     /**
@@ -70,21 +91,24 @@ final class TeamMeetings
     /**
      * Marca a reunião e envia o convite.
      *
-     * @param  array{team:string,subject_type:string,subject_id:int,client_name:?string,phone:?string,email:?string,related:?Model}  $subject
+     * @param  array{conversation:Conversation,client_name:?string,phone:?string,email:?string,related:?Model}  $subject
      */
     public static function schedule(User $user, array $subject, string $platform, string $joinUrl, CarbonInterface $startsAt, bool $withMida): TeamMeeting
     {
-        [$meeting, $consentUrl] = DB::transaction(function () use ($user, $subject, $platform, $joinUrl, $startsAt, $withMida) {
+        /** @var Conversation $conversation */
+        $conversation = $subject['conversation'];
+        [$meeting, $consentUrl, $consentId] = DB::transaction(function () use ($user, $subject, $conversation, $platform, $joinUrl, $startsAt, $withMida) {
             $consentUrl = null;
+            $consentId = null;
             if ($withMida) {
-                $consent = self::consentFor($subject['subject_type'], $subject['subject_id']);
+                $consent = self::consentFor($conversation);
                 // Pedido uma vez: só um registo sem pedido nenhum leva a ligação.
                 // Um pedido ainda por responder também a leva (é o mesmo token);
                 // dado ou retirado, não se volta a pedir.
                 if ($consent === null) {
                     $consent = TeamRecordingConsent::create([
-                        'subject_type' => $subject['subject_type'],
-                        'subject_id' => $subject['subject_id'],
+                        'subject_type' => $conversation->subjectType,
+                        'subject_id' => $conversation->subjectId,
                         'token' => Str::random(64),
                         // Set by sendEmail() once the link really went out.
                         'requested_at' => null,
@@ -92,13 +116,14 @@ final class TeamMeetings
                 }
                 if ($consent->accepted_at === null && $consent->withdrawn_at === null) {
                     $consentUrl = route('public.team-recording-consent.show', ['token' => $consent->token]);
+                    $consentId = $consent->id;
                 }
             }
 
             $meeting = TeamMeeting::create([
-                'team' => $subject['team'],
-                'subject_type' => $subject['subject_type'],
-                'subject_id' => $subject['subject_id'],
+                'team' => $conversation->team(),
+                'subject_type' => $conversation->subjectType,
+                'subject_id' => $conversation->subjectId,
                 'platform' => $platform,
                 'join_url' => $joinUrl,
                 'starts_at' => $startsAt,
@@ -112,18 +137,19 @@ final class TeamMeetings
             // texto aparece a quem abre o registo (#1247 review, t3y MED-1).
             $text = TeamWhatsAppTemplates::meetingInvite($subject['client_name'], $user->name, MidaMeeting::PLATFORMS[$platform], $when, $joinUrl,
                 $consentUrl !== null ? TeamWhatsAppTemplates::CONSENT_LINK_PLACEHOLDER : null);
-            $wa = TeamWhatsApp::recordOutbound($user, $subject['team'], $subject['subject_type'], $subject['subject_id'], $subject['phone'], $text);
+            // A whatsapp_messages id (LF-100389 phase 2).
+            $wa = TeamWhatsApp::recordOutbound($user, $conversation, $subject['phone'], $text);
             $meeting->forceFill(['invite_whatsapp_message_id' => $wa->id])->save();
 
-            return [$meeting, $consentUrl];
+            return [$meeting, $consentUrl, $consentId];
         });
 
-        self::sendEmail($meeting, $user, $subject, $consentUrl);
+        self::sendEmail($meeting, $user, $subject, $consentUrl, $consentId);
 
         return $meeting;
     }
 
-    private static function sendEmail(TeamMeeting $meeting, User $user, array $subject, ?string $consentUrl): void
+    private static function sendEmail(TeamMeeting $meeting, User $user, array $subject, ?string $consentUrl, ?int $consentId): void
     {
         $email = trim((string) ($subject['email'] ?? ''));
         if ($email === '' || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
@@ -158,18 +184,17 @@ final class TeamMeetings
 
         // The consent counts as asked only when the client's email carrying
         // the link went out (#1247 validation).
-        if ($ok && $consentUrl !== null) {
-            TeamRecordingConsent::where('subject_type', $meeting->subject_type)->where('subject_id', $meeting->subject_id)
-                ->whereNull('requested_at')->update(['requested_at' => now()]);
+        if ($ok && $consentId !== null) {
+            TeamRecordingConsent::whereKey($consentId)->whereNull('requested_at')->update(['requested_at' => now()]);
         }
     }
 
     /** O separador «Reunião»: plataformas, consentimento e as reuniões do registo. */
-    public static function panel(string $subjectType, int $subjectId, bool $hasEmail, string $scheduleRoute): array
+    public static function panel(Conversation $conversation, bool $hasEmail, string $scheduleRoute): array
     {
         return [
             'platforms' => collect(MidaMeeting::PLATFORMS)->map(fn ($label, $key) => ['key' => $key, 'label' => $label])->values()->all(),
-            'consent' => self::consentState(self::consentFor($subjectType, $subjectId), $hasEmail),
+            'consent' => self::consentState(self::consentFor($conversation), $hasEmail),
             'has_email' => $hasEmail,
             'authority_text' => \App\Services\MidaMeet\MeetingAuthority::TEXT,
             'route' => $scheduleRoute,
@@ -177,13 +202,11 @@ final class TeamMeetings
     }
 
     /** As reuniões do registo, como itens da linha do tempo. */
-    public static function timelineItems(string $subjectType, int $subjectId): array
+    public static function timelineItems(Conversation $conversation): array
     {
-        $consent = self::consentState(self::consentFor($subjectType, $subjectId))['state'];
+        $consent = self::consentState(self::consentFor($conversation))['state'];
 
-        return TeamMeeting::query()
-            ->where('subject_type', $subjectType)
-            ->where('subject_id', $subjectId)
+        return self::ofRecord($conversation)
             ->with('creator:id,name')
             ->orderByDesc('id')
             ->limit(TeamWhatsApp::PANEL_LIMIT)
@@ -210,12 +233,49 @@ final class TeamMeetings
                         'none' => 'Mida: consentimento por pedir',
                         default => 'Mida: à espera do consentimento',
                     },
-                    'join_url' => $m->join_url,
+                    // An erased meeting has no link left to open.
+                    'join_url' => str_starts_with((string) $m->join_url, 'https://') ? $m->join_url : null,
                     'at' => $m->created_at?->toIso8601String(),
                     'at_formatted' => $m->created_at?->timezone('Europe/Lisbon')->format('d/m/Y H:i'),
                 ];
             })
             ->all();
+    }
+
+    /**
+     * LF-100389 phase 2 — a record's meetings and recording consent move to
+     * another key (a deleted policy's to its proposal). The consent is unique
+     * per record: when the target already has one, that one is the answer the
+     * team was shown (consentFor reads the proposal first) and the moved
+     * record's goes.
+     */
+    public static function handOver(string $fromType, int $fromId, string $toType, int $toId): void
+    {
+        TeamMeeting::where('subject_type', $fromType)->where('subject_id', $fromId)
+            ->update(['subject_type' => $toType, 'subject_id' => $toId]);
+
+        $from = TeamRecordingConsent::where('subject_type', $fromType)->where('subject_id', $fromId);
+        if (TeamRecordingConsent::where('subject_type', $toType)->where('subject_id', $toId)->exists()) {
+            $from->delete();
+        } else {
+            $from->update(['subject_type' => $toType, 'subject_id' => $toId]);
+        }
+    }
+
+    /**
+     * LF-100389 phase 2 — the insurance RGPD erasure of a proposal
+     * (InsuranceRgpdErasure): the meetings stay as the fact that they existed
+     * and when, without the join link (it can name the client) or the invite
+     * address; the recording consent keeps its dates, token and IP as the
+     * proof (as the insurance RGPD consents do) and loses the browser string.
+     */
+    public static function anonymise(string $subjectType, int $subjectId, string $placeholder): void
+    {
+        TeamMeeting::where('subject_type', $subjectType)->where('subject_id', $subjectId)->get()
+            // Through the model: join_url is stored encrypted.
+            ->each(fn (TeamMeeting $m) => $m->forceFill(['join_url' => $placeholder, 'invite_email' => null])->save());
+        TeamRecordingConsent::where('subject_type', $subjectType)->where('subject_id', $subjectId)
+            ->update(['accepted_user_agent' => null, 'updated_at' => now()]);
     }
 
     /** Apaga reuniões e consentimento de um registo que deixou de existir. */

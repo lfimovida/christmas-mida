@@ -375,7 +375,7 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
     // acima: token de 64 caracteres, sem autenticação, sem sessão.
     Route::get('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'show'])->name('public.real-estate-listing-contract.show');
-    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->middleware('throttle:public-token-upload')->name('public.real-estate-listing-contract.upload');
+    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->middleware(['throttle:public-token-upload', 'throttle:public-real-estate-listing-contract'])->name('public.real-estate-listing-contract.upload');
     Route::get('/contrato-angariacao/{token}/documento', [\App\Http\Controllers\RealEstateListingContractController::class, 'document'])->name('public.real-estate-listing-contract.document');
 
     // O proprietário envia os documentos do imóvel pedidos (LF-100242, decisão
@@ -565,6 +565,23 @@ Route::middleware('auth')->group(function () {
             Route::post('/conversations/{id}/messages/stream', [\App\Http\Controllers\MidaController::class, 'streamMessage'])->middleware('authz:ownedConversation')->name('conversations.messages.stream');
             Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->middleware('authz:ownedConversation')->name('conversations.title');
             Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->middleware('authz:ownedConversation')->name('conversations.destroy');
+            // LF-1661 — anexos (PDF/fotografias) no chat, atrás de MIDA_CHAT_UPLOADS_ENABLED.
+            // CitizenCardPrivacy: sem Debugbar nem Sentry (podem levar um CC), no-store.
+            Route::post('/conversations/{id}/attachments', [\App\Http\Controllers\MidaAttachmentController::class, 'store'])
+                ->middleware(['authz:ownedConversation', 'throttle:mida-attachments-upload', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('id')->name('attachments.store');
+            Route::get('/attachments/{attachment}/ficheiro', [\App\Http\Controllers\MidaAttachmentController::class, 'show'])
+                ->middleware(['authz:ownedAttachment', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('attachment')->name('attachments.show');
+            Route::post('/attachments/{attachment}/titular', [\App\Http\Controllers\MidaAttachmentController::class, 'linkCitizenCard'])
+                ->middleware(['authz:ownedAttachment', 'throttle:mida-attachments-link', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('attachment')->name('attachments.link-citizen-card');
+            // LF-1661 fatia B — a lista de processo/titular do seletor do CC. POST
+            // e não GET: a pesquisa (nome de um titular) vai no corpo, fora do URL
+            // que os logs de acesso e os breadcrumbs do GlitchTip guardam.
+            Route::post('/attachments/{attachment}/titulares', [\App\Http\Controllers\MidaAttachmentController::class, 'holders'])
+                ->middleware(['authz:ownedAttachment', 'throttle:mida-attachments-holders', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('attachment')->name('attachments.holders');
             // LF-1676 fase 1 — a corrida no browser da pessoa (a flag desligada dá 404).
             Route::post('/browser-runs/{run}/step', [\App\Http\Controllers\MidaBrowserController::class, 'step'])->middleware(['authz:ownedRun', 'throttle:mida-browser-step'])->name('browser.step');
             Route::post('/browser-runs/{run}/stop', [\App\Http\Controllers\MidaBrowserController::class, 'stop'])->middleware('authz:ownedRun')->name('browser.stop');
@@ -1436,13 +1453,14 @@ Route::middleware('auth')->group(function () {
     // LF-100389 (fase 1) — conversa WhatsApp das equipas de Seguros e
     // Imobiliário. NÃO ENVIA NADA (grava «Simulação — não enviado»). Flag
     // WHATSAPP_TEAMS_ENABLED desligada = 404. O acesso é o da página do assunto
-    // (apólice / processo de imobiliário), verificado no controlador.
+    // (apólice / proposta de seguro / processo de imobiliário), verificado no
+    // controlador.
     Route::group(['prefix' => 'whatsapp-equipas/{subject}/{id}', 'middleware' => ['throttle:team-whatsapp', 'authz:resolveWritable']], function () {
-        Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
+        Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'proposta', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
         // Só fora de produção: uma mensagem «do cliente» para a demonstração.
-        Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
+        Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'proposta', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
         // LF-1772 (fatia 2): marcar uma reunião no registo e enviar o convite.
-        Route::post('/reunioes', [\App\Http\Controllers\TeamWhatsAppController::class, 'scheduleMeeting'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.meeting');
+        Route::post('/reunioes', [\App\Http\Controllers\TeamWhatsAppController::class, 'scheduleMeeting'])->whereIn('subject', ['apolice', 'proposta', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.meeting');
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {
@@ -1789,6 +1807,9 @@ Route::middleware('auth')->group(function () {
     Route::middleware('verified')->prefix('mida/financeiro')->group(function () {
         Route::get('/', [\App\Http\Controllers\MidaMeetingController::class, 'finance'])->name('mida-meetings.finance');
         Route::get('/estado', [\App\Http\Controllers\MidaMeetingController::class, 'financeState'])->name('mida-meetings.finance-state');
+        // LF-1922: authorised in the controller by MidaMeetingFinancePolicy::update (CEO/SuperAdmin, no Gate::before).
+        Route::post('/limite', [\App\Http\Controllers\MidaMeetingController::class, 'financeLimit'])
+            ->middleware('authz:update')->name('mida-meetings.finance-limit');
     });
 
     // LF-100512 — «Reuniões da Mida». Quem entra decide a MidaMeetingPolicy

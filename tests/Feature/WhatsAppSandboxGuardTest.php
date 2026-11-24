@@ -197,8 +197,11 @@ class WhatsAppSandboxGuardTest extends TestCase
 
     public function test_the_timeline_labels_the_blocked_state(): void
     {
+        // LF-100389: the list lives on the model, shared by the credit timeline
+        // and the insurance/real-estate panel.
+        $this->assertSame(['Não enviado (ambiente de testes)', 'neutral'], \App\Models\WhatsAppMessage::STATUS_LABELS['not_sent_test']);
         $this->assertStringContainsString(
-            "'not_sent_test' => ['Não enviado (ambiente de testes)'",
+            '$statusLabels = WhatsAppMessage::STATUS_LABELS;',
             file_get_contents(app_path('Services/ProcessTimeline/Sources/WhatsAppSource.php'))
         );
     }

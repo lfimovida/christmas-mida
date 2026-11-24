@@ -187,6 +187,8 @@ class HandleInertiaRequests extends Middleware
             'midaVisualAssetsEnabled' => (bool) config('services.mida.visual_assets_enabled'),
             // LF-1559 — o widget só manda o contexto da página com a flag ligada.
             'midaPlatformActions' => $midaEnabled && (bool) config('services.mida.platform_actions_enabled'),
+            // LF-1661 — o clipe e a câmara do chat só aparecem com a flag ligada.
+            'midaChatUploads' => $midaEnabled && \App\Http\Controllers\MidaAttachmentController::enabled(),
             'suppressMidaMount' => $request->routeIs('admin.mida-assets.preview'),
             'midaVisualAssets' => fn () => $midaAvatar && ! $request->routeIs('admin.mida-assets.preview')
                 ? MidaVisualAssets::activeUrls() : null,
@@ -282,6 +284,8 @@ class HandleInertiaRequests extends Middleware
                 'homeV2Ceo' => Features::homeV2Ceo(),
                 // LF-1681 — letra Geist da Plataforma 2.0 (desligada por omissão).
                 'platformV2Type' => Features::platformV2Type(),
+                // LF-1694 — proposta de seguro 2.0 (desligada por omissão).
+                'insuranceProposal2' => Features::insuranceProposal2(),
                 // LF-1814 — línguas do seletor das páginas do cliente ([] = sem seletor).
                 'clientPageLanguages' => Features::clientPageLanguages(),
             ],

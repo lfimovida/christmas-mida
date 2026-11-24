@@ -263,17 +263,35 @@ final class EmailSummarySources
         // Existing source timestamps have no offset. A bound in the repeated
         // autumn hour cannot distinguish the two instants; refuse false coverage.
         foreach ([$from, $to] as $bound) {
-            $previousOffset = null;
-            foreach ($bound->getTimezone()->getTransitions($bound->timestamp - 86400, $bound->timestamp + 86400) ?: [] as $transition) {
-                $repeat = ($previousOffset ?? $transition['offset']) - $transition['offset'];
-                if ($repeat > 0 && $bound->timestamp >= $transition['ts'] - $repeat && $bound->timestamp < $transition['ts'] + $repeat) {
-                    throw ValidationException::withMessages(['summary' => 'Escolhe limites fora da hora repetida da mudança de horário.']);
-                }
-                $previousOffset = $transition['offset'];
+            if (self::repeatedHour($bound) !== null) {
+                throw ValidationException::withMessages(['summary' => 'Escolhe limites fora da hora repetida da mudança de horário.']);
             }
         }
 
         return [$from, $to];
+    }
+
+    /**
+     * The repeated autumn hour that makes $bound ambiguous against local source
+     * timestamps, as [first, end) Unix seconds (both copies of the wall hour), or
+     * null when $bound is unambiguous. LF-101146: callers that pick a default bound
+     * use it to step out of the hour instead of having bounds() refuse it.
+     *
+     * @return array{0:int,1:int}|null
+     */
+    public static function repeatedHour(Carbon $bound): ?array
+    {
+        $bound = $bound->copy()->setTimezone(config('app.timezone'));
+        $previousOffset = null;
+        foreach ($bound->getTimezone()->getTransitions($bound->timestamp - 86400, $bound->timestamp + 86400) ?: [] as $transition) {
+            $repeat = ($previousOffset ?? $transition['offset']) - $transition['offset'];
+            if ($repeat > 0 && $bound->timestamp >= $transition['ts'] - $repeat && $bound->timestamp < $transition['ts'] + $repeat) {
+                return [$transition['ts'] - $repeat, $transition['ts'] + $repeat];
+            }
+            $previousOffset = $transition['offset'];
+        }
+
+        return null;
     }
 
     private function platformVisible(User $user, ProposalEmailLog $row): bool

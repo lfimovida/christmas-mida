@@ -145,6 +145,8 @@ class InsuranceRgpdErasureTest extends TestCase
         DB::table('proposal_status_histories')->insert([
             ['proposal_id' => $proposal->id, 'proposal_status_id' => $proposal->proposal_status_id, 'user_id' => $this->consultant->id, 'description' => 'Falta o IRS do Tiago Tomador', 'created_at' => now(), 'updated_at' => now()],
             ['proposal_id' => $proposal->id, 'proposal_status_id' => $proposal->proposal_status_id, 'user_id' => $this->consultant->id, 'description' => 'Pedido de consentimento RGPD reenviado: Tomador', 'created_at' => now(), 'updated_at' => now()],
+            // LF-100389: the first request of a person reads «enviado».
+            ['proposal_id' => $proposal->id, 'proposal_status_id' => $proposal->proposal_status_id, 'user_id' => $this->consultant->id, 'description' => 'Pedido de consentimento RGPD enviado: 2.ª pessoa segura', 'created_at' => now(), 'updated_at' => now()],
         ]);
         $leadId = DB::table('leads')->insertGetId(['name' => 'Tiago Tomador', 'email' => 'pessoa.200000001@example.invalid', 'phone' => '910000001', 'notes' => 'quer vida', 'source' => 'manual', 'interest' => 'seguro', 'status' => 'novo', 'proposal_id' => $proposal->id, 'created_at' => now(), 'updated_at' => now()]);
         $clientLog = DB::table('proposal_email_logs')->insertGetId(['proposal_id' => $proposal->id, 'email_type_key' => 'insurance_rgpd_consent_request', 'recipient_email' => 'pessoa.200000001@example.invalid', 'recipient_name' => 'Tiago Tomador', 'subject' => 'Consentimento — Tiago Tomador', 'sent_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
@@ -228,6 +230,7 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertNotContains('Falta o IRS do Tiago Tomador', $lines);
         $this->assertContains(InsuranceRgpdErasure::PURGED_HISTORY_NOTE, $lines);
         $this->assertContains('Pedido de consentimento RGPD reenviado: Tomador', $lines);
+        $this->assertContains('Pedido de consentimento RGPD enviado: 2.ª pessoa segura', $lines);
         $this->assertContains('Submetida para validação', $lines);
 
         // Lead, email log (client row loses the recipient, staff row keeps it), bell.
@@ -254,6 +257,8 @@ class InsuranceRgpdErasureTest extends TestCase
             $this->assertStringContainsString('A proposta foi cancelada automaticamente.', $html);
             $this->assertStringContainsString('Os dados ficam guardados até confirmarem no cartão da proposta se já foi enviada à Real Vida. Se foi, peçam a anulação à seguradora antes de confirmar.', $html);
             $this->assertStringNotContainsString('nada foi apagado', $html);
+            // LF-100389 (tabs): the link opens «Pessoas e RGPD».
+            $this->assertSame(route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'pessoas']), $notification->logData()['detail_url']);
 
             return true;
         });
@@ -262,6 +267,63 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->get(route('public.insurance-rgpd.show', ['token' => $holder->token]))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('state', 'rejected')->where('erased', true)
                 ->where('refusalErases', false)->where('data', null)->where('clientName', null)->where('proposalCancelled', false));
+    }
+
+    /**
+     * LF-100389 phase 2 (review fix 4): the proposal's Comunicações meetings and
+     * the client's recording consent are reached too — the link and the browser
+     * go, the consent's dates and IP stay as the proof (as the RGPD consents).
+     */
+    public function test_the_erasure_reaches_the_proposals_meetings_and_recording_consent(): void
+    {
+        $proposal = $this->threePeople();
+        $meeting = \App\Models\TeamMeeting::create(['team' => 'seguros', 'subject_type' => 'proposal', 'subject_id' => $proposal->id, 'platform' => 'meet',
+            'join_url' => 'https://meet.google.com/tiago-tomador', 'starts_at' => now()->addDay(), 'with_mida' => true,
+            'created_by' => $this->consultant->id, 'invite_email' => 'pessoa.200000001@example.invalid']);
+        $consent = \App\Models\TeamRecordingConsent::create(['subject_type' => 'proposal', 'subject_id' => $proposal->id, 'token' => str_repeat('t', 64)]);
+        $consent->forceFill(['requested_at' => now(), 'accepted_at' => now(), 'accepted_ip' => '10.0.0.9', 'accepted_user_agent' => 'Firefox do Tiago'])->save();
+
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
+        $this->erase($proposal)->assertOk();
+
+        $meeting = $meeting->fresh();
+        $this->assertNotNull($meeting, 'the meeting row stays (that it existed, when)');
+        $this->assertStringNotContainsString('tiago', strtolower((string) $meeting->join_url));
+        $this->assertNull($meeting->invite_email);
+        $consent = $consent->fresh();
+        $this->assertNull($consent->accepted_user_agent);
+        $this->assertSame('10.0.0.9', $consent->accepted_ip, 'the proof of the consent stays');
+        $this->assertNotNull($consent->accepted_at);
+    }
+
+    /**
+     * LF-100389 (R2): what the RGPD block needs from THIS viewer, counted on
+     * the server from the same rule as its buttons: a request still to send
+     * counts only with «Enviar/Reenviar»; an erasure only for who confirms it.
+     */
+    public function test_the_pending_actions_count_only_what_this_viewer_can_do(): void
+    {
+        $proposal = $this->threePeople();
+        // One request that never went out («Por enviar»).
+        $second = InsuranceRgpdConsent::where('proposal_id', $proposal->id)->where('client_name', 'Eduardo Segundo')->firstOrFail();
+        $second->forceFill(['sent_at' => null])->save();
+        $actions = fn (User $u) => $this->actingAs($u)->get(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertOk()->viewData('page')['props']['insuranceRgpd']['pending_actions'];
+
+        $this->assertSame(['unsent' => 1, 'erasure' => false, 'erasure_to_confirm' => false, 'count' => 1], $actions($this->consultant));
+        auth()->logout();
+
+        // The holder refuses: the erasure waits; nobody may resend any more, so the «Por enviar» stops counting.
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
+        $this->assertSame(['unsent' => 0, 'erasure' => true, 'erasure_to_confirm' => true, 'count' => 1], $actions($this->consultant));
+        // The Financial Director sees the block but confirms nothing: informed, no count.
+        // As on every real install: the page's role rules name these.
+        foreach (['JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'FinancialDirector'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        $reader = User::factory()->create(['can_access_insurance' => true]);
+        $reader->assignRole('FinancialDirector');
+        $this->assertSame(['unsent' => 0, 'erasure' => true, 'erasure_to_confirm' => false, 'count' => 0], $actions($reader));
     }
 
     public function test_an_insured_persons_refusal_also_cancels_and_erases_and_the_others_links_show_the_cancelled_proposal(): void
@@ -396,7 +458,8 @@ class InsuranceRgpdErasureTest extends TestCase
             Notification::assertSentTo($user, $reminder, function ($n) use ($proposal) {
                 $html = view('emails.notifications.insurance-rgpd-erasure-reminder', ['data' => $n->logData(), 'relatedModel' => null, 'notifiable' => null])->render();
                 $this->assertStringContainsString('O prazo do RGPD está a correr', $html);
-                $this->assertStringContainsString(route('proposal.review-insurance-specific', ['id' => $proposal->id]), $html);
+                // LF-100389 (tabs): the link opens «Pessoas e RGPD».
+                $this->assertStringContainsString(route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'pessoas']), $html);
 
                 return true;
             });
@@ -522,6 +585,41 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertSame('Removido', DB::table('mida_messages')->where('id', $own->id)->value('content'));
         $this->assertSame('De um homónimo.', DB::table('mida_messages')->where('id', $namesake->id)->value('content'));
         $this->assertNotNull(DB::table('mida_messages')->where('id', $namesake->id)->value('tool_calls'));
+    }
+
+    /** LF-101144: with no NIF on the client's record, another NIF in a named call proves nothing — erased. */
+    public function test_a_named_call_is_erased_when_the_clients_nif_is_not_on_file(): void
+    {
+        $proposal = $this->threePeople();
+        $chat = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Nova conversa']);
+        $receipt = Crypt::encryptString(json_encode(['tool' => 'start_insurance_proposal', 'kind' => 'preview', 'owner' => $this->consultant->id,
+            'args' => ['name' => 'Tiago Tomador', 'taxpayer_number' => '299999999'], 'process_ids' => [], 'lead_ids' => []]));
+        $call = $chat->messages()->create(['role' => 'assistant', 'content' => 'Talvez dele.', 'tool_calls' => ['tool_evidence' => [$receipt]]]);
+
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
+        // No NIF on the record when the erasure reads it (the plan is taken on the click).
+        $this->assertSame(1, \App\Models\Policyholder::where('name', 'Tiago Tomador')->update(['taxpayer_number' => '']));
+        $this->erase($proposal)->assertOk();
+
+        $this->assertSame('Removido', DB::table('mida_messages')->where('id', $call->id)->value('content'));
+        $this->assertNull(DB::table('mida_messages')->where('id', $call->id)->value('tool_calls'));
+    }
+
+    /** LF-101144 (a2 t41) — a consent name that matches no person on the proposal is a person without a NIF: no proof. */
+    public function test_a_consent_name_matching_no_person_leaves_the_namesake_unproven(): void
+    {
+        $proposal = $this->threePeople();
+        $chat = MidaConversation::create(['user_id' => $this->consultant->id, 'title' => 'Nova conversa']);
+        $receipt = Crypt::encryptString(json_encode(['tool' => 'start_insurance_proposal', 'kind' => 'preview', 'owner' => $this->consultant->id,
+            'args' => ['name' => 'Tiago Tomador', 'taxpayer_number' => '299999999'], 'process_ids' => [], 'lead_ids' => []]));
+        $call = $chat->messages()->create(['role' => 'assistant', 'content' => 'Talvez dele.', 'tool_calls' => ['tool_evidence' => [$receipt]]]);
+
+        $this->postRefusal($this->consentOf($proposal, 'Tiago Tomador')->token)->assertRedirect();
+        // The record was renamed since the consent: the consent's name is nobody's now.
+        $this->assertSame(1, \App\Models\Policyholder::where('name', 'Tiago Tomador')->update(['name' => 'Tiago Renomeado']));
+        $this->erase($proposal)->assertOk();
+
+        $this->assertSame('Removido', DB::table('mida_messages')->where('id', $call->id)->value('content'));
     }
 
     /** LF-1953: the real tool's answer and its receipt, as the chat stores them. */

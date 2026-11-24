@@ -124,3 +124,23 @@ export function contactChoicesText(answers) {
     const yesNo = (value) => (value === true ? 'Sim' : value === false ? 'Não' : '—');
     return `Email ${yesNo(answers?.email)} · WhatsApp ${yesNo(answers?.whatsapp)}`;
 }
+
+/**
+ * LF-100389 (U9, R2) — what the RGPD block needs from THIS viewer, as the
+ * server counts it (InsuranceRgpdController::pendingActions, from the same
+ * rule as the buttons): requests this viewer can send, and an erasure this
+ * viewer confirms (`total`). A pending erasure is reported to whoever sees the
+ * block (`erasure`), counted only for who confirms it.
+ */
+export function rgpdPendingActions(data) {
+    const p = data?.pending_actions;
+    if (!p) return { unsent: 0, erasure: false, total: 0 };
+    return { unsent: Number(p.unsent) || 0, erasure: !!p.erasure, total: Number(p.count) || 0 };
+}
+
+/** U25: «Enviar pedido» while the request never went out; «Reenviar» once it did, or tried and failed. */
+export function rgpdSendLabel(person, busy = false) {
+    const first = ['none', 'pending'].includes(person?.state);
+    if (busy) return first ? 'A enviar…' : 'A reenviar…';
+    return first ? 'Enviar pedido' : 'Reenviar pedido';
+}

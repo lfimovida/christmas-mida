@@ -58,6 +58,11 @@ final class Features
         return (bool) config('features.accounting', false);
     }
 
+    /** LF-1694 — proposta de seguro 2.0, 5 passos (INSURANCE_PROPOSAL_2_ENABLED). */
+    public static function insuranceProposal2(): bool
+    {
+        return (bool) config('features.insurance_proposal_2', false);
+    }
     /** LF-1712 — Plataforma 2.0, agenda de trabalho (PLATFORM_V2_AGENDA_ENABLED). */
     public static function agenda(): bool
     {
@@ -91,5 +96,11 @@ final class Features
     public static function whatsappTeams(): bool
     {
         return (bool) config('features.whatsapp_teams', false);
+    }
+
+    /** LF-1701 — Plataforma 2.0, páginas da «Rede» no layout 2.0 (NETWORK_V2_ENABLED). */
+    public static function networkV2(): bool
+    {
+        return (bool) config('features.network_v2', false);
     }
 }

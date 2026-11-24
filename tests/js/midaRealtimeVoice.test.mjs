@@ -35,6 +35,7 @@ import {
     usagePayload,
     transcriptionUsagePayload,
     TOOL_URL,
+    REALTIME_ERROR_MESSAGE,
 } from "../../resources/js/Components/Mida/realtimeVoice.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -119,6 +120,7 @@ test("o despacho dos eventos do realtime chama o handler certo", () => {
     dispatch({ type: "response.function_call_arguments.done", call_id: "c1", name: "list_processes", arguments: '{"a":1}' });
     dispatch({ type: "response.done", response: { id: "r1" } });
     dispatch({ type: "error", error: { code: "response_cancel_not_active", message: "Cancellation failed: no active response found" } });
+    dispatch({ type: "error", error: { code: "invalid_value", message: "Audio content of 5550ms is already shorter than 5820ms" } });
     dispatch({ type: "error", error: { message: "Falhou" } });
     dispatch({ type: "rate_limits.updated" });
     dispatch(null);
@@ -132,7 +134,7 @@ test("o despacho dos eventos do realtime chama o handler certo", () => {
         ["onAudioStopped"],
         ["onFunctionCall", { callId: "c1", name: "list_processes", arguments: '{"a":1}' }],
         ["onResponseDone", "r1", null],
-        ["onError", "Falhou"],
+        ["onError", REALTIME_ERROR_MESSAGE, "Falhou"],
     ]);
 });
 
@@ -177,7 +179,9 @@ test("o hook expõe a mesma superfície que o useMidaAzureVoice", () => {
     const azure = keys(read("resources/js/Components/Mida/useMidaAzureVoice.js"));
     const realtime = keys(read("resources/js/Components/Mida/useMidaRealtimeVoice.js"));
     // LF-1919 option 1: speakerIdle is the realtime hook's only extra (the Azure voice's idle, in hybrid).
-    assert.deepEqual(realtime.filter((k) => k !== "speakerIdle"), azure);
+    // LF-1919 FAIL 1: transcribe is the Azure voice's only extra (it writes the person's turns for the realtime hook).
+    assert.deepEqual(realtime.filter((k) => k !== "speakerIdle"), azure.filter((k) => k !== "transcribe"));
+    assert.ok(azure.includes("transcribe"));
     assert.ok(realtime.includes("speakerIdle"));
 });
 
@@ -302,6 +306,17 @@ test("WebRTC que nunca liga é comunicado ao disjuntor uma vez, e depois cai par
     assert.match(controller, /if \(! \$breaker->allowsAttempt\(\)\) \{\s*return \$unavailable\(\);/);
 });
 
+test("LF-1919: um erro do serviço chega à pessoa em português; o texto do serviço só vai para a consola", () => {
+    assert.match(REALTIME_ERROR_MESSAGE, /^A voz em tempo real/);
+    const hook = readFileSync(join(root, "resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
+    const onError = hook.slice(hook.indexOf("onError: (message, detail)"), hook.indexOf("onError: (message, detail)") + 200);
+    assert.ok(onError.includes("setError(message)"), "o ecrã mostra a frase");
+    assert.ok(onError.includes("console.warn") && !onError.includes("setError(detail)"), "o texto bruto fica na consola");
+    const got = [];
+    createRealtimeDispatcher({ onError: (...a) => got.push(a) })({ type: "error", error: { message: "Audio content of 1ms is ALREADY SHORTER THAN 2ms" } });
+    assert.deepEqual(got, [], "o corte depois do fim do áudio não é erro para a pessoa");
+});
+
 // LF-1919 (André on DEV 20/11): his spoken turns never appeared in the chat.
 // The widget's own update rule (MidaWidget onRealtimeMessage), applied to the
 // events in the order Azure sends them: commit → her answer starts → transcript.
@@ -341,7 +356,7 @@ test("as três fases da bolha da pessoa, e sem transcrição não fica à espera
 test("o hook lê a flag de transcrição da sessão e abre a bolha no commit", () => {
     const hook = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
     assert.match(hook, /session\.transcription = data\.transcription !== false;/);
-    assert.match(hook, /onUserCommitted: \(id\) => onMessageRef\.current\?\.\(\{ \.\.\.userTurnMessage\(id, "committed", \{ transcription: session\.transcription \}\), sessionId: session\.id \}\)/);
+    assert.match(hook, /onUserCommitted: \(id\) => \{\s*onMessageRef\.current\?\.\(\{ \.\.\.userTurnMessage\(id, "committed", \{ transcription: session\.transcription \}\), sessionId: session\.id \}\);/);
     assert.match(hook, /onUserTranscriptFailed:/);
 });
 
@@ -397,7 +412,7 @@ test("a voz híbrida aquece o Azure ao abrir a sessão, e o token em curso é pa
     const azure = readFileSync(join(here, "../../resources/js/Components/Mida/useMidaAzureVoice.js"), "utf8");
     assert.match(hook, /if \(session\.speech === "azure"\) speakerRef\.current\?\.prewarm\?\.\(\);/);
     assert.match(azure, /const prewarm = useCallback\(\(\) => \{\s*makeConfig\(false\)\.catch\(\(\) => \{\}\);/);
-    assert.match(azure, /\n\s+prewarm,\n\s+\};\n\}/, "o hook expõe prewarm");
+    assert.match(azure, /\n\s+prewarm,\n(\s+transcribe,\n)?\s+\};\n\}/, "o hook expõe prewarm");
     assert.match(azure, /if \(!force && tokenInflightRef\.current\) return tokenInflightRef\.current;/, "o aquecimento e a 1.ª frase partilham o pedido");
     assert.match(azure, /if \(gen === tokenGenRef\.current\) tokenRef\.current = fresh;/, "um pedido anterior a uma mudança de voz não volta a pôr a voz antiga");
     assert.match(azure, /tokenInflightRef\.current = null;[^\n]*\n\s+tokenGenRef\.current \+= 1;/);

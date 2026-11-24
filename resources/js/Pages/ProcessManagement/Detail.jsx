@@ -11,10 +11,11 @@ import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
 // LF-100369 F6 — separadores do detalhe (lógica pura, testada em tests/js).
-import { availableDetailTabs, tabFromSearch, tabFromHash, effectiveTab, tabForSection, urlWithTab, DETAIL_TABS } from "@/lib/processDetailTabs";
-import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { availableDetailTabs, tabFromHash, tabForSection, DETAIL_TABS } from "@/lib/processDetailTabs";
+import { useDetailTab } from "@/lib/useDetailTab";
+import DetailTabsBar from "@/Components/DetailTabsBar";
 import { normaliseCcInput } from "@/lib/bankCc";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/Components/ui/tabs";
+import { Tabs, TabsContent } from "@/Components/ui/tabs";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { maybeCompressImage } from "@/lib/compressImage";
@@ -109,7 +110,7 @@ import {
 import { useHolderNouns, holderNounsFor } from "@/lib/holderNouns";
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
 import FineCoverageWarning from '@/Components/ProcessManagement/FineCoverageWarning';
-import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineClampActiveIdx, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
+import { fineProcessLoanAmount, fineColumnAmountWarning, fineLoanAmountMismatch, fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineClampActiveIdx, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -118,6 +119,7 @@ import { creditRoute } from "@/lib/creditListScope";
 import { BANK_STAGE_LOCKED_TITLE, canSelectStage, isBankStageLocked } from "@/lib/processStageRights";
 import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
 import { rgpdRejectionHeadline } from "@/lib/rgpdConsentLabels";
+import { holderSavedToast } from "@/lib/holderSaveToast";
 import { formatEuros } from "@/lib/realEstateProcess";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -1965,9 +1967,12 @@ function HolderCard({ holderNumber, title = null, isCompany = false, holderName,
                 birth_date: birthDateValue || null
             }, {
                 preserveScroll: true,
-                onSuccess: () => {
+                onSuccess: (page) => {
                     setIsEditing(false);
-                    handleToast({ message: `${nouns.One} guardado`, type: 'success', overridesFlash: true });
+                    // LF-100646: aviso do servidor sai sozinho; um sucesso que diz mais
+                    // (email mudou, links antigos deixaram de valer) vai como descrição.
+                    const toast = holderSavedToast(nouns.One, page?.props?.flash);
+                    if (toast) handleToast(toast);
                 },
                 onError: (errors) => {
                     handleToast({
@@ -3410,7 +3415,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
     );
 }
 
-export function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {}, bankChoice = {} }) {
+export function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", fineProcessAmount = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {}, bankChoice = {} }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -3535,6 +3540,10 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
     // LIVE_SYNC_PROPS, so "Reabrir escolha" clears the highlight without F5.
     const chosenBankColumn = simChosenBankColumn(activeScenario, activeIdx, bankChoice);
     const isChosenBank = (bankIndex) => bankIndex === chosenBankColumn;
+    // LF-1596: coluna preenchida por uma FINE com montante diferente do processo.
+    // Compara com o montante do aviso (com o fallback para o pedido), NÃO com o
+    // defaultLoanCapital, que semeia o mapa e o PDF e não muda (warn-only).
+    const amountWarningFor = (bankIndex) => fineColumnAmountWarning(activeScenario, bankIndex, fineProcessAmount);
     const chosenTooltip = chosenBankColumn !== -1
         ? `Cliente escolheu este banco${bankChoice?.selected_at ? ` em ${bankChoice.selected_at}` : ''}`
         : '';
@@ -4268,6 +4277,18 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                     message: 'A coluna deste banco já tinha valores',
                     description: 'Os campos assinalados na revisão substituíram os valores da coluna deste banco; os restantes ficaram como estavam.',
                     type: 'info',
+                });
+            }
+            // LF-1596: a FINE é a oferta real do banco e pode diferir do pedido;
+            // quando o montante aplicado difere do do processo, avisa-se (nada é
+            // bloqueado nem alterado). A coluna fica com o mesmo aviso no mapa.
+            const amountField = (groups || []).flatMap(g => g.fields).find(f => f.col === 'valorEmprestimo' && f.checked);
+            const amountMismatch = amountField ? fineLoanAmountMismatch(amountField.proposed, fineProcessAmount) : null;
+            if (amountMismatch) {
+                handleToast({
+                    message: 'Montante da FINE diferente do do processo',
+                    description: amountMismatch.message,
+                    type: 'warning',
                 });
             }
             // Dispara as cotações do seguro em fundo — o resultado cai nas células
@@ -5104,12 +5125,18 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                                 {fineColumnOfferCaption(banks, index)}
                                             </span>
                                         )}
+                                        {amountWarningFor(index) && (
+                                            <span className="text-xs text-fg-caution text-center" data-testid="fine-amount-warning">{amountWarningFor(index)}</span>
+                                        )}
                                     </div>
                                 ) : (
                                     <span className="flex flex-col items-center text-xs md:text-sm font-medium text-neutral-700 text-center" title={bank || undefined}>
                                         {bank}
                                         {fineColumnOfferCaption(banks, index) && (
                                             <span className="text-xs font-semibold text-primary truncate" data-testid="bank-offer-caption">{fineColumnOfferCaption(banks, index)}</span>
+                                        )}
+                                        {amountWarningFor(index) && (
+                                            <span className="text-xs text-fg-caution" data-testid="fine-amount-warning">{amountWarningFor(index)}</span>
                                         )}
                                     </span>
                                 )}
@@ -5681,7 +5708,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                             <p key={ri} className="mt-1 text-xs text-amber-700">{reason}. Confirme com a FINE.</p>
                                         ))}
                                         {f.notes?.map((note, ni) => (
-                                            <p key={`n${ni}`} className="mt-1 text-xs text-neutral-600">{note}.</p>
+                                            <p key={`n${ni}`} className="mt-1 text-xs text-neutral-600">{note.endsWith('.') ? note : `${note}.`}</p>
                                         ))}
                                     </div>
                                 </label>
@@ -8840,27 +8867,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         banks: showBanksCommunicationCard || showSimulationMap,
     });
     // O separador inicial: o de uma âncora do endereço (o sino abre
-    // #conversa-whatsapp, LF-1462), senão o ?tab=, senão o primeiro.
-    const [activeTabRaw, setActiveTabRaw] = useState(() => (
-        typeof window !== 'undefined'
-            ? (tabFromHash(window.location.hash, detailTabs) ?? tabFromSearch(window.location.search, detailTabs))
-            : detailTabs[0]
-    ));
-    const activeTab = effectiveTab(activeTabRaw, detailTabs);
-    const detailTabsKey = detailTabs.join(',');
-
-    // O separador vai para o URL (?tab=) — sem visita Inertia — para o
+    // #conversa-whatsapp, LF-1462), senão o ?tab=, senão o primeiro. O
+    // separador vai para o URL (?tab=) — sem visita Inertia — para o
     // recarregar, o «voltar» e o redirect-back dos formulários (o Referer leva
-    // a query) voltarem ao mesmo separador. Vai pelo router do Inertia
-    // (lib/inertiaUrl): só com o history, a visita seguinte repunha o URL sem
-    // ?tab=.
-    useEffect(() => {
-        if (typeof window === 'undefined') return;
-        const next = urlWithTab(window.location.href, activeTab, detailTabs);
-        if (next === window.location.href) return;
-        replaceUrlKeepingInertia(next, router);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTab, detailTabsKey]);
+    // a query) voltarem ao mesmo separador; pelo router do Inertia
+    // (lib/inertiaUrl). LF-100389: lib/useDetailTab, o mesmo para todos os
+    // detalhes.
+    const { activeTab, chooseTab, setActiveTab: setActiveTabRaw } = useDetailTab(detailTabs, { fromHash: tabFromHash });
+    const detailTabsKey = detailTabs.join(',');
 
     // Mostrar uma secção pelo id: primeiro o separador certo, depois o scroll.
     // Os painéis inativos ficam montados mas com display:none, sem caixa para
@@ -9372,18 +9386,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             (forceMount) e só escondidos: uploads a meio, rascunhos, o
                             auto-save do mapa e o polling continuam como antes. O ativo vai
                             para o URL (?tab=). */}
-                        <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
-                            <div className="-mx-2 px-2 overflow-x-auto">
-                                {/* A página tem fundo neutral-100, o mesmo da TabsList por omissão:
-                                    a lista fica branca e o separador ativo escuro. */}
-                                <TabsList aria-label="Secções do processo" className="w-max min-w-full sm:min-w-0 justify-start bg-white shadow-sm">
-                                    {DETAIL_TABS.filter((t) => detailTabs.includes(t.id)).map((t) => (
-                                        <TabsTrigger key={t.id} value={t.id} className="px-4 hover:text-neutral-900 data-[state=active]:bg-neutral-800 data-[state=active]:text-white">
-                                            {t.label}
-                                        </TabsTrigger>
-                                    ))}
-                                </TabsList>
-                            </div>
+                        <Tabs value={activeTab} onValueChange={chooseTab}>
+                            {/* A página tem fundo neutral-100, o mesmo da TabsList por omissão:
+                                a lista fica branca e o separador ativo escuro. A barra é a
+                                partilhada (DetailTabsBar, LF-100389), sem ficar colada ao topo. */}
+                            <DetailTabsBar tabs={DETAIL_TABS} available={detailTabs} activeTab={activeTab} ariaLabel="Secções do processo" sticky={false} />
 
                             {/* Resumo — intervenientes, detalhes do financiamento e atribuição */}
                             <TabsContent value="resumo" forceMount className="mt-6 data-[state=inactive]:hidden">
@@ -9846,6 +9853,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             initialMapSavedAt={proposal?.simulationMapSavedAt || null}
                                             canEdit={effectivePermissions.canEditSimulationMap}
                                             defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
+                                            fineProcessAmount={fineProcessLoanAmount(fundingProposal.loan_capital, fundingProposal.requested_capital)}
                                             financingType={fundingProposal.financing_type || ""}
                                             exclusiveBankColumn={exclusiveBankColumn}
                                             defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}

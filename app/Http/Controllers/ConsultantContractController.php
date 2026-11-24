@@ -5,6 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\ConsultantContract;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Support\Features;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -66,6 +70,13 @@ class ConsultantContractController extends Controller
             $rows = $rows->where('status', $estado)->values();
         }
 
+        // LF-1701 (Plataforma 2.0, D9) — com NETWORK_V2_ENABLED a mesma lista,
+        // os mesmos filtros e a mesma rota, no layout 2.0. Desligada, o render
+        // de baixo fica exatamente como era.
+        if (Features::networkV2()) {
+            return $this->renderV2($rows, $counts, $search, $estado, $cargo, $request);
+        }
+
         return Inertia::render('ConsultantContracts/Index', [
             'consultants' => $rows->values(),
             'counts' => $counts,
@@ -79,6 +90,145 @@ class ConsultantContractController extends Controller
                 ->map(fn ($label, $role) => ['value' => $role, 'label' => $label])
                 ->values(),
         ]);
+    }
+
+    /** O «foco» da lista 2.0 que o «O que fazer primeiro» abre. */
+    public const FOCUS_PRODUCTION_NO_CONTRACT = 'producao-sem-contrato';
+
+    /**
+     * LF-1701 — a página 2.0: os 4 indicadores, a coluna «Produção este mês» e
+     * o foco «com produção e sem contrato».
+     *
+     * Os indicadores contam a biblioteca INTEIRA (sem nome, cargo nem estado),
+     * como os blocos do dashboard: o número de um cartão não muda por se ter
+     * escrito um nome na pesquisa. A lista ($rows) é a de hoje, já filtrada.
+     *
+     * Produção este mês = apólices ativas, não anuladas, com início neste mês
+     * (prémio anual base + complementar, a regra de /painel/producao) e
+     * escrituras com data neste mês, do próprio titular (user_id). Quem vê esta
+     * página (CEO, Coordenadora Administrativa, Diretora Financeira) não passa
+     * pelo ProductionScope (só os coordenadores), e os titulares nunca são o
+     * CEO, por isso a regra dá o mesmo número a todos os que abrem a página.
+     */
+    private function renderV2(Collection $rows, array $counts, string $search, ?string $estado, ?string $cargo, Request $request)
+    {
+        $all = $search === '' && $cargo === null && $estado === null
+            ? $rows
+            : ConsultantContract::library()->map(fn (array $row) => $row + ['role_label' => ConsultantContract::HOLDER_ROLES[$row['role']] ?? $row['role']]);
+
+        $ids = $all->pluck('id')->all();
+        $production = $this->productionThisMonth($ids);
+        // O código do consultor só na página 2.0: library() (dashboard e página
+        // de hoje) fica igual.
+        $codes = $ids === [] ? collect() : \App\Models\User::whereIn('id', $ids)->pluck('agent_code', 'id');
+        $withProduction = fn (array $row) => $row + ($production[$row['id']] ?? ['production_api' => 0.0, 'production_policies' => 0, 'production_deeds' => 0]);
+        $all = $all->map($withProduction);
+        $rows = $rows->map($withProduction);
+
+        $hasProduction = fn (array $row) => $row['production_policies'] > 0 || $row['production_deeds'] > 0;
+        $chase = fn (array $row) => $hasProduction($row) && $row['status'] !== ConsultantContract::STATUS_FINALIZADO;
+
+        $focus = $request->query('foco') === self::FOCUS_PRODUCTION_NO_CONTRACT ? self::FOCUS_PRODUCTION_NO_CONTRACT : null;
+        if ($focus) {
+            $rows = $rows->filter($chase)->values();
+        }
+
+        $tiles = [];
+        foreach (array_keys(ConsultantContract::HOLDER_ROLES) as $role) {
+            $ofRole = $all->where('role', $role);
+            $tiles['roles'][] = [
+                'role' => $role,
+                'label' => ConsultantContract::HOLDER_ROLES[$role],
+                'finalizados' => $ofRole->where('status', ConsultantContract::STATUS_FINALIZADO)->count(),
+                'total' => $ofRole->count(),
+            ];
+        }
+        $tiles['production_no_contract'] = $all->filter($chase)->count();
+        $tiles['rejeitados'] = $all->where('status', ConsultantContract::STATUS_REJEITADO)->count();
+        $tiles['library_total'] = $all->count();
+
+        // Só o que a página 2.0 desenha: sem email na lista (a ficha tem-no).
+        $list = $rows->map(fn (array $row) => [
+            'id' => $row['id'],
+            'name' => $row['name'],
+            'agent_code' => $codes[$row['id']] ?? null,
+            'role' => $row['role'],
+            'role_label' => $row['role_label'],
+            'status' => $row['status'],
+            'has_file' => $row['has_file'],
+            'production_api' => round((float) $row['production_api'], 2),
+            'production_policies' => (int) $row['production_policies'],
+            'production_deeds' => (int) $row['production_deeds'],
+        ])->values();
+
+        return Inertia::render('ConsultantContracts/IndexV2', [
+            'consultants' => $list,
+            'counts' => $counts,
+            'tiles' => $tiles,
+            'filters' => [
+                'nome' => $search,
+                'estado' => $estado,
+                'cargo' => $cargo,
+                'foco' => $focus,
+            ],
+            'statuses' => ConsultantContract::STATUSES,
+            'roles' => collect(ConsultantContract::HOLDER_ROLES)
+                ->map(fn ($label, $role) => ['value' => $role, 'label' => $label])
+                ->values(),
+            'month' => now()->month,
+            'year' => now()->year,
+        ]);
+    }
+
+    /**
+     * Produção deste mês por titular: prémio anual (API) e n.º de apólices
+     * ativas com início neste mês, n.º de escrituras com data neste mês.
+     *
+     * @param  list<int>  $ids
+     * @return array<int, array{production_api: float, production_policies: int, production_deeds: int}>
+     */
+    private function productionThisMonth(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        $from = CarbonImmutable::now()->startOfMonth()->toDateString();
+        // Limite superior aberto (início do mês seguinte): serve a colunas date e datetime.
+        $next = CarbonImmutable::now()->startOfMonth()->addMonth()->toDateString();
+        $activeId = \App\Models\PolicyStatus::where('slug', 'active')->value('id');
+
+        $out = [];
+        foreach (array_chunk($ids, 500) as $chunk) {
+            if ($activeId !== null) {
+                $policies = DB::table('policies')
+                    ->whereIn('user_id', $chunk)
+                    ->where('policy_status_id', $activeId)
+                    ->whereNull('cancel_date')
+                    ->where('start_date', '>=', $from)
+                    ->where('start_date', '<', $next)
+                    ->groupBy('user_id')
+                    ->selectRaw('user_id, COUNT(*) as n, COALESCE(SUM(base_api), 0) + COALESCE(SUM(complementary_api), 0) as api')
+                    ->get();
+                foreach ($policies as $p) {
+                    $out[(int) $p->user_id]['production_policies'] = (int) $p->n;
+                    $out[(int) $p->user_id]['production_api'] = (float) $p->api;
+                }
+            }
+
+            $deeds = DB::table('fundings')
+                ->whereIn('user_id', $chunk)
+                ->where('deed_date', '>=', $from)
+                ->where('deed_date', '<', $next)
+                ->groupBy('user_id')
+                ->selectRaw('user_id, COUNT(*) as n')
+                ->get();
+            foreach ($deeds as $d) {
+                $out[(int) $d->user_id]['production_deeds'] = (int) $d->n;
+            }
+        }
+
+        return array_map(fn (array $r) => $r + ['production_api' => 0.0, 'production_policies' => 0, 'production_deeds' => 0], $out);
     }
 
     /** One consultant: name, contract state, and the upload / view area. */

@@ -90,6 +90,12 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_conversations' => 'MidaConversation::whereIn',
         'lead_people' => "DB::table('lead_people')",
         'mida_messages' => 'MidaMessage::whereIn',
+        // LF-1661 — anexos do chat da Mida: o CC ligado a um titular do processo e
+        // os ficheiros das mensagens do plano (applyMidaPurgePlan, o caminho da
+        // retirada e da eliminação).
+        // Fora do expurgo: com a conversa (MidaConversation::booted), aos 30 dias
+        // (mida:purge-attachments) e com a conta (User::deleting).
+        'mida_attachments' => 'MidaAttachmentStore::purgeForProposal($proposalId);',
         'mida_memories' => "DB::table('mida_memories')",
         'notifications' => "'notifications'",
         'simulations' => "DB::table('simulations')->whereIn('id'",
@@ -137,6 +143,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anexos dos emails dos processos' => 'AttachmentStore::purgeFilesFor',
         'anexos carregados nos emails ao cliente (LF-1459)' => 'ProcessClientEmailService::purgeFor($proposal)',
         'ficheiros da conversa WhatsApp (LF-100371)' => 'WhatsAppMediaService::purgeFilesFor((int) $proposal->id)',
+        'anexos do chat da Mida nas mensagens do processo (LF-1661)' => "MidaAttachmentStore::purgeForMessages(\$plan['message_ids']);",
     ];
 
     /**
@@ -322,6 +329,13 @@ class RgpdRetentionInventoryTest extends TestCase
         'leads.notes' => self::PURGED_TEXT.' (anonymiseOriginatingLeads)',
         'marketing_consents.consent_text' => 'linha apagada (deleteMarketingConsents)',
         'mida_messages.content' => self::PURGED_TEXT.' (purgeMidaMessages)',
+        // LF-1661 — anexos do chat da Mida: a linha inteira sai (ficheiro primeiro).
+        'mida_attachments.original_name' => 'linha apagada (MidaAttachmentStore::purge, via applyMidaPurgePlan); cifrada; um delete de disco recusado deixa-a «Removido»',
+        'mida_attachments.extracted_text' => 'linha apagada (MidaAttachmentStore::purge); cifrada; um delete de disco recusado passa-a a NULL',
+        'mida_attachments.path' => 'linha apagada com o ficheiro; caminho aleatório sem nome do cliente, fica só se o disco recusar o delete (nova tentativa diária)',
+        'mida_attachments.sha256' => 'linha apagada com o ficheiro (impressão digital do documento)',
+        'mida_attachments.mime' => 'mantida até a linha sair: tipo técnico (PDF/JPEG/PNG)',
+        'mida_attachments.detected_type' => 'mantida até a linha sair: tipo provável enumerado, sem texto do cliente',
         'mida_messages.tool_calls' => self::PURGED_TEXT.' (purgeMidaMessages)',
         'simulations.simulation_type' => 'linha apagada quando ligada à lead de origem (anonymiseOriginatingLeads, como o LeadController::purgeLinkedSimulations)',
         'simulations.email' => 'linha apagada quando ligada à lead de origem (anonymiseOriginatingLeads, como o LeadController::purgeLinkedSimulations)',
@@ -558,6 +572,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'whatsapp_messages.type_key' => 'mantida: que notificação foi',
         'whatsapp_messages.template_name' => 'mantida: que modelo aprovado foi usado',
         'whatsapp_messages.status' => 'mantida: se foi entregue/lida',
+        // LF-100389 fase 2 — a conversa das equipas de Seguros e Imobiliário na mesma tabela.
+        'whatsapp_messages.sector' => 'mantida: de que conversa é (credito/seguros/imobiliario), sem a pessoa; as de uma proposta de seguro são expurgadas pelo proposal_id (InsuranceRgpdErasure → anonymiseWhatsAppMessages) e apagadas com ela (Proposal::deleting → WhatsAppLedgerCleanup::proposal); as de uma apólice sem proposta ou de um processo de imobiliário saem com o registo (WhatsAppLedgerCleanup::subject) — retenção dos seguros e do imobiliário = LF-100135',
+        'whatsapp_messages.subject_type' => 'mantida: o tipo do registo de uma mensagem sem proposta (apólice sem proposta / processo de imobiliário), sem a pessoa',
         'whatsapp_unmatched_messages.phone' => 'expurgada (anonymiseWhatsAppMessages) quando é o número de um titular do processo',
         'whatsapp_unmatched_messages.wa_message_id' => 'mantida: identificador técnico da Meta',
         'whatsapp_unmatched_messages.message_type' => 'mantida: texto/imagem/…',
@@ -813,7 +830,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'roles' => 'papéis e permissões (Spatie), sem pessoas',
         'wallet_threshold_history' => 'dados de colaboradores da L&F, não de titulares',
         // --- reconciliação com o main (28/09) ---
-        'lead_deletions' => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado',
+        'lead_deletions' => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado; mida_memory_ids são só ids (LF-100644)',
         'mida_meetings' => self::MIDA_REUNIOES,
         'mida_meeting_events' => self::MIDA_REUNIOES,
         'mida_meeting_quotes' => self::MIDA_REUNIOES.' (métricas e snapshots técnicos, sem transcrição; limpeza explícita ao eliminar a reunião)',
@@ -844,12 +861,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_social_posts' => self::IMOBILIARIO,
         'real_estate_listing_contract_requests' => self::IMOBILIARIO,
         'real_estate_process_notes' => self::IMOBILIARIO,
-        'team_meetings' => 'reuniões marcadas nas Comunicações de uma apólice ou de um processo de imobiliário (LF-1772 fatia 2): plataforma, ligação (encriptada), hora, email do convite; apagadas com o registo (TeamMeetings::forgetSubject, chamado por TeamWhatsApp::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
+        'team_meetings' => 'reuniões marcadas nas Comunicações de uma proposta de seguro, de uma apólice ou de um processo de imobiliário (LF-1772 fatia 2): plataforma, ligação (encriptada), hora, email do convite; apagadas com o registo (TeamMeetings::forgetSubject, chamado por WhatsAppLedgerCleanup nos deletes de Proposal, Policy e RealEstateProcess); as de uma proposta de seguro perdem a ligação e o email do convite no apagamento RGPD (InsuranceRgpdErasure → TeamMeetings::anonymise) — retenção dos seguros e do imobiliário = LF-100135',
         // LF-1773 — autorização de contacto (email/WhatsApp) do cliente de seguros.
         'client_contact_consents' => 'autorização de contacto por email e WhatsApp do tomador de seguros (LF-1773; o imobiliário entra no LF-1774): resposta, texto exato da pergunta, quem registou, nota, IP e user-agent (a prova, art. 7.º, 1); histórico só de acréscimo, apagado com o tomador (Policyholder::booted) — retenção dos seguros = LF-100135, prazo a confirmar pelo DPO',
         'insurance_client_email_logs' => 'emails automáticos ao tomador de seguros (LF-1773): tipo, endereço, enviado/retido/falhado e motivo; apagado com a apólice e com o tomador (Policy::booted, Policyholder::booted) — retenção dos seguros = LF-100135',
-        'team_recording_consents' => 'consentimento do cliente para a Mida gravar as reuniões de um registo (LF-1772 fatia 2): token, datas, IP e user-agent da aceitação (a prova, art. 7.º, 1); apagado com o registo (TeamMeetings::forgetSubject) — retenção dos seguros e do imobiliário = LF-100135',
-        'team_whatsapp_messages' => 'WhatsApp das equipas de Seguros e Imobiliário (LF-100389): conversa de uma apólice ou de um processo de imobiliário, apagada com eles (TeamWhatsApp::forgetSubject); fase 1 só simulação, nada enviado; a retirada de consentimento é do processo de crédito — retenção dos seguros e do imobiliário = LF-100135',
+        'team_recording_consents' => 'consentimento do cliente para a Mida gravar as reuniões de um registo (LF-1772 fatia 2): token, datas, IP e user-agent da aceitação (a prova, art. 7.º, 1); apagado com o registo (TeamMeetings::forgetSubject); o de uma proposta de seguro perde o user-agent no apagamento RGPD e guarda datas, token e IP como prova (InsuranceRgpdErasure → TeamMeetings::anonymise) — retenção dos seguros e do imobiliário = LF-100135',
         'real_estate_process_stage_histories' => self::IMOBILIARIO,
         'real_estate_processes' => self::IMOBILIARIO,
         'real_estate_property_docs_requests' => self::IMOBILIARIO,
@@ -1077,8 +1093,9 @@ class RgpdRetentionInventoryTest extends TestCase
     /** Preserve reachability checks when cleanup runs after the legal decision. */
     public function test_every_purge_step_is_reached_from_transactional_recovery(): void
     {
-        // LF-100642: withdraw() confirma o NIF e entrega a withdrawConfirmed(), que faz a retirada.
-        $this->assertStringContainsString('return self::withdrawConfirmed($consent, $request);', $this->withdrawalMethod('withdraw'));
+        // LF-100642: withdraw() confirma o NIF e entrega a withdrawConfirmed(), que faz a retirada;
+        // LF-100646: com o token do link, que withdrawConfirmed() volta a verificar.
+        $this->assertStringContainsString('return self::withdrawConfirmed($consent, $request, $expectedToken);', $this->withdrawalMethod('withdraw'));
         $this->assertStringContainsString('self::reconcileWithdrawal((int) $proposal->id, false);', $this->withdrawalMethod('withdrawConfirmed'));
         preg_match_all('/DB::transaction\(function[^{]*\{(.*?)\n +\}, 3\);/s', $this->withdrawalMethod('reconcileWithdrawal'), $transactions);
         $this->assertCount(2, $transactions[1], 'a recuperação tem de conservar as fases transacionais primária e auxiliar');
@@ -1306,6 +1323,33 @@ class RgpdRetentionInventoryTest extends TestCase
         $code = preg_replace('#/\*.*?\*/|//[^\n]*#s', '', $purge);
         $this->assertStringNotContainsString("'minutes'", $code, 'o mida-meetings:purge não pode mexer na ata');
         $this->assertStringNotContainsString('->delete()', str_replace('$events->delete()', '', $code), 'o mida-meetings:purge só apaga eventos, nunca a reunião');
+    }
+
+    /**
+     * LF-100644 — os outros apagamentos RGPD (não a retirada por processo)
+     * também têm de alcançar as cópias da pessoa, e pelo código, nunca pela
+     * cascata da FK (MyISAM em dev). Tabela => [ficheiro, marcador].
+     * O comportamento está em RgpdErasureCopiesTest; isto é a rede contra
+     * apagar a chamada.
+     */
+    private const OTHER_ERASURE_PURGES = [
+        'real_estate_leads (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->anonymiseRealEstateSource(\$lead);"],
+        'mida_messages / mida_message_fragments (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->purgeMidaLeadEvidence(\$lead, \$deletion);"],
+        'mida_messages / mida_message_fragments (repetição a partir de lead_deletions)' => ['app/Console/Commands/ReconcileMidaErasures.php', '$store->purgeLeadEvidence($messageIds, [$leadId])'],
+        'mida_memories (repetição a partir de lead_deletions)' => ['app/Console/Commands/ReconcileMidaErasures.php', '$row->eraseMidaMemories()'],
+        'candidate_notes (apagar candidato)' => ['app/Models/AcademyCandidate.php', "CandidateNote::where('candidate_id', \$candidate->id)->delete();"],
+        'academy_email_history (apagar candidato)' => ['app/Models/AcademyCandidate.php', "AcademyEmailHistory::where('candidate_id', \$candidate->id)->delete();"],
+    ];
+
+    public function test_lead_and_candidate_erasures_reach_every_copy_in_code(): void
+    {
+        foreach (self::OTHER_ERASURE_PURGES as $what => [$file, $marker]) {
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                preg_replace('/\s+/', '', file_get_contents(base_path($file))),
+                "O apagamento deixou de alcançar {$what} em {$file}: {$marker}",
+            );
+        }
     }
 
     /**

@@ -255,6 +255,10 @@ class InsuranceRgpdController extends Controller
 
         return [
             'consent_enabled' => $consentOn,
+            // LF-100389 (R2): what THIS viewer has to do here, from the same
+            // rule as the buttons (can_resend / can_edit / can_confirm). The
+            // page's tab number and Resumo line only render it.
+            'pending_actions' => self::pendingActions($people, $erasure, $erasedOn !== null),
             'erasure' => $erasure,
             'erased_on' => $erasedOn,
             'edit_enabled' => $editOn,
@@ -263,7 +267,29 @@ class InsuranceRgpdController extends Controller
         ];
     }
 
+    /** Requests that never went out, for who may send them (or fix the email); an erasure for who confirms it. */
+    private const UNSENT_STATES = ['none', 'pending', 'send_failed', 'type_off'];
+
+    /**
+     * @param  array<int, array<string, mixed>>  $people
+     * @return array{unsent: int, erasure: bool, erasure_to_confirm: bool, count: int}
+     */
+    private static function pendingActions(array $people, ?array $erasure, bool $erased): array
+    {
+        $unsent = $erased ? 0 : collect($people)->filter(fn (array $p) => (in_array($p['state'], self::UNSENT_STATES, true) && $p['can_resend'])
+            || ($p['state'] === 'email_invalid' && $p['can_edit']))->count();
+        $toConfirm = $erasure !== null && ! empty($erasure['can_confirm']);
+
+        return ['unsent' => $unsent, 'erasure' => $erasure !== null, 'erasure_to_confirm' => $toConfirm, 'count' => $unsent + ($toConfirm ? 1 : 0)];
+    }
+
     // ------------------------------------------------------------------ S3
+
+    /**
+     * LF-100389: the states in which no request went out yet — the same rule
+     * as the page's button (rgpdSendLabel in resources/js/lib/insuranceRgpd.js).
+     */
+    public const NEVER_SENT_STATES = ['none', 'pending'];
 
     /** Reenvia o pedido (só pendente / por enviar: nunca a quem assinou ou recusou). */
     public function resend(Request $request, $id, string $type, $personId)
@@ -283,6 +309,10 @@ class InsuranceRgpdController extends Controller
             return $this->reply($request, 'Esta pessoa já respondeu ao pedido de consentimento: não é possível reenviar.', 422);
         }
 
+        // The button's rule (rgpdSendLabel, U25): «Enviar pedido» while the
+        // request never went out, «Reenviar» once it did or was tried.
+        $firstSend = in_array($active?->state() ?? 'none', self::NEVER_SENT_STATES, true);
+
         $consent = InsuranceRgpdConsent::dispatchForPerson($proposal, $person, Auth::id());
         // Review #1: the person answered while this resend ran: nothing was sent.
         if ($consent->signed_at !== null || $consent->rejected_at !== null) {
@@ -300,9 +330,10 @@ class InsuranceRgpdController extends Controller
                 default => 'O pedido não saiu: confirme as Configurações de Email.',
             }, 422);
         }
-        InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD reenviado: '.($person['role'] ?? 'uma pessoa'));
+        $verb = $firstSend ? 'enviado' : 'reenviado';
+        InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD '.$verb.': '.($person['role'] ?? 'uma pessoa'));
 
-        return $this->reply($request, 'Pedido de consentimento reenviado.');
+        return $this->reply($request, 'Pedido de consentimento '.$verb.'.');
     }
 
     // ------------------------------------------------------------------ S4

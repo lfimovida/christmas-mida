@@ -31,6 +31,7 @@ class MidaRealtimeSessionTest extends TestCase
         'MIDA_REALTIME_VAD_EAGERNESS' => ['vad_eagerness', 'low'],
         'MIDA_REALTIME_TRANSCRIPTION_MODEL' => ['transcription_model', 'gpt-4o-transcribe-lf'],
         'MIDA_REALTIME_TRANSCRIPTION_LANGUAGE' => ['transcription_language', 'pt-PT'],
+        'MIDA_USER_TRANSCRIPTION' => ['user_transcription', 'realtime'],
         'MIDA_REALTIME_SECRET_TTL' => ['secret_ttl', '300'],
         'MIDA_REALTIME_MINT_TIMEOUT' => ['mint_timeout', '5'],
         'MIDA_REALTIME_TOOL_TIMEOUT' => ['tool_timeout', '20'],
@@ -102,6 +103,7 @@ class MidaRealtimeSessionTest extends TestCase
             'vad_eagerness' => '',
             'transcription_model' => 'gpt-4o-mini-transcribe',
             'transcription_language' => 'pt',
+            'user_transcription' => '',
             'secret_ttl' => '',
             'mint_timeout' => 10,
             'tool_timeout' => 60,
@@ -359,6 +361,7 @@ class MidaRealtimeSessionTest extends TestCase
     {
         $this->assertSame('gpt-4o-mini-transcribe', self::realtimeConfig([])['transcription_model']);
 
+        config()->set('services.mida.speech.key', '');
         config()->set('services.mida.realtime.transcription_model', 'gpt-4o-mini-transcribe');
         $this->assertTrue(MidaRealtimeSession::clientConfig()['transcription']);
         config()->set('services.mida.realtime.transcription_model', '  ');
@@ -366,12 +369,41 @@ class MidaRealtimeSessionTest extends TestCase
         $this->assertSame('', MidaRealtimeSession::transcriptionModel());
     }
 
+    /**
+     * LF-1919 FAIL 1 (t34 23/11): on DEV the transcription deployment never existed, so the
+     * person's side of the chat stayed empty. Where the Azure Speech key exists the browser
+     * transcribes (pt-PT) and Azure OpenAI is asked for no transcription at all.
+     */
+    public function test_who_transcribes_the_person_follows_the_speech_key_unless_set(): void
+    {
+        config()->set('services.mida.realtime.transcription_model', 'gpt-4o-mini-transcribe');
+
+        config()->set('services.mida.speech.key', 'speech-key');
+        foreach (['', 'speech', 'SPEECH', 'qualquer'] as $value) {
+            config()->set('services.mida.realtime.user_transcription', $value);
+            $this->assertSame('speech', MidaRealtimeSession::userTranscription(), "«{$value}» with the Speech key");
+        }
+        $client = MidaRealtimeSession::clientConfig();
+        $this->assertSame('speech', $client['user_transcription']);
+        $this->assertTrue($client['transcription'], 'the person IS transcribed: the bubble waits for the words');
+        // What is sent to Azure: MidaRealtimeVoiceTest::test_the_browser_transcribes_the_person_where_the_speech_key_exists.
+
+        config()->set('services.mida.realtime.user_transcription', 'realtime');
+        $this->assertSame('realtime', MidaRealtimeSession::userTranscription());
+
+        // No Speech key: nobody in the browser can transcribe, so it stays with Azure OpenAI.
+        config()->set('services.mida.speech.key', '');
+        config()->set('services.mida.realtime.user_transcription', 'speech');
+        $this->assertSame('realtime', MidaRealtimeSession::userTranscription());
+        $this->assertSame('realtime', MidaRealtimeSession::clientConfig()['user_transcription']);
+    }
+
     public function test_the_client_config_holds_no_secret(): void
     {
         config()->set('services.mida.realtime.api_key', 'SEGREDO');
         config()->set('services.mida.realtime.endpoint', 'https://lf-res.openai.azure.com');
         $client = MidaRealtimeSession::clientConfig();
-        $this->assertSame(['turn_detection', 'transcription', 'speech', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($client));
+        $this->assertSame(['turn_detection', 'transcription', 'user_transcription', 'speech', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($client));
         $this->assertStringNotContainsString('SEGREDO', json_encode($client));
         $this->assertStringNotContainsString('lf-res', json_encode($client));
     }

@@ -317,7 +317,9 @@ class InsuranceContactConsentTest extends TestCase
             Notification::assertSentTo($user, \App\Notifications\InsuranceContactRefusedAllNotification::class, function ($n) use ($proposal) {
                 $data = $n->logData();
 
+                // LF-100389 (tabs): the link opens «Comunicações», where the contact authorisation is.
                 return $data['cancelled'] === true && $data['proposal_number'] === 'Nº ' . $proposal->id
+                    && $data['detail_url'] === route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'comunicacoes'])
                     && $n->toMail($n)->subject === 'Seguros: Tomador Teste recusou todas as formas de contacto — Proposta Nº ' . $proposal->id;
             });
         }
