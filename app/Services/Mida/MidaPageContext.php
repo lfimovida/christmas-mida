@@ -46,8 +46,8 @@ class MidaPageContext
     }
 
     /**
-     * @param  mixed  $page  ['path' => string, 'record' => ['type' => string, 'id' => int]] vindo do cliente
-     * @return array{route: ?string, record: ?array{type: string, id: int, label: string}}|null
+     * @param  mixed  $page  ['path' => string, 'record' => ['type' => string, 'id' => int], 'open_form' => ?string] vindo do cliente
+     * @return array{route: ?string, record: ?array{type: string, id: int, label: string}, open_form: ?string}|null
      */
     public function resolve(User $user, mixed $page): ?array
     {
@@ -56,12 +56,35 @@ class MidaPageContext
         }
         $route = $this->routeName($page['path'] ?? null);
         $record = is_array($page['record'] ?? null) ? $this->record($user, $page['record']) : null;
+        // LF-100712 — o formulário pré-preenchível que está aberto no ecrã
+        // (o widget di-lo enquanto o modal está montado). Só uma chave do
+        // catálogo; tudo o resto cai. Serve só para a guarda de repetição.
+        $form = $page['open_form'] ?? null;
+        $openForm = is_string($form) && isset(MidaNavigation::PREFILL_FORMS[$form]) ? $form : null;
 
-        return $route === null && $record === null ? null : ['route' => $route, 'record' => $record];
+        // LF-100712 — o mês/ano do URL (só estas chaves, só inteiros plausíveis).
+        $query = [];
+        foreach (['month' => [1, 12], 'year' => [2000, 2100]] as $key => [$min, $max]) {
+            $value = filter_var($page['query'][$key] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => $min, 'max_range' => $max]]);
+            if ($value !== false) {
+                $query[$key] = $value;
+            }
+        }
+
+        // A página tem outros filtros (só a marca booleana, sem valores).
+        $otherQuery = ($page['other_query'] ?? false) === true;
+
+        return $route === null && $record === null ? null : ['route' => $route, 'record' => $record, 'open_form' => $openForm, 'query' => $query, 'other_query' => $otherQuery];
     }
 
     /** O nome da rota GET que serve este caminho, ou null. */
     private function routeName(mixed $path): ?string
+    {
+        return self::routeForPath($path);
+    }
+
+    /** LF-100712 — o mesmo, público: a rota de um URL de navegação. */
+    public static function routeForPath(mixed $path): ?string
     {
         if (! is_string($path) || ! str_starts_with($path, '/') || str_starts_with($path, '//') || strlen($path) > 500) {
             return null;
@@ -150,7 +173,10 @@ class MidaPageContext
             $lines[] = '- O utilizador está a ver '.self::recordPhrase($record).'.';
             $lines[] = '- Quando disser «aqui», «este processo», «esta casa» ou «esta lead», refere-se a esse registo: use esse id nas ferramentas. Se a ferramenta não receber id, o servidor usa esse registo.';
         }
-        $lines[] = '- Para levar o utilizador a um formulário pré-preenchido ou ao detalhe de um registo use open_page. A página abre para o utilizador rever: nunca diga que submeteu ou gravou nada com open_page.';
+        // LF-100712 — uma opção, não uma instrução: acabava sempre em «use
+        // open_page» e um modelo fraco abria outra vez o formulário numa
+        // pergunta de contagem.
+        $lines[] = '- open_page existe para levar o utilizador a um formulário pré-preenchido ou ao detalhe de um registo, mas só se o pedido atual pedir um formulário ou essa página; numa pergunta ou consulta responda sem abrir nada. A página abre para o utilizador rever: nunca diga que submeteu ou gravou nada com open_page.';
 
         return implode("\n", $lines);
     }

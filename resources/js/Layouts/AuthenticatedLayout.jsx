@@ -13,6 +13,7 @@ import { pageMatches } from "@/lib/guidedTour";
 import Breadcrumbs from "@/Components/Breadcrumbs";
 import { useEffect, useState } from "react";
 import ShellBand from "@/Components/Shell/ShellBand";
+import { isHomepageComponent } from "@/lib/breadcrumbs";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
     // LF-1437 — o 3D Designer é recusado nas notícias e nas notificações
@@ -36,7 +37,8 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     const isTrainee = user?.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Trainee');
     // LF-100369 F1 — o carrossel de novidades só na página inicial: em cada
     // ecrã empurrava o título da página para y≈500 px de 900.
-    const isHomepage = component === "Homepage" || String(component ?? "").startsWith("Homepage/");
+    // LF-1687: as páginas iniciais 2.0 (Home2/<Papel>) também são «a página inicial».
+    const isHomepage = isHomepageComponent(component);
     const showNews = news && !isTrainee && !restrictedToVisualAssets && isHomepage;
 
     useEffect(() => {
@@ -399,7 +401,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
             {!isHomepage && <Breadcrumbs />}
             </>)}
 
-            <main className="overflow-x-clip">{children}</main>
+            <main className="overflow-x-clip lf-mida-clear">{children}</main>
 
             <NewTicketModal
                 show={showTicketModal}

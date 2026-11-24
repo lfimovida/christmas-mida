@@ -38,12 +38,14 @@ class MidaInternalSearchService
         if ($chunks->isEmpty()) {
             return [];
         }
-        $vector = $this->embedder->embedOne(trim($query));
-        $norm = sqrt(array_sum(array_map(fn ($v) => $v * $v, $vector)));
+        // LF-101135 — null: the Azure embeddings failed and the keyword path is on.
+        $vector = MidaKeywordSearch::queryVector($this->embedder, trim($query), 'internal_docs');
+        $keyword = $vector === null;
+        $norm = $keyword ? 1.0 : sqrt(array_sum(array_map(fn ($v) => $v * $v, $vector)));
         if ($norm == 0.0) {
             return [];
         }
-        $minScore = (float) config('services.mida.knowledge.min_score', 0.25);
+        $minScore = $keyword ? MidaKeywordSearch::minScore() : (float) config('services.mida.knowledge.min_score', 0.25);
 
         // Resolve active sources again after the network call: disable takes effect
         // even if it happened while query embeddings were being generated.
@@ -53,14 +55,19 @@ class MidaInternalSearchService
             ->pluck('id')->flip()->all();
 
         return $chunks->filter(fn ($chunk) => isset($activeDocuments[$chunk->document_id]))
-            ->map(function ($chunk) use ($vector, $norm) {
-                $embedding = $chunk->embedding ?? [];
-                $otherNorm = sqrt(array_sum(array_map(fn ($v) => $v * $v, $embedding)));
-                $dot = 0.0;
-                foreach ($vector as $i => $value) {
-                    $dot += $value * ($embedding[$i] ?? 0.0);
-                }
+            ->map(function ($chunk) use ($vector, $norm, $keyword, $query) {
                 $document = $chunk->document;
+                if ($keyword) {
+                    $score = MidaKeywordSearch::score($query, $document->title.' '.$chunk->heading.' '.$chunk->content);
+                } else {
+                    $embedding = $chunk->embedding ?? [];
+                    $otherNorm = sqrt(array_sum(array_map(fn ($v) => $v * $v, $embedding)));
+                    $dot = 0.0;
+                    foreach ($vector as $i => $value) {
+                        $dot += $value * ($embedding[$i] ?? 0.0);
+                    }
+                    $score = $otherNorm == 0.0 ? 0.0 : $dot / ($norm * $otherNorm);
+                }
 
                 return [
                     'source_id' => $document->source_id,
@@ -71,8 +78,8 @@ class MidaInternalSearchService
                     'citation' => 'L&F: '.$document->source->name.' — '.$document->title,
                     'heading' => $chunk->heading,
                     'excerpt' => $chunk->content,
-                    'score' => $otherNorm == 0.0 ? 0.0 : $dot / ($norm * $otherNorm),
-                ];
+                    'score' => $score,
+                ] + ($keyword ? ['match' => MidaKeywordSearch::MATCH] : []);
             })->filter(fn ($result) => $result['score'] >= $minScore)
             ->sortByDesc('score')->take(max(1, min($limit, 8)))->values()->all();
     }

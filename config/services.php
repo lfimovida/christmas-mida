@@ -417,9 +417,17 @@ return [
         // as the Azure request header: the browser gets an ephemeral client secret plus the
         // non-secret values it needs, in the session response (MidaController::realtimeSession).
         'realtime' => [
-            // `speech` (today's chain: Azure Speech STT → the chat → Azure TTS with visemes)
-            // or `realtime`. Anything else, "" included, is `speech`.
+            // `speech` (today's chain: Azure Speech STT → the chat → Azure TTS with visemes),
+            // `realtime` (gpt-realtime listens, thinks and speaks) or `hybrid` (gpt-realtime
+            // listens and thinks in text; MIDA_REALTIME_SPEECH speaks it). Anything else,
+            // "" and `chain` included, is `speech`.
             'engine' => EnvDefault::get('MIDA_VOICE_ENGINE', 'speech'),
+            // Hybrid only: who speaks Mida's answer, `azure` (the chain's pt-PT neural voice,
+            // sentence by sentence) or `realtime` (the model's voice). azure needs MIDA_SPEECH_KEY.
+            'speech' => EnvDefault::get('MIDA_REALTIME_SPEECH', 'azure'),
+            // Hybrid + azure: the Azure voice name (e.g. pt-PT-RaquelNeural). "" = the chain's
+            // voice (Definições Gerais → MIDA_SPEECH_VOICE).
+            'hybrid_azure_voice' => EnvDefault::get('MIDA_HYBRID_AZURE_VOICE', ''),
             // Endpoint and key reuse the chat's Azure OpenAI resource unless overridden.
             'endpoint' => EnvDefault::get('MIDA_REALTIME_ENDPOINT', fn () => EnvDefault::get('MIDA_AZURE_ENDPOINT')),
             'api_key' => EnvDefault::get('MIDA_REALTIME_API_KEY', fn () => EnvDefault::get('MIDA_AZURE_API_KEY')),
@@ -440,8 +448,16 @@ return [
             'vad_eagerness' => EnvDefault::get('MIDA_REALTIME_VAD_EAGERNESS', ''),
             // Optional transcription deployment for what the person says (shown in the chat).
             // Empty = off; Mida's own words are always shown.
-            'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', ''),
+            // LF-1919: without it Azure never transcribes the person, so the chat showed only Mida's side.
+            // Accepted by the gpt-realtime-2.1 resource (client_secrets 200 on DEV, 20/11). An unset or empty
+            // variable gives this default (EnvDefault); to turn transcription OFF write `(empty)` or a single space.
+            'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', 'gpt-4o-mini-transcribe'),
             'transcription_language' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_LANGUAGE', 'pt'),
+            // LF-1919 FAIL 1: who transcribes the person. `speech` = the browser, with the chain's
+            // Azure Speech pt-PT recogniser (MIDA_SPEECH_KEY; then no transcription model is sent
+            // to Azure OpenAI); `realtime` = the transcription model above. Empty = `speech` where
+            // the Speech key exists, else `realtime` (MidaRealtimeSession::userTranscription).
+            'user_transcription' => EnvDefault::get('MIDA_USER_TRANSCRIPTION', ''),
             // Seconds the ephemeral secret lives (sent as expires_after; 10..7200). Empty =
             // Azure's default, and the browser then assumes the shortest plausible life.
             'secret_ttl' => EnvDefault::get('MIDA_REALTIME_SECRET_TTL', ''),
@@ -479,6 +495,8 @@ return [
             // ceiling of any one token count in one response (a larger value is clamped).
             'usage_rate_per_minute' => EnvDefault::get('MIDA_REALTIME_USAGE_RATE_PER_MINUTE', 60),
             'usage_max_tokens' => EnvDefault::get('MIDA_REALTIME_USAGE_MAX_TOKENS', 100000),
+            // LF-101111: spoken turns the browser saves in the Mida history, per user per minute.
+            'turns_rate_per_minute' => EnvDefault::get('MIDA_REALTIME_TURNS_RATE_PER_MINUTE', 60),
             // Seconds after minting a session during which that person may report usage
             // or a WebRTC failure: no session, nothing to report.
             'report_window' => EnvDefault::get('MIDA_REALTIME_REPORT_WINDOW', 7200),
@@ -489,6 +507,11 @@ return [
             'api_key' => env('MIDA_AZURE_API_KEY'),
             'deployment' => EnvDefault::get('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
             'api_version' => EnvDefault::get('MIDA_AZURE_API_VERSION', '2024-10-21'),
+            // LF-101015 — gpt-5 / o-series deployments refuse `max_tokens` and `temperature`:
+            // they take `max_completion_tokens` (reasoning included) and no temperature.
+            // auto = decided by the deployment name; true/false force it. Those models also
+            // need MIDA_AZURE_API_VERSION >= 2024-12-01-preview.
+            'reasoning_params' => EnvDefault::get('MIDA_AZURE_REASONING_PARAMS', 'auto'),
             // Embeddings deployment for the product-docs knowledge base. Shares
             // the same endpoint / api_key / api_version as the chat deployment.
             'embedding_deployment' => env('MIDA_AZURE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-small'),
@@ -498,6 +521,23 @@ return [
         'knowledge' => [
             'top_k' => (int) env('MIDA_KNOWLEDGE_TOP_K', 5),
             'min_score' => (float) env('MIDA_KNOWLEDGE_MIN_SCORE', 0.25),
+        ],
+
+        // LF-101135 — quando o Azure dos embeddings falha na PERGUNTA (timeout, 5xx,
+        // 429, sem configuração), as pesquisas da Mida (produtos, manual, documentos
+        // internos, DRE, ASF/BdP/IMPIC) podem cair para uma pesquisa por palavras
+        // sobre os mesmos excertos, com os mesmos filtros, em vez de darem erro.
+        // Desligado por omissão = o comportamento de sempre (erro / «nada encontrado»).
+        // A ingestão e a resposta automática aos tickets nunca usam isto.
+        'search_fallback' => [
+            'keyword' => filter_var(EnvDefault::get('MIDA_SEARCH_KEYWORD_FALLBACK', false), FILTER_VALIDATE_BOOL),
+            // Fração dos termos da pergunta que um excerto tem de conter (0-1).
+            'keyword_min_score' => (float) EnvDefault::get('MIDA_SEARCH_KEYWORD_MIN_SCORE', 0.5),
+            // Só a pergunta (nunca a ingestão): segundos por pedido e tentativas
+            // (429). Por omissão os de sempre; com o fallback ligado, valores baixos
+            // fazem a Mida responder logo por palavras em vez de esperar.
+            'query_timeout' => (int) EnvDefault::get('MIDA_EMBEDDINGS_QUERY_TIMEOUT', 60),
+            'query_attempts' => (int) EnvDefault::get('MIDA_EMBEDDINGS_QUERY_ATTEMPTS', 3),
         ],
 
         // User-manual (how-to articles) retrieval tuning.
@@ -807,6 +847,10 @@ return [
             // (docs/features/whatsapp-meta-access.md); until then the type's
             // channel stays «Email».
             'insurance_proposal_received_client' => env('WHATSAPP_TEMPLATE_INSURANCE_PROPOSAL_RECEIVED', 'insurance_proposal_received_client'),
+            // LF-101106 — its policy variant, sent by «Reenviar pedido» once the
+            // policy is issued. Same path: approved on Meta, then its own row's
+            // channel goes to «both».
+            'insurance_policy_issued_client' => env('WHATSAPP_TEMPLATE_INSURANCE_POLICY_ISSUED', 'insurance_policy_issued_client'),
         ],
     ],
 
@@ -1050,6 +1094,20 @@ return [
             // low | medium | high — o custo por imagem depende disto (ver cost_per_image_eur).
             'quality' => EnvDefault::get('MARKETING_STUDIO_IMAGE_QUALITY', 'medium'),
             'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_TIMEOUT', 240),
+        ],
+        // LF-101136 — segunda via, usada só quando a primeira não responde
+        // (ligação/tempo, 429, 5xx). Outro deployment Azure com a mesma API de
+        // imagens (generations/edits). Deployment vazio = sem segunda via (hoje).
+        'image_fallback' => [
+            'endpoint' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_ENDPOINT', ''),
+            'api_key' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_API_KEY', ''),
+            'deployment' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_DEPLOYMENT', ''),
+            'api_version' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_API_VERSION', '2025-04-01-preview'),
+            // Vazio = não se envia `quality` (um modelo que não a conhece).
+            'quality' => EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_QUALITY', ''),
+            'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_TIMEOUT', 120),
+            // Imagens por pedido (1-4); menos do que as pedidas é aceite.
+            'max_n' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_MAX_N', 1),
         ],
         // Estimativa por imagem (EUR), por qualidade e formato do pedido
         // (square = 1024x1024; portrait = 1024x1536). Arredondada para cima a

@@ -30,6 +30,9 @@ class FineExtraction extends Model
         return $this->belongsTo(User::class, 'created_by');
     }
 
+    /** A análise terminou e espera a confirmação da GC (ou já foi aplicada). */
+    public const STATUS_COMPLETED = 'completed';
+
     /** A GC clicou «Cancelar» no diálogo de revisão (LF-100130). */
     public const STATUS_CANCELLED = 'cancelled';
 

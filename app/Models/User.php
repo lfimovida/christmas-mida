@@ -551,6 +551,12 @@ class User extends Authenticatable implements MustVerifyEmail
             \App\Models\MarketingStudioGeneration::purgeForUser((int) $user->getKey());
         });
 
+        // LF-1712 — a agenda da pessoa vai com a conta, explicitamente: a FK em
+        // cascata não existe onde a tabela de utilizadores for MyISAM (DEV).
+        static::deleting(function ($user) {
+            \App\Models\AgendaEntry::where('owner_user_id', $user->getKey())->delete();
+        });
+
         // LF-100185 — apagar a conta apaga a cópia do BI/CC que ela deixou na
         // Academia. O formando fica com user_id a NULL (onDelete('set null')),
         // por isso a linha do contrato — e o ficheiro — sobreviveriam à conta.

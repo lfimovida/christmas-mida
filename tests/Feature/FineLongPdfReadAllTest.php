@@ -529,6 +529,53 @@ class FineLongPdfReadAllTest extends TestCase
         $this->assertSame(['1', '2'], $offer['pages']);
     }
 
+    /**
+     * LF-101074 reaberto (Francisco, DEV/DeepSeek 19/11): o mesmo pedaço vem com tipo «outros» (o tipo de
+     * recurso do prompt) em vez de vazio. Continua a ser a continuação da única oferta, não um «novo cenário».
+     */
+    public function test_sections_6_to_8_typed_outros_without_a_rate_also_join_the_only_offer(): void
+    {
+        $service = $this->scripted([
+            ['fields' => ['mutuante_nome' => self::f('Crédito do Norte, S.A.'), 'cenarios' => [
+                ['tipo_cenario' => self::f('mista'), 'montante_credito' => self::f(339500), 'prazo_meses' => self::f(480),
+                    'tan' => self::f(2.9), 'taxa_fixa_taxa' => self::f(2.9), 'taxa_fixa_meses' => self::f(24), 'spread' => self::f(0.85)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f('Crédito do Norte, S.A.'), 'cenarios' => [
+                ['tipo_cenario' => self::f('outros'), 'prazo_meses' => self::f(480), 'prestacao' => self::f(1195.87),
+                    'seguro_multirriscos' => ['value' => 26.1, 'confidence' => 0.9, 'basis' => 'mensal']],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f(null), 'cenarios' => []]],
+        ]);
+
+        $result = $service->extractFromPdf($this->threePages());
+
+        $this->assertCount(1, $result['scenarios'], 'uma oferta, sem «Outros — novo cenário»');
+        $offer = $result['scenarios'][0];
+        $this->assertSame('mista', $offer['type']);
+        $this->assertSame(1195.87, (float) $offer['extracted']['prestacao']['value']);
+        $this->assertSame(26.1, (float) $offer['extracted']['seguro_multirriscos']['value']);
+        $this->assertLessThanOrEqual(0.5, $offer['confidence']['prestacao']);
+    }
+
+    /** LF-101074 — uma oferta «outros» COM taxa é uma oferta: fica à parte, como antes. */
+    public function test_an_outros_offer_with_a_rate_stays_its_own_offer(): void
+    {
+        $service = $this->scripted([
+            ['fields' => ['mutuante_nome' => self::f('Crédito do Norte, S.A.'), 'cenarios' => [
+                ['tipo_cenario' => self::f('mista'), 'montante_credito' => self::f(339500), 'prazo_meses' => self::f(480), 'tan' => self::f(2.9)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f('Crédito do Norte, S.A.'), 'cenarios' => [
+                ['tipo_cenario' => self::f('outros'), 'montante_credito' => self::f(339500), 'prazo_meses' => self::f(480), 'tan' => self::f(4.1), 'prestacao' => self::f(1400)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f(null), 'cenarios' => []]],
+        ]);
+
+        $result = $service->extractFromPdf($this->threePages());
+
+        $this->assertCount(2, $result['scenarios']);
+        $this->assertNull($result['scenarios'][0]['extracted']['prestacao']['value'] ?? null);
+    }
+
     /** LF-101074 — o mesmo pedaço sem tipo e sem taxa, com duas ofertas candidatas: não vai para nenhuma. */
     public function test_an_untyped_rate_less_part_with_two_candidate_offers_stays_apart(): void
     {

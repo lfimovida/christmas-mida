@@ -4,6 +4,7 @@ namespace App\Services\Insurance;
 
 use App\Models\ClientContactConsent;
 use App\Models\InsuranceProposal;
+use App\Models\Policy;
 use App\Models\Policyholder;
 use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
@@ -29,12 +30,20 @@ use Illuminate\Support\Str;
  *    contact page /publico/contacto/{token}, sent on submit by
  *    InsuranceProposalEmissionController.
  *
+ * LF-101106 — once the proposal has a policy (annulled included, as on the
+ * RGPD page), the resend sends the policy variant instead: its own type key
+ * (POLICY_TYPE: Email Settings row, notification and WhatsApp template), the
+ * same link.
+ *
  * Not in InsuranceClientEmailGate::CLIENT_TYPES: it is the request itself,
  * so it reaches the client whatever the contact answer.
  */
 final class ProposalReceivedMessage
 {
     public const TYPE = 'insurance_proposal_received_client';
+
+    /** LF-101106 — the policy variant («A tua apólice de seguro — falta um passo»). */
+    public const POLICY_TYPE = 'insurance_policy_issued_client';
 
     /** The contact-page variant: email (failure logged on the proposal) + WhatsApp. */
     public static function sendContactOnly(Proposal $proposal, Policyholder $holder): bool
@@ -64,15 +73,27 @@ final class ProposalReceivedMessage
     /** The pending failure row of this type for this address, as «id:attempts» (null = none). */
     private static function failureMark(Proposal $proposal, string $email): ?string
     {
-        $row = ProposalEmailLog::pendingFor($proposal)->first(
-            fn (ProposalEmailLog $r) => ($r->context['attempted_type_key'] ?? null) === self::TYPE
-                && mb_strtolower((string) $r->recipient_email) === mb_strtolower($email)
-        );
+        $row = ProposalEmailLog::openFailure($proposal, self::TYPE, $email);
 
         return $row ? $row->id . ':' . ($row->context['attempts'] ?? 1) : null;
     }
 
     public const TYPE_OFF_REASON = 'O email «proposta recebida» não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.';
+
+    /**
+     * LF-101106 — the policy behind the variant: only the RGPD variant (the one
+     * «Reenviar pedido» sends) has one; the contact-page variant goes on submit.
+     */
+    private static function policy(Proposal $proposal, bool $withRgpd): ?Policy
+    {
+        return $withRgpd ? Policy::where('proposal_id', $proposal->id)->orderByDesc('id')->first() : null;
+    }
+
+    /** The type key this send uses: the policy variant once the proposal has a policy. */
+    public static function typeFor(Proposal $proposal, bool $withRgpd): string
+    {
+        return self::policy($proposal, $withRgpd) ? self::POLICY_TYPE : self::TYPE;
+    }
 
     /**
      * The email alone. $email is the address to use (the RGPD row keeps the
@@ -81,17 +102,31 @@ final class ProposalReceivedMessage
     public static function sendEmail(Proposal $proposal, Policyholder $holder, string $url, bool $withRgpd, string $email): bool
     {
         try {
-            return EmailNotificationService::send(
-                'insurance_proposal_received_client',
-                self::data($proposal, $holder, $url, $withRgpd),
-                $proposal,
-                $email
-            );
+            return self::sendEmailOrThrow($proposal, $holder, $url, $withRgpd, $email);
         } catch (\Throwable $e) {
             Log::warning('Seguro: o email «proposta recebida» falhou', ['proposal_id' => $proposal->id, 'error' => $e->getMessage()]);
 
             return false;
         }
+    }
+
+    /**
+     * LF-101093 — the same send, letting an exception before the mailer (data,
+     * template) through, so InsuranceRgpdConsent::dispatchForPerson records its
+     * message as the reason, as it does for the insured persons' request.
+     */
+    public static function sendEmailOrThrow(Proposal $proposal, Policyholder $holder, string $url, bool $withRgpd, string $email): bool
+    {
+        $data = self::data($proposal, $holder, $url, $withRgpd);
+
+        return $data['policy_issued']
+            ? EmailNotificationService::send('insurance_policy_issued_client', $data, $proposal, $email)
+            : EmailNotificationService::send(
+                'insurance_proposal_received_client',
+                $data,
+                $proposal,
+                $email
+            );
     }
 
     /**
@@ -101,17 +136,19 @@ final class ProposalReceivedMessage
      * the WhatsApp answer in force (the consultant's, until the client
      * answers). Leaves from the insurance sender. Never throws.
      */
-    public static function sendWhatsApp(Proposal $proposal, Policyholder $holder, string $url): ?WhatsAppMessage
+    public static function sendWhatsApp(Proposal $proposal, Policyholder $holder, string $url, bool $withRgpd = false): ?WhatsAppMessage
     {
         try {
-            $params = self::whatsAppParams($proposal, $holder);
+            // LF-101106 — with a policy, its own template (own type, channel and map entry).
+            $policy = self::policy($proposal, $withRgpd);
+            $params = $policy ? self::policyWhatsAppParams($proposal, $holder, $policy) : self::whatsAppParams($proposal, $holder);
 
             return WhatsAppService::sendTemplateForType(
-                self::TYPE,
+                $policy ? self::POLICY_TYPE : self::TYPE,
                 ClientContactConsent::currentFor($holder)[ClientContactConsent::CHANNEL_WHATSAPP],
                 $holder->phone_number,
                 $params,
-                self::whatsAppBody($params),
+                $policy ? self::policyWhatsAppBody($params) : self::whatsAppBody($params),
                 $proposal,
                 null,
                 Auth::id(),
@@ -155,10 +192,33 @@ final class ProposalReceivedMessage
             . 'Para avançar, confirma os teus dados e diz-nos como preferes ser contactado.';
     }
 
+    /** LF-101106 — the policy template: {{1}} first name, {{2}} product, {{3}} «Nº <policy number>». */
+    public static function policyWhatsAppParams(Proposal $proposal, Policyholder $holder, Policy $policy): array
+    {
+        return [
+            (string) $holder->greetingName(),
+            (string) self::product($proposal),
+            'Nº ' . $policy->number,
+        ];
+    }
+
+    /** LF-101106 — the policy template's text as L&F submits it to Meta (the holder email's text), filled in. */
+    public static function policyWhatsAppBody(array $params): string
+    {
+        [$name, $product, $number] = array_pad(array_values($params), 3, '');
+
+        return "Olá {$name}, a tua apólice de {$product} ({$number}) já está emitida. "
+            . 'Para a gerirmos junto da seguradora, confirma os teus dados e diz-nos como preferes ser contactado.';
+    }
+
     /** @return array<string, mixed> */
     private static function data(Proposal $proposal, Policyholder $holder, string $url, bool $withRgpd): array
     {
+        $policy = self::policy($proposal, $withRgpd);
+
         return [
+            'policy_issued' => $policy !== null,
+            'policy_number' => $policy?->number,
             'first_name' => $holder->greetingName(),
             'client_name' => $holder->name,
             'consultant_name' => self::consultantName($proposal),

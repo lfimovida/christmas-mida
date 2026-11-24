@@ -196,6 +196,52 @@ class InsuranceContactConsentTest extends TestCase
             ->assertInertia(fn ($page) => $page->where('answeredByClient', true)->where('answers.email', false)->where('answers.whatsapp', true));
     }
 
+    /**
+     * LF-101104 — `answeredByClient` follows the latest answer: after the team
+     * changes the client's answer, the page no longer calls it the client's own.
+     */
+    public function test_the_client_page_stops_calling_the_answers_the_clients_after_a_team_change(): void
+    {
+        [, , $holder] = $this->insuranceProposalReadyForApproval();
+        ClientContactConsent::record($holder, ['whatsapp' => false], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::WIZARD_QUESTIONS);
+        ClientContactConsent::record($holder, ['email' => false, 'whatsapp' => true], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+        $token = $holder->contactPreferencesToken();
+        $this->get(route('public.contact-preferences.show', ['token' => $token]))
+            ->assertInertia(fn ($page) => $page->where('answeredByClient', true));
+
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CONSULTANT_CHANGED, ClientContactConsent::CONSULTANT_QUESTIONS, User::factory()->create(), note: 'cliente pediu ao telefone');
+
+        $this->get(route('public.contact-preferences.show', ['token' => $token]))
+            ->assertInertia(fn ($page) => $page->where('answeredByClient', false)->where('answers.email', true)->where('answers.whatsapp', true));
+    }
+
+    /**
+     * LF-101104 — the two meanings of «the client answered», side by side on
+     * the sequence where they part: wizard → client page → team «Alterar».
+     */
+    public function test_client_ever_answered_and_latest_client_answer_part_after_a_team_change(): void
+    {
+        [, , $holder] = $this->insuranceProposalReadyForApproval();
+        $this->assertFalse(ClientContactConsent::clientEverAnswered($holder), 'no row at all');
+        $this->assertNull(ClientContactConsent::latestClientAnswer($holder));
+
+        ClientContactConsent::record($holder, ['whatsapp' => true], ClientContactConsent::SOURCE_CONSULTANT_DECLARED, ClientContactConsent::WIZARD_QUESTIONS);
+        $this->assertFalse(ClientContactConsent::clientEverAnswered($holder), 'only the consultant declared');
+        $this->assertNull(ClientContactConsent::latestClientAnswer($holder));
+
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => false], ClientContactConsent::SOURCE_CLIENT_PAGE, ClientContactConsent::CLIENT_QUESTIONS);
+        $clientRow = ClientContactConsent::where('consentable_id', $holder->id)->where('channel', 'whatsapp')->where('source', 'client_page')->sole();
+        $this->assertTrue(ClientContactConsent::clientEverAnswered($holder));
+        $latest = ClientContactConsent::latestClientAnswer($holder);
+        $this->assertNotNull($latest);
+        $this->assertTrue($latest->is($clientRow), 'the client\'s WhatsApp row, with its date');
+        $this->assertNotNull($latest->created_at);
+
+        ClientContactConsent::record($holder, ['email' => true, 'whatsapp' => true], ClientContactConsent::SOURCE_CONSULTANT_CHANGED, ClientContactConsent::CONSULTANT_QUESTIONS, User::factory()->create());
+        $this->assertTrue(ClientContactConsent::clientEverAnswered($holder), 'the earlier client answer still counts');
+        $this->assertNull(ClientContactConsent::latestClientAnswer($holder), 'the answers in force are the team\'s');
+    }
+
     public function test_an_unknown_or_malformed_token_is_a_404(): void
     {
         $this->get(route('public.contact-preferences.show', ['token' => str_repeat('a', 64)]))->assertNotFound();
@@ -254,7 +300,7 @@ class InsuranceContactConsentTest extends TestCase
         $token = $holder->contactPreferencesToken();
 
         $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9'])
-            ->post(route('public.contact-preferences.update', ['token' => $token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->post(route('public.contact-preferences.update', ['token' => $token]), ['email' => false, 'whatsapp' => false, 'confirm_none' => true, 'nif' => '123 456 789'])
             ->assertRedirect(route('public.contact-preferences.show', ['token' => $token]))
             ->assertSessionHas('contact_preferences_cancelled', true);
 
@@ -285,6 +331,51 @@ class InsuranceContactConsentTest extends TestCase
             ->assertSessionHas('contact_preferences_cancelled', false);
         $this->assertSame(1, DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)->where('description', 'like', 'Cancelada automaticamente%')->count());
         Notification::assertSentToTimes($proposal->creator, \App\Notifications\InsuranceContactRefusedAllNotification::class, 1);
+    }
+
+    /** LF-101116: both «Não» that cancels needs the holder's NIF; without it, or with another, nothing is recorded. */
+    public function test_both_no_that_cancels_asks_for_the_holders_nif(): void
+    {
+        Notification::fake();
+        [$proposal, , $holder] = $this->insuranceProposalReadyForApproval();
+        $this->seedCancelledStatus();
+        $token = $holder->contactPreferencesToken();
+        $route = route('public.contact-preferences.update', ['token' => $token]);
+
+        $this->postJson($route, ['email' => false, 'whatsapp' => false, 'confirm_none' => true])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.contact_nif.0', \App\Services\Insurance\ContactPreferences::NIF_MESSAGES['informal']['missing']);
+        $this->postJson($route, ['email' => false, 'whatsapp' => false, 'confirm_none' => true, 'nif' => '987654321'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.contact_nif.0', 'O NIF não confere com o do tomador desta proposta.');
+
+        $this->assertFalse(ClientContactConsent::refusedAll($holder));
+        $this->assertDatabaseMissing('client_contact_consents', ['consentable_id' => $holder->id]);
+        $this->assertNotSame('insurance-cancelled', $proposal->fresh()->status->slug);
+        Notification::assertNothingSent();
+
+        // A «Sim» answer needs no NIF.
+        $this->post($route, ['email' => true, 'whatsapp' => false])->assertSessionHasNoErrors();
+    }
+
+    /** LF-101116 (a2 LOW, t40): a holder with no NIF on file cannot cancel with any NIF, and is told to talk to the consultant. */
+    public function test_a_holder_without_a_nif_on_file_cannot_cancel_by_both_no(): void
+    {
+        Notification::fake();
+        [$proposal, , $holder] = $this->insuranceProposalReadyForApproval();
+        $this->seedCancelledStatus();
+        $holder->forceFill(['taxpayer_number' => ''])->save();
+        $route = route('public.contact-preferences.update', ['token' => $holder->contactPreferencesToken()]);
+
+        foreach (['', '123456789', '000000000'] as $nif) {
+            $this->postJson($route, ['email' => false, 'whatsapp' => false, 'confirm_none' => true, 'nif' => $nif])
+                ->assertStatus(422)
+                ->assertJsonPath('errors.contact_nif.0', \App\Services\Insurance\ContactPreferences::NIF_MESSAGES['informal']['unknown']);
+        }
+
+        $this->assertFalse(ClientContactConsent::refusedAll($holder));
+        $this->assertNotSame('insurance-cancelled', $proposal->fresh()->status->slug);
+        Notification::assertNothingSent();
     }
 
     public function test_with_a_policy_nothing_is_cancelled_and_the_team_is_told_to_talk_to_the_client(): void

@@ -62,14 +62,11 @@ export default function NewsCreate({ auth, categories }) {
             <AuthenticatedLayout
                 user={auth.user}
                 news={false}
-                header={
-                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
-                        Criar Nova Notícia
-                    </h2>
-                }
             >
-                <div className="py-12">
-                    <div className="max-w-4xl mx-auto sm:px-6 lg:px-8">
+                <div className="py-6 sm:py-12">
+                    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+                        {/* LF-100843: the layout does not draw the `header` prop, so the title lives in the page; px-4 = phone gutter. */}
+                        <h1 className="font-semibold text-2xl text-neutral-900 leading-tight mb-6">Criar Nova Notícia</h1>
                         <form onSubmit={submit} className="bg-white rounded-lg shadow-sm p-6 space-y-6">
                             <TextInput
                                 title="Título"

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { router } from "@inertiajs/react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/Components/ui/dialog";
@@ -71,14 +71,32 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
     const { people = [], consent_enabled: consentOn, edit_enabled: editOn, any_rejected: anyRejected } = data;
     if (people.length === 0) return null;
 
+    // LF-101093 (UX review): the button is disabled while the request runs, which
+    // drops the keyboard focus on <body>; it comes back once the card is usable
+    // again — to the button, or to the person's state when it is gone.
+    const refocusKey = useRef(null);
+    const refocus = () => {
+        const key = refocusKey.current;
+        if (!key || (document.activeElement && document.activeElement !== document.body)) return;
+        (document.getElementById(`insurance-rgpd-resend-${key}`) || document.getElementById(`insurance-rgpd-state-${key}`))?.focus();
+    };
+    useEffect(() => {
+        if (busy === null) refocus();
+    }, [busy]);
+
     const resend = async (person) => {
-        setBusy(`resend-${person.type}-${person.id}`);
+        const key = `${person.type}-${person.id}`;
+        refocusKey.current = key;
+        setBusy(`resend-${key}`);
+        const reload = () => router.reload({ preserveScroll: true, onFinish: () => { refocus(); refocusKey.current = null; } });
         try {
             const { data: res } = await axios.post(personUrl("proposal.insurance-rgpd.resend", proposalId, person));
             handleToast({ message: res.message, type: "success" });
-            router.reload({ preserveScroll: true });
+            reload();
         } catch (error) {
             handleToast({ message: error?.response?.data?.message || "Não foi possível reenviar o pedido.", type: "error" });
+            // LF-101093: a request that did not go out changed the person's state (and its reason).
+            if (error?.response?.status === 422) reload();
         } finally {
             setBusy(null);
         }
@@ -188,23 +206,23 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                                 {consentOn && (
                                     <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-neutral-700">
                                         Consentimento RGPD:
-                                        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${TONES[badge.tone]}`}>{badge.label}</span>
+                                        <span id={`insurance-rgpd-state-${key}`} tabIndex={-1} className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${TONES[badge.tone]}`}>{badge.label}</span>
                                     </div>
+                                )}
+                                {/* LF-101093 — why the request did not go out (the relay's message); never to the coordinator. */}
+                                {consentOn && person.state === "send_failed" && person.send_failure && (
+                                    <p className="mt-1 break-words text-xs text-fg-negative" data-testid="insurance-rgpd-send-failure">Motivo: {person.send_failure}</p>
                                 )}
                                 {/* LF-1773 (D) — the person contested the emission reading: their CC copy is gone. */}
                                 {consentOn && person.cc_read_contested_alert && (
                                     <p role="alert" className="mt-2 rounded-lg bg-red-100 px-3 py-2 text-sm text-red-900" data-testid="insurance-rgpd-cc-read-contested">{person.cc_read_contested_alert}</p>
                                 )}
-                                {/* LF-1773 (B) — accepted the required purpose, not the optional CC reading. */}
-                                {/* U2 — two facts: the emission reading, and new readings. */}
+                                {/* U2 — the emission reading (confirmed / contested). */}
                                 {consentOn && person.emission_read && (
                                     <div className="mt-1 text-xs font-bold text-neutral-800" data-testid="insurance-rgpd-emission-read">Leitura na emissão: {person.emission_read === "contested" ? "contestada" : "confirmada"}</div>
                                 )}
-                                {consentOn && person.new_reads && (
-                                    <div className="mt-1 text-xs text-neutral-800" data-testid="insurance-rgpd-new-reads">Novas leituras automáticas: {person.new_reads === "authorised" ? "autorizadas" : "não autorizadas"}</div>
-                                )}
-                                {/* The reason only when «Novas leituras automáticas: não autorizadas» does not already say it. */}
-                                {consentOn && person.cc_reading_block && person.can_edit && !(person.new_reads === "not_authorised" && person.emission_read !== "contested") && (
+                                {/* LF-1925 — only a contested wizard reading blocks the person's automatic CC reading. */}
+                                {consentOn && person.cc_reading_block && person.can_edit && (
                                     <div className="mt-1 text-xs text-neutral-600">{person.cc_reading_block}</div>
                                 )}
                                 {/* LF-1773 — the wizard read this person's CC on the consultant's declaration. */}
@@ -216,7 +234,7 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                             </div>
                             <div className="flex flex-wrap gap-2 sm:flex-col sm:items-end lg:flex-row lg:items-start 2xl:flex-col 2xl:items-end">
                                 {person.can_resend && (
-                                    <Button variant="secondary" size="sm" type="button" className="whitespace-nowrap" disabled={busy !== null} onClick={() => resend(person)}>
+                                    <Button id={`insurance-rgpd-resend-${key}`} variant="secondary" size="sm" type="button" className="whitespace-nowrap" disabled={busy !== null} onClick={() => resend(person)}>
                                         {busy === `resend-${key}` ? "A reenviar…" : "Reenviar pedido"}
                                     </Button>
                                 )}

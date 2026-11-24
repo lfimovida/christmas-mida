@@ -329,3 +329,21 @@ test('MED-4 montado: depois de desistir, o pedido sai do «A gerar…» para um 
         delete globalThis.window;
     }
 });
+
+// LF-1912 — o modelo de imagem erra o texto que escreve na imagem (Francisco,
+// staging 19/11: «Casa nova, vida mela»). Mínimo seguro: aviso de revisão em
+// cada pedido com imagens, ajuda no pedido, e o exemplo já não pede um título
+// escrito na imagem.
+test('cada pedido com imagens avisa para rever o texto antes de publicar', () => {
+    const note = page.match(/\{item\.images\.length > 0 && \([\s\S]*?<p[^>]*role="note"[^>]*>([\s\S]*?)<\/p>/);
+    assert.ok(note, 'falta o aviso role=note antes das imagens');
+    assert.match(note[1], /Reveja o texto que aparece nas imagens antes de as publicar/);
+    assert.ok(page.indexOf('role="note"') < page.indexOf('item.images.map('), 'o aviso vem antes das imagens');
+});
+
+test('o pedido explica o que escrever e o exemplo não pede texto na imagem', () => {
+    assert.match(page, /aria-describedby="studio_prompt_help"/);
+    assert.match(page, /id="studio_prompt_help"[^>]*>\s*Descreva a imagem que quer[^<]*não uma pergunta[^<]*pode sair com erros/);
+    assert.ok(!page.includes('«Casa nova, vida nova»'), 'o exemplo convidava a escrever um título na imagem');
+});
+

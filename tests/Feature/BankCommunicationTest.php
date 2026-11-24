@@ -1219,6 +1219,28 @@ class BankCommunicationTest extends TestCase
         ]);
     }
 
+    /**
+     * LF-101139 — marking a bank as «respondeu» before any bank was emailed (the
+     * usual case early in a process) answered 500 AFTER saving: map() over an
+     * EMPTY Eloquent collection stays an Eloquent collection, and diff() then
+     * called getKey() on the bank-name strings.
+     */
+    public function test_marking_a_reply_before_any_bank_was_emailed_does_not_fail(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.bank-responded', ['id' => $proposal->id]), [
+                'bank_name' => 'CGD',
+                'responded' => true,
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertNotNull(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+            ->where('bank_name', 'CGD')->value('responded_at'));
+    }
+
     public function test_the_daily_reminder_hour_can_be_changed_and_switched_off(): void
     {
         $proposal = $this->makeProcess();

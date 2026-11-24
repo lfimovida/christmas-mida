@@ -43,6 +43,8 @@
         </td>
     </tr>
 
+    {{-- LF-100646: uma cópia interna nunca leva o link pessoal do cliente. --}}
+    @if(empty($data['client_link_removed']))
     <tr>
         <td align="center" style="padding: 26px 32px 0;">
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
@@ -67,6 +69,9 @@
             </table>
         </td>
     </tr>
+    @else
+        @include('emails.partials.internal-copy-no-link')
+    @endif
 
     <tr>
         <td style="padding: 22px 32px 0;">

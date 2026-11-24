@@ -51,10 +51,14 @@ class SecondHolderTest extends TestCase
         $this->seed(FundingRequiredDocumentsSeeder::class);
         $this->seed(EmailNotificationTypesSeeder::class);
 
-        $this->creditManager = User::factory()->create();
+        // Fixed names (LF-101109): several tests assert that «Maria» (the added
+        // 2.º titular) is gone from every log row and history line of the
+        // process. A random faker name such as «Mariana …» for a staff user
+        // tripped those assertions on rows that rightly keep that user's name.
+        $this->creditManager = User::factory()->create(['name' => 'Gestora Crédito Teste', 'email' => 'gestora.credito@teste.pt']);
         $this->creditManager->assignRole('CreditManager');
 
-        $this->consultant = User::factory()->create();
+        $this->consultant = User::factory()->create(['name' => 'Consultor Teste', 'email' => 'consultor@teste.pt']);
         $this->consultant->assignRole('Consultant');
     }
 

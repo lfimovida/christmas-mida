@@ -8,6 +8,7 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\Financial\EscrituradosListing;
 use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -31,17 +32,13 @@ class FinancialEscrituradosController extends Controller
             abort(403, 'Apenas a Direção Financeira e o CEO têm acesso a esta página.');
         }
 
-        // Get proposals with stage 'Escriturado' that don't have a Funding record yet
-        $fundingProposalIds = Funding::whereNotNull('proposal_id')->pluck('proposal_id');
-        
-        $proposals = Proposal::where('business_sector_id', 2) // Funding proposals only
-            ->where('stage', 'Escriturado')
-            ->whereNotIn('id', $fundingProposalIds) // Only show those without Funding record
+        // Proposals at 'Escriturado' with no Funding record yet. LF-1871: the
+        // query lives in EscrituradosListing, shared with Mida's list_escriturados.
+        $proposals = EscrituradosListing::pendingQuery()
             ->with([
                 'creator',
                 'status',
             ])
-            ->orderBy('created_at', 'desc')
             ->get()
             ->map(function($proposal) {
                 // Load proposal details manually since it's a dynamic relationship
@@ -82,9 +79,8 @@ class FinancialEscrituradosController extends Controller
 
         // Already-deeded financings, grouped into monthly "folders" by deed date,
         // so the team can review what was escriturado in each month.
-        $deededByMonth = Funding::with('user:id,name')
-            ->whereNotNull('deed_date')
-            ->orderBy('deed_date', 'desc')
+        $deededByMonth = EscrituradosListing::deededQuery()
+            ->with('user:id,name')
             ->get()
             ->groupBy(fn ($funding) => Carbon::parse($funding->deed_date)->format('Y-m'))
             ->map(function ($group, $key) {

@@ -153,6 +153,125 @@ class FineProviderChoiceTest extends TestCase
         $this->assertSame(150, $this->prop($fallback, 'requestTimeoutSeconds'));
     }
 
+    // ------------------------------------------- LF-101134: Azure first --
+
+    private const MISTRAL = 'api.mistral.ai/*';
+
+    /** Azure reads the FINE; Mistral is MIDA_FINE_FALLBACK (André 23/11). */
+    private function azureFirstMistralSecond(): void
+    {
+        config([
+            'services.mida.fine_provider' => 'azure',
+            'services.mida.fine_fallback' => 'mistral',
+            'services.mida.mistral.api_key' => 'mistral-test-key',
+            'services.mida.mistral.base_url' => 'https://api.mistral.ai/v1',
+            'services.mida.mistral.model' => 'mistral-medium-latest',
+            // One Azure attempt: the retries before giving up are the provider's own, tested elsewhere.
+            'services.fine.rate_limit_max_attempts' => 1,
+            'services.fine.rate_limit_budget_seconds' => 0,
+        ]);
+    }
+
+    /** @return array{azure: int, mistral: int, fireworks: int} */
+    private function calls(): array
+    {
+        $n = ['azure' => 0, 'mistral' => 0, 'fireworks' => 0];
+        foreach (Http::recorded() as [$request]) {
+            $url = $request->url();
+            $n[str_contains($url, 'mistral.ai') ? 'mistral' : (str_contains($url, 'fireworks.ai') ? 'fireworks' : 'azure')]++;
+        }
+
+        return $n;
+    }
+
+    public function test_azure_answering_never_calls_the_fallback(): void
+    {
+        $this->azureFirstMistralSecond();
+        Http::fake([self::AZURE => self::ok(), self::MISTRAL => self::ok(), self::FIREWORKS => self::ok()]);
+
+        $result = app(FineExtractionService::class)->extractFromPdf($this->stubPdf());
+
+        $this->assertSame('azure', $result['ai_provider']);
+        $this->assertSame(['azure' => 1, 'mistral' => 0, 'fireworks' => 0], $this->calls());
+    }
+
+    public static function azureFailures(): array
+    {
+        return [
+            '5xx' => [fn () => Http::response(['error' => ['message' => 'internal']], 503)],
+            '429' => [fn () => Http::response(['error' => ['message' => 'rate limited']], 429, ['Retry-After' => '30'])],
+            'timeout' => [fn () => throw new ConnectionException('cURL error 28: Operation timed out after 150001 milliseconds')],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('azureFailures')]
+    public function test_an_azure_failure_is_read_again_on_the_fallback(\Closure $azure): void
+    {
+        $this->azureFirstMistralSecond();
+        Http::fake(function (Request $request) use ($azure) {
+            return str_contains($request->url(), 'mistral.ai') ? self::ok() : $azure();
+        });
+
+        $result = app(FineExtractionService::class)->extractFromPdf($this->stubPdf());
+
+        $this->assertSame('mistral_fallback', $result['ai_provider']);
+        $this->assertEquals(150000, $result['extracted']['montante_credito']['value'] ?? null);
+        $this->assertSame(1, $this->calls()['mistral']);
+        $mistral = collect(Http::recorded())->first(fn ($pair) => str_contains($pair[0]->url(), 'mistral.ai'))[0]->data();
+        $this->assertSame('mistral-medium-latest', $mistral['model']);
+        $this->assertSame(12000, $mistral['max_tokens'], 'the open-provider options, not the Azure ones');
+    }
+
+    /**
+     * LF-101134 a1 (t40, MED) — FINE_TOKENS_PER_MINUTE is the slice of AZURE's
+     * deployment. Azure gets a 429 on part 1 (its window is full: the very case
+     * the fallback is for), so Mistral reads part 1 again and parts 2 and 3:
+     * none of them waits for, or reserves in, Azure's window. Before the fix
+     * every Mistral part was paced like an Azure one (~60 s each, or the FINE
+     * stopped half read at the deadline).
+     */
+    public function test_after_an_azure_429_the_mistral_parts_are_not_paced_by_azures_quota(): void
+    {
+        $this->azureFirstMistralSecond();
+        config(['services.fine.tokens_per_minute' => 1500, 'services.fine.chunk_max_chars' => 1000,
+            'services.fine.skip_repayment_tables' => false, 'services.fine.part_min_seconds' => 0,
+            'services.fine.total_budget_seconds' => 0]);
+        \Illuminate\Support\Facades\Cache::forget('fine:tokens-per-minute-window');
+        Http::fake(function (Request $request) {
+            return str_contains($request->url(), 'mistral.ai')
+                ? self::ok()
+                : Http::response(['error' => ['message' => 'rate limited']], 429, ['Retry-After' => '30']);
+        });
+        $sleeps = new \ArrayObject();
+        [$provider, $fallback] = MidaProviderFactory::forFine(['maxTokens' => 4000], ['maxTokens' => 12000]);
+        $this->assertSame(['azure', 'mistral'], [$provider->name(), $fallback?->name()]);
+        $service = new FineExtractionService($provider, new FineFieldMapper(), fn (float $s) => $sleeps->append($s), $fallback);
+
+        $result = $service->extractFromPdf($this->stubPdf(pages: 3, charsPerPage: 900));
+
+        $this->assertSame('mistral_fallback', $result['ai_provider']);
+        $this->assertSame(3, $result['coverage']['parts_read'] ?? null, 'every part was read');
+        // Azure's own 429 retries on part 1 are the provider's (tested elsewhere); Mistral reads all three.
+        $this->assertSame(3, $this->calls()['mistral']);
+        $this->assertSame([], $sleeps->getArrayCopy(), 'no FINE_TOKENS_PER_MINUTE wait while Mistral reads');
+        $window = (array) \Illuminate\Support\Facades\Cache::get('fine:tokens-per-minute-window', []);
+        $this->assertCount(1, $window, 'only the Azure attempt of part 1 sits in Azure\'s window');
+    }
+
+    public function test_without_the_env_an_azure_failure_is_still_the_error(): void
+    {
+        config(['services.mida.fine_provider' => 'azure', 'services.mida.fine_fallback' => 'azure',
+            'services.mida.mistral.api_key' => 'mistral-test-key', 'services.fine.rate_limit_max_attempts' => 1]);
+        Http::fake([self::AZURE => Http::response(['error' => ['message' => 'internal']], 503), self::MISTRAL => self::ok()]);
+
+        try {
+            app(FineExtractionService::class)->extractFromPdf($this->stubPdf());
+            $this->fail('the Azure error must reach the caller, as before LF-101134');
+        } catch (\Throwable $e) {
+            $this->assertSame(0, $this->calls()['mistral']);
+        }
+    }
+
     public function test_a_cut_fireworks_answer_is_read_again_on_azure(): void
     {
         Http::fake([
