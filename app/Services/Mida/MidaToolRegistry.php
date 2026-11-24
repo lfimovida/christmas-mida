@@ -1732,6 +1732,24 @@ class MidaToolRegistry
         $limit = min(max((int) ($args['limit'] ?? 10), 1), 50);
         $rows = $query->orderByDesc('proposals.created_at')->limit($limit)->get();
 
+        // LF-101159 (Francisco 24/11, DEV: «22 … deste mês» vs 26 on Rever > Seguros > Propostas):
+        // «mes_atual» carries the older pending ones too, and the model called all of them «deste
+        // mês». The split, and the screen's own number (this month in every state + older pending,
+        // never one that already has a policy), so the answer names the right one.
+        $counts = null;
+        if ($search === '' && ($args['period'] ?? 'mes_atual') !== 'tudo') {
+            $start = now()->startOfMonth()->toDateString();
+            $pendingIds = \App\Models\ProposalStatus::insurancePendingIds();
+            $base = fn () => ReviewProposalsAccess::visibleProposalsQuery($user)
+                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('policies')->whereColumn('policies.proposal_id', 'proposals.id'));
+            $counts = [
+                'pendentes_deste_mes' => $base()->whereIn('proposals.proposal_status_id', $pendingIds)->whereDate('proposals.created_at', '>=', $start)->count(),
+                'pendentes_de_meses_anteriores' => $base()->whereIn('proposals.proposal_status_id', $pendingIds)->whereDate('proposals.created_at', '<', $start)->count(),
+                'como_no_ecra' => $base()->where(fn ($q) => $q->whereDate('proposals.created_at', '>=', $start)
+                    ->orWhereHas('status', fn ($sq) => $sq->where('slug', 'like', \App\Models\ProposalStatus::PENDING_INSURANCE_SLUG_PREFIX.'%')))->count(),
+            ];
+        }
+
         return $this->ok([
             // LF-1953 (Francisco on #1643): «Rever Propostas» abre com todos os
             // estados; a Mida filtra «pendentes» por omissão, e di-lo.
@@ -1747,8 +1765,11 @@ class MidaToolRegistry
                 'cliente' => $anonymise ? \App\Support\ClientIdentityScrubber::ANONYMOUS_CLIENT : $p->insuranceProposal?->policyHolder?->name,
             ])->values()->all(),
             'link' => route('proposal.review'),
-            'nota' => 'Responda com o total e as linhas mais relevantes, e diga o filtro usado (ex.: «pendentes, deste mês»): o ecrã abre com todos os estados. O link vai no fim, nunca em vez dos dados.',
-        ]) + [
+            'nota' => $counts === null
+                ? 'Responda com o total e as linhas mais relevantes, e diga o filtro usado: o ecrã abre com todos os estados. O link vai no fim, nunca em vez dos dados.'
+                : 'Responda com o total e as linhas mais relevantes. O período mes_atual inclui as pendentes de meses anteriores: nunca diga «deste mês» para o total; diga «N pendentes (X deste mês, Y de meses anteriores)» com contagens. '
+                    .'Se perguntarem quantas tem / quantas há como no ecrã «Rever Propostas», responda com contagens.como_no_ecra (este mês em todos os estados + pendentes de meses anteriores). O link vai no fim, nunca em vez dos dados.',
+        ] + ($counts === null ? [] : ['contagens' => $counts])) + [
             // LF-1953 (Francisco on #1643): server metadata, never sent to the
             // model. The receipt keeps the proposals listed, so an insurance RGPD
             // erasure of any of them finds this answer.
