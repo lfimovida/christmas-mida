@@ -210,7 +210,9 @@ class MidaSystemPrompt
             return null;
         }
         $verbs = 'faço|fazer|posso|consigo|se faz|devo|crio|criar|vejo|ver|abro|encontro|acompanho|altero|alterar|mudo|mudar|configuro|configurar|'
-            .'ativo|ativar|desativo|desativar|ligo|desligo|adiciono|envio|marco|marcar|apago|edito|funciona|uso|usar';
+            .'ativo|ativar|desativo|desativar|ligo|desligo|adiciono|envio|marco|marcar|apago|edito|funciona|uso|usar|'
+            // LF-100990 — «como anulo a proposta?» respondia de cor («Consultei o manual», botões inventados).
+            .'anulo|anular|cancelo|cancelar|reativo|reativar';
         $howTo = '/(?:^|[.!?:;,]\s*|\b(?:e|mas|então|ora|pois)\s+)(?:'
             .'como (?:é que )?(?:eu )?(?:'.$verbs.')'
             .'|onde (?:é que )?(?:vejo|está|estão|encontro|fica|ficam|posso|se vê|se encontra|mudo|altero|configuro)'
@@ -229,7 +231,7 @@ class MidaSystemPrompt
         // Navegação na plataforma: verbos de mexer na aplicação, ou um sítio dela.
         $navigation = '/\b(?:onde (?:é que )?(?:está|estão|encontro|fica|ficam|se encontra)'
             .'|como (?:é que )?(?:eu )?(?:crio|criar|abro|adiciono|altero|alterar|mudo|mudar|configuro|configurar|ativo|ativar|desativo|desativar|'
-            .'ligo|desligo|envio|marco|marcar|apago|edito|uso|usar))\b/u';
+            .'ligo|desligo|envio|marco|marcar|apago|edito|uso|usar|anulo|anular|cancelo|cancelar|reativo|reativar))\b/u';
         if (preg_match($navigation, $text) || preg_match($platformPlace, $text)) {
             return self::HOW_TO_HINT;
         }
@@ -239,6 +241,28 @@ class MidaSystemPrompt
         }
 
         return self::HOW_TO_HINT;
+    }
+
+    /** LF-100990 — os perfis que mudam o estado de uma proposta de seguro e a cancelam (ProposalsController: canEdit, cancelInsuranceProposal). */
+    public const INSURANCE_PROPOSAL_EDITORS = ['AdministrativeCoordinator', 'CEO'];
+
+    /**
+     * LF-100990 (ronda 22) — sem esta linha a Mida respondia a «propostas de
+     * seguro em curso» com a amostra de list_policies (apólices), dizia que a
+     * proposta segue «automaticamente para a Real Vida» e mandava qualquer
+     * perfil a um botão «Anular» que não existe. Só para quem tem Rever.
+     */
+    public static function insuranceProposalsLine(User $user): string
+    {
+        $line = 'Propostas de seguro (não são apólices: a apólice só existe depois de aprovada): veem-se em /proposta/revisao, separador Propostas, '
+            .'filtrando por estado (Pendente de Validação, de Aceitação, de Elementos, por Motivos Médicos, de Pagamento, Aprovada, Recusada, Cancelada). '
+            .'Não tem ferramenta que liste propostas de seguro: a perguntas sobre propostas de seguro em curso nunca responda com apólices (list_policies); '
+            .'diga que não as consegue listar e encaminhe para esse separador. '
+            .'Na plataforma, o estado da proposta é atualizado pela Coordenação Administrativa ou pela CEO no ecrã da proposta. ';
+
+        return $line.(in_array($user->getRoleNames()->first(), self::INSURANCE_PROPOSAL_EDITORS, true)
+            ? 'Cancelar uma proposta: abrir a proposta em /proposta/revisao → botão «Cancelar Proposta» (motivo opcional; pode ser reativada com «Reativar Proposta»), só enquanto não houver apólice; com apólice, «Cancelar Apólice» no mesmo ecrã.'
+            : 'Este perfil não cancela propostas de seguro: o cancelamento pede-se à Coordenação Administrativa. Não descreva botões para anular ou cancelar.');
     }
 
     /**
@@ -527,6 +551,7 @@ class MidaSystemPrompt
             $lines[] = ProcessManagementAccess::allows($user)
                 ? 'Rever (cartão «Rever» na página inicial) → /proposta/revisao (separador Seguros: propostas e apólices; também /apolices) e /processos (separador Crédito: processos de crédito).'
                 : 'Rever propostas e apólices → /proposta/revisao (também /apolices).';
+            $lines[] = self::insuranceProposalsLine($user);
         }
         if (MidaNavigation::offersAtRisk($user)) {
             $lines[] = 'Carteira Real Vida / cobranças → /lembretes/apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação).';
