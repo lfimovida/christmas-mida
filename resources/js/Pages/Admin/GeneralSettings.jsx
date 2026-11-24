@@ -159,6 +159,8 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                                 <div className="flex items-center gap-3">
                                                     <CheckboxInput
                                                         name="cc_upload_mandatory"
+                                                        labelName=""
+                                                        aria-label="Upload de CC Obrigatório (Seguros)"
                                                         checked={data.cc_upload_mandatory}
                                                         onChange={(e) => setData("cc_upload_mandatory", e.target.checked)}
                                                     />
@@ -189,6 +191,8 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                                 <div className="flex items-center gap-3">
                                                     <CheckboxInput
                                                         name="cc_upload_mandatory_funding"
+                                                        labelName=""
+                                                        aria-label="Upload de CC Obrigatório (Financiamento)"
                                                         checked={data.cc_upload_mandatory_funding}
                                                         onChange={(e) => setData("cc_upload_mandatory_funding", e.target.checked)}
                                                     />
@@ -264,6 +268,8 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                                     <div className="flex items-center gap-3">
                                                         <CheckboxInput
                                                             name={key}
+                                                            labelName=""
+                                                            aria-label={title}
                                                             checked={!!data[key]}
                                                             onChange={(e) => setData(key, e.target.checked)}
                                                         />
@@ -295,7 +301,7 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                                     noUppercase={true}
                                                 />
                                                 <p className="text-sm text-neutral-700 mt-1">
-                                                    O botão «Simular» da página inicial abre sempre a página «Simuladores». Se este campo tiver um endereço externo (ex: "https://online.realvidaseguros.pt/AreaReservada/Login/defaultAgente.aspx"), essa página mostra no fundo a alternativa «Simular no portal da Real Vida», para usar quando os simuladores da plataforma tiverem problemas. Sem um endereço começado por http:// ou https://, a alternativa não aparece.
+                                                    O botão «Simular» da página inicial abre sempre a página «Simuladores». Se este campo tiver um endereço externo (ex: <span className="break-all">"https://online.realvidaseguros.pt/AreaReservada/Login/defaultAgente.aspx"</span>), essa página mostra no fundo a alternativa «Simular no portal da Real Vida», para usar quando os simuladores da plataforma tiverem problemas. Sem um endereço começado por http:// ou https://, a alternativa não aparece.
                                                 </p>
                                             </div>
                                         </div>
