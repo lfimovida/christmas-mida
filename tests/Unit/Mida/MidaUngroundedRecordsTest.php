@@ -28,6 +28,53 @@ class MidaUngroundedRecordsTest extends TestCase
         return $messages;
     }
 
+    /** A context where $tool ran and returned $result (the shape MidaChatService appends). */
+    private static function withTool(string $tool, array $result, string $question): array
+    {
+        return [...self::context($question),
+            ['role' => 'assistant', 'content' => '', 'tool_calls' => [['id' => 'call_1', 'type' => 'function', 'function' => ['name' => $tool, 'arguments' => '{}']]]],
+            ['role' => 'tool', 'tool_call_id' => 'call_1', 'content' => json_encode($result, JSON_UNESCAPED_UNICODE)]];
+    }
+
+    public function test_a_count_a_data_tool_returned_is_grounded(): void
+    {
+        // LF-101161 spec (2): list_leads returning 23 backs «entraram 23 leads».
+        $context = self::withTool('list_leads', ['returned' => 23, 'total_matching' => 23, 'leads' => []], 'Quantas leads entraram?');
+
+        $this->assertFalse(MidaUngroundedRecords::ungrounded('Esta semana entraram 23 leads novas.', $context));
+        $this->assertTrue(MidaUngroundedRecords::ungrounded('Esta semana entraram 31 leads novas.', $context));
+    }
+
+    public function test_a_page_or_memory_tool_grounds_nothing(): void
+    {
+        // LF-101161 spec (2): open_page + «entraram 23 leads» is still checked, whatever the page result says.
+        foreach (['open_page', 'navigate_platform', 'remember'] as $tool) {
+            $context = self::withTool($tool, ['ok' => true, 'label' => 'Leads', 'count' => 23, 'ref' => '2026/0001 2026/0002 2026/0003'], 'Quantas leads entraram?');
+
+            $this->assertTrue(MidaUngroundedRecords::ungrounded('Esta semana entraram 23 leads novas.', $context), $tool);
+            $this->assertSame(3, MidaUngroundedRecords::inventedRows(self::DEV_ANSWER, $context), $tool);
+        }
+    }
+
+    public function test_rows_a_data_tool_returned_are_grounded(): void
+    {
+        $context = self::withTool('list_processes', ['returned' => 8, 'processes' => [['number' => '2026/0001'], ['number' => '2026/0002'], ['number' => '2026/0003']]], 'Que propostas estão em curso?');
+
+        $this->assertFalse(MidaUngroundedRecords::ungrounded(self::DEV_ANSWER, $context));
+    }
+
+    public function test_the_partial_text_is_held_from_the_first_invented_row_or_count(): void
+    {
+        // LF-101161 spec (1): the same detector on the text streamed so far.
+        $grounding = MidaUngroundedRecords::grounding(self::context('Que propostas estão em curso?'));
+
+        $this->assertFalse(MidaUngroundedRecords::partialUngrounded('Claro, vou ver. Encontrei', $grounding));
+        $this->assertTrue(MidaUngroundedRecords::partialUngrounded("Propostas:\n| 2026/0001 | Ana", $grounding));
+        $this->assertTrue(MidaUngroundedRecords::partialUngrounded('Desde segunda, entraram 23 leads', $grounding));
+        $this->assertFalse(MidaUngroundedRecords::partialUngrounded("Para criar:\n1. Abra Propostas.\n2. Clique em «Nova».", $grounding));
+        $this->assertFalse(MidaUngroundedRecords::partialUngrounded('A prestação fica em 673,57 € a 3,5 %.', $grounding));
+    }
+
     public function test_the_dev_table_with_nothing_behind_it_is_ungrounded(): void
     {
         $context = self::context('Que propostas de seguro estão em curso?');

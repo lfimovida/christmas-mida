@@ -512,6 +512,12 @@ class MidaChatService
         $memoryNudged = false;
         // LF-101157 — one extra round when a no-tool answer lists records it never consulted.
         $groundingNudged = false;
+        // LF-101161 — live deltas held while the round's text so far shows a record or a
+        // count nothing backs (hands-free voice spoke the first rows before the swap);
+        // released when the answer passes the guard, dropped when it does not.
+        $heldDeltas = [];
+        $roundText = '';
+        $grounding = null;
         // A memory turn's text may be rewritten at the end: never stream the
         // model's own «esqueci…» live, the server's line is what the user sees.
         $memoryTurn = MidaMemoryClaims::forgetRequest($userText) || MidaMemoryClaims::rememberRequest($userText);
@@ -529,7 +535,21 @@ class MidaChatService
             });
         };
         // Opaque history is excluded from prompts. Memory-only planning is buffered.
-        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, &$snapshots, &$emailMode, $carried, $emit, $conversation, $user, &$liveDeltas, $store, $deadline, &$toolEvidence, $memoryTurn): void {
+        $emitLive = function (array $data) use (&$processIds, &$memoryVersions, &$snapshots, $carried, $emit, $conversation, $user, &$liveDeltas, $store): void {
+            $versions = [];
+            foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
+                $versions[$id] = $snapshots[$id] ?? 0;
+            }
+            $store->emitValidated($conversation, $user, $versions, $memoryVersions, fn () => $emit('delta', $data));
+            $liveDeltas = true;
+        };
+        $releaseHeld = function () use (&$heldDeltas, $emitLive): void {
+            foreach ($heldDeltas as $delta) {
+                $emitLive($delta);
+            }
+            $heldDeltas = [];
+        };
+        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, &$emailMode, $carried, $emitLive, $deadline, &$toolEvidence, $memoryTurn, &$heldDeltas, &$roundText, &$grounding, &$messages): void {
             if ($event === 'delta') {
                 $this->assertTurnActive($deadline);
                 if ($emailMode) {
@@ -538,12 +558,16 @@ class MidaChatService
                 // Memory-tool planning text remains buffered until the mutation
                 // has rebuilt the prompt; process-derived deltas use all sources.
                 if (! $memoryTurn && $toolEvidence === [] && ($memoryVersions === [] || $processIds !== [] || $carried !== [])) {
-                    $versions = [];
-                    foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
-                        $versions[$id] = $snapshots[$id] ?? 0;
+                    $roundText .= (string) ($data['text'] ?? '');
+                    if ($heldDeltas === [] && preg_match('/\d/', $roundText)) {
+                        $grounding ??= MidaUngroundedRecords::grounding($messages);
                     }
-                    $store->emitValidated($conversation, $user, $versions, $memoryVersions, fn () => $emit($event, $data));
-                    $liveDeltas = true;
+                    if ($heldDeltas !== [] || ($grounding !== null && MidaUngroundedRecords::partialUngrounded($roundText, $grounding))) {
+                        $heldDeltas[] = $data;
+
+                        return;
+                    }
+                    $emitLive($data);
 
                     return;
                 }
@@ -561,6 +585,8 @@ class MidaChatService
 
             // Private/history-derived deltas wait for lifecycle validation.
             $validateContext();
+            $roundText = '';
+            $grounding = null;
             $response = $this->ask($messages, $toolDefs, $buffer, $user, $conversation, $deadline, $validateContext);
             $totalTokens += $response['total_tokens'];
 
@@ -575,6 +601,7 @@ class MidaChatService
                 // Not in a meeting or channel turn: forget is not offered there.
                 $memoryNudged = true;
                 $bufferedDeltas = [];
+                $heldDeltas = [];
                 $messages[] = ['role' => 'assistant', 'content' => (string) ($response['content'] ?? '')];
                 $messages[] = ['role' => 'system', 'content' => 'O utilizador pediu para esquecer uma preferência e a ferramenta forget não foi chamada: nada foi esquecido. '
                     .'Preferências guardadas (chaves): '.implode(', ', $keys).'. Chame agora forget com a chave certa; se não for claro qual é, pergunte ao utilizador qual quer esquecer. Não diga que esqueceu sem chamar a ferramenta. '
@@ -582,7 +609,9 @@ class MidaChatService
 
                 continue;
             }
-            if (! $isToolTurn && ! $groundingNudged && ! $otherToolRan && ! $emailMode && $i < $maxIterations - 1
+            // LF-101161: any tool no longer switches this off; a data tool's result is in
+            // $messages and grounds what it returned, a page/memory tool's never does.
+            if (! $isToolTurn && ! $groundingNudged && ! $emailMode && $i < $maxIterations - 1
                 && MidaUngroundedRecords::ungrounded((string) ($response['content'] ?? ''), $messages)) {
                 // LF-101157 (DEV conv 5257: 8 invented proposals, 0 tool calls) —
                 // the rows are not sent back to the model, only the note; the
@@ -590,6 +619,7 @@ class MidaChatService
                 // whatever was streamed).
                 $groundingNudged = true;
                 $bufferedDeltas = [];
+                $heldDeltas = [];
                 $messages[] = ['role' => 'system', 'content' => MidaUngroundedRecords::NUDGE];
 
                 continue;
@@ -598,6 +628,8 @@ class MidaChatService
                 $final = $response;
                 break;
             }
+            // A tool round's preamble is not the answer the guard checks: it goes out as before.
+            $releaseHeld();
 
             // Append the assistant message that requested the tools.
             if (collect($response['tool_calls'])->contains(fn ($call) => $call['name'] === 'get_process_email_context')) {
@@ -847,6 +879,8 @@ class MidaChatService
         $emailReply = $emailMode && (! $nonEmailLookup || collect($sources)->contains(fn ($source) => ! empty($source['email_context'])));
         if ($final === null && ! $emailReply) {
             $validateContext();
+            $roundText = '';
+            $grounding = null;
             $response = $this->ask($messages, [], $buffer, $user, $conversation, $deadline, $validateContext);
             $totalTokens += $response['total_tokens'];
             $final = $response;
@@ -860,11 +894,14 @@ class MidaChatService
         }
         // LF-101157 — still listing records nothing in this turn produced: the
         // server's honest line replaces them, in the answer and in the history.
-        if (! $otherToolRan && ! $emailMode && is_string($final['content'] ?? null)
+        if (! $emailMode && is_string($final['content'] ?? null)
             && MidaUngroundedRecords::ungrounded($final['content'], $messages)) {
             $final['content'] = MidaUngroundedRecords::HONEST;
             $bufferedDeltas = [];
+            $heldDeltas = [];
         }
+        // Passed: the held text goes out now, so what was streamed is the whole answer.
+        $releaseHeld();
         // LF-100935 — the model's memory sentences are never the confirmation:
         // what remember/forget really did is written by the server, and a claim
         // with nothing behind it becomes one honest line (MidaMemoryClaims).
