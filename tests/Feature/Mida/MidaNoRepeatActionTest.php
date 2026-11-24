@@ -177,7 +177,7 @@ class MidaNoRepeatActionTest extends TestCase
     {
         $ceo = $this->staff('CEO', 'norepeat-command@synthetic.test');
         $conversation = $this->conversation($ceo);
-        $provider = (new MidaFakeProvider)->alwaysAnswers('Tem 3 notificações.');
+        $provider = (new MidaFakeProvider)->alwaysAnswers('Não tem notificações por ler.');
 
         $first = $this->send($ceo, $provider, $conversation, 'abre o calendário');
         $this->assertSame('A abrir o calendário…', $first->content);
@@ -195,7 +195,7 @@ class MidaNoRepeatActionTest extends TestCase
         $meta = ['memory_ids' => [], 'memory_versions' => [], 'untrusted_content' => false];
         $conversation->messages()->create(['role' => 'user', 'content' => 'abre o calendário', 'tool_calls' => $meta]);
         $conversation->messages()->create(['role' => 'assistant', 'content' => 'A abrir o calendário…', 'tokens_used' => 0, 'tool_calls' => $meta]);
-        $provider = (new MidaFakeProvider)->willAnswer('Tem 3 notificações.');
+        $provider = (new MidaFakeProvider)->willAnswer('Não tem notificações por ler.');
 
         $this->send($ceo, $provider, $conversation, 'Quantas notificações tenho por ler?');
 
@@ -410,13 +410,13 @@ class MidaNoRepeatActionTest extends TestCase
         $provider->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL], 'call_2')
             ->willAnswer('Não tem processos nessa etapa.')
             ->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => self::PREFILL], 'call_3')
-            ->willAnswer('Tem 3 notificações.');
+            ->willAnswer('Não tem notificações por ler.');
 
         $this->assertNull($this->send($ceo, $provider, $conversation, self::COUNT_QUESTION)->navigation);
         $later = $this->send($ceo, $provider, $conversation, 'E notificações por ler?');
 
         $this->assertNull($later->navigation);
-        $this->assertSame('Tem 3 notificações.', $later->content);
+        $this->assertSame('Não tem notificações por ler.', $later->content);
     }
 
     public function test_a_withdrawal_removes_the_fingerprint_of_an_opened_process(): void
@@ -468,7 +468,7 @@ class MidaNoRepeatActionTest extends TestCase
         $calendar = ['destination' => 'calendar'];
         $provider = (new MidaFakeProvider)
             ->willCallTool('navigate_platform', $calendar)
-            ->willAnswer('Tem 3 notificações.')
+            ->willAnswer('Não tem notificações por ler.')
             ->willCallTool('navigate_platform', $calendar, 'call_2')
             ->willCallTool('navigate_platform', $calendar, 'call_3')
             ->willCallTool('navigate_platform', $calendar, 'call_4')
@@ -751,7 +751,7 @@ class MidaNoRepeatActionTest extends TestCase
         $conversation = $this->conversation($ceo);
         $provider = (new MidaFakeProvider)
             ->willAnswer("Claro, já trato disso.\n\nA abrir as comissões…")
-            ->willAnswer('Tem 3 notificações.');
+            ->willAnswer('Não tem notificações por ler.');
 
         $first = $this->send($ceo, $provider, $conversation, 'quero ver as comissões deste ano');
         $this->assertStringStartsWith('/comissoes', $first->navigation['url']);
