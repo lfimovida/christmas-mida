@@ -136,3 +136,22 @@ test('a non-manager sees no Resposta, Gerir nor Contexto', async () => {
     assert.doesNotMatch(out, /aria-label="Resposta"|Respondido pela MIDA/);
     assert.doesNotMatch(out, /aria-label="Gerir ticket"|aria-label="Contexto"/);
 });
+
+// ── Task 3: o veredicto do autor na resposta da MIDA e as cores LF ────────────
+const midaItem = (out) => out.match(/<li[^>]*>(?:(?!<\/li>).)*Assistência automática MIDA(?:(?!<\/li>).)*<\/li>/s)?.[0] ?? '';
+
+test("a manager sees «Autor: Não resolvido» on the MIDA reply; the author does not", async () => {
+    const Show = await load();
+    const fb = withFeedback('unresolved');
+    assert.match(midaItem(html(Show, manager(fb))), /Autor: Não resolvido/);
+    const authorView = html(Show, { canManage: false, ...fb });
+    assert.doesNotMatch(authorView, /Autor:/);
+    assert.match(authorView, /equipa de suporte vai continuar/);
+});
+
+test('the MIDA reply uses LF tokens, not the old blue/amber classes', async () => {
+    const Show = await load();
+    const item = midaItem(html(Show, manager()));
+    assert.match(item, /bg-surface-accent-subtle/);
+    assert.doesNotMatch(item, /bg-blue-100|text-blue-800|bg-amber-50/);
+});

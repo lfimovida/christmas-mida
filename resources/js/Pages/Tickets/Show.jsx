@@ -154,11 +154,11 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                     ) : (
                                         <ol className="space-y-4">
                                             {comments.map((c) => (
-                                                <li key={c.id} className={`rounded-lg p-3 ${c.is_author ? "bg-neutral-50" : "bg-amber-50"}`}>
+                                                <li key={c.id} className={`rounded-lg p-3 ${c.is_author ? "bg-neutral-50" : c.is_mida ? "bg-surface-accent-subtle border border-line-subtle" : "bg-amber-50"}`}>
                                                     <p className="text-xs text-neutral-600 mb-1">
                                                         <span className="font-semibold text-neutral-800">{c.is_mida ? "MIDA" : (c.author_name || "—")}</span>
                                                         {" · "}{formatTicketDate(c.created_at)}
-                                                        {c.is_mida && <span className="ml-2 rounded-lg bg-blue-100 px-1.5 py-0.5 text-xs font-semibold text-blue-800">Assistência automática MIDA</span>}
+                                                        {c.is_mida && <span className="ml-2 rounded-lg bg-surface-accent-muted px-1.5 py-0.5 text-xs font-semibold text-fg-accent">Assistência automática MIDA</span>}
                                                     </p>
                                                     {c.status_to && (
                                                         <p className="text-sm text-neutral-800 italic">
@@ -170,6 +170,11 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                                     </div>}
                                                     {["partial", "none"].includes(c.manual_coverage) && <p className="mt-2 text-sm"><span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-900">{c.manual_coverage === "partial" ? "Parte desta resposta não vem do manual; baseia-se no conhecimento geral." : "Esta resposta não vem do manual; baseia-se no conhecimento geral."}</span></p>}
                                                     {c.sources?.length > 0 && <p className="mt-2 text-sm text-neutral-600">Fontes consultadas: {c.sources.map((source, index) => <span key={`${source.url}-${index}`}>{index > 0 && ", "}<Link href={source.url} className="font-semibold text-accent hover:underline">Manual — {source.title}</Link></span>)}</p>}
+                                                    {canManage && c.is_mida && ["resolved", "unresolved"].includes(c.feedback) && (
+                                                        <p className={`mt-2 text-sm font-semibold ${c.feedback === "resolved" ? "text-fg-positive" : "text-fg-caution"}`}>
+                                                            {c.feedback === "resolved" ? "Autor: Resolvido" : "Autor: Não resolvido"}
+                                                        </p>
+                                                    )}
                                                     {c.can_feedback && <div className="mt-3 space-y-2">
                                                         <p className="text-sm font-semibold text-neutral-800">Esta resposta resolveu o problema?</p>
                                                         <div className="flex flex-wrap gap-2">
