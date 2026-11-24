@@ -62,7 +62,7 @@ test('a promessa de não treinar só onde está confirmada; GlitchTip listado; g
     assert.match(src, /A Microsoft \(Azure OpenAI\), o nosso fornecedor principal, não usa os dados/);
     assert.ok(!src.includes('que não usam os seus dados para treinar'));
     assert.match(src, /GlitchTip/);
-    for (const old of ['electrónico', 'actividades', 'Protecção', 'adopção']) {
+    for (const old of ['electrónico', 'actividades', 'Protecção', 'adopção', 'detecção']) {
         assert.ok(!src.includes(old), `grafia antiga: ${old}`);
     }
 });

@@ -116,7 +116,7 @@ export default function PrivacyPolicyPage() {
                                     <li><strong>Melhoria dos serviços:</strong> análise de utilização do site para melhorar a experiência do utilizador</li>
                                     <li><strong>Obrigações legais:</strong> cumprimento de obrigações legais e regulamentares aplicáveis ao sector segurador, financeiro e da intermediação de crédito</li>
                                     <li><strong>Marketing:</strong> envio de comunicações comerciais (com o seu consentimento prévio) e publicidade no nosso site, apenas depois de aceitar os cookies respetivos (ver a <Link href={route("cookies")} className="text-accent-ink hover:underline">Política de Cookies</Link>)</li>
-                                    <li><strong>Prevenção de fraude:</strong> detecção e prevenção de atividades fraudulentas</li>
+                                    <li><strong>Prevenção de fraude:</strong> deteção e prevenção de atividades fraudulentas</li>
                                     <li>Gestão interna e administrativa das empresas do <strong>Grupo Liberdade Financeira Unipessoal Lda.</strong></li>
                                 </ul>
                             </section>
