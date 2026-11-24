@@ -105,6 +105,12 @@ class VisualDesignerAccessTest extends TestCase
 
                     continue;
                 }
+                // LF-101103: cada pedido com o limitador vazio. As 12 rotas /publico/
+                // de `public-token-action` (10/min por link) levam aqui todas o
+                // token '1': desde o #1542 (LF-1773) as 11.ª e 12.ª davam 429 antes
+                // de chegarem a este middleware, e nada se media nelas. Um 429 com
+                // o limitador limpo continua a ser falha.
+                Cache::flush();
                 $response = $this->actingAs($designer)->call($method, $this->uriFor($route));
                 $checked++;
                 // 403 E a frase deste middleware: um 403 do próprio controlador
@@ -171,6 +177,7 @@ class VisualDesignerAccessTest extends TestCase
             'mida.conversations.destroy',
             'mida.conversations.messages',
             'mida.conversations.messages.stream',
+            'mida.conversations.realtime-turns',
             'mida.conversations.show',
             'mida.conversations.store',
             'mida.conversations.title',

@@ -5,7 +5,7 @@ import dns from 'node:dns';
 import dgram from 'node:dgram';
 import { syncBuiltinESMExports } from 'node:module';
 
-for (const key of ['RECALL_API_KEY', 'MIDA_AZURE_API_KEY', 'MIDA_SPEECH_KEY', 'MIDA_IMAP_PASSWORD', 'MIDA_MEET_WORKER_TOKEN', 'WEBHOOK_SECRET']) delete process.env[key];
+for (const key of ['RECALL_API_KEY', 'MIDA_AZURE_API_KEY', 'MIDA_CHAT_FALLBACK_API_KEY', 'MIDA_SPEECH_KEY', 'MIDA_IMAP_PASSWORD', 'MIDA_MEET_WORKER_TOKEN', 'WEBHOOK_SECRET']) delete process.env[key];
 process.env.MIDA_MEET_INVITES = '0';
 const loopback = (host) => ['localhost', '127.0.0.1', '::1', '[::1]'].includes(String(host).toLowerCase());
 const connect = net.Socket.prototype.connect;

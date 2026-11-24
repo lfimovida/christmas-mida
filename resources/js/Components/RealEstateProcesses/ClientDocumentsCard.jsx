@@ -106,15 +106,15 @@ export default function ClientDocumentsCard({ process, canManage }) {
 
                     {canWrite && (
                         <div className="flex flex-wrap items-end gap-2 rounded-2xl border border-neutral-100 bg-neutral-50 p-3">
-                            <label className="text-xs font-bold text-neutral-700">
+                            <label className="max-w-full text-xs font-bold text-neutral-700">
                                 Tipo
-                                <select value={kind} onChange={(e) => setKind(e.target.value)} className="mt-1 block rounded-lg border-neutral-300 text-sm">
+                                <select value={kind} onChange={(e) => setKind(e.target.value)} className="mt-1 block max-w-full rounded-lg border-neutral-300 text-sm">
                                     {kinds.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
                                 </select>
                             </label>
-                            <label className="text-xs font-bold text-neutral-700">
+                            <label className="max-w-full text-xs font-bold text-neutral-700">
                                 Interveniente{needsParty ? "" : " (opcional)"}
-                                <select value={party} onChange={(e) => setParty(e.target.value)} className="mt-1 block rounded-lg border-neutral-300 text-sm">
+                                <select value={party} onChange={(e) => setParty(e.target.value)} className="mt-1 block max-w-full rounded-lg border-neutral-300 text-sm">
                                     <option value="">Escolher…</option>
                                     {parties.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
                                 </select>

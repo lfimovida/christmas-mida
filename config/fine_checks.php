@@ -78,10 +78,4 @@ return [
     // incoerentes (prestação de carência, a TAN da parte variável sem a taxa
     // fixa, a prestação de outro cenário). 5 % fica no meio desse intervalo.
     'installment_tolerance' => 0.05,
-
-    // Montante da FINE vs. o pedido no processo (loan_capital, senão
-    // requested_capital): diferença relativa a partir da qual o diálogo deixa
-    // uma NOTA (sem «Rever» nem descida de confiança). O banco pode financiar
-    // menos do que o pedido (limite de LTV), e o pedido pode estar desatualizado.
-    'process_amount_tolerance' => 0.30,
 ];

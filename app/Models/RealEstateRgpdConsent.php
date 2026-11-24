@@ -75,6 +75,63 @@ class RealEstateRgpdConsent extends Model
             : null;
     }
 
+    /**
+     * A confirmação ao proprietário que assinou, com o link de retirada.
+     */
+    public function sendConfirmedEmail(): bool
+    {
+        try {
+            $consent = $this->fresh();
+            $process = $consent->process;
+            $email = $process?->owner_email ?: $consent->client_email;
+
+            return (bool) EmailNotificationService::send('real_estate_rgpd_consent_confirmed', [
+                'client_name' => $consent->client_name,
+                'client_email' => $email,
+                'client_nif' => $consent->client_nif,
+                'client_phone' => $consent->client_phone,
+                'process_number' => $process?->number,
+                'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
+                'marketing_consent' => $consent->marketing_consent,
+                'rgpd_withdraw_url' => route('public.real-estate-rgpd.show', ['token' => $consent->token]),
+            ], $process, $email);
+        } catch (\Throwable $e) {
+            Log::warning('real_estate_rgpd_consent_confirmed não enviado', ['consent_id' => $this->id, 'error' => $e->getMessage()]);
+
+            return false;
+        }
+    }
+
+    /**
+     * LF-100646 — o email do proprietário foi corrigido e o token rodou: o aviso
+     * e o link novo, sem nenhum dado dele (o endereço pode estar mal escrito).
+     */
+    public function sendLinkReissuedEmail(string $email): ?bool
+    {
+        try {
+            $process = RealEstateProcess::find($this->real_estate_process_id);
+            $consent = self::whereKey($this->id)->where('token', $this->token)->first();
+            if (! $process || ! $consent || $consent->superseded_at !== null || $consent->isRejected()
+                || strcasecmp(trim((string) $process->owner_email), trim($email)) !== 0
+                || \App\Http\Controllers\RealEstateRgpdConsentController::withdrawnAt($consent) !== null) {
+                return null;
+            }
+            if (! EmailNotificationService::addressesClient('real_estate_rgpd_consent_confirmed', $process, $email)) {
+                return false;
+            }
+
+            return (bool) EmailNotificationService::send('real_estate_rgpd_consent_confirmed', [
+                'link_reissued' => true,
+                'email_brand' => 'real_estate',
+                'rgpd_withdraw_url' => route('public.real-estate-rgpd.show', ['token' => $consent->token]),
+            ], $process, $email);
+        } catch (\Throwable $e) {
+            Log::warning('Novo link RGPD do proprietário não enviado', ['consent_id' => $this->id, 'error' => $e->getMessage()]);
+
+            return false;
+        }
+    }
+
     public function process(): BelongsTo
     {
         return $this->belongsTo(RealEstateProcess::class, 'real_estate_process_id');

@@ -19,7 +19,12 @@ const yesNo = (value) => (value === true ? "Sim" : value === false ? "Não" : "�
  * register as the credit RGPD page; starts from the answer in force.
  */
 export default function ContactPreferences({ token, firstName, insuranceName, email, phone, questions, answers, answeredByClient = false, savedAt, proposalCancelled = false, proposalState = null }) {
-    const { errors: pageErrors } = usePage().props;
+    const { errors: serverPageErrors } = usePage().props;
+    // LF-101108: Inertia's page errors can't be cleared from here; once the client closes the
+    // warning («Escolher…», a toggle) the errors of that response are no longer shown. The
+    // next response brings a new errors object, shown again.
+    const [dismissedPageErrors, setDismissedPageErrors] = useState(null);
+    const pageErrors = serverPageErrors === dismissedPageErrors ? {} : serverPageErrors;
     const { data, setData, post, processing: posting, errors, setError, clearErrors } = useForm({
         email: answers?.email ?? null,
         whatsapp: answers?.whatsapp ?? null,
@@ -48,11 +53,16 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
 
     // Both «Não»: warn before saving; the server refuses it without confirm_none.
     const [warnNone, setWarnNone] = useState(false);
-    const showWarning = warnNone || !!errors.contact || !!pageErrors?.contact;
+    // LF-101116: the NIF asked before both «Não» cancels the proposal.
+    const [noneNif, setNoneNif] = useState("");
+    const showWarning = warnNone || !!errors.contact || !!pageErrors?.contact || !!errors.contact_nif || !!pageErrors?.contact_nif;
 
     const [confirming, setConfirming] = useState(false);
     // The server's one rule (ContactPreferences::proposalState).
     const cancellable = proposalState?.cancellable === true;
+    // LF-101116 (a1 LOW, t3y): a stale page that the server says now cancels still gets the NIF field,
+    // and the warning sentence follows it (LOW-3): the cancel sentence whenever the NIF is asked.
+    const askNif = cancellable || !!errors.contact_nif || !!pageErrors?.contact_nif;
     const alreadyCancelled = proposalState?.cancelled === true;
     const processing = posting || confirming;
 
@@ -76,7 +86,7 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
     const confirmNone = () => {
         router.post(
             route("public.contact-preferences.update", { token }),
-            { email: data.email, whatsapp: data.whatsapp, confirm_none: true },
+            { email: data.email, whatsapp: data.whatsapp, confirm_none: true, ...(askNif ? { nif: noneNif } : {}) },
             {
                 preserveScroll: true,
                 onStart: () => setConfirming(true),
@@ -100,17 +110,25 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
         save();
     };
 
-    const backToChoose = () => {
+    // LF-101108: closing the warning also drops a refused NIF (LF-101116) and the NIF typed:
+    // the warning is shown while that error is there, so it stayed open for good.
+    const closeWarning = () => {
         setWarnNone(false);
         clearErrors("contact");
+        clearErrors("contact_nif");
+        setNoneNif("");
+        setDismissedPageErrors(serverPageErrors);
+    };
+
+    const backToChoose = () => {
+        closeWarning();
         document.querySelector('[aria-labelledby="contact-q-email"] [role="radio"]')?.focus();
     };
 
     const choose = (field, value) => {
         setData(field, value);
         clearErrors(field);
-        setWarnNone(false);
-        clearErrors("contact");
+        closeWarning();
     };
 
     const rows = [
@@ -185,10 +203,15 @@ export default function ContactPreferences({ token, firstName, insuranceName, em
                             {showWarning && (
                                 <RefuseAllWarning
                                     id="contact-refuse-all"
-                                    message={cancellable ? REFUSE_ALL : REFUSE_ALL_KEEPS}
-                                    confirmLabel={cancellable ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
+                                    message={askNif ? REFUSE_ALL : REFUSE_ALL_KEEPS}
+                                    confirmLabel={askNif ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
                                     onBack={backToChoose}
                                     onConfirm={confirmNone}
+                                    askNif={askNif}
+                                    nif={noneNif}
+                                    onNifChange={setNoneNif}
+                                    nifLabel="O teu NIF"
+                                    nifError={errors.contact_nif || pageErrors?.contact_nif || null}
                                     busy={processing}
                                 />
                             )}

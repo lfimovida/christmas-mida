@@ -855,7 +855,7 @@ class Proposal extends Model
                 return [];
             }
 
-            return $this->holderNamesWithoutAnyConsent();
+            return $this->holderNamesWithoutConsentRow($consents);
         }
 
         $pendingWithARow = $consents
@@ -909,16 +909,16 @@ class Proposal extends Model
      */
     private function holderNamesWithoutConsentRow($consents): array
     {
-        if ($this->consentsPredatePerHolderRgpd($consents)) {
+        // Zero rows carry no date, so the regime cutoff cannot speak for them
+        // (every() over nothing is true); the PR #202 marker already decided.
+        $noRowsAtAll = $consents->isEmpty();
+
+        if (!$noRowsAtAll && $this->consentsPredatePerHolderRgpd($consents)) {
             return [];
         }
 
         $this->loadProposalDetails();
         $details = $this->proposalDetails;
-
-        if (!$details instanceof FundingProposal) {
-            return [];
-        }
 
         $covered = $consents
             ->pluck('account_holder_id')
@@ -926,12 +926,23 @@ class Proposal extends Model
             ->map(fn ($id) => (int) $id)
             ->all();
 
-        return $details->accountHolders()
-            ->get()
-            ->reject(fn ($holder) => in_array((int) $holder->id, $covered, true))
-            ->map(fn ($holder) => $holder->name ?: 'titular sem nome')
-            ->values()
-            ->all();
+        $names = $details instanceof FundingProposal
+            ? $details->accountHolders()
+                ->get()
+                ->reject(fn ($holder) => in_array((int) $holder->id, $covered, true))
+                ->map(fn ($holder) => $holder->name ?: 'titular sem nome')
+                ->values()
+                ->all()
+            : [];
+
+        // No rows AND no holders is the very shape that makes
+        // dispatchForProposal() no-op; callers read [] as "clear to proceed",
+        // and such a process must never be clear (PR #202).
+        if ($noRowsAtAll && $names === []) {
+            return ['titular sem consentimento registado'];
+        }
+
+        return $names;
     }
 
     /**
@@ -953,25 +964,6 @@ class Proposal extends Model
         return $consents->every(
             fn ($consent) => $consent->created_at !== null && $consent->created_at->lt($cutoff)
         );
-    }
-
-    /**
-     * Every titular of a process that has no consent row at all — they are all
-     * pending, by definition. Falls back to a generic label when the process has
-     * no holders either (the very shape that makes dispatchForProposal() no-op),
-     * because the callers read "empty array" as "clear to proceed" and such a
-     * process must never be clear.
-     */
-    private function holderNamesWithoutAnyConsent(): array
-    {
-        $this->loadProposalDetails();
-        $details = $this->proposalDetails;
-
-        $names = $details instanceof FundingProposal
-            ? $details->accountHolders()->pluck('name')->filter()->values()->all()
-            : [];
-
-        return $names !== [] ? $names : ['titular sem consentimento registado'];
     }
 
     /**
@@ -1487,14 +1479,36 @@ class Proposal extends Model
      * fundingDocumentSlotStates() — so the list can never disagree with the
      * counter. Each row carries a `label` ready for the client: the document
      * title, suffixed with the holder when the proposal has more than one.
+     *
+     * LF-1816: a slot that serves TWO portal documents (Não Dívida AT + SS;
+     * IRS + nota de liquidação) and holds only the robot's file for one of them
+     * is still owed the other: it comes back as that document, by name, with
+     * `half` set, exactly like the team's «Ainda em falta» line (LF-100660,
+     * PortalRobotImportService::missingSharedHalves). The counter is unchanged
+     * (the slot does hold a file); only what the client is asked for grows.
+     * $withHalves false leaves those rows out: the team's stage-advance gate
+     * (FundingDocumentRequestService::staffAdvanceState) keeps counting whole
+     * slots, so a robot-only half never blocks the advance (#1409 review).
      */
-    public function fundingMissingDocumentSlots(bool $submittedOnly = true): array
+    public function fundingMissingDocumentSlots(bool $submittedOnly = true, bool $withHalves = true): array
     {
         $slots = $this->fundingDocumentSlotStates($submittedOnly);
         $multiHolder = collect($slots)->pluck('account_holder_id')->filter()->unique()->count() > 1;
+        $sharedTitles = \App\Services\PortalRobot\PortalRobotImportService::sharedSlotTitles();
 
         return collect($slots)
-            ->reject(fn ($slot) => $slot['filled'])
+            ->flatMap(function ($slot) use ($submittedOnly, $sharedTitles, $withHalves) {
+                if (! $slot['filled']) {
+                    return [$slot];
+                }
+                if (! $withHalves || ! in_array(trim((string) $slot['title']), $sharedTitles, true)) {
+                    return [];
+                }
+
+                return array_map(fn ($label) => ['title' => $label, 'half' => true] + $slot,
+                    \App\Services\PortalRobot\PortalRobotImportService::missingSharedHalves(
+                        $this, (int) $slot['required_document_id'], $slot['account_holder_id'], $submittedOnly));
+            })
             ->map(function ($slot) use ($multiHolder) {
                 $slot['label'] = $slot['title']
                     . ($multiHolder && $slot['holder_name'] ? ' — ' . $slot['holder_name'] : '');
@@ -1878,6 +1892,63 @@ class Proposal extends Model
     public function insuranceProposal()
     {
         return $this->hasOne(InsuranceProposal::class);
+    }
+
+    /**
+     * LF-100646 — o titular a quem vão os documentos e a escolha do banco: o
+     * 1.º titular, com o mesmo critério do envio.
+     */
+    public function isLinkAddressee(AccountHolder $holder): bool
+    {
+        $holders = AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id);
+        $addressee = (clone $holders)->where('first_holder', true)->first() ?? $holders->first();
+
+        return $addressee?->id === $holder->id;
+    }
+
+    /**
+     * LF-100646 — o email de um titular foi corrigido: os links já entregues
+     * ficaram na caixa antiga. Só roda o que existe: um link que nunca saiu não
+     * passa a existir. A resposta ao email roda-se em vez de se fechar, porque o
+     * estado fechado ainda mostra os nomes dos ficheiros.
+     *
+     * Um consentimento assinado não se pode reenviar, por isso o link de retirada
+     * novo vai para o endereço novo, depois do commit. Quem chama detém o lock
+     * do processo e a transação; devolve o consentimento a notificar.
+     */
+    public function rotateClientLinksFor(AccountHolder $holder): ?ProposalRgpdConsent
+    {
+        $signed = ProposalRgpdConsent::where('proposal_id', $this->id)
+            ->where('account_holder_id', $holder->id)
+            ->whereNotNull('signed_at')
+            ->whereNull('rejected_at')
+            ->whereNull('superseded_at')
+            ->orderBy('id')
+            ->get();
+        $signed->each(fn (ProposalRgpdConsent $consent) => $consent->update(['token' => ProposalRgpdConsent::generateUniqueToken()]));
+
+        ProcessClientEmailLink::where('proposal_id', $this->id)
+            ->where('account_holder_id', $holder->id)
+            ->where('status', ProcessClientEmailLink::STATUS_SENT)
+            ->get()
+            ->each(fn (ProcessClientEmailLink $link) => $link->update(['token' => ProcessClientEmailLink::generateUniqueToken()]));
+
+        if ($this->isLinkAddressee($holder)) {
+            if (! empty($this->docs_request_token)) {
+                $this->docs_request_token = \App\Services\FundingDocumentRequestService::generateUniqueToken();
+            }
+            if (! empty($this->bank_choice_token)) {
+                do {
+                    $token = Str::random(64);
+                } while (self::where('bank_choice_token', $token)->exists());
+                $this->bank_choice_token = $token;
+            }
+            $this->save();
+        }
+
+        $consent = $signed->last();
+
+        return $consent && ! $consent->withdrawalAlreadyRecorded() ? $consent : null;
     }
 
     public function loadProposalDetails()

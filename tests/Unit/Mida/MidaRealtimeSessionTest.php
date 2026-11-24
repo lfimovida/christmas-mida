@@ -16,6 +16,8 @@ class MidaRealtimeSessionTest extends TestCase
     /** Every LF-1919 variable → [its key in services.mida.realtime, a non-default value]. */
     private const OVERRIDES = [
         'MIDA_VOICE_ENGINE' => ['engine', 'realtime'],
+        'MIDA_REALTIME_SPEECH' => ['speech', 'realtime'],
+        'MIDA_HYBRID_AZURE_VOICE' => ['hybrid_azure_voice', 'pt-PT-FernandaNeural'],
         'MIDA_REALTIME_ENDPOINT' => ['endpoint', 'https://rt-res.openai.azure.com'],
         'MIDA_REALTIME_API_KEY' => ['api_key', 'rt-key'],
         'MIDA_REALTIME_DEPLOYMENT' => ['deployment', 'gpt-realtime-x'],
@@ -29,6 +31,7 @@ class MidaRealtimeSessionTest extends TestCase
         'MIDA_REALTIME_VAD_EAGERNESS' => ['vad_eagerness', 'low'],
         'MIDA_REALTIME_TRANSCRIPTION_MODEL' => ['transcription_model', 'gpt-4o-transcribe-lf'],
         'MIDA_REALTIME_TRANSCRIPTION_LANGUAGE' => ['transcription_language', 'pt-PT'],
+        'MIDA_USER_TRANSCRIPTION' => ['user_transcription', 'realtime'],
         'MIDA_REALTIME_SECRET_TTL' => ['secret_ttl', '300'],
         'MIDA_REALTIME_MINT_TIMEOUT' => ['mint_timeout', '5'],
         'MIDA_REALTIME_TOOL_TIMEOUT' => ['tool_timeout', '20'],
@@ -45,6 +48,7 @@ class MidaRealtimeSessionTest extends TestCase
         'MIDA_REALTIME_BREAKER_COOLDOWN' => ['breaker_cooldown', '120'],
         'MIDA_REALTIME_USAGE_RATE_PER_MINUTE' => ['usage_rate_per_minute', '20'],
         'MIDA_REALTIME_USAGE_MAX_TOKENS' => ['usage_max_tokens', '50000'],
+        'MIDA_REALTIME_TURNS_RATE_PER_MINUTE' => ['turns_rate_per_minute', '20'],
         'MIDA_REALTIME_REPORT_WINDOW' => ['report_window', '600'],
     ];
 
@@ -84,6 +88,8 @@ class MidaRealtimeSessionTest extends TestCase
     {
         $this->assertSame([
             'engine' => 'speech',
+            'speech' => 'azure',
+            'hybrid_azure_voice' => '',
             'endpoint' => null,
             'api_key' => null,
             'deployment' => 'gpt-realtime-2.1',
@@ -95,8 +101,9 @@ class MidaRealtimeSessionTest extends TestCase
             'vad_prefix_padding_ms' => '',
             'vad_silence_ms' => '',
             'vad_eagerness' => '',
-            'transcription_model' => '',
+            'transcription_model' => 'gpt-4o-mini-transcribe',
             'transcription_language' => 'pt',
+            'user_transcription' => '',
             'secret_ttl' => '',
             'mint_timeout' => 10,
             'tool_timeout' => 60,
@@ -113,6 +120,7 @@ class MidaRealtimeSessionTest extends TestCase
             'breaker_cooldown' => 300,
             'usage_rate_per_minute' => 60,
             'usage_max_tokens' => 100000,
+            'turns_rate_per_minute' => 60,
             'report_window' => 7200,
         ], self::realtimeConfig([]));
     }
@@ -348,14 +356,66 @@ class MidaRealtimeSessionTest extends TestCase
         $this->assertSame(['silence' => 0.015, 'low' => 0.04, 'mid' => 0.08, 'high' => 0.14], MidaRealtimeSession::lipsync());
     }
 
+    /** LF-1919 (André on DEV 20/11): with no transcription model the person's words never came back. */
+    public function test_the_person_is_transcribed_by_default_and_the_browser_is_told(): void
+    {
+        $this->assertSame('gpt-4o-mini-transcribe', self::realtimeConfig([])['transcription_model']);
+
+        config()->set('services.mida.speech.key', '');
+        config()->set('services.mida.realtime.transcription_model', 'gpt-4o-mini-transcribe');
+        $this->assertTrue(MidaRealtimeSession::clientConfig()['transcription']);
+        config()->set('services.mida.realtime.transcription_model', '  ');
+        $this->assertFalse(MidaRealtimeSession::clientConfig()['transcription'], 'blank = off, and the browser must know it');
+        $this->assertSame('', MidaRealtimeSession::transcriptionModel());
+    }
+
+    /**
+     * LF-1919 FAIL 1 (t34 23/11): on DEV the transcription deployment never existed, so the
+     * person's side of the chat stayed empty. Where the Azure Speech key exists the browser
+     * transcribes (pt-PT) and Azure OpenAI is asked for no transcription at all.
+     */
+    public function test_who_transcribes_the_person_follows_the_speech_key_unless_set(): void
+    {
+        config()->set('services.mida.realtime.transcription_model', 'gpt-4o-mini-transcribe');
+
+        config()->set('services.mida.speech.key', 'speech-key');
+        foreach (['', 'speech', 'SPEECH', 'qualquer'] as $value) {
+            config()->set('services.mida.realtime.user_transcription', $value);
+            $this->assertSame('speech', MidaRealtimeSession::userTranscription(), "«{$value}» with the Speech key");
+        }
+        $client = MidaRealtimeSession::clientConfig();
+        $this->assertSame('speech', $client['user_transcription']);
+        $this->assertTrue($client['transcription'], 'the person IS transcribed: the bubble waits for the words');
+        // What is sent to Azure: MidaRealtimeVoiceTest::test_the_browser_transcribes_the_person_where_the_speech_key_exists.
+
+        config()->set('services.mida.realtime.user_transcription', 'realtime');
+        $this->assertSame('realtime', MidaRealtimeSession::userTranscription());
+
+        // No Speech key: nobody in the browser can transcribe, so it stays with Azure OpenAI.
+        config()->set('services.mida.speech.key', '');
+        config()->set('services.mida.realtime.user_transcription', 'speech');
+        $this->assertSame('realtime', MidaRealtimeSession::userTranscription());
+        $this->assertSame('realtime', MidaRealtimeSession::clientConfig()['user_transcription']);
+    }
+
     public function test_the_client_config_holds_no_secret(): void
     {
         config()->set('services.mida.realtime.api_key', 'SEGREDO');
         config()->set('services.mida.realtime.endpoint', 'https://lf-res.openai.azure.com');
         $client = MidaRealtimeSession::clientConfig();
-        $this->assertSame(['turn_detection', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($client));
+        $this->assertSame(['turn_detection', 'transcription', 'user_transcription', 'speech', 'connect_timeout_ms', 'tool_timeout_ms', 'fallback', 'lipsync'], array_keys($client));
         $this->assertStringNotContainsString('SEGREDO', json_encode($client));
         $this->assertStringNotContainsString('lf-res', json_encode($client));
+    }
+
+    /** LF-1919 (André 20/11, opção 2): the accent, in sounds, is part of every realtime session. */
+    public function test_the_european_portuguese_rule_describes_the_lisbon_accent_in_sounds(): void
+    {
+        $rule = MidaRealtimeSession::EUROPEAN_PORTUGUESE_RULE;
+        $this->assertStringContainsString(MidaRealtimeSession::EUROPEAN_PORTUGUESE_ACCENT, $rule);
+        foreach (['Lisboa', 'nunca com sotaque brasileiro', 'soa «ch»', 'NUNCA «tchi» nem «dji»', 'vogais átonas'] as $needle) {
+            $this->assertStringContainsString($needle, $rule);
+        }
     }
 
     public function test_the_european_portuguese_rule_names_the_brazilian_traps(): void

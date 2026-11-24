@@ -651,7 +651,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                 ) : (
                                     <div className="space-y-3 mb-6">
                                         {gcExceptions.map((exception) => (
-                                            <div key={exception.id} className="flex items-end gap-4">
+                                            <div key={exception.id} className="flex flex-wrap items-end gap-4">
                                                 <span className="font-medium text-sm w-48 pb-2">{exception.user_name}</span>
                                                 <RateInput
                                                     label="Comissão por processo atribuído (%)"
@@ -670,7 +670,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                     </div>
                                 )}
 
-                                <div className="flex items-end gap-4">
+                                <div className="flex flex-wrap items-end gap-4">
                                     <div className="flex flex-col gap-1">
                                         <label className="text-xs text-neutral-600 font-medium">Gestora de crédito</label>
                                         <select
