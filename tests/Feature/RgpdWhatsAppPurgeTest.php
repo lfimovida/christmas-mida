@@ -52,6 +52,7 @@ class RgpdWhatsAppPurgeTest extends TestCase
         // ordinary one: an income figure and an IBAN in plain text.
         DB::table('whatsapp_messages')->insert([
             'direction'         => 'inbound',
+            'sector'            => 'credito',
             'wa_message_id'     => 'wamid.IN-RGPD',
             'phone'             => '+351912345678',
             'type_key'          => null,
@@ -68,6 +69,7 @@ class RgpdWhatsAppPurgeTest extends TestCase
         // himself just as readily.
         DB::table('whatsapp_messages')->insert([
             'direction'         => 'outbound',
+            'sector'            => 'credito',
             'wa_message_id'     => 'wamid.OUT-RGPD',
             'phone'             => '+351912345678',
             'type_key'          => 'rgpd_consent_request',
@@ -84,6 +86,7 @@ class RgpdWhatsAppPurgeTest extends TestCase
         // recipient number and the template parameters (the client's name).
         DB::table('whatsapp_messages')->insert([
             'direction'         => 'outbound',
+            'sector'            => 'credito',
             'wa_message_id'     => null,
             'phone'             => '+351912345678',
             'type_key'          => 'docs_request',
@@ -98,6 +101,7 @@ class RgpdWhatsAppPurgeTest extends TestCase
         ]);
         DB::table('whatsapp_messages')->insert([
             'direction'         => 'outbound',
+            'sector'            => 'credito',
             'wa_message_id'     => null,
             'phone'             => '+351912345678',
             'type_key'          => 'docs_request',

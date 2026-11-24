@@ -23,7 +23,8 @@ const SIMULATED = 'Simulação — não enviado';
 
 const subjects = [
   { team: 'Seguros', path: () => `/proposta/revisao/apolice/${POLICY_ID}`, route: () => `/whatsapp-equipas/apolice/${POLICY_ID}/mensagens` },
-  { team: 'Imobiliário', path: () => `/imobiliario/processos/detalhe/${PROCESS_ID}`, route: () => `/whatsapp-equipas/imobiliario/${PROCESS_ID}/mensagens` },
+  // LF-1771: no imobiliário o painel vive no separador «Comunicações» (sem painel, cai no Resumo).
+  { team: 'Imobiliário', path: () => `/imobiliario/processos/detalhe/${PROCESS_ID}?tab=comunicacoes`, route: () => `/whatsapp-equipas/imobiliario/${PROCESS_ID}/mensagens` },
 ] as const;
 
 /** POST com a sessão da página (cookie + X-XSRF-TOKEN), como o Inertia faz. */
@@ -58,7 +59,7 @@ test.describe('WhatsApp das equipas — CEO', () => {
       await expect(panel).toHaveCount(1);
       // LF-1772 (#1240): o painel passou a «Comunicações <equipa>».
       await expect(panel).toHaveAttribute('aria-label', `Comunicações ${s.team}`);
-      await expect(panel.getByTestId('team-whatsapp-simulation-note')).toContainText('Nada é enviado ao cliente');
+      await expect(panel.getByTestId('team-whatsapp-simulation-note')).toContainText('As mensagens da equipa não são enviadas ao cliente');
       await expandPanel(panel);
 
       // LF-1772 (#1240): texto livre só com a janela de 24 h aberta. Os

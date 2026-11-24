@@ -15,6 +15,9 @@ export const TONES = {
     info: { bg: "bg-info-light", text: "text-info", border: "border-info/30", accentBorder: "border-t-info", leftBorder: "border-l-info" },
     accent: { bg: "bg-accent-light", text: "text-accent-ink", border: "border-accent", accentBorder: "border-t-accent", leftBorder: "border-l-accent" },
     neutral: { bg: "bg-neutral-100", text: "text-neutral-800", border: "border-neutral-300", accentBorder: "border-t-neutral-500", leftBorder: "border-l-neutral-300" },
+    // LF-100389 — «Simulação — não enviado / recebida» in the team WhatsApp
+    // panel: its phase-1 look (amber-900 on amber-100, 4.5:1+), not a warning.
+    simulation: { bg: "bg-amber-100", text: "text-amber-900", border: "border-amber-200", accentBorder: "border-t-amber-500", leftBorder: "border-l-amber-300" },
 };
 
 /** Comissões e pagamentos (`pending-receipt` / `pending-payment` / `paid`). */

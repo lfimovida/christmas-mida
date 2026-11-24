@@ -45,6 +45,20 @@ class CleanProposalSteps
             $this->fullCleanupAhead($proposal, $currentRoute);
         }
 
+        // LF-1694 — os passos 1 e 2 da proposta de seguro 2.0 escrevem as
+        // mesmas chaves da sessão: o GET limpa o que vem depois, como acima.
+        // O passo 2 mostra o tomador já guardado (pergunta e formulário na
+        // mesma página), por isso esse fica; as pessoas e o produto saem.
+        // Com a flag desligada as rotas 2.0 são 404: não tocam na sessão clássica.
+        $v2 = \App\Support\Features::insuranceProposal2();
+        if ($v2 && $request->isMethod('GET') && $currentRoute === 'proposal.insurance.type') {
+            $this->fullCleanupAhead($proposal, 'proposal.insurance-type');
+        }
+        if ($v2 && $request->isMethod('GET') && $currentRoute === 'proposal.insurance.holder') {
+            $keep = isset($proposal['steps']['proposal.policyholder']) ? 'proposal.policyholder' : 'proposal.policyholder-question';
+            $this->fullCleanupAhead($proposal, $keep);
+        }
+
         return $next($request);
     }
 }

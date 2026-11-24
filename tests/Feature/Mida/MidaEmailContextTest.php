@@ -136,8 +136,7 @@ class MidaEmailContextTest extends TestCase
 
         $result = app(MidaEmailContext::class)->read($user, [
             'process_id' => $proposal->id,
-            'from' => Carbon::now()->subDays(30)->toIso8601String(),
-            'to' => Carbon::now()->toIso8601String(),
+            // LF-101146: the default 30-day window; a caller-chosen now-30d start is refused 1 h a year.
         ]);
 
         $this->assertCount(2, $result['content']['emails']);
@@ -218,8 +217,7 @@ class MidaEmailContextTest extends TestCase
         try {
             app(MidaEmailContext::class)->read($user, [
                 'process_id' => $otherProposal->id,
-                'from' => Carbon::now()->subDays(30)->toIso8601String(),
-                'to' => Carbon::now()->toIso8601String(),
+                // LF-101146: default 30-day window (see above).
             ]);
             $this->fail('Cross-user process must be denied.');
         } catch (ValidationException) {
@@ -228,8 +226,7 @@ class MidaEmailContextTest extends TestCase
 
         $context = app(MidaEmailContext::class)->read($user, [
             'process_id' => $proposal->id,
-            'from' => Carbon::now()->subDays(30)->toIso8601String(),
-            'to' => Carbon::now()->toIso8601String(),
+            // LF-101146: the default 30-day window; a caller-chosen now-30d start is refused 1 h a year.
         ]);
         $this->assertTrue(app(MidaEmailContext::class)->valid($user, $context['dependencies']));
         $email->update(['subject' => 'Alterado']);

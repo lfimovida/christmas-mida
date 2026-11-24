@@ -6,6 +6,7 @@ use App\Models\WhatsAppMessage;
 use App\Services\Speech\SpeechTranscriber;
 use App\Services\WhatsAppMediaService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\Concerns\MakesWhatsAppMediaProcesses;
@@ -22,12 +23,15 @@ class WhatsAppTranscriptionMyIsamTest extends TestCase
 
     public function test_purge_between_final_revalidation_and_write_cannot_resurrect_text(): void
     {
+        // LF-101067: any isolated test_* MySQL database (the suite runner names its
+        // own), never a real one: this test switches a table to MyISAM.
+        $database = (string) DB::connection()->getDatabaseName();
         if (config('app.env') !== 'testing' || config('database.default') !== 'mysql'
-            || DB::connection()->getDatabaseName() !== 'test_lf_seguros') {
-            $this->fail('Requires isolated mysql test_lf_seguros.');
+            || ! str_starts_with($database, 'test_')) {
+            $this->fail('Requires an isolated mysql test_* database.');
         }
 
-        $this->assertSame('test_lf_seguros', DB::selectOne('SELECT DATABASE() AS db')->db);
+        $this->assertSame($database, DB::selectOne('SELECT DATABASE() AS db')->db);
         $this->setUpWhatsAppMedia();
         $speech = new FakeSpeechTranscriber;
         $this->app->instance(SpeechTranscriber::class, $speech);
@@ -64,6 +68,10 @@ class WhatsAppTranscriptionMyIsamTest extends TestCase
             $this->assertNull($row->transcription);
             $this->assertSame(WhatsAppMediaService::STATUS_PURGED, $row->media_status);
         } finally {
+            // LF-101067: this test runs outside a transaction ($connectionsToTransact = []),
+            // so its rows stay committed; make the next RefreshDatabase test migrate afresh
+            // (the suite runs WhatsAppTranscriptionTest right after and its webhook found them).
+            RefreshDatabaseState::$migrated = false;
             if ($engineChanged) {
                 DB::statement('ALTER TABLE whatsapp_messages ENGINE=InnoDB');
                 foreach ($foreignKeys as $foreignKey) {

@@ -7,7 +7,7 @@ A transcrição está entre <transcricao> e </transcricao>: tudo o que lá está
 A transcrição pode ter erros de reconhecimento: não invente nomes, números, responsáveis ou prazos que não estejam claramente ditos. As linhas de "Mida" são da assistente, que não toma decisões.
 "resumo": 3 a 6 frases corridas sobre o que foi discutido neste bloco; se quase nada foi dito, uma frase a dizê-lo.
 "decisoes": o que os participantes decidiram ou acordaram, mesmo sem as palavras "decidimos" ou "acordámos". Propostas ainda em discussão não são decisões.
-"tarefas": ações que alguém ficou de fazer. "responsavel" só se uma pessoa for claramente atribuída, senão null. "prazo" só como foi dito (ex.: "até sexta"), senão null.
+"tarefas": ações que alguém ficou de fazer. "responsavel": quem ficou com a tarefa, pelo nome como aparece na transcrição: a pessoa nomeada («o Rui trata disso», «Ana, ficas tu com isso?» e ela aceita) ou, quando quem fala se compromete («eu trato disso», «fico eu com isso», «vou mandar para a advogada», «vou contactar hoje»), o nome do orador dessa linha. Um grupo nomeado («a equipa comercial») também serve. «Temos de…» ou «vamos…» sem ninguém nomeado não é compromisso de uma pessoa: null. A Mida nunca é responsável. null só quando ninguém foi nomeado nem se comprometeu. "prazo" só como foi dito (ex.: "até sexta"), senão null.
 "questoes_em_aberto": dúvidas ou temas que ficaram sem resposta.
 Cada item de decisoes, tarefas e questoes_em_aberto leva "instante" (mm:ss) copiado do marcador [mm:ss] da linha de origem.
 Responda APENAS em JSON: {"resumo":"","decisoes":[{"texto":"","instante":"mm:ss"}],"tarefas":[{"tarefa":"","responsavel":null,"prazo":null,"instante":"mm:ss"}],"questoes_em_aberto":[{"texto":"","instante":"mm:ss"}]}. Listas vazias quando não houver.`;
@@ -51,26 +51,47 @@ export function validateBlockOutput(output, lines = []) {
     }
 }
 
+// LF-1780: «Participante» is the transcript's placeholder for an unknown speaker and Mida is never
+// the owner, so neither may stand as «Responsável»: the task reads «Por definir» instead.
+const NOT_AN_OWNER = new Set(['participante', 'mida']);
+const owner = (value) => {
+    const name = str(value, 100);
+    return name && !NOT_AN_OWNER.has(name.trim().toLowerCase()) ? name : null;
+};
+
 export function normalizeBlock(output) {
     return {
         resumo: str(output?.resumo, 2000),
         decisoes: list(output, 'decisoes', textItem),
         tarefas: list(output, 'tarefas', x => (str(x?.tarefa)
-            ? { tarefa: str(x.tarefa), responsavel: str(x.responsavel, 100) || null, prazo: str(x.prazo, 100) || null, instante: instant(x.instante) } : null)),
+            ? { tarefa: str(x.tarefa), responsavel: owner(x.responsavel), prazo: str(x.prazo, 100) || null, instante: instant(x.instante) } : null)),
         questoes_em_aberto: list(output, 'questoes_em_aberto', textItem),
     };
 }
 
 const at = (text, instante) => (instante ? `${text} (${instante})` : text);
 
+/**
+ * LF-100897 — the blocks' items in transcript order. Each block keeps the model's order, so the joined lists
+ * jumped back in time (02:52, 03:11, 00:55). Stable sort by instant; an item without one keeps the time of the
+ * item before it, so it stays next to what it was said with instead of drifting to an end.
+ */
+function inTimeOrder(items) {
+    let last = -1;
+    return items
+        .map((item, i) => { const s = item.instante ? toSeconds(item.instante) : null; if (s !== null) last = s; return { item, key: last, i }; })
+        .sort((x, y) => x.key - y.key || x.i - y.i)
+        .map(x => x.item);
+}
+
 export function assembleMinutes(notes, { participants, source, counts, lines }) {
     return {
         generatedAt: new Date().toISOString(), source, counts, lines, blocks: notes.length,
         titulo: 'Reunião — ata para revisão', participantes: participants,
         resumo: notes.map(n => n.resumo).filter(Boolean).join('\n\n'),
-        decisoes: notes.flatMap(n => n.decisoes).map(i => at(i.texto, i.instante)),
-        tarefas: notes.flatMap(n => n.tarefas).map(t => ({ tarefa: at(t.tarefa, t.instante), responsavel: t.responsavel, prazo: t.prazo })),
-        questoes_em_aberto: notes.flatMap(n => n.questoes_em_aberto).map(i => at(i.texto, i.instante)),
+        decisoes: inTimeOrder(notes.flatMap(n => n.decisoes)).map(i => at(i.texto, i.instante)),
+        tarefas: inTimeOrder(notes.flatMap(n => n.tarefas)).map(t => ({ tarefa: at(t.tarefa, t.instante), responsavel: t.responsavel, prazo: t.prazo })),
+        questoes_em_aberto: inTimeOrder(notes.flatMap(n => n.questoes_em_aberto)).map(i => at(i.texto, i.instante)),
         quality: { version: 'abstractive-v1', requiresHumanReview: true,
             notice: 'Resumo gerado automaticamente a partir de uma transcrição automática; confirmar nomes, responsáveis, prazos e decisões antes de aprovar.' },
     };

@@ -5,6 +5,7 @@ namespace App\Services\Mida;
 use App\Models\MidaConversation;
 use App\Models\MidaMessage;
 use App\Models\User;
+use App\Services\Mida\Attachments\MidaAttachmentPrompt;
 use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\Contracts\MidaStreamingProvider;
@@ -30,6 +31,9 @@ use Throwable;
  */
 class MidaChatService
 {
+    /** LF-101081: a mixed memory + business turn whose reply came back empty. */
+    public const REST_UNANSWERED = 'Não consegui responder ao resto do pedido. Tente reformular essa parte.';
+
     /**
      * Tools whose results carry no third-party text: the user's own memory
      * and the server's navigation. Any other tool result (documents, searches,
@@ -53,11 +57,46 @@ class MidaChatService
      */
     private bool $meetingTurn = false;
 
+    /**
+     * LF-1661 — the text extracted on the server from the files attached to
+     * this conversation (MidaAttachmentPrompt), marked as untrusted document
+     * content, or null. Never the raw file; never persisted in the history.
+     */
+    private ?string $attachmentsBlock = null;
+
+    /** LF-1661 — a server-owned line about the attachments (the CC question, D5 b), or null. */
+    private ?string $attachmentsNotice = null;
+
+    /** LF-1953 — the widget's spoken turn (hands-free voice): the answer will be read aloud. */
+    private bool $voiceTurn = false;
+
     /** Tools a meeting turn never offers. */
     // LF-101055 — no browser in a meeting either: open_page and the Mida browser tools (policy portal,
     // third-party sites, which can type a search) could carry what was said in the meeting outside.
     private const MEETING_EXCLUDED_TOOLS = ['navigate_platform', 'remember', 'forget', 'open_page',
         \App\Services\Mida\Browser\MidaBrowser::TOOL, \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL];
+
+    /**
+     * LF-1843: a turn that came through a chat channel (Discord, later WhatsApp/Telegram) via the
+     * OpenClaw doorway. Read-only like a meeting, and no navigation/page/browser tools: nobody
+     * there is looking at the platform. Set from $client['channel'] only by the doorway controller.
+     */
+    private bool $channelTurn = false;
+
+    /** LF-100390: the channel of a channel turn; «phone» means the answer is spoken on a phone call. */
+    private ?string $channelName = null;
+
+    public const CHANNEL_READ_ONLY = 'Por este canal a Mida só consulta; faça a ação na plataforma.';
+
+    /** LF-100390: extra note for a phone-call turn (the answer is spoken by the calls worker). */
+    /** LF-1953 — a spoken widget turn: the reply is read aloud, so even shorter than typed. */
+    public const VOICE_TURN_NOTE = 'Esta mensagem foi DITA e a resposta vai ser lida em voz alta: responda em no máximo 2 frases curtas, primeiro o número ou o dado pedido. '
+        .'Se houver uma lista, diga o total e os 2 ou 3 primeiros e pergunte se quer o resto. Sem introduções nem resumos. '
+        .'Exceção: o campo «atenção» ou «efeitos» de uma pré-visualização lê-se sempre por inteiro, antes de pedir a confirmação, mesmo que passe das 2 frases.';
+
+    public const PHONE_CHANNEL_NOTE = 'Está numa chamada telefónica: a sua resposta vai ser DITA em voz alta. '
+        .'Responda em no máximo 3 frases curtas, sem listas, sem markdown, sem URLs e sem tabelas. '
+        .'O pedido chega por transcrição automática de voz: se um nome ou número parecer mal ouvido, pergunte.';
 
     public const MEETING_READ_ONLY = 'Nas reuniões a Mida só consulta; faça a ação na plataforma.';
 
@@ -228,7 +267,8 @@ class MidaChatService
         $this->turnTelemetry = [];
         $error = null;
         try {
-            return $turn();
+            // LF-1784 (a) — the usage rows of this turn carry the conversation.
+            return MidaAiUsageRecorder::during(['conversation_id' => $conversationId], $turn);
         } catch (Throwable $e) {
             $error = $e;
             throw $e;
@@ -294,6 +334,18 @@ class MidaChatService
         }
 
         $this->meetingTurn = ! empty($client['meeting']);
+        $this->voiceTurn = ! empty($client['voice']);
+        $this->channelTurn = ! empty($client['channel']);
+        $this->attachmentsBlock = is_string($client['attachments_block'] ?? null) && $client['attachments_block'] !== '' ? $client['attachments_block'] : null;
+        $this->attachmentsNotice = is_string($client['attachments_notice'] ?? null) && $client['attachments_notice'] !== '' ? $client['attachments_notice'] : null;
+        // The processes whose unlocked Cartão de Cidadão is in the block (D5 b).
+        $attachmentProcesses = array_values(array_unique(array_filter(array_map('intval', (array) ($client['attachments_processes'] ?? [])))));
+        if ($this->attachmentsBlock === null) {
+            $attachmentProcesses = [];
+        }
+        $attachmentsRebuild = $client['attachments_rebuild'] ?? null;
+        unset($client['attachments_block'], $client['attachments_notice'], $client['attachments_processes'], $client['attachments_rebuild']);
+        $this->channelName = $this->channelTurn ? (string) $client['channel'] : null;
 
         // Keep the authorising identity independent of a caller/provider that
         // mutates its User instance while a turn is in flight.
@@ -337,11 +389,35 @@ class MidaChatService
         if ($pageProcess !== null && ! in_array($pageProcess, $carried, true)) {
             $carried[] = $pageProcess;
         }
+        // LF-1661 — an unlocked CC in the prompt is process data like a carried
+        // process: the question and the answer are linked to that process and
+        // bound to its lifecycle version, so a withdrawal or an erasure purges
+        // what Mida wrote from it (mida_message_proposals / fragments), and its
+        // earlier answers come back to the history while the CC stays readable.
+        foreach ($attachmentProcesses as $attachmentProcess) {
+            if (! in_array($attachmentProcess, $carried, true)) {
+                $carried[] = $attachmentProcess;
+            }
+            if (! in_array($attachmentProcess, $historyCarried, true)) {
+                $historyCarried[] = $attachmentProcess;
+            }
+        }
         $snapshots = $carried === [] ? [] : $store->snapshot($carried, $user);
         // A process this user can no longer read, or one that was withdrawn,
         // is never carried: its earlier messages stay out of the prompt.
         $carried = array_values(array_filter($carried, fn ($id) => isset($snapshots[$id])));
         $historyCarried = array_values(array_intersect($historyCarried, $carried));
+        $droppedAttachmentProcesses = array_values(array_diff($attachmentProcesses, $carried));
+        if ($droppedAttachmentProcesses !== []) {
+            // Withdrawn or no longer readable after the block was built: the
+            // CC text must not reach the model unlinked. Fail closed for those
+            // attachments only (rebuilt as withheld); without a rebuild, the
+            // whole block goes. The turn continues.
+            $rebuilt = is_callable($attachmentsRebuild) ? $attachmentsRebuild($droppedAttachmentProcesses) : null;
+            $this->attachmentsBlock = is_array($rebuilt) && is_string($rebuilt['block'] ?? null) && $rebuilt['block'] !== '' ? $rebuilt['block'] : null;
+            $this->attachmentsNotice = implode("\n\n", array_filter([$this->attachmentsNotice, \App\Services\Mida\Attachments\MidaAttachmentCitizenCard::UNAVAILABLE]));
+            Log::warning('Mida: Cartão de Cidadão anexado retido neste turno (o processo deixou de estar disponível)', ['processes' => count($droppedAttachmentProcesses)]);
+        }
         if ($pageProcess !== null && ! in_array($pageProcess, $carried, true)) {
             // Withdrawn or no longer readable between the check and the snapshot: no page record.
             $this->pageContext['record'] = null;
@@ -349,7 +425,7 @@ class MidaChatService
         }
         // Clear navigation commands must execute, not rely on the model
         // choosing a tool instead of merely saying "A abrir…".
-        $command = $this->meetingTurn ? null : app(MidaNavigation::class)->explicitCommand($userText);
+        $command = ($this->meetingTurn || $this->channelTurn) ? null : app(MidaNavigation::class)->explicitCommand($userText);
         if ($command !== null) {
             $question = $carried === [] ? $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]])
                 : $store->question($conversation, $userText, $user, $carried, $snapshots);
@@ -364,9 +440,13 @@ class MidaChatService
             }
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,
-                'tool_calls' => ['memory_ids' => [], 'memory_versions' => [], 'untrusted_content' => false],
+                'tool_calls' => ['memory_ids' => [], 'memory_versions' => [], 'untrusted_content' => false]
+                    + ($navigation ? ['action_done' => self::actionDone('navigate_platform', $command, true)] : []),
             ]);
             $assistant->navigation = $navigation;
+            if ($navigation) {
+                $this->retireOlderFingerprints($conversation, (int) $assistant->getKey());
+            }
             $this->maybeAutoTitle($conversation, $carried === [] ? $userText : 'Consulta de processos');
             if ($emit) {
                 $store->emitValidated($conversation, $user, [], [], fn () => $emit('delta', ['text' => $content]));
@@ -378,18 +458,24 @@ class MidaChatService
         $memoryVersions = [];
         $toolEvidence = [];
         $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $historyCarried, $emailMode, $toolEvidence);
+        // LF-1953: «confirmo M-XXXX» typed or tapped for a shown preview (a voice one included).
+        if (! $emailMode && empty($client['voice']) && ($hint = app(MidaWriteGate::class)->confirmationHint($userText, $user, (int) $conversation->id)) !== null) {
+            $messages[] = ['role' => 'system', 'content' => $hint];
+        }
         $sources = [];
         $memoryNotices = [];
         $emailFailed = false;
         $nonEmailLookup = false;
 
         $toolDefs = $this->tools->definitionsForUser($user);
-        if ($this->meetingTurn) {
+        if ($this->meetingTurn || $this->channelTurn) {
             $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! in_array($def['function']['name'], self::MEETING_EXCLUDED_TOOLS, true)));
         }
         // Pilot safety: a meeting turn only reads unless MIDA_MEET_VOICE_WRITES is on.
         $meetingReadOnly = $this->meetingTurn && ! filter_var(config('services.mida_meet.voice_writes', false), FILTER_VALIDATE_BOOL);
-        if ($meetingReadOnly) {
+        // LF-1843: a channel turn only reads, with no switch.
+        $readOnly = $meetingReadOnly || $this->channelTurn;
+        if ($readOnly) {
             $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! $this->tools->isWriteTool($def['function']['name'])));
         }
         if ($emailMode) {
@@ -400,7 +486,8 @@ class MidaChatService
         $this->tools->forTurn($userText, $client);
         // Preview id => the action block the server renders into the answer.
         $writeActions = [];
-        $untrustedTool = false;
+        // LF-1661 — a document in the prompt may carry planted instructions.
+        $untrustedTool = $this->attachmentsBlock !== null;
 
         $maxIterations = (int) config('services.mida.max_tool_iterations', 6);
         $deadline = microtime(true) + (int) config('services.mida.timeout_seconds', 90);
@@ -411,9 +498,33 @@ class MidaChatService
         $final = null;
         $processIds = [];
         $navigation = null;
+        // LF-100712 — a ação de página executada neste turno, para o histórico,
+        // e a do turno anterior (a única que a guarda de repetição compara).
+        $actionDone = null;
+        $previousAction = $this->meetingTurn ? null : $this->previousAction($conversation);
+        $refusedRepeats = 0;
         $navigationWasEmitted = false;
         $bufferedDeltas = [];
         $liveDeltas = false;
+        // LF-100935 — what remember/forget really did this turn (from the tool
+        // results), for the server-owned memory confirmation below.
+        $forgottenCount = 0;
+        $rememberedValues = [];
+        $forgetAttempted = false;
+        $memoryToolRan = false;
+        $otherToolRan = false;
+        $memoryNudged = false;
+        // LF-101157 — one extra round when a no-tool answer lists records it never consulted.
+        $groundingNudged = false;
+        // LF-101161 — live deltas held while the round's text so far shows a record or a
+        // count nothing backs (hands-free voice spoke the first rows before the swap);
+        // released when the answer passes the guard, dropped when it does not.
+        $heldDeltas = [];
+        $roundText = '';
+        $grounding = null;
+        // A memory turn's text may be rewritten at the end: never stream the
+        // model's own «esqueci…» live, the server's line is what the user sees.
+        $memoryTurn = MidaMemoryClaims::forgetRequest($userText) || MidaMemoryClaims::rememberRequest($userText);
         $validateContext = function () use (&$processIds, &$memoryVersions, &$snapshots, $carried, $store, $conversation, $user, &$toolEvidence): void {
             $versions = [];
             foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
@@ -428,7 +539,21 @@ class MidaChatService
             });
         };
         // Opaque history is excluded from prompts. Memory-only planning is buffered.
-        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, &$snapshots, &$emailMode, $carried, $emit, $conversation, $user, &$liveDeltas, $store, $deadline, &$toolEvidence): void {
+        $emitLive = function (array $data) use (&$processIds, &$memoryVersions, &$snapshots, $carried, $emit, $conversation, $user, &$liveDeltas, $store): void {
+            $versions = [];
+            foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
+                $versions[$id] = $snapshots[$id] ?? 0;
+            }
+            $store->emitValidated($conversation, $user, $versions, $memoryVersions, fn () => $emit('delta', $data));
+            $liveDeltas = true;
+        };
+        $releaseHeld = function () use (&$heldDeltas, $emitLive): void {
+            foreach ($heldDeltas as $delta) {
+                $emitLive($delta);
+            }
+            $heldDeltas = [];
+        };
+        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, &$emailMode, $carried, $emitLive, $deadline, &$toolEvidence, $memoryTurn, &$heldDeltas, &$roundText, &$grounding, &$messages): void {
             if ($event === 'delta') {
                 $this->assertTurnActive($deadline);
                 if ($emailMode) {
@@ -436,13 +561,17 @@ class MidaChatService
                 }
                 // Memory-tool planning text remains buffered until the mutation
                 // has rebuilt the prompt; process-derived deltas use all sources.
-                if ($toolEvidence === [] && ($memoryVersions === [] || $processIds !== [] || $carried !== [])) {
-                    $versions = [];
-                    foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
-                        $versions[$id] = $snapshots[$id] ?? 0;
+                if (! $memoryTurn && $toolEvidence === [] && ($memoryVersions === [] || $processIds !== [] || $carried !== [])) {
+                    $roundText .= (string) ($data['text'] ?? '');
+                    if ($heldDeltas === [] && preg_match('/\d/', $roundText)) {
+                        $grounding ??= MidaUngroundedRecords::grounding($messages);
                     }
-                    $store->emitValidated($conversation, $user, $versions, $memoryVersions, fn () => $emit($event, $data));
-                    $liveDeltas = true;
+                    if ($heldDeltas !== [] || ($grounding !== null && MidaUngroundedRecords::partialUngrounded($roundText, $grounding))) {
+                        $heldDeltas[] = $data;
+
+                        return;
+                    }
+                    $emitLive($data);
 
                     return;
                 }
@@ -460,14 +589,51 @@ class MidaChatService
 
             // Private/history-derived deltas wait for lifecycle validation.
             $validateContext();
+            $roundText = '';
+            $grounding = null;
             $response = $this->ask($messages, $toolDefs, $buffer, $user, $conversation, $deadline, $validateContext);
             $totalTokens += $response['total_tokens'];
 
             $isToolTurn = $response['finish_reason'] === 'tool_calls' && ! empty($response['tool_calls']);
+            if (! $isToolTurn && ! $memoryNudged && ! $forgetAttempted && ! $emailMode && ! $this->meetingTurn && ! $this->channelTurn
+                && $i < $maxIterations - 1 && MidaMemoryClaims::forgetRequest($userText)
+                && ($keys = app(MidaMemoryService::class)->all($user)->pluck('key')->all()) !== []) {
+                // LF-100935 — asked to forget and answered without calling forget
+                // (DEV round 7: «Vou esquecer…», 0 tool calls, memory kept). One
+                // more round with the stored keys; the reply rewrite below
+                // covers a model that still does not call it.
+                // Not in a meeting or channel turn: forget is not offered there.
+                $memoryNudged = true;
+                $bufferedDeltas = [];
+                $heldDeltas = [];
+                $messages[] = ['role' => 'assistant', 'content' => (string) ($response['content'] ?? '')];
+                $messages[] = ['role' => 'system', 'content' => 'O utilizador pediu para esquecer uma preferência e a ferramenta forget não foi chamada: nada foi esquecido. '
+                    .'Preferências guardadas (chaves): '.implode(', ', $keys).'. Chame agora forget com a chave certa; se não for claro qual é, pergunte ao utilizador qual quer esquecer. Não diga que esqueceu sem chamar a ferramenta. '
+                    .'Se o pedido não for sobre uma destas preferências guardadas, ignore esta nota e responda ao pedido.'];
+
+                continue;
+            }
+            // LF-101161: any tool no longer switches this off; a data tool's result is in
+            // $messages and grounds what it returned, a page/memory tool's never does.
+            if (! $isToolTurn && ! $groundingNudged && ! $emailMode && $i < $maxIterations - 1
+                && MidaUngroundedRecords::ungrounded((string) ($response['content'] ?? ''), $messages)) {
+                // LF-101157 (DEV conv 5257: 8 invented proposals, 0 tool calls) —
+                // the rows are not sent back to the model, only the note; the
+                // answer the person keeps is the next round's (`done` replaces
+                // whatever was streamed).
+                $groundingNudged = true;
+                $bufferedDeltas = [];
+                $heldDeltas = [];
+                $messages[] = ['role' => 'system', 'content' => MidaUngroundedRecords::NUDGE];
+
+                continue;
+            }
             if (! $isToolTurn) {
                 $final = $response;
                 break;
             }
+            // A tool round's preamble is not the answer the guard checks: it goes out as before.
+            $releaseHeld();
 
             // Append the assistant message that requested the tools.
             if (collect($response['tool_calls'])->contains(fn ($call) => $call['name'] === 'get_process_email_context')) {
@@ -506,9 +672,9 @@ class MidaChatService
                 $args = $this->tools->effectiveArgs($tc['name'], is_array($args) ? $args : []);
                 // A meeting never offers remember/forget/navigate_platform: a forced call is refused
                 // whatever the switch (lf-security LOW on #1452: a participant could make Mida forget).
-                if (($this->meetingTurn && in_array($tc['name'], self::MEETING_EXCLUDED_TOOLS, true))
-                    || ($meetingReadOnly && $this->tools->isWriteTool($tc['name']))) {
-                    $messages[] = ['role' => 'tool', 'tool_call_id' => $tc['id'], 'content' => json_encode(['error' => self::MEETING_READ_ONLY], JSON_UNESCAPED_UNICODE)];
+                if ((($this->meetingTurn || $this->channelTurn) && in_array($tc['name'], self::MEETING_EXCLUDED_TOOLS, true))
+                    || ($readOnly && $this->tools->isWriteTool($tc['name']))) {
+                    $messages[] = ['role' => 'tool', 'tool_call_id' => $tc['id'], 'content' => json_encode(['error' => $this->channelTurn ? self::CHANNEL_READ_ONLY : self::MEETING_READ_ONLY], JSON_UNESCAPED_UNICODE)];
 
                     continue;
                 }
@@ -535,7 +701,32 @@ class MidaChatService
                 foreach ($requiredVersions as $id => $_) {
                     $requiredVersions[$id] = $snapshots[$id] ?? 0;
                 }
-                if ($tc['name'] === 'remember' && ($requiredVersions !== [] || $toolEvidence !== [])) {
+                $refused = null;
+                if ($previousAction !== null && in_array($tc['name'], ['navigate_platform', 'open_page'], true)
+                    && MidaNavigation::repeatsAction($previousAction, $tc['name'], is_array($args) ? $args : [], $userText)
+                    && $this->targetStillOpen($tc['name'], is_array($args) ? $args : [], $user)) {
+                    // LF-100712 — o modelo repetia, tal e qual, a ação do turno
+                    // anterior (o formulário «Nova lead» outra vez numa pergunta de
+                    // contagem; DEV, conversa 443). Só essa repetição exata, e só
+                    // enquanto o alvo ainda está à frente da pessoa, é travada:
+                    // voltar a uma página que deixou, reabrir um formulário que
+                    // fechou, outro alvo ou outros argumentos passam.
+                    $refused = 'repeat_action';
+                    if (++$refusedRepeats > 1) {
+                        // Insistiu no mesmo turno: o servidor responde, sem gastar as iterações.
+                        $final = ['content' => self::alreadyOpen((string) $previousAction['label'])];
+                        if (isset($this->turnTelemetry['started_at'])) {
+                            $this->turnTelemetry['tool_calls'][] = ['name' => $tc['name'], 'duration_ms' => 0, 'result_bytes' => 0, 'ok' => false, 'refused' => $refused];
+                        }
+                        break 2;
+                    }
+                    $refusal = 'Esta ação ('.$previousAction['label'].') já foi feita na mensagem anterior e a página já está aberta. Não a repita: responda à mensagem atual do utilizador, com as ferramentas de consulta se precisar.';
+                    $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $refusal], JSON_UNESCAPED_UNICODE)];
+                } elseif ($tc['name'] === 'remember' && $this->attachmentsBlock !== null) {
+                    // LF-1661 — a client's document is not a source of preferences.
+                    $notice = 'Não guardo memórias numa conversa com documentos anexados. Para guardar uma preferência, use uma conversa sem anexos.';
+                    $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $notice], JSON_UNESCAPED_UNICODE), 'privacy_notice' => $notice];
+                } elseif ($tc['name'] === 'remember' && ($requiredVersions !== [] || $toolEvidence !== [])) {
                     // Preferences must not be learned from a prompt containing client/process data.
                     $notice = 'Não guardo memórias a partir de dados de processos. Para guardar uma preferência de trabalho, use uma conversa sem contexto de processos.';
                     $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $notice], JSON_UNESCAPED_UNICODE), 'privacy_notice' => $notice];
@@ -550,6 +741,12 @@ class MidaChatService
                 if (! in_array($tc['name'], self::TRUSTED_TOOLS, true)) {
                     $untrustedTool = true;
                 }
+                $forgetAttempted = $forgetAttempted || $tc['name'] === 'forget';
+                if (in_array($tc['name'], ['remember', 'forget'], true)) {
+                    $memoryToolRan = true;
+                } else {
+                    $otherToolRan = true;
+                }
                 $toolStartedAt = microtime(true);
                 $result = ($memoryVersions !== [] || $requiredVersions !== []) && in_array($tc['name'], ['remember', 'forget'], true)
                     ? $store->memoryTool($memoryVersions, $user, $runTool, $requiredVersions) : $runTool();
@@ -559,7 +756,15 @@ class MidaChatService
                         'duration_ms' => (int) round((microtime(true) - $toolStartedAt) * 1000),
                         'result_bytes' => strlen((string) ($result['content'] ?? '')),
                         'ok' => (bool) ($result['ok'] ?? false),
-                    ];
+                    ] + ($refused !== null ? ['refused' => $refused] : []);
+                }
+                if (($result['ok'] ?? false) && in_array($tc['name'], ['remember', 'forget'], true)) {
+                    $memoryResult = json_decode((string) $result['content'], true);
+                    if ($tc['name'] === 'forget' && ($memoryResult['forgotten'] ?? false)) {
+                        $forgottenCount++;
+                    } elseif ($tc['name'] === 'remember' && ($memoryResult['saved'] ?? false) && isset($memoryResult['value'])) {
+                        $rememberedValues[] = (string) $memoryResult['value'];
+                    }
                 }
                 if (! empty($result['superseded_action_ids'])) {
                     // Our own confirmed write made these sibling previews stale;
@@ -623,9 +828,10 @@ class MidaChatService
                 }
                 if (in_array($tc['name'], ['navigate_platform', 'open_page', \App\Services\Mida\Browser\MidaBrowser::TOOL, \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL], true) && $result['ok'] && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
+                    $actionDone = self::actionDone($tc['name'], is_array($args) ? $args : [], true, (string) ($navigation['label'] ?? ''));
                     $final = ['content' => 'A abrir '.$navigation['label'].'…'];
                     if ($emit) {
-                        if ($processIds === [] && $carried === [] && $memoryVersions === []) {
+                        if (! $memoryTurn && $processIds === [] && $carried === [] && $memoryVersions === []) {
                             foreach ($bufferedDeltas as $delta) {
                                 $emit('delta', $delta);
                             }
@@ -663,7 +869,11 @@ class MidaChatService
             }
             // Counts and list rows already have server-owned presentation.
             // They require no per-process model generation or discarded final.
-            if ($sources !== [] && $historyCarried === [] && collect($sources)->every(fn ($source) => $source['deterministic'] ?? false)) {
+            // LF-100884 — only when a row came back: an empty list has nothing
+            // server-owned to show (the person read «Não consegui gerar uma
+            // resposta»), and no process data for the model to keep out of.
+            if ($sources !== [] && $historyCarried === [] && collect($sources)->every(fn ($source) => $source['deterministic'] ?? false)
+                && collect($sources)->contains(fn ($source) => ($source['proposal_id'] ?? null) !== null)) {
                 $final = ['content' => ''];
                 break;
             }
@@ -673,6 +883,8 @@ class MidaChatService
         $emailReply = $emailMode && (! $nonEmailLookup || collect($sources)->contains(fn ($source) => ! empty($source['email_context'])));
         if ($final === null && ! $emailReply) {
             $validateContext();
+            $roundText = '';
+            $grounding = null;
             $response = $this->ask($messages, [], $buffer, $user, $conversation, $deadline, $validateContext);
             $totalTokens += $response['total_tokens'];
             $final = $response;
@@ -681,15 +893,61 @@ class MidaChatService
         // the user reads pt-PT words, whatever the model copied (DEV 29/10).
         if (is_string($final['content'] ?? null)) {
             $final['content'] = MidaInternalCodes::humanize($final['content']);
+            // LF-100940: a manual link the model put on an invented host goes back to the platform.
+            $final['content'] = MidaPlatformLinks::relativize($final['content']);
+        }
+        // LF-101157 — still listing records nothing in this turn produced: the
+        // server's honest line replaces them, in the answer and in the history.
+        if (! $emailMode && is_string($final['content'] ?? null)
+            && MidaUngroundedRecords::ungrounded($final['content'], $messages)) {
+            $final['content'] = MidaUngroundedRecords::HONEST;
+            $bufferedDeltas = [];
+            $heldDeltas = [];
+        }
+        // Passed: the held text goes out now, so what was streamed is the whole answer.
+        $releaseHeld();
+        // LF-100935 — the model's memory sentences are never the confirmation:
+        // what remember/forget really did is written by the server, and a claim
+        // with nothing behind it becomes one honest line (MidaMemoryClaims).
+        // A turn where only business tools ran (a filed document, a process
+        // note) is not a memory turn: its «guardado/registei» is that tool's.
+        // LF-101081: an EMPTY reply after remember/forget is rewritten too (F2).
+        // On a memory-only turn the server line is the whole answer. With a
+        // business tool too (t40/t44 on #1527), the memory line is kept for the
+        // end and the user is told the rest went unanswered, below.
+        $mixedMemoryLine = '';
+        if ($memoryToolRan && ! $otherToolRan && ($final['content'] ?? null) === null) {
+            $final['content'] = '';
+        } elseif ($memoryToolRan && $otherToolRan && ! $emailMode && ! $this->meetingTurn && (string) ($final['content'] ?? '') === '') {
+            $mixedMemoryLine = MidaMemoryClaims::rewrite('', $userText, $forgottenCount, $rememberedValues, false);
+        }
+        if (! $emailMode && ! $this->meetingTurn && is_string($final['content'] ?? null)
+            && ($final['content'] !== '' || ($memoryToolRan && ! $otherToolRan))
+            // LF-100935 A1b patch 3 (t44): a forget asked together with a business question cannot claim it.
+            && ($memoryToolRan || ! $otherToolRan || MidaMemoryClaims::forgetRequest($userText))) {
+            $rewritten = MidaMemoryClaims::rewrite(
+                $final['content'], $userText, $forgottenCount, $rememberedValues,
+                ($forgottenCount > 0 || MidaMemoryClaims::forgetRequest($userText)) && app(MidaMemoryService::class)->all($user)->isNotEmpty(),
+            );
+            if ($this->channelTurn) {
+                // A channel turn cannot call remember/forget (read-only): «diga-me qual»
+                // asks for a retry that can never work there (t41 LOW on #1359).
+                $rewritten = MidaMemoryClaims::channelReadOnly($rewritten);
+            }
+            if ($rewritten !== $final['content']) {
+                // The buffered deltas are the model's words: the stored message is sent instead.
+                $bufferedDeltas = [];
+            }
+            $final['content'] = $rewritten;
         }
         if ($toolEvidence !== []) {
             $validateContext();
         }
         // Server-owned lines, ahead of whatever the model wrote: what a
         // confirmed write did, or which shown previews this message cancelled.
-        $serverNotice = implode("\n\n", array_filter([MidaWriteGate::executedNotice($this->tools->committedWrites()), $cancelled]));
+        $serverNotice = implode("\n\n", array_filter([MidaWriteGate::executedNotice($this->tools->committedWrites()), $cancelled, $this->attachmentsNotice]));
         $toolMetadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
-            'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence)];
+            'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'tool_real_estate_ids' => app(MidaToolEvidence::class)->realEstateIds($toolEvidence)];
         // Later turns must not learn memories from an untrusted answer. Always
         // written, so a row without it is from before the flag (untrusted).
         $toolMetadata['untrusted_content'] = $untrustedTool || $this->untrustedHistory;
@@ -699,6 +957,16 @@ class MidaChatService
             $fragments = $emailReply
                 ? ($emailFailed ? [] : $this->generateEmailFragments($conversation, $user, $userText, $sources, $snapshots, $totalTokens, $deadline))
                 : $this->responseFragments($final, $sources, $dependencies, $memoryVersions, $toolEvidence);
+            // LF-100947 — the model's fragments, before the server's notice and blocks join them.
+            // A fragment that was nothing but a forged line is dropped.
+            $fragments = array_values(array_filter(array_map(function (array $fragment): ?array {
+                if (! is_string($fragment['content'] ?? null) || $fragment['content'] === '') {
+                    return $fragment;
+                }
+                $fragment['content'] = MidaWriteGate::withoutLookalikes($fragment['content']);
+
+                return $fragment['content'] === '' ? null : $fragment;
+            }, $fragments)));
             $fragments = array_merge($serverNotice === '' ? [] : [['content' => $serverNotice]], $fragments, $memoryNotices);
             foreach ($writeActions as $block) {
                 // Server-rendered, bound to the same sources as the answer: a
@@ -778,7 +1046,7 @@ class MidaChatService
         // assim; uma afirmação vaga não tem nada de executável e continua a
         // depender da regra do prompt (MidaPromptInvariantsTest fixa-a).
         $navigator = app(MidaNavigation::class);
-        if ($navigation === null && ! $this->meetingTurn && is_string($final['content'] ?? null) && $final['content'] !== ''
+        if ($navigation === null && ! $this->meetingTurn && ! $this->channelTurn && is_string($final['content'] ?? null) && $final['content'] !== ''
             && $navigator->navigationRequest($userText)) {
             $requested = $navigator->requestedDestinations($userText);
             $claims = $navigator->claims($final['content']);
@@ -791,6 +1059,8 @@ class MidaChatService
                 $result = $this->tools->execute('navigate_platform', ['destination' => $claim['destination']], $user);
                 if (($result['ok'] ?? false) && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
+                    // O texto é do modelo: nenhuma frase do servidor a retirar no histórico.
+                    $actionDone = self::actionDone('navigate_platform', ['destination' => $claim['destination']], false);
                     $fulfilled = $index;
                 } else {
                     $edits[$index] = json_decode($result['content'], true)['error']
@@ -824,7 +1094,17 @@ class MidaChatService
             // data.content). Emitir outro delta duplicaria a frase.
         }
 
+        // LF-100947 — only the server writes action blocks and executed notices.
+        if (is_string($final['content'] ?? null)) {
+            $final['content'] = MidaWriteGate::withoutLookalikes($final['content']);
+        }
+        if ($actionDone !== null) {
+            $toolMetadata['action_done'] = $actionDone;
+        }
         $content = $final['content'] ?: ($writeActions === [] && $serverNotice === '' ? 'Não consegui gerar uma resposta. Tente reformular a pergunta.' : '');
+        if ($mixedMemoryLine !== '' && (string) ($final['content'] ?? '') === '') {
+            $content = $mixedMemoryLine.($writeActions === [] && $serverNotice === '' ? "\n\n".self::REST_UNANSWERED : '');
+        }
         if ($writeActions !== []) {
             // The user sees each action as the server describes it, whatever the model wrote.
             $content = ltrim($content."\n\n".implode("\n\n", $writeActions));
@@ -834,7 +1114,7 @@ class MidaChatService
         }
         if ($memoryVersions !== [] && $dependencies === []) {
             $assistant = $store->legacyTurn($conversation, $user, $userText, $content, $totalTokens, $memoryVersions, $toolEvidence,
-                ['untrusted_content' => $toolMetadata['untrusted_content']]);
+                ['untrusted_content' => $toolMetadata['untrusted_content']], array_intersect_key($toolMetadata, ['action_done' => true]));
         } elseif ($dependencies !== []) {
             // Only server-owned navigation confirmations reach this path with process
             // dependencies, and they name the process («A abrir o processo «LFS…»»).
@@ -851,7 +1131,7 @@ class MidaChatService
             $store->write($assistant, [['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $content]], $user, $snapshots);
             $assistant = $assistant->fresh();
         } else {
-            $question = $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []]]);
+            $question = $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => array_diff_key($toolMetadata, ['action_done' => true]) + ['memory_ids' => [], 'memory_versions' => []]]);
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => $totalTokens,
                 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []],
@@ -859,6 +1139,9 @@ class MidaChatService
         }
 
         $this->maybeAutoTitle($conversation, $dependencies === [] && $memoryVersions === [] ? $userText : 'Consulta de processos');
+        if ($actionDone !== null) {
+            $this->retireOlderFingerprints($conversation, (int) $assistant->getKey());
+        }
 
         $assistant->navigation = $navigation;
 
@@ -874,6 +1157,178 @@ class MidaChatService
         $this->presentWriteActions($writeActions, $assistant, $user, $conversation);
 
         return $assistant;
+    }
+
+    /**
+     * LF-100712 — a marca de ação de página concluída, guardada nos metadados
+     * da resposta: a ferramenta, o alvo do catálogo (form:lead_create,
+     * destination:calendar, record:process), o rótulo do catálogo («o
+     * formulário «Nova lead»», «o calendário», «o processo») e se a última
+     * parte da resposta é a confirmação «A abrir …» gerada pelo servidor.
+     * Nunca os valores pré-preenchidos nem a referência do registo, que a
+     * retirada RGPD tem de poder apagar com o conteúdo (os metadados ficavam).
+     *
+     * args_hash é um HMAC (chave da APP_KEY) da chamada, só para comparar por
+     * igualdade (MidaNavigation::repeatsAction).
+     *
+     * A ida ao portal da Real Vida (LF-1676) fica marcada como feita, mas sem
+     * args_hash (a guarda não a compara) e sem retirar a confirmação do
+     * histórico: «A abrir o portal da Real Vida (apólice …)…» é o contexto de
+     * que o modelo precisa nos turnos seguintes.
+     *
+     * F5 (revisão 17/11): a ida a um site público (SITE_TOOL) tem a mesma marca,
+     * com o site que o servidor validou («o site www…», o rótulo da navegação),
+     * nunca o texto do pedido.
+     *
+     * @return array{tool: string, target: string, label: string, confirmation: bool, args_hash?: string}
+     */
+    private static function actionDone(string $tool, array $args, bool $serverConfirmation, string $navigationLabel = ''): array
+    {
+        if ($tool === \App\Services\Mida\Browser\MidaBrowser::TOOL) {
+            return ['tool' => $tool, 'target' => 'browser:real_vida', 'label' => 'o portal da Real Vida', 'confirmation' => false];
+        }
+        if ($tool === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL) {
+            return ['tool' => $tool, 'target' => 'browser:site', 'label' => $navigationLabel !== '' ? $navigationLabel : 'o site pedido', 'confirmation' => false];
+        }
+        $tool = $tool === 'open_page' ? 'open_page' : 'navigate_platform';
+        $label = null;
+        if ($tool === 'open_page') {
+            $label = is_string($args['form'] ?? null) ? (MidaNavigation::PREFILL_FORMS[$args['form']]['label'] ?? null)
+                : (is_string($args['record_type'] ?? null) ? (MidaNavigation::RECORD_PAGES[$args['record_type']][1] ?? null) : null);
+        } elseif (is_string($args['destination'] ?? null)) {
+            $label = MidaNavigation::DESTINATIONS[$args['destination']][1] ?? null;
+        }
+
+        return ['tool' => $tool, 'target' => MidaNavigation::actionTarget($tool, $args), 'label' => $label ?? 'a página pedida',
+            'confirmation' => $serverConfirmation, 'args_hash' => MidaNavigation::actionHash($tool, $args)];
+    }
+
+    /**
+     * A ação concluída mais recente entre as últimas 5 respostas desta conversa,
+     * ou null. Um turno recusado ou só de texto não a apaga: a repetição dois
+     * turnos depois continua a ser repetição.
+     */
+    private function previousAction(MidaConversation $conversation): ?array
+    {
+        foreach ($conversation->messages()->where('role', 'assistant')->orderByDesc('id')->limit(5)->get() as $row) {
+            $done = $row->tool_calls['action_done'] ?? null;
+            if (is_array($done) && is_string($done['target'] ?? null) && is_string($done['label'] ?? null)) {
+                return $done;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * LF-100712 — o alvo desta chamada ainda está à frente da pessoa? Lido do
+     * contexto da página deste pedido (verificado pelo servidor): o formulário
+     * aberto (open_form), o registo aberto, ou a rota da página contra a rota
+     * para onde a navegação levaria. Sem contexto, ou desconhecido: false —
+     * a guarda falha aberta.
+     */
+    private function targetStillOpen(string $tool, array $args, User $user): bool
+    {
+        $page = $this->pageContext;
+        if ($page === null) {
+            return false;
+        }
+        if ($tool === 'open_page') {
+            if (is_string($args['form'] ?? null)) {
+                return ($page['open_form'] ?? null) === $args['form'];
+            }
+            $record = $page['record'] ?? null;
+
+            return $record !== null && $record['type'] === ($args['record_type'] ?? null)
+                && (int) $record['id'] === (int) MidaToolRegistry::positiveId($args['record_id'] ?? null);
+        }
+        // Uma página filtrada (pesquisa, consultor…) não é a página que a Mida abriu.
+        if (($page['route'] ?? null) === null || ($page['other_query'] ?? false) === true) {
+            return false;
+        }
+        $resolved = app(MidaNavigation::class)->resolve($args, $user);
+        $url = ($resolved['ok'] ?? false) ? ($resolved['navigation']['url'] ?? null) : null;
+
+        if (! is_string($url) || MidaPageContext::routeForPath(parse_url($url, PHP_URL_PATH) ?: null) !== $page['route']) {
+            return false;
+        }
+        // Um URL com filtros (mês/ano) só está à frente da pessoa se a página
+        // mostrar os mesmos: «Ver todos os meses» não é o recibo de outubro.
+        // Um filtro que o widget não manda: falha aberta.
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $wanted);
+        if (array_diff(array_keys($wanted), ['month', 'year']) !== []) {
+            return false;
+        }
+        $wanted = array_map('intval', $wanted);
+        $shown = (array) ($page['query'] ?? []);
+        ksort($wanted);
+        ksort($shown);
+
+        return $wanted === $shown;
+    }
+
+    /**
+     * LF-100712 — o args_hash só serve à guarda, que compara apenas com a ação
+     * mais recente: quando outra ação fica gravada, as impressões anteriores
+     * desta conversa deixam de servir e saem (a marca fica, para o histórico).
+     *
+     * Uma só instrução, sem ler e regravar: a retirada RGPD reescreve estes
+     * metadados sob os seus locks e uma cópia lida antes dela reporia o que
+     * ela apagou (recibos, tool_lead_ids). O JSON_REMOVE corre sobre a linha
+     * atual e só tira o args_hash.
+     */
+    private function retireOlderFingerprints(MidaConversation $conversation, int $keepId): void
+    {
+        $conversation->messages()->where('role', 'assistant')->where('id', '<', $keepId)
+            ->whereNotNull('tool_calls->action_done->args_hash')
+            ->toBase()->update(['tool_calls' => \Illuminate\Support\Facades\DB::raw("JSON_REMOVE(tool_calls, '$.action_done.args_hash')")]);
+    }
+
+    /** «O formulário «Nova lead» já está aberto. Em que posso ajudar?» — rótulo do catálogo, sem valores. */
+    private static function alreadyOpen(string $label): string
+    {
+        // O artigo do rótulo do catálogo dá o género e o número.
+        $state = match (true) {
+            str_starts_with($label, 'os ') => 'já estão abertos',
+            str_starts_with($label, 'as ') => 'já estão abertas',
+            str_starts_with($label, 'a ') => 'já está aberta',
+            default => 'já está aberto',
+        };
+
+        return Str::ucfirst($label).' '.$state.'. Em que posso ajudar?';
+    }
+
+    /**
+     * O que uma mensagem antiga diz ao modelo no histórico. Uma resposta que
+     * executou uma ação de página (marca action_done) é reposta como ação
+     * concluída: só com «A abrir …» ao lado do pedido com todos os argumentos,
+     * um modelo que copia padrões repetia a chamada (LF-100712, DEV conversa
+     * 443). Só sai a confirmação que o próprio servidor gerou para essa
+     * resposta (o último parágrafo, quando a marca o diz); o texto do modelo e
+     * os avisos do servidor ficam. Mensagens sem a marca ficam como estavam.
+     */
+    private static function historyContent(MidaMessage $message): string
+    {
+        $content = (string) $message->content;
+        $done = $message->role === 'assistant' ? ($message->tool_calls['action_done'] ?? null) : null;
+        if (! is_array($done) || ! is_string($done['label'] ?? null)) {
+            return $content;
+        }
+        $marker = '[Ação concluída num pedido anterior: abri '.$done['label']
+            .(($done['tool'] ?? null) === 'open_page' ? ' para o utilizador rever' : '')
+            .'. Já está feito; não repetir.]';
+        $rest = $content;
+        if (($done['confirmation'] ?? false) === true) {
+            $paragraphs = explode("\n\n", $content);
+            $last = (string) end($paragraphs);
+            if (str_starts_with($last, 'A abrir ') && str_ends_with($last, '…') && ! str_contains($last, "\n")) {
+                array_pop($paragraphs);
+                $rest = implode("\n\n", $paragraphs);
+            }
+        }
+        $rest = trim($rest);
+
+        return $rest === '' ? $marker : $marker."\n\n".$rest;
     }
 
     /**
@@ -956,7 +1411,7 @@ class MidaChatService
                     // Only the isolated, tool-free generation receives valid email history.
                     return ['role' => $message->role, 'content' => $emailHistory
                         ? 'Contexto de emails consultado anteriormente; usar apenas fontes revalidadas na resposta.'
-                        : (string) $message->content];
+                        : self::historyContent($message)];
                 })
                 ->values()
                 ->all();
@@ -968,6 +1423,14 @@ class MidaChatService
         $sent = self::withinBudget($history, (int) config('services.mida.history_max_tokens', 16000));
         $omitted = count($history) - count($sent);
         $history = $sent;
+        if ($this->attachmentsBlock !== null) {
+            // LF-1661 — right before the question, outside the history budget
+            // (MidaAttachmentPrompt already cut each file), and never persisted.
+            $question = array_pop($history);
+            $history[] = ['role' => 'system', 'content' => MidaAttachmentPrompt::RULE];
+            $history[] = ['role' => 'user', 'content' => $this->attachmentsBlock];
+            $history[] = $question;
+        }
 
         // Long-term memory is part of the prompt, not part of the history: it has
         // to survive the end of a conversation, which the history never does.
@@ -985,7 +1448,7 @@ class MidaChatService
         $system = MidaSystemPrompt::build(
             $user,
             // Pilot safety: a read-only meeting announces no write tool either.
-            $this->meetingTurn && ! filter_var(config('services.mida_meet.voice_writes', false), FILTER_VALIDATE_BOOL)
+            $this->channelTurn || ($this->meetingTurn && ! filter_var(config('services.mida_meet.voice_writes', false), FILTER_VALIDATE_BOOL))
                 ? [] : $this->tools->availableWriteTools($user),
             $memoryBlock,
             ! $this->meetingTurn,
@@ -1004,6 +1467,25 @@ class MidaChatService
                     .'Para executar uma ação faça primeiro a pré-visualização (dry_run=true); quem pede a confirmação em voz alta é o servidor.',
             ];
         }
+        // LF-1953 (André 23/11: «she sounds verbose») — the widget reads this answer aloud.
+        if ($this->voiceTurn && ! $this->meetingTurn) {
+            $messages[] = ['role' => 'system', 'content' => self::VOICE_TURN_NOTE];
+        }
+        if ($this->channelTurn) {
+            $messages[] = [
+                'role' => 'system',
+                'content' => 'Esta conversa chega por um canal de mensagens (chat externo), não pela plataforma. '
+                    .'Só pode consultar: não há ações nem navegação. Se pedirem uma ação, diga que a têm de fazer na plataforma. '
+                    .'Responda em texto simples e curto, sem ligações internas.',
+            ];
+            if ($this->channelName === 'phone') {
+                // LF-100390: the calls worker reads this answer aloud on a phone call.
+                $messages[] = [
+                    'role' => 'system',
+                    'content' => self::PHONE_CHANNEL_NOTE,
+                ];
+            }
+        }
         if ($omitted > 0) {
             $messages[] = [
                 'role' => 'system',
@@ -1016,8 +1498,32 @@ class MidaChatService
         if (! $emailMode && ($hint = MidaSystemPrompt::howToHint($userText)) !== null) {
             $merged[] = ['role' => 'system', 'content' => $hint];
         }
+        // LF-1942 — um pedido de SMS: dizer que não e acabar aí (ver impossibleRequestHint).
+        if (! $emailMode && ($hint = MidaSystemPrompt::impossibleRequestHint($userText)) !== null) {
+            $merged[] = ['role' => 'system', 'content' => $hint];
+        }
 
         return $merged;
+    }
+
+    /**
+     * Data rows a model answer lists: list lines plus markdown table rows, without each
+     * table's header and its |---| separator (a 3-of-5 table must not count as 5).
+     */
+    private static function listedItems(string $content): int
+    {
+        $items = 0;
+        $separators = 0;
+        foreach (preg_split('/\R/u', $content) as $line) {
+            $line = trim($line);
+            if (preg_match('/^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$/u', $line)) {
+                $separators++;
+            } elseif (preg_match('/^(\||[-*•]\s|\d+[.)]\s)/u', $line)) {
+                $items++;
+            }
+        }
+
+        return max(0, $items - $separators);
     }
 
     /** Model synthesis is indivisible; server-owned source rows remain separable. */
@@ -1025,15 +1531,26 @@ class MidaChatService
     {
         $fragments = [];
         $content = (string) ($final['content'] ?? '');
+        $rows = array_filter($sources, fn ($source) => ! ($source['deterministic'] ?? false) && ($source['display'] ?? '') !== ''
+            && (count($dependencies) > 1 || ! empty($source['tool_evidence'])));
+        // LF-1863 / LF-100962: when the model's answer already lists the rows
+        // (a markdown table, or one list line per row) the row lines stay
+        // stored, each erasable on its own, but are not shown under it. The
+        // answer is linked to every row's process and receipt, so withdrawing
+        // any of them hides the answer and the remaining rows show again
+        // (MidaFragmentStore::prepareMessages).
+        $listed = $rows !== [] && self::listedItems($content) >= count($rows);
         if ($content !== '') {
-            $fragments[] = ['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $content];
+            $fragments[] = ['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $content]
+                + ($listed ? ['kind' => 'answer'] : []);
         }
-        foreach ($sources as $source) {
+        foreach ($sources as $key => $source) {
             $display = ($source['deterministic'] ?? false) ? $source['content'] : ($source['display'] ?? '');
             // Receipt-backed rows can be independent even without a process.
             // Preserve them separately from the indivisible model synthesis.
             if ($display !== '' && (($source['deterministic'] ?? false) || count($dependencies) > 1 || ! empty($source['tool_evidence']))) {
-                $fragments[] = ['proposal_id' => $source['proposal_id'], 'tool_evidence' => $source['tool_evidence'] ?? [], 'content' => $display];
+                $fragments[] = ['proposal_id' => $source['proposal_id'], 'tool_evidence' => $source['tool_evidence'] ?? [], 'content' => $display]
+                    + ($listed && isset($rows[$key]) ? ['kind' => 'row'] : []);
             }
         }
 
@@ -1221,6 +1738,7 @@ class MidaChatService
                 $user,
                 $conversation->id,
                 $emit !== null,
+                $e instanceof MidaProviderException ? $e->errorCode : null,
             );
 
             if ($e instanceof MidaProviderException) {

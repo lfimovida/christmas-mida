@@ -117,9 +117,9 @@ export default function Create({ auth, users = [], canCreateProcesso = false, pa
     // Sub-blocks as JSX values (not inline components), so the inputs keep
     // their focus on every keystroke.
     const partnerBlock = (index, values, onChange, errorKey, onRemove) => (
-        <div key={index} className="rounded-xl border border-gray-200 p-4 sm:p-5 space-y-4">
+        <div key={index} className="rounded-lg border border-neutral-200 p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between gap-4">
-                <h4 className="font-bold text-gray-800">Sócio-gerente {index + 1}</h4>
+                <h4 className="font-bold text-neutral-800">Sócio-gerente {index + 1}</h4>
                 {onRemove && (
                     <button
                         type="button"
@@ -131,12 +131,12 @@ export default function Create({ auth, users = [], canCreateProcesso = false, pa
                 )}
             </div>
             <div>
-                <label htmlFor={`partner-${index}-name`} className="block text-sm font-bold text-gray-700 mb-2">Nome *</label>
+                <label htmlFor={`partner-${index}-name`} className="block text-sm font-bold text-neutral-700 mb-2">Nome *</label>
                 <TextInput id={`partner-${index}-name`} type="text" value={values.name} onChange={(e) => onChange("name", e.target.value)} className="w-full" required />
                 <InputError message={errorKey("name")} />
             </div>
             <div>
-                <label htmlFor={`partner-${index}-birth_date`} className="block text-sm font-bold text-gray-700 mb-2">Data de Nascimento *</label>
+                <label htmlFor={`partner-${index}-birth_date`} className="block text-sm font-bold text-neutral-700 mb-2">Data de Nascimento *</label>
                 <DateInput
                     id={`partner-${index}-birth_date`}
                     name={`partner_${index}_birth_date`}
@@ -150,12 +150,12 @@ export default function Create({ auth, users = [], canCreateProcesso = false, pa
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                    <label htmlFor={`partner-${index}-phone`} className="block text-sm font-bold text-gray-700 mb-2">Telefone *</label>
+                    <label htmlFor={`partner-${index}-phone`} className="block text-sm font-bold text-neutral-700 mb-2">Telefone *</label>
                     <TextInput id={`partner-${index}-phone`} type="text" value={values.phone} onChange={(e) => onChange("phone", e.target.value)} className="w-full" required />
                     <InputError message={errorKey("phone")} />
                 </div>
                 <div>
-                    <label htmlFor={`partner-${index}-email`} className="block text-sm font-bold text-gray-700 mb-2">Email * <span className="font-normal text-gray-500">(recebe o pedido de RGPD)</span></label>
+                    <label htmlFor={`partner-${index}-email`} className="block text-sm font-bold text-neutral-700 mb-2">Email * <span className="font-normal text-neutral-500">(recebe o pedido de RGPD)</span></label>
                     <TextInput id={`partner-${index}-email`} type="email" value={values.email} onChange={(e) => onChange("email", e.target.value)} className="w-full" required />
                     <InputError message={errorKey("email")} />
                 </div>
@@ -169,13 +169,13 @@ export default function Create({ auth, users = [], canCreateProcesso = false, pa
                 <h3 className="text-primary font-bold text-lg mb-4">Empresa</h3>
                 <div className="space-y-4">
                     <div>
-                        <label htmlFor="company_name" className="block text-sm font-bold text-gray-700 mb-2">Nome da Empresa *</label>
+                        <label htmlFor="company_name" className="block text-sm font-bold text-neutral-700 mb-2">Nome da Empresa *</label>
                         <TextInput id="company_name" type="text" value={data.company_name} onChange={(e) => setData("company_name", e.target.value)} className="w-full" required />
                         <InputError message={errors.company_name} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                            <label htmlFor="company_nif" className="block text-sm font-bold text-gray-700 mb-2">NIF da Empresa *</label>
+                            <label htmlFor="company_nif" className="block text-sm font-bold text-neutral-700 mb-2">NIF da Empresa *</label>
                             <TextInput
                                 id="company_nif"
                                 type="text"
@@ -189,7 +189,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false, pa
                             <InputError message={errors.company_nif} />
                         </div>
                         <div>
-                            <label htmlFor="company_email" className="block text-sm font-bold text-gray-700 mb-2">Email da Empresa *</label>
+                            <label htmlFor="company_email" className="block text-sm font-bold text-neutral-700 mb-2">Email da Empresa *</label>
                             <TextInput id="company_email" type="email" value={data.company_email} onChange={(e) => setData("company_email", e.target.value)} className="w-full" required />
                             <InputError message={errors.company_email} />
                         </div>
@@ -199,7 +199,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false, pa
 
             <div>
                 <h3 className="text-primary font-bold text-lg mb-1">Sócios-gerentes</h3>
-                <p className="text-sm text-gray-600 mb-4">
+                <p className="text-sm text-neutral-600 mb-4">
                     Quem assina o RGPD em nome da empresa. Cada sócio-gerente recebe o pedido no seu email, com os
                     dados da empresa; o RGPD do processo fica completo quando todos assinarem.
                 </p>
@@ -363,7 +363,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false, pa
                                 aria-label="Tipo de Financiamento"
                                 value={data.financing_type}
                                 onChange={(e) => changeFinancingType(e.target.value)}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
+                                className="w-full px-4 py-2 border border-neutral-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
                             >
                                 <option value="">— Selecionar —</option>
                                 {typeOptions.map((t) => (
@@ -372,7 +372,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false, pa
                             </select>
                             <InputError message={errors.financing_type} />
                             {isCompany && (
-                                <p className="mt-2 text-xs text-gray-600">
+                                <p className="mt-2 text-xs text-neutral-600">
                                     Crédito a empresa: preenche abaixo os dados da empresa e os sócios-gerentes.
                                     Cada sócio-gerente recebe o seu pedido de RGPD.
                                 </p>

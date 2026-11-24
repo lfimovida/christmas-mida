@@ -38,7 +38,7 @@ class EmailNotificationService
      * gets; every other recipient (copies by role, address or related user)
      * gets the email without them.
      */
-    public const CLIENT_ONLY_KEYS = ['consent_url'];
+    public const CLIENT_ONLY_KEYS = ['consent_url', 'contact_preferences_url'];
 
     /**
      * Send email notification for a given type
@@ -130,6 +130,28 @@ class EmailNotificationService
                 ));
             }
 
+            // LF-1773: an insurance client who answered «Não» to email does not
+            // get it. Only the client's own copy is held back, and the attempt
+            // is recorded so the policy page shows «não enviado».
+            if ($dynamicAddress !== null && \App\Services\Insurance\InsuranceClientEmailGate::blocks($typeKey, $relatedModel)) {
+                $recipients = array_values(array_filter(
+                    $recipients,
+                    fn ($recipient) => mb_strtolower(trim((string) ($recipient instanceof User ? $recipient->email : $recipient))) !== $dynamicAddress
+                ));
+                \App\Services\Insurance\InsuranceClientEmailGate::record(
+                    $typeKey,
+                    $relatedModel,
+                    $dynamicAddress,
+                    \App\Models\InsuranceClientEmailLog::STATUS_BLOCKED,
+                    \App\Models\InsuranceClientEmailLog::REASON_NO_EMAIL_CONSENT
+                );
+                Log::info("Email notification '{$typeKey}' held back: the insurance client did not authorise email");
+                if (empty($recipients)) {
+                    return false;
+                }
+                $dynamicAddress = null;
+            }
+
             if (empty($recipients)) {
                 Log::warning("No recipients found for email notification '{$typeKey}'");
                 return false;
@@ -176,6 +198,12 @@ class EmailNotificationService
                     $payload = array_diff_key($payload, array_flip(self::CLIENT_ONLY_KEYS));
                 }
 
+                // LF-100646: as cópias de um email de cliente vão sem o link
+                // pessoal dele; quem recebe continua o mesmo, só muda o conteúdo.
+                if (! $isDynamic && EmailNotificationType::isClientFacingKey($typeKey)) {
+                    $payload = self::withoutClientLinks($payload);
+                }
+
                 try {
                     if ($recipient instanceof User) {
                         // Send to User model (supports both email and in-app)
@@ -190,10 +218,14 @@ class EmailNotificationService
                         continue;
                     }
                     $delivered++;
+                    if ($isDynamic) {
+                        \App\Services\Insurance\InsuranceClientEmailGate::record($typeKey, $relatedModel, $address, \App\Models\InsuranceClientEmailLog::STATUS_SENT);
+                    }
                 } catch (\Exception $e) {
                     $failed++;
                     if ($isDynamic) {
                         $dynamicFailed = true;
+                        \App\Services\Insurance\InsuranceClientEmailGate::record($typeKey, $relatedModel, $address, \App\Models\InsuranceClientEmailLog::STATUS_FAILED);
                         // LF-1133: a falha para o CLIENTE deixa rasto no
                         // histórico do processo (endereço, tipo de email e
                         // mensagem do relay) — é o que a Gestora de Crédito vê
@@ -503,6 +535,33 @@ class EmailNotificationService
      *
      * @return array<int,string>
      */
+    public static function addressesClient(string $typeKey, ?Model $relatedModel, string $clientEmail): bool
+    {
+        // LF-100646 — o envio chega mesmo ao cliente? Quem diz à equipa «foi
+        // enviado ao novo endereço» pergunta isto, porque send() devolve true
+        // também quando só as cópias internas saíram.
+        try {
+            $setting = EmailNotificationType::where('key', $typeKey)->where('is_active', true)->first()?->setting;
+            if (! $setting || ! $setting->is_enabled) {
+                return false;
+            }
+            $client = mb_strtolower(trim($clientEmail));
+
+            foreach (self::getRecipients($setting->loadMissing('notificationType'), $relatedModel, $clientEmail) as $recipient) {
+                $address = $recipient instanceof User ? $recipient->email : (is_string($recipient) ? $recipient : null);
+                if ($address !== null && mb_strtolower(trim($address)) === $client) {
+                    return true;
+                }
+            }
+
+            return false;
+        } catch (\Throwable $e) {
+            Log::warning("Could not resolve recipients of '{$typeKey}': " . $e->getMessage());
+
+            return false;
+        }
+    }
+
     public static function recipientKeys(string $typeKey, ?Model $relatedModel = null, ?int $excludeUserId = null): array
     {
         try {
@@ -564,6 +623,32 @@ class EmailNotificationService
 
             return [];
         }
+    }
+
+    /**
+     * LF-100646 — o payload de uma cópia: tudo o que traga um link público do
+     * cliente (qualquer rota em /publico ou /marketing, que abrem só com o
+     * token) sai, seja qual for a chave, e client_link_removed diz aos
+     * templates para mostrarem a nota em vez do botão.
+     */
+    private static function withoutClientLinks(array $data): array
+    {
+        $removed = false;
+        $strip = function (array $values) use (&$strip, &$removed): array {
+            foreach ($values as $key => $value) {
+                if (is_array($value)) {
+                    $values[$key] = $strip($value);
+                } elseif (is_string($value) && preg_match('~https?://[^/\s]+/(publico|marketing)/~i', $value)) {
+                    $values[$key] = null;
+                    $removed = true;
+                }
+            }
+
+            return $values;
+        };
+        $data = $strip($data);
+
+        return $removed ? $data + ['client_link_removed' => true] : $data;
     }
 
     /**

@@ -319,12 +319,25 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])
         ->middleware('throttle:rgpd-withdrawal')
         ->name('public.rgpd.reject');
+    // LF-100642: o código de uso único que confirma a retirada.
+    Route::post('/rgpd/{token}/codigo-retirada', [\App\Http\Controllers\RgpdConsentController::class, 'sendWithdrawalCode'])
+        ->middleware('throttle:rgpd-withdrawal')
+        ->name('public.rgpd.withdrawal-code');
     // Change just the WhatsApp permission, after signing (LF-152). Art. 7(3):
     // withdrawing has to be as easy as giving, and the only withdrawal this page
     // offered cancelled the financing process along with it.
     Route::post('/rgpd/{token}/whatsapp', [\App\Http\Controllers\RgpdConsentController::class, 'updateWhatsAppConsent'])
         ->middleware('throttle:rgpd-whatsapp-consent')
         ->name('public.rgpd.whatsapp');
+
+    // RGPD de uma pessoa numa proposta de SEGURO (LF-1113 fase 1b) — o mesmo
+    // mecanismo, tabela e texto próprios. Com a flag desligada responde 404.
+    Route::get('/rgpd-seguro/{token}', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'show'])->name('public.insurance-rgpd.show');
+    Route::post('/rgpd-seguro/{token}/aceitar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'accept'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.accept');
+    Route::post('/rgpd-seguro/{token}/recusar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'reject'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.reject');
+    Route::post('/rgpd-seguro/{token}/retirar', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'withdraw'])->middleware('throttle:rgpd-withdrawal')->name('public.insurance-rgpd.withdraw');
+    // LF-1773 — the holder's «Como prefere ser contactado?» on the same page.
+    Route::post('/rgpd-seguro/{token}/contacto', [\App\Http\Controllers\InsuranceRgpdConsentController::class, 'updateContact'])->middleware('throttle:public-token-action')->name('public.insurance-rgpd.contact');
 
     // RGPD do proprietário num processo de imobiliário (LF-1166) — o mesmo
     // mecanismo do crédito, noutra tabela e com o âmbito da mediação.
@@ -335,6 +348,17 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::post('/rgpd-imobiliario/{token}/retirar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'withdraw'])
         ->middleware('throttle:rgpd-withdrawal')
         ->name('public.real-estate-rgpd.withdraw');
+    Route::post('/rgpd-imobiliario/{token}/codigo-retirada', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'sendWithdrawalCode'])
+        ->middleware('throttle:rgpd-withdrawal')
+        ->name('public.real-estate-rgpd.withdrawal-code');
+
+    // LF-1773: the insurance client confirms or changes whether we may
+    // contact them by email and by WhatsApp. 64-character token on the
+    // policyholder, no login; the same link can be used again.
+    Route::get('/contacto/{token}', [\App\Http\Controllers\ContactPreferencesController::class, 'show'])->name('public.contact-preferences.show');
+    Route::post('/contacto/{token}', [\App\Http\Controllers\ContactPreferencesController::class, 'update'])
+        ->middleware('throttle:public-token-action')
+        ->name('public.contact-preferences.update');
 
     // LF-1772 (fatia 2): o cliente autoriza (ou recusa / retira) que a Mida
     // grave as reuniões do seu registo e faça a ata. Token de 64 caracteres,
@@ -351,7 +375,7 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
     // acima: token de 64 caracteres, sem autenticação, sem sessão.
     Route::get('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'show'])->name('public.real-estate-listing-contract.show');
-    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->middleware('throttle:public-token-upload')->name('public.real-estate-listing-contract.upload');
+    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->middleware(['throttle:public-token-upload', 'throttle:public-real-estate-listing-contract'])->name('public.real-estate-listing-contract.upload');
     Route::get('/contrato-angariacao/{token}/documento', [\App\Http\Controllers\RealEstateListingContractController::class, 'document'])->name('public.real-estate-listing-contract.document');
 
     // O proprietário envia os documentos do imóvel pedidos (LF-100242, decisão
@@ -397,6 +421,9 @@ Route::group(['prefix' => 'publico', 'middleware' => [\App\Http\Middleware\NoRef
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
     Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view')
         ->where('documentId', '[0-9]{1,18}'); // LF-100471: id não numérico/enorme era um 500
+    // LF-1792 — o formulário que a gestora anexou a um pedido «Outros documentos».
+    Route::get('/docs/{token}/formulario/{requestId}', [\App\Http\Controllers\DocumentUploadController::class, 'downloadExtraTemplate'])->name('public.docs.extra-template')
+        ->where('requestId', '[0-9]{1,18}');
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->middleware('throttle:public-token-upload')->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->middleware('throttle:public-token-upload')->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->middleware('throttle:public-token-action')->name('public.docs.submit');
@@ -518,6 +545,12 @@ Route::middleware('auth')->group(function () {
         // own conversations inside the controller.
         Route::prefix('mida')->name('mida.')->group(function () {
             Route::post('/speech/token', [\App\Http\Controllers\MidaController::class, 'speechToken'])->middleware('authz:voiceForUser')->name('speech.token');
+            // LF-1919 — voz em tempo real (MIDA_VOICE_ENGINE=realtime; desligada dá 404):
+            // a sessão efémera do Azure e as ferramentas que o modelo pede a meio da conversa.
+            Route::post('/realtime/session', [\App\Http\Controllers\MidaController::class, 'realtimeSession'])->middleware(['authz:voiceForUser', 'throttle:mida-realtime'])->name('realtime.session');
+            Route::post('/realtime/tool', [\App\Http\Controllers\MidaController::class, 'realtimeTool'])->middleware(['authz:voiceForUser', 'throttle:mida-realtime'])->name('realtime.tool');
+            Route::post('/realtime/usage', [\App\Http\Controllers\MidaController::class, 'realtimeUsage'])->middleware(['authz:voiceForUser', 'throttle:mida-realtime-usage'])->name('realtime.usage');
+            Route::post('/realtime/report', [\App\Http\Controllers\MidaController::class, 'realtimeReport'])->middleware(['authz:voiceForUser', 'throttle:mida-realtime'])->name('realtime.report');
             // O único sítio onde a Mida fala primeiro: o resumo do dia,
             // no máximo 3 linhas, sempre no âmbito do papel de quem pergunta.
             Route::get('/digest', [\App\Http\Controllers\MidaDigestController::class, 'index'])->name('digest');
@@ -525,11 +558,30 @@ Route::middleware('auth')->group(function () {
             Route::post('/conversations', [\App\Http\Controllers\MidaController::class, 'store'])->name('conversations.store');
             Route::get('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'show'])->name('conversations.show');
             Route::post('/conversations/{id}/messages', [\App\Http\Controllers\MidaController::class, 'sendMessage'])->middleware('authz:ownedConversation')->name('conversations.messages');
+            // LF-101111 — the turns of a realtime voice session, saved like typed ones.
+            Route::post('/conversations/{id}/realtime-turns', [\App\Http\Controllers\MidaController::class, 'realtimeTurn'])->middleware(['authz:ownedConversation', 'authz:voiceForUser', 'throttle:mida-realtime-turns'])->name('conversations.realtime-turns');
             // Streaming twin of the line above (SSE: tool / delta / done / error).
             // Same session auth, same persistence — only the latency differs.
             Route::post('/conversations/{id}/messages/stream', [\App\Http\Controllers\MidaController::class, 'streamMessage'])->middleware('authz:ownedConversation')->name('conversations.messages.stream');
             Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->middleware('authz:ownedConversation')->name('conversations.title');
             Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->middleware('authz:ownedConversation')->name('conversations.destroy');
+            // LF-1661 — anexos (PDF/fotografias) no chat, atrás de MIDA_CHAT_UPLOADS_ENABLED.
+            // CitizenCardPrivacy: sem Debugbar nem Sentry (podem levar um CC), no-store.
+            Route::post('/conversations/{id}/attachments', [\App\Http\Controllers\MidaAttachmentController::class, 'store'])
+                ->middleware(['authz:ownedConversation', 'throttle:mida-attachments-upload', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('id')->name('attachments.store');
+            Route::get('/attachments/{attachment}/ficheiro', [\App\Http\Controllers\MidaAttachmentController::class, 'show'])
+                ->middleware(['authz:ownedAttachment', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('attachment')->name('attachments.show');
+            Route::post('/attachments/{attachment}/titular', [\App\Http\Controllers\MidaAttachmentController::class, 'linkCitizenCard'])
+                ->middleware(['authz:ownedAttachment', 'throttle:mida-attachments-link', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('attachment')->name('attachments.link-citizen-card');
+            // LF-1661 fatia B — a lista de processo/titular do seletor do CC. POST
+            // e não GET: a pesquisa (nome de um titular) vai no corpo, fora do URL
+            // que os logs de acesso e os breadcrumbs do GlitchTip guardam.
+            Route::post('/attachments/{attachment}/titulares', [\App\Http\Controllers\MidaAttachmentController::class, 'holders'])
+                ->middleware(['authz:ownedAttachment', 'throttle:mida-attachments-holders', \App\Http\Middleware\CitizenCardPrivacy::class])
+                ->whereNumber('attachment')->name('attachments.holders');
             // LF-1676 fase 1 — a corrida no browser da pessoa (a flag desligada dá 404).
             Route::post('/browser-runs/{run}/step', [\App\Http\Controllers\MidaBrowserController::class, 'step'])->middleware(['authz:ownedRun', 'throttle:mida-browser-step'])->name('browser.step');
             Route::post('/browser-runs/{run}/stop', [\App\Http\Controllers\MidaBrowserController::class, 'stop'])->middleware('authz:ownedRun')->name('browser.stop');
@@ -708,6 +760,14 @@ Route::middleware('auth')->group(function () {
     Route::get('/vales/{id}/descarregar', [VouchersController::class, 'download'])->name('vouchers.download');
 
     Route::get('/calendario', CalendarController::class)->name('calendar')->middleware('national-coordinator.blocked');
+    // LF-1712 (AG3, S1) — a agenda da própria pessoa, só leitura. 404 com a
+    // flag PLATFORM_V2_AGENDA_ENABLED desligada (no controlador). Email
+    // verificado, como as outras páginas da plataforma; a guarda de papel é a
+    // do /calendario (= calendario.ver no RouteCapabilities, que o
+    // CapabilityParityTest compara papel a papel). Revisão do Vitor 20/11.
+    Route::get('/agenda/entradas', [\App\Http\Controllers\AgendaEntryController::class, 'index'])
+        ->name('agenda.entries.index')
+        ->middleware(['verified', 'national-coordinator.blocked', 'throttle:agenda-entries']);
 
     // LF-1404 — histórico das simulações internas (seguros e crédito) do
     // próprio e da sua estrutura. Fora do insurance.access: um perfil só de
@@ -869,6 +929,20 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canManageDocsValidation,canEditProposal')
             ->whereNumber('requestId')
             ->name('process.docs.extra-requests.destroy');
+        // LF-1792 — o formulário (opcional) de um pedido: anexar/substituir,
+        // tirar, e descarregar (este com a regra dos documentos do processo).
+        Route::post('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'storeExtraDocRequestTemplate'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.store');
+        Route::delete('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'destroyExtraDocRequestTemplate'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.destroy');
+        Route::get('/{proposalId}/docs/pedidos-adicionais/{requestId}/formulario', [\App\Http\Controllers\ProcessManagementController::class, 'showExtraDocRequestTemplate'])
+            ->middleware('authz:canViewProposalDocuments')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.template.show');
         // LF-1460 — documentos do imóvel para a avaliação: pedir/reenviar,
         // lembrar o cliente, e o estado «Avaliação pedida em <data>».
         Route::post('/{proposalId}/imovel/pedido', [\App\Http\Controllers\ProcessManagementController::class, 'sendPropertyDocsRequest'])
@@ -1379,13 +1453,14 @@ Route::middleware('auth')->group(function () {
     // LF-100389 (fase 1) — conversa WhatsApp das equipas de Seguros e
     // Imobiliário. NÃO ENVIA NADA (grava «Simulação — não enviado»). Flag
     // WHATSAPP_TEAMS_ENABLED desligada = 404. O acesso é o da página do assunto
-    // (apólice / processo de imobiliário), verificado no controlador.
+    // (apólice / proposta de seguro / processo de imobiliário), verificado no
+    // controlador.
     Route::group(['prefix' => 'whatsapp-equipas/{subject}/{id}', 'middleware' => ['throttle:team-whatsapp', 'authz:resolveWritable']], function () {
-        Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
+        Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'proposta', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
         // Só fora de produção: uma mensagem «do cliente» para a demonstração.
-        Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
+        Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'proposta', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
         // LF-1772 (fatia 2): marcar uma reunião no registo e enviar o convite.
-        Route::post('/reunioes', [\App\Http\Controllers\TeamWhatsAppController::class, 'scheduleMeeting'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.meeting');
+        Route::post('/reunioes', [\App\Http\Controllers\TeamWhatsAppController::class, 'scheduleMeeting'])->whereIn('subject', ['apolice', 'proposta', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.meeting');
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {
@@ -1732,6 +1807,9 @@ Route::middleware('auth')->group(function () {
     Route::middleware('verified')->prefix('mida/financeiro')->group(function () {
         Route::get('/', [\App\Http\Controllers\MidaMeetingController::class, 'finance'])->name('mida-meetings.finance');
         Route::get('/estado', [\App\Http\Controllers\MidaMeetingController::class, 'financeState'])->name('mida-meetings.finance-state');
+        // LF-1922: authorised in the controller by MidaMeetingFinancePolicy::update (CEO/SuperAdmin, no Gate::before).
+        Route::post('/limite', [\App\Http\Controllers\MidaMeetingController::class, 'financeLimit'])
+            ->middleware('authz:update')->name('mida-meetings.finance-limit');
     });
 
     // LF-100512 — «Reuniões da Mida». Quem entra decide a MidaMeetingPolicy

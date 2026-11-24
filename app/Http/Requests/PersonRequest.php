@@ -39,7 +39,8 @@ class PersonRequest extends FormRequest
 
         $isForeignTaxpayer = $this->boolean('taxpayer_number_is_foreign');
 
-        $isPolicyHolderRoute = $this->routeIs('proposal.policyholder-post');
+        // LF-1694 — o passo «Tomador» da proposta 2.0 grava o mesmo tomador.
+        $isPolicyHolderRoute = $this->routeIs('proposal.policyholder-post', 'proposal.insurance.holder-post');
         $entityType = $isPolicyHolderRoute ? $this->input('entity_type', 'singular') : 'singular';
         $isCompany = $isPolicyHolderRoute && $entityType === 'company';
 
@@ -58,7 +59,11 @@ class PersonRequest extends FormRequest
             'name' => 'required|string|max:255',
             'taxpayer_number_is_foreign' => ['nullable', 'boolean'],
             'taxpayer_number' => $taxpayerRules,
-            'email' => 'required|string|email|max:255',
+            // LF-1113 — `filter` as well: the RFC rule alone accepts «x@exemplo»,
+            // the RGPD consent request cannot go out to it and nothing edits the
+            // email once the proposal is submitted. Only the insurance wizard uses
+            // this request; the credit wizard keeps its own rules.
+            'email' => 'required|string|email:rfc,filter|max:255',
             'phone_number' => ['required', 'regex:/^[0-9+\s-]{7,20}$/'],
             'address' => 'required|string|max:500',
             'zip_code' => 'required|string|max:20',
@@ -114,6 +119,16 @@ class PersonRequest extends FormRequest
         $isFirstInsuredAndTomador = $currentRoute === 'proposal.first-insured-person-post' && $tomadorIsFirstInsured;
         $policyHolderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
 
+        // LF-1773: the consultant records, on the policyholder's own step, the
+        // client's answer to receiving WhatsApp messages (required, nothing
+        // pre-selected). Email is not asked: it counts as authorised until the
+        // client answers (19/11). The policyholder's step is «Dados do
+        // tomador», or the first insured person's when the policyholder is
+        // that person. Off with INSURANCE_CONTACT_CONSENT_ENABLED.
+        if (($isPolicyHolderRoute || $isFirstInsuredAndTomador) && \App\Models\ClientContactConsent::insuranceEnabled()) {
+            $rules['contact_consent_whatsapp'] = ['required', 'boolean'];
+        }
+
         $requiresRelationship = $isHealthInsurance && $isInsuredPersonForm && !$isFirstInsuredAndTomador && !$policyHolderIsCompany;
 
         $rules['family_relationship_id'] = $requiresRelationship
@@ -130,7 +145,7 @@ class PersonRequest extends FormRequest
             $rules['health_issues'] = ['nullable', 'string', 'max:1000'];
         }
 
-        if ($this->routeIs('proposal.policyholder-post') || $this->routeIs('proposal.fourth-insured-person-post')){
+        if ($this->routeIs('proposal.policyholder-post', 'proposal.insurance.holder-post') || $this->routeIs('proposal.fourth-insured-person-post')){
             $rules['add_new_insured_person'] = 'nullable';
         } else if ($this->routeIs('proposal.second-insured-person-post')) {
 
@@ -166,7 +181,7 @@ class PersonRequest extends FormRequest
                 $step = session()->get('proposal')['current_route'] ?? null;
                 // A company policyholder has no CC (the page hides the step and
                 // the box); its files are dropped when the step is stored.
-                $isCompany = $this->routeIs('proposal.policyholder-post') && $this->input('entity_type') === 'company';
+                $isCompany = $this->routeIs('proposal.policyholder-post', 'proposal.insurance.holder-post') && $this->input('entity_type') === 'company';
                 if (! $isCompany && \App\Support\EmissionCitizenCard::needsReview(is_string($step) ? $step : null) && ! $this->boolean('cc_read_reviewed')) {
                     $validator->errors()->add('cc_read_reviewed', \App\Support\EmissionCitizenCard::REVIEW_MESSAGE);
                 }
@@ -191,12 +206,13 @@ class PersonRequest extends FormRequest
         };
 
         return [
+            'contact_consent_whatsapp.required' => 'Responde à pergunta do WhatsApp para continuar.',
             'name.required' => 'O nome é obrigatório.',
             'name.max' => 'O nome não pode ter mais de 255 caracteres.',
             'taxpayer_number.required' => 'O número de contribuinte é obrigatório.',
             'taxpayer_number.regex' => $this->boolean('taxpayer_number_is_foreign')
                 ? 'O NIF estrangeiro deve ser alfanumérico.'
-                : ($this->routeIs('proposal.policyholder-post') && $this->input('entity_type') === 'company'
+                : ($this->routeIs('proposal.policyholder-post', 'proposal.insurance.holder-post') && $this->input('entity_type') === 'company'
                     ? 'O NIF de empresa deve começar por 5, 6, 7, 8 ou 9 e ter 9 dígitos.'
                     : 'O NIF de pessoa singular deve começar por 1, 2 ou 3 e ter 9 dígitos.'),
             'entity_type.required' => 'Indique o tipo de tomador (Pessoa Singular ou Empresa).',

@@ -619,7 +619,7 @@ export default function AtRisk({
                                                 know have no record to open — plain text only. */}
                                             {p.policy_id ? (
                                                 <Link
-                                                    href={route("proposal.review-policy", { id: p.policy_id })}
+                                                    href={route("proposal.review-policy", { id: p.policy_id, tab: "recibos" })}
                                                     className="text-primary hover:underline"
                                                     title="Abrir apólice"
                                                 >

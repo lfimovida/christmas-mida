@@ -9,6 +9,7 @@ use App\Models\MarketingStudioGeneration;
 use App\Models\User;
 use App\Services\MarketingStudio\AzureOpenAIImageGenerator;
 use App\Services\MarketingStudio\Contracts\ImageGenerator;
+use App\Services\MarketingStudio\FallbackImageGenerator;
 use App\Services\MarketingStudio\MarketingStudioService;
 use App\Services\MarketingStudio\StudioPng;
 use App\Support\MarketingStudioAccess;
@@ -921,5 +922,284 @@ class MarketingStudioTest extends TestCase
         }
 
         $this->assertSame([self::png(), self::png()], $generator->generate('prompt', 2, '1024x1024'));
+    }
+
+    // ------------------------------------------------- LF-101136 segunda via
+
+    private function twoProviders(): void
+    {
+        config(['services.marketing_studio.image' => [
+            'endpoint' => 'https://studio.openai.azure.com/', 'api_key' => 'secret-key',
+            'deployment' => 'gpt-image-1-5', 'api_version' => '2025-04-01-preview', 'quality' => 'medium', 'timeout' => 60,
+        ]]);
+        config(['services.marketing_studio.image_fallback' => [
+            'endpoint' => 'https://backup.services.ai.azure.com/', 'api_key' => 'backup-key',
+            'deployment' => 'flux-2-pro', 'api_version' => '2025-04-01-preview', 'quality' => '', 'timeout' => 60, 'max_n' => 1,
+        ]]);
+    }
+
+    private function realGenerator(): ImageGenerator
+    {
+        // O setUp liga um falso; aqui quer-se o que o AppServiceProvider liga.
+        $this->app->forgetInstance(ImageGenerator::class);
+        $this->app->offsetUnset(ImageGenerator::class);
+        (new \App\Providers\AppServiceProvider($this->app))->register();
+
+        return $this->app->make(ImageGenerator::class);
+    }
+
+    public function test_lf101136_without_a_fallback_deployment_the_studio_binds_todays_generator(): void
+    {
+        $this->assertSame('', config('services.marketing_studio.image_fallback.deployment'), 'the default is no second provider');
+        $this->assertInstanceOf(AzureOpenAIImageGenerator::class, $this->realGenerator());
+
+        $this->twoProviders();
+        $this->assertInstanceOf(FallbackImageGenerator::class, $this->realGenerator());
+    }
+
+    public function test_lf101136_the_fallback_is_used_on_timeout_5xx_and_429(): void
+    {
+        $this->twoProviders();
+        $png = base64_encode(self::png());
+        $calls = 0;
+        Http::fake([
+            'studio.openai.azure.com/*' => function ($request) use (&$calls) {
+                return match (++$calls) {
+                    1 => Http::failedConnection('timed out')($request),
+                    2 => Http::response(['error' => ['code' => 'server_error']], 503),
+                    default => Http::response([], 429),
+                };
+            },
+            'backup.services.ai.azure.com/openai/deployments/flux-2-pro/images/generations*' => Http::response(['data' => [['b64_json' => $png]]]),
+        ]);
+        $generator = $this->realGenerator();
+
+        foreach (['timeout', '503', '429'] as $case) {
+            $this->assertSame([self::png()], $generator->generate('prompt', 2, '1024x1024'), $case);
+            $this->assertSame('flux-2-pro', $generator->lastModel(), $case);
+        }
+
+        // A segunda via: a sua chave, uma imagem por pedido, sem `quality`.
+        Http::assertSent(fn (HttpRequest $r) => str_contains($r->url(), 'backup.services.ai.azure.com')
+            && $r->header('api-key') === ['backup-key'] && $r['n'] === 1 && ! isset($r['quality']));
+        Http::assertSentCount(6);
+    }
+
+    public function test_lf101136_the_fallback_is_not_used_when_the_primary_answers_or_refuses(): void
+    {
+        $this->twoProviders();
+        $png = base64_encode(self::png());
+        Http::fake([
+            'studio.openai.azure.com/*' => Http::sequence()
+                ->push(['data' => [['b64_json' => $png], ['b64_json' => $png]]])
+                ->push(['error' => ['code' => 'content_policy_violation']], 400)
+                ->push(['error' => ['code' => 'invalid_request']], 400),
+            'backup.services.ai.azure.com/*' => Http::response(['data' => [['b64_json' => $png]]]),
+        ]);
+        $generator = $this->realGenerator();
+
+        $this->assertCount(2, $generator->generate('prompt', 2, '1024x1024'));
+        $this->assertSame('gpt-image-1-5', $generator->lastModel());
+
+        foreach ([AzureOpenAIImageGenerator::REFUSED_MESSAGE, AzureOpenAIImageGenerator::FAILED_MESSAGE] as $message) {
+            try {
+                $generator->generate('prompt', 1, '1024x1024');
+                $this->fail('expected '.$message);
+            } catch (RuntimeException $e) {
+                $this->assertSame($message, $e->getMessage());
+            }
+        }
+
+        Http::assertNotSent(fn (HttpRequest $r) => str_contains($r->url(), 'backup.services.ai.azure.com'));
+    }
+
+    public function test_lf101136_with_both_providers_down_the_fallback_message_reaches_the_screen(): void
+    {
+        $this->twoProviders();
+        Http::fake([
+            'studio.openai.azure.com/*' => Http::response([], 429),
+            'backup.services.ai.azure.com/*' => Http::response([], 503),
+        ]);
+
+        try {
+            $this->realGenerator()->generate('prompt', 1, '1024x1024');
+            $this->fail('expected a failure');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIImageGenerator::FAILED_MESSAGE, $e->getMessage());
+        }
+        Http::assertSentCount(2);
+    }
+
+    public function test_lf101136_a_request_drawn_by_the_fallback_records_the_fallback_model(): void
+    {
+        $this->twoProviders();
+        $png = base64_encode(self::png('1024x1024'));
+        Http::fake([
+            'studio.openai.azure.com/*' => Http::response(['error' => ['code' => 'server_error']], 500),
+            'backup.services.ai.azure.com/*' => Http::response(['data' => [['b64_json' => $png]]]),
+        ]);
+        $this->realGenerator();
+        $ceo = $this->person('CEO');
+
+        $id = $this->ask($ceo)->assertStatus(202)->json('id');
+
+        $row = MarketingStudioGeneration::findOrFail($id);
+        $this->assertSame('completed', $row->status);
+        $this->assertSame('flux-2-pro', $row->model);
+        $this->assertCount(1, $row->files);
+    }
+
+    public function test_lf101136_an_unconfigured_primary_goes_straight_to_the_fallback(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image.api_key' => '']);
+        Http::fake(['backup.services.ai.azure.com/*' => Http::response(['data' => [['b64_json' => base64_encode(self::png())]]])]);
+        $generator = $this->realGenerator();
+        $this->assertTrue($generator->available());
+        $this->assertSame('flux-2-pro', $generator->model(), 'the reservation names the model that will draw');
+        $ceo = $this->person('CEO');
+
+        $id = $this->ask($ceo)->assertStatus(202)->json('id');
+
+        $row = MarketingStudioGeneration::findOrFail($id);
+        $this->assertSame('completed', $row->status);
+        $this->assertSame('flux-2-pro', $row->model, 'reserved and recorded under the model that can draw');
+        Http::assertNotSent(fn (HttpRequest $r) => str_contains($r->url(), 'studio.openai.azure.com'));
+    }
+
+    public function test_lf101136_a_fallback_without_a_key_leaves_the_primary_error_and_calls_nothing_else(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image_fallback.api_key' => '']);
+        Http::fake([
+            'studio.openai.azure.com/*' => Http::response(['error' => ['code' => 'server_error']], 503),
+            'backup.services.ai.azure.com/*' => Http::response(['data' => [['b64_json' => base64_encode(self::png())]]]),
+        ]);
+
+        try {
+            $this->realGenerator()->generate('prompt', 1, '1024x1024');
+            $this->fail('expected a failure');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIImageGenerator::FAILED_MESSAGE, $e->getMessage());
+        }
+        Http::assertNotSent(fn (HttpRequest $r) => str_contains($r->url(), 'backup.services.ai.azure.com'));
+    }
+
+    public function test_lf101136_the_time_limit_covers_both_providers(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image.timeout' => 600, 'services.marketing_studio.image_fallback.timeout' => 400]);
+        Http::fake(['studio.openai.azure.com/*' => Http::response(['data' => [['b64_json' => base64_encode(self::png())]]])]);
+        $this->realGenerator();
+        $ceo = $this->person('CEO');
+
+        try {
+            set_time_limit(30);
+            $row = app(MarketingStudioService::class)->request($ceo, ['format' => 'post', 'prompt' => 'Com limite', 'variations' => 1]);
+            app(MarketingStudioService::class)->generate($row->id, $row->generation);
+            // 600 (primário) + 400 (segunda via) + 60
+            $this->assertSame(1060, (int) ini_get('max_execution_time'));
+        } finally {
+            set_time_limit(0);
+        }
+    }
+
+    // ------------------------------------------------- LF-101156 segunda via: custo, aviso, .env.example
+
+    public function test_lf101156_a_request_drawn_by_the_fallback_costs_the_fallback_price(): void
+    {
+        $png = base64_encode(self::png('1024x1024'));
+        foreach ([[0.5, 0.5], [0, 0.25]] as [$configured, $expected]) {
+            $this->twoProviders();
+            config(['services.marketing_studio.image_fallback.cost_per_image_eur' => $configured]);
+            Http::fake([
+                'studio.openai.azure.com/*' => Http::response(['error' => ['code' => 'server_error']], 503),
+                'backup.services.ai.azure.com/*' => Http::response(['data' => [['b64_json' => $png]]]),
+            ]);
+            $this->realGenerator();
+
+            $id = $this->ask($this->person('CEO'))->assertStatus(202)->json('id');
+
+            $row = MarketingStudioGeneration::findOrFail($id);
+            $this->assertSame('completed', $row->status);
+            $this->assertSame('flux-2-pro', $row->model);
+            // configurado = esse; vazio = o mais caro da tabela (high/portrait 0,25), nunca o medium do primário (0,042).
+            $this->assertEqualsWithDelta($expected, (float) $row->estimated_cost_eur, 1e-9, "fallback price {$configured}");
+        }
+    }
+
+    public function test_lf101156_a_request_drawn_by_the_primary_keeps_todays_price(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image_fallback.cost_per_image_eur' => 0.5]);
+        Http::fake(['studio.openai.azure.com/*' => Http::response(['data' => [['b64_json' => base64_encode(self::png('1024x1024'))]]])]);
+        $this->realGenerator();
+
+        $id = $this->ask($this->person('CEO'))->assertStatus(202)->json('id');
+
+        $row = MarketingStudioGeneration::findOrFail($id);
+        $this->assertSame('gpt-image-1-5', $row->model);
+        $this->assertEqualsWithDelta(0.042, (float) $row->estimated_cost_eur, 1e-9, 'medium/square, as today');
+    }
+
+    public function test_lf101156_the_ceiling_reserves_the_dearer_provider_until_it_is_known_which_draws(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image_fallback.cost_per_image_eur' => 0.5]);
+        $studio = fn () => app(MarketingStudioService::class);
+
+        $this->realGenerator();
+        $this->assertEqualsWithDelta(1.0, $studio()->reservedCost('post', 2), 1e-9, 'max(2×0,042, 2×0,5)');
+
+        config(['services.marketing_studio.image_fallback.cost_per_image_eur' => 0.01]);
+        $this->assertEqualsWithDelta(0.084, $studio()->reservedCost('post', 2), 1e-9, 'a cheaper fallback never lowers the reservation');
+
+        config(['services.marketing_studio.image.api_key' => '', 'services.marketing_studio.image_fallback.cost_per_image_eur' => 0.5]);
+        $this->realGenerator();
+        $this->assertEqualsWithDelta(1.0, $studio()->reservedCost('post', 2), 1e-9, 'only the fallback can draw: its price');
+
+        // Sem segunda via: o de sempre.
+        config(['services.marketing_studio.image_fallback.deployment' => '', 'services.marketing_studio.image.api_key' => 'secret-key']);
+        $this->realGenerator();
+        $this->assertEqualsWithDelta(0.084, $studio()->reservedCost('post', 2), 1e-9);
+
+        // E o teto recusa o que só cabia com o preço do primário.
+        config(['services.marketing_studio.image_fallback.deployment' => 'flux-2-pro']);
+        $this->realGenerator();
+        $this->setting(MarketingStudioAccess::BUDGET_KEY, '0.10', 'string');
+        $this->ask($this->person('CEO'), ['variations' => 2])->assertStatus(422)->assertJsonPath('errors.studio.0', MarketingStudioService::BUDGET_MESSAGE);
+        $this->assertSame(0, MarketingStudioGeneration::count());
+    }
+
+    public function test_lf101156_a_half_configured_fallback_is_logged_by_name_never_by_value(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image_fallback.api_key' => '', 'services.marketing_studio.image_fallback.endpoint' => '']);
+        Http::fake(['studio.openai.azure.com/*' => Http::response(['error' => ['code' => 'server_error']], 503)]);
+        \Illuminate\Support\Facades\Log::spy();
+
+        try {
+            $this->realGenerator()->generate('prompt', 1, '1024x1024');
+            $this->fail('expected the primary failure');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIImageGenerator::FAILED_MESSAGE, $e->getMessage(), 'the same error as before');
+        }
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->withArgs(function (string $message, array $context): bool {
+            return str_contains($message, 'fallback is not fully configured')
+                && $context['missing'] === ['services.marketing_studio.image_fallback.endpoint', 'services.marketing_studio.image_fallback.api_key']
+                && ! str_contains(json_encode($context), 'secret-key');
+        })->once();
+    }
+
+    public function test_lf101156_env_example_lists_every_fallback_variable(): void
+    {
+        preg_match_all('/MARKETING_STUDIO_IMAGE_FALLBACK_[A-Z_]+/', file_get_contents(config_path('services.php')), $m);
+        $keys = array_values(array_unique($m[0]));
+        $this->assertCount(8, $keys, 'premise: the 7 of LF-101136 + the cost of LF-101156');
+        $example = file_get_contents(base_path('.env.example'));
+        foreach ($keys as $key) {
+            $this->assertMatchesRegularExpression('/^#?\s*'.$key.'=/m', $example, $key.' missing from .env.example');
+        }
     }
 }

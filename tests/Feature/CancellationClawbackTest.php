@@ -6,6 +6,8 @@ use App\Models\BusinessSector;
 use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\CommissionPolicy;
+use App\Models\CommissionSetting;
+use App\Models\CommissionSettingAudit;
 use App\Models\CommissionStatus;
 use App\Models\InsuranceType;
 use App\Models\Policy;
@@ -475,5 +477,116 @@ class CancellationClawbackTest extends TestCase
         $commission = Commission::where('user_id', $consultant->id)->where('month', 4)->where('year', 2026)->first();
         $this->assertEqualsWithDelta(40.00, (float) $commission->cancellation_debt_deducted, 0.01);
         $this->assertEqualsWithDelta($preDebtNet - 40.00, (float) $commission->net_amount, 0.01);
+    }
+
+    // -------------------------------------------------------
+    // LF-100928 (audit round 5) — months paid read from receipts, and the
+    // refund rate of the hierarchy. Each test failed with its mutant applied.
+    // -------------------------------------------------------
+
+    private function paidReceipt(Policy $policy, ?string $from, ?string $to, float $premium = 100.0): void
+    {
+        PolicyPayment::create([
+            'policy_id' => $policy->id,
+            'receipt_number' => 'R' . $policy->id . '-' . fake()->unique()->numberBetween(1000, 99999),
+            'payment_status' => 'paid',
+            'premium_total' => $premium,
+            'premium_commercial' => $premium,
+            'period_from' => $from,
+            'period_to' => $to,
+            'payment_date' => $from ?? '2025-05-01',
+        ]);
+    }
+
+    private function receiptPolicy(): Policy
+    {
+        $owner = $this->makeUser('Consultant');
+        $type = InsuranceType::firstWhere('slug', 'home-life') ?? $this->makeInsuranceType();
+
+        return $this->makeCancelledPolicy($owner, $type, '2025-05-01', '2026-03-30', 4, 2026, 1200.0, 0);
+    }
+
+    /** R1: more than a year of receipts still counts 12 months (nothing negative to claw back). */
+    public function test_receipts_beyond_a_year_count_twelve_months(): void
+    {
+        $policy = $this->receiptPolicy();
+        for ($i = 0; $i < 13; $i++) {
+            $from = \Carbon\Carbon::parse('2025-05-01')->addMonthsNoOverflow($i);
+            $this->paidReceipt($policy, $from->toDateString(), $from->copy()->addMonthNoOverflow()->subDay()->toDateString());
+        }
+
+        $this->assertSame(12, BaseCommissionCalculator::monthsPaidFromReceipts($policy->fresh()));
+    }
+
+    /** R2/R3: a receipt counts the months its period covers: an annual one is 12, a quarterly one (89 days) is 3. */
+    public function test_a_receipt_counts_the_months_its_period_covers(): void
+    {
+        $annual = $this->receiptPolicy();
+        $this->paidReceipt($annual, '2025-05-01', '2026-04-30', 1200.0);
+        $this->assertSame(12, BaseCommissionCalculator::monthsPaidFromReceipts($annual->fresh()));
+
+        $quarterly = $this->receiptPolicy();
+        $this->paidReceipt($quarterly, '2025-05-01', '2025-07-29', 300.0);
+        $this->assertSame(3, BaseCommissionCalculator::monthsPaidFromReceipts($quarterly->fresh()));
+    }
+
+    /** R4: a paid receipt without a period still counts as one month. */
+    public function test_a_paid_receipt_without_period_counts_one_month(): void
+    {
+        $policy = $this->receiptPolicy();
+        $this->paidReceipt($policy, '2025-05-01', '2025-05-31');
+        $this->paidReceipt($policy, null, null);
+
+        $this->assertSame(2, BaseCommissionCalculator::monthsPaidFromReceipts($policy->fresh()));
+    }
+
+    /** R7: a zero-premium "paid" receipt is not a month the client paid. */
+    public function test_a_zero_premium_receipt_is_not_a_paid_month(): void
+    {
+        $policy = $this->receiptPolicy();
+        $this->paidReceipt($policy, '2025-05-01', '2025-05-31');
+        $this->paidReceipt($policy, '2025-06-01', '2025-06-30');
+        $this->paidReceipt($policy, '2025-07-01', '2025-07-31', 0.0);
+
+        $this->assertSame(2, BaseCommissionCalculator::monthsPaidFromReceipts($policy->fresh()));
+    }
+
+    /**
+     * H3: the hierarchy refunds at the rate in force when the policy was SOLD.
+     * The director's global rate went 6 % → 8 % on 01/12/2025, after the sale
+     * (01/05/2025): the April 2026 clawback is 2/12 of 6 % of 1200 = 12 €, not 16 €.
+     */
+    public function test_hierarchy_refunds_at_the_rate_in_force_at_sale(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $director = $this->makeUser('JuniorDistrictDirector');
+        $consultant->supervisor_id = $director->id;
+        $consultant->save();
+
+        $type = $this->makeInsuranceType();
+        $this->makeCancelledPolicy($consultant, $type, '2025-05-01', '2026-03-30', 4, 2026, 1200.0, 10);
+
+        $rate = fn (string $key, string $value) => CommissionSetting::updateOrCreate(
+            ['category' => 'global', 'role' => 'JuniorDistrictDirector', 'user_id' => null,
+                'insurance_type_slug' => 'home-life', 'setting_key' => $key],
+            ['setting_value' => $value],
+        );
+        $base = $rate('base_commission', '0.08');
+        $rate('complementary_commission', '0');
+        CommissionSettingAudit::create([
+            'commission_setting_id' => $base->id, 'old_value' => '0.06', 'new_value' => '0.08',
+            'changed_by' => $director->id, 'change_reason' => 'test', 'created_at' => '2025-12-01 10:00:00',
+        ]);
+        $this->assertSame(1, CommissionSetting::where('category', 'global')->where('role', 'JuniorDistrictDirector')
+            ->whereNull('user_id')->where('insurance_type_slug', 'home-life')->where('setting_key', 'base_commission')->count());
+
+        $directorSummary = (new JuniorDistrictDirectorCommission($director, 4, 2026))->calculate();
+
+        $this->assertEqualsWithDelta(
+            12.00,
+            $directorSummary->getTeam()->commission_refund,
+            0.01,
+            'The clawback must use the rate paid at sale, not the rate of the cancellation month'
+        );
     }
 }

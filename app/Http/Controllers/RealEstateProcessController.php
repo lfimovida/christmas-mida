@@ -96,6 +96,82 @@ class RealEstateProcessController extends Controller
     }
 
     /**
+     * LF-1833 — o imóvel pode ser ligado a um processo novo por quem está
+     * autenticado (a regra de store: attachableHousesQuery), para a Mida
+     * recusar antes de pré-visualizar e sem descrever o imóvel.
+     */
+    public function canAttachHouse(int $houseId): bool
+    {
+        return $this->attachableHousesQuery()->whereKey($houseId)->exists();
+    }
+
+    /**
+     * LF-1832 — quem pode pedir os documentos do imóvel ao proprietário (a
+     * regra de requestPropertyDocuments: canEdit 'property_documents'), para a
+     * Mida recusar antes de pré-visualizar. O chamador já verificou canOpen()
+     * e visibleTo().
+     */
+    public function canRequestPropertyDocuments(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'property_documents');
+    }
+
+    /**
+     * LF-1831 — quem pode enviar o pedido RGPD neste processo (a regra de
+     * sendRgpd: canEdit 'rgpd'), para a Mida recusar antes de pré-visualizar.
+     * O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canSendRgpd(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'rgpd');
+    }
+
+    /**
+     * LF-1836 — quem pode disparar o lembrete ao proprietário neste processo
+     * (a regra de sendReminderNow: canEdit 'reminders'), para a Mida recusar
+     * antes de pré-visualizar. O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canSendOwnerReminder(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'reminders');
+    }
+
+    /**
+     * LF-1839 — quem pode mudar a prioridade / a pendência neste processo (a
+     * regra de updatePriority / updatePendingSide: canEdit), para a Mida
+     * recusar antes de pré-visualizar. O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canSetPriority(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'priority');
+    }
+
+    public function canSetPendingSide(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'pending_side');
+    }
+
+    /**
+     * LF-1830 — quem pode registar uma proposta de compra neste processo (a
+     * regra de storeOffer: canEdit 'offers'), para a Mida recusar antes de
+     * pré-visualizar. O chamador já verificou canOpen() e visibleTo().
+     */
+    public function canManageOffers(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'offers');
+    }
+
+    /**
+     * LF-1828 — quem pode pôr uma nota no processo (a regra do botão e de
+     * addNote), para a Mida recusar antes de pré-visualizar. O chamador já
+     * verificou canOpen() e visibleTo().
+     */
+    public function canAddNote(RealEstateProcess $process): bool
+    {
+        return $this->canEdit($process, 'add_note');
+    }
+
+    /**
      * LF-100389 — who may write in the process's team WhatsApp conversation:
      * whoever may add a note to it (the same rule, so the two never diverge).
      * The caller has already checked canOpen() and visibleTo().
@@ -1301,13 +1377,45 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $emailChanged = ($validated['owner_email'] ?? null) !== $process->owner_email;
-        $process->fill($validated)->save();
+        [$linksChanged, $previousEmail, $process, $consent] = DB::transaction(function () use ($id, $validated) {
+            RealEstateProcess::whereKey($id)->lockForUpdate()->firstOrFail();
+            $process = $this->findVisible($id);
+            if (! $this->canEdit($process, 'owner')) {
+                abort(403);
+            }
+            $previousEmail = $process->owner_email;
+            $normaliseEmail = fn (?string $email) => mb_strtolower(trim((string) $email));
+            $rotate = $normaliseEmail($validated['owner_email'] ?? null) !== $normaliseEmail($previousEmail);
+            $process->fill($validated)->save();
+            $consent = null;
+            if ($rotate) {
+                RealEstateRgpdConsent::supersedePendingFor($process);
+                $consent = $process->rotateOwnerLinks($previousEmail);
+            }
+
+            return [$rotate, $previousEmail, $process, $consent];
+        });
 
         // Email novo com pedido RGPD pendente: o link antigo deixa de contar e
         // o consultor reenvia de propósito (como no crédito, superseded_at).
-        if ($emailChanged) {
-            RealEstateRgpdConsent::supersedePendingFor($process);
+        if ($linksChanged) {
+            // The email and every revocation are committed before a notice can leave.
+            $reissue = match (true) {
+                ! $consent => null,
+                blank($process->owner_email) => 'no_address',
+                default => match ($consent->sendLinkReissuedEmail($process->owner_email)) {
+                    true => 'sent', false => 'failed', null => null,
+                },
+            };
+            $sentNote = $reissue === 'sent' ? ' O novo link para consultar ou retirar o consentimento foi enviado para o novo endereço.' : '';
+
+            return match (true) {
+                $reissue === 'failed' => redirect()->back()->with('warning', 'Dados do proprietário guardados e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o proprietário não tem esse link até ao próximo email do processo. Verifique as Definições de Email e avise o proprietário.'),
+                $reissue === 'no_address' => redirect()->back()->with('warning', 'Dados do proprietário guardados e links anteriores desativados. O processo ficou sem email do proprietário, por isso o novo link de retirada do RGPD não foi enviado. Preencha o email: o link segue quando o guardar.'),
+                blank($process->owner_email) => redirect()->back()->with('success', 'Dados do proprietário guardados. Como o email foi removido, os links enviados para o endereço anterior deixaram de funcionar. Preencha o email do proprietário antes de reenviar pedidos.'),
+                blank($previousEmail) => redirect()->back()->with('success', 'Dados do proprietário guardados.' . $sentNote),
+                default => redirect()->back()->with('success', 'Dados do proprietário guardados. Como o email mudou, os links enviados para o endereço anterior deixaram de funcionar. Se houver pedidos em curso, reenvie-os a partir do processo.' . $sentNote),
+            };
         }
 
         return redirect()->back()->with('success', 'Dados do proprietário guardados.');
@@ -4294,7 +4402,7 @@ class RealEstateProcessController extends Controller
             $choice->sent_at
                 ? 'Propostas enviadas ao proprietário (' . $offers->count() . ').'
                     . ($moved ? ' O processo avançou para «' . end($moved) . '».' : '')
-                : 'O pedido foi criado mas o email não saiu. Confirma o email do proprietário e tenta de novo.'
+                : 'O email não saiu, por isso nada mudou para o proprietário (a lista que ele já tinha continua válida). Confirma o email do proprietário e o tipo «Imobiliário — Escolha de Proposta pelo Proprietário» nas Definições de Email e tenta de novo.'
         );
     }
 

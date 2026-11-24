@@ -8,6 +8,7 @@ use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\RealEstateProcess;
 use App\Models\User;
+use App\Services\TeamWhatsApp\Conversation;
 use App\Services\TeamWhatsApp\TeamWhatsApp;
 use Illuminate\Console\Command;
 
@@ -148,17 +149,24 @@ class WhatsAppTeamsDemoSeed extends Command
         ]);
 
         $policyPhone = $proposalId ? self::POLICY_PHONE : null;
-        TeamWhatsApp::recordOutbound($user, 'seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, $policyPhone,
+        // LF-100389 phase 2: with a proposal, the policy's conversation is the
+        // proposal's (shown on both pages).
+        $insurance = Conversation::forPolicy($policy);
+        TeamWhatsApp::recordOutbound($user, $insurance, $policyPhone,
             'Bom dia! O recibo da sua apólice vence na próxima semana. Quer que lhe envie a referência Multibanco?');
-        TeamWhatsApp::recordSimulatedInbound('seguros', TeamWhatsApp::SUBJECT_POLICY, (int) $policy->id, $policyPhone,
+        TeamWhatsApp::recordSimulatedInbound($insurance, $policyPhone,
             'Bom dia, sim por favor. Obrigado!');
 
-        TeamWhatsApp::recordOutbound($user, 'imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, self::OWNER_PHONE,
+        $realEstate = Conversation::forRealEstate($process);
+        TeamWhatsApp::recordOutbound($user, $realEstate, self::OWNER_PHONE,
             'Olá! Podemos marcar a visita ao seu apartamento para quinta-feira às 15h?');
-        TeamWhatsApp::recordSimulatedInbound('imobiliario', TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id, self::OWNER_PHONE,
+        TeamWhatsApp::recordSimulatedInbound($realEstate, self::OWNER_PHONE,
             'Quinta às 15h está ótimo.');
 
         $this->info('Apólice fictícia: ' . route('proposal.review-policy', ['id' => $policy->id]));
+        if ($proposalId) {
+            $this->info('Proposta fictícia: ' . route('proposal.review-insurance-specific', ['id' => $proposalId]));
+        }
         $this->info('Processo fictício: ' . route('real-estate.process.detail', ['id' => $process->id]));
 
         return self::SUCCESS;

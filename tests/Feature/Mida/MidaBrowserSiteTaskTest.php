@@ -4,6 +4,7 @@ namespace Tests\Feature\Mida;
 
 use App\Models\GeneralSetting;
 use App\Models\MidaConversation;
+use App\Models\MidaMessage;
 use App\Models\User;
 use App\Services\Mida\Browser\MidaBrowser;
 use App\Services\Mida\Contracts\MidaProvider;
@@ -391,5 +392,33 @@ class MidaBrowserSiteTaskTest extends TestCase
         $this->assertSame('https://www.realvidaseguros.pt/', $nav['start_url']);
         $this->assertStringStartsWith('A abrir o site www.realvidaseguros.pt', $response->json('message.content'));
         $this->assertNotNull(app(MidaBrowser::class)->find($nav['run_id'], $this->ceo));
+    }
+
+    /**
+     * LF-100712 × LF-1676 (F5, revisão 17/11 do #980): a ida a um site público
+     * fica marcada como feita com o site, sem args_hash nem o texto do pedido, e
+     * o histórico do turno seguinte guarda «A abrir o site …» em vez de «a página
+     * pedida».
+     */
+    public function test_a_site_task_is_marked_done_with_its_site_and_without_the_request(): void
+    {
+        $this->model->queue = [[MidaBrowser::SITE_TOOL, ['request' => 'documentos do Real Habitação']]];
+        $first = $this->actingAs($this->ceo)->postJson("/web-api/mida/conversations/{$this->conversation->id}/messages", [
+            'message' => 'Descarrega os documentos do Real Habitação da Real Vida',
+        ])->assertOk();
+
+        $done = MidaMessage::findOrFail($first->json('message.id'))->tool_calls['action_done'] ?? null;
+        $this->assertSame(['tool' => MidaBrowser::SITE_TOOL, 'target' => 'browser:site', 'label' => 'o site www.realvidaseguros.pt', 'confirmation' => false], $done);
+
+        $this->model->seen = [];
+        $this->actingAs($this->ceo)->postJson("/web-api/mida/conversations/{$this->conversation->id}/messages", [
+            'message' => 'Obrigado',
+        ])->assertOk();
+
+        $history = collect($this->model->seen[0])->where('role', 'assistant')->pluck('content')->implode("
+");
+        $this->assertStringContainsString('[Ação concluída num pedido anterior: abri o site www.realvidaseguros.pt.', $history);
+        $this->assertStringContainsString('A abrir o site www.realvidaseguros.pt', $history);
+        $this->assertStringNotContainsString('a página pedida', $history);
     }
 }

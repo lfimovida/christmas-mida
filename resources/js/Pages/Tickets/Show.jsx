@@ -2,7 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import InputError from "@/Components/InputError";
 import PrimaryButton from "@/Components/PrimaryButton";
 import TicketStatusBadge from "@/Components/Tickets/TicketStatusBadge";
-import MidaTicketSuggestion from "@/Components/Tickets/MidaTicketSuggestion";
+import TicketResponseCard from "@/Components/Tickets/TicketResponseCard";
 import { toastFlash } from "@/Components/toast";
 import { formatTicketDate, formatTicketFileSize } from "@/lib/tickets";
 import { Head, Link, router, useForm } from "@inertiajs/react";
@@ -26,7 +26,7 @@ const markdownComponents = {
 
 // LF-100391 — um ticket: a descrição, a conversa e, para quem gere os
 // tickets, o estado, a atribuição e o contexto recolhido na abertura.
-export default function TicketShow({ auth, ticket, comments = [], canManage = false, statuses = {}, managers = [], midaDraftsEnabled = false, midaSuggestion = null, midaAutomation = null, midaPending = false }) {
+export default function TicketShow({ auth, ticket, comments = [], canManage = false, statuses = {}, managers = [], midaAutomation = null, midaPending = false }) {
     const reply = useForm({ body: "" });
     const [feedbackErrors, setFeedbackErrors] = useState({});
     const [feedbackProcessing, setFeedbackProcessing] = useState(false);
@@ -80,8 +80,22 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
     };
 
     const canReply = canManage || !ticket.is_closed;
-    const automationState = ["queued", "answered", "escalated", "invalidated"].includes(midaAutomation?.state) ? midaAutomation.state : null;
-    const automationLabel = { queued: "Análise MIDA pendente", answered: "Resposta MIDA", escalated: "Suporte humano necessário", invalidated: "Análise MIDA invalidada" }[automationState];
+    // The author's verdict on the latest MIDA answer, for the managers' «Resposta» card.
+    const authorFeedback = [...comments].reverse().find((c) => c.is_mida && c.feedback)?.feedback ?? null;
+    // «Fechar ticket» / «Atribuir a mim»: the same PATCH as «Gerir»; one request per click,
+    // even when two clicks land in the same tick.
+    const [quickBusy, setQuickBusy] = useState(false);
+    const quickPending = useRef(false);
+    const quickManage = (data) => {
+        if (quickPending.current) return;
+        quickPending.current = true;
+        setQuickBusy(true);
+        router.patch(route("admin.tickets.update", ticket.id), data, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Ticket atualizado."),
+            onFinish: () => { quickPending.current = false; setQuickBusy(false); },
+        });
+    };
     const fieldClass = "w-full rounded-lg border-neutral-200 focus:border-accent focus:ring-accent text-sm";
 
     return (
@@ -130,7 +144,6 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                     )}
                                 </section>
 
-                                {canManage && midaDraftsEnabled && <MidaTicketSuggestion key={`${auth.user.id}:${ticket.id}`} ticket={ticket} suggestion={midaSuggestion} />}
 
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Conversa">
                                     <h2 className="text-sm font-bold uppercase text-neutral-600 mb-4">Conversa</h2>
@@ -141,11 +154,11 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                     ) : (
                                         <ol className="space-y-4">
                                             {comments.map((c) => (
-                                                <li key={c.id} className={`rounded-lg p-3 ${c.is_author ? "bg-neutral-50" : "bg-amber-50"}`}>
+                                                <li key={c.id} className={`rounded-lg p-3 ${c.is_author ? "bg-neutral-50" : c.is_mida ? "bg-surface-accent-subtle border border-line-subtle" : "bg-amber-50"}`}>
                                                     <p className="text-xs text-neutral-600 mb-1">
                                                         <span className="font-semibold text-neutral-800">{c.is_mida ? "MIDA" : (c.author_name || "—")}</span>
                                                         {" · "}{formatTicketDate(c.created_at)}
-                                                        {c.is_mida && <span className="ml-2 rounded-lg bg-blue-100 px-1.5 py-0.5 text-xs font-semibold text-blue-800">Assistência automática MIDA</span>}
+                                                        {c.is_mida && <span className="ml-2 rounded-lg bg-surface-accent-muted px-1.5 py-0.5 text-xs font-semibold text-fg-primary">Assistência automática MIDA</span>}
                                                     </p>
                                                     {c.status_to && (
                                                         <p className="text-sm text-neutral-800 italic">
@@ -157,6 +170,11 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                                     </div>}
                                                     {["partial", "none"].includes(c.manual_coverage) && <p className="mt-2 text-sm"><span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-900">{c.manual_coverage === "partial" ? "Parte desta resposta não vem do manual; baseia-se no conhecimento geral." : "Esta resposta não vem do manual; baseia-se no conhecimento geral."}</span></p>}
                                                     {c.sources?.length > 0 && <p className="mt-2 text-sm text-neutral-600">Fontes consultadas: {c.sources.map((source, index) => <span key={`${source.url}-${index}`}>{index > 0 && ", "}<Link href={source.url} className="font-semibold text-accent hover:underline">Manual — {source.title}</Link></span>)}</p>}
+                                                    {canManage && c.is_mida && ["resolved", "unresolved"].includes(c.feedback) && (
+                                                        <p className={`mt-2 text-sm font-semibold ${c.feedback === "resolved" ? "text-fg-positive" : "text-fg-caution"}`}>
+                                                            {c.feedback === "resolved" ? "Autor: Resolvido" : "Autor: Não resolvido"}
+                                                        </p>
+                                                    )}
                                                     {c.can_feedback && <div className="mt-3 space-y-2">
                                                         <p className="text-sm font-semibold text-neutral-800">Esta resposta resolveu o problema?</p>
                                                         <div className="flex flex-wrap gap-2">
@@ -199,15 +217,16 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
 
                             {canManage && (
                                 <aside className="space-y-6">
-                                    {automationState && (
-                                        <section className={`rounded-lg shadow-sm p-5 space-y-2 ${automationState === "escalated" ? "bg-amber-50" : "bg-white"}`} aria-label="Estado da análise automática MIDA">
-                                            <div className="flex items-start justify-between gap-2">
-                                                <h2 className="text-sm font-bold uppercase text-neutral-600">{automationLabel}</h2>
-                                                {midaAutomation.completed_at && <span className="text-xs text-neutral-600">{formatTicketDate(midaAutomation.completed_at)}</span>}
-                                            </div>
-                                            {midaAutomation.explanation && <p className="text-sm text-neutral-800 whitespace-pre-wrap break-words">{midaAutomation.explanation}</p>}
-                                        </section>
-                                    )}
+                                    <TicketResponseCard
+                                        automation={midaAutomation}
+                                        authorFeedback={authorFeedback}
+                                        ticket={ticket}
+                                        userId={auth.user.id}
+                                        managers={managers}
+                                        busy={quickBusy}
+                                        onClose={() => quickManage({ status: "fechado" })}
+                                        onAssignMe={() => quickManage({ status: ticket.status, assigned_to: auth.user.id })}
+                                    />
                                     <form onSubmit={submitManage} className="bg-white rounded-lg shadow-sm p-5 space-y-4" aria-label="Gerir ticket">
                                         <h2 className="text-sm font-bold uppercase text-neutral-600">Gerir</h2>
                                         <div>

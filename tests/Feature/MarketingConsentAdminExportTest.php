@@ -88,7 +88,7 @@ class MarketingConsentAdminExportTest extends TestCase
         $this->assertStringContainsString('attachment', (string) $response->headers->get('Content-Disposition'));
 
         $rows = $this->rows($response);
-        $this->assertSame(['Nome', 'Email', 'Telefone', 'Origem', 'Data', 'Estado', 'Retirado em', 'Confirmado em (double opt-in)', 'IP da confirmação'], $rows[0]);
+        $this->assertSame(['Nome', 'Email', 'Telefone', 'Origem', 'Data', 'Estado', 'Retirado em', 'Confirmado em (double opt-in)', 'IP da confirmação', 'Nota'], $rows[0]); // LF-1819: + Nota
         $byEmail = $this->byEmail($rows);
         $this->assertCount(4, $byEmail);
 
@@ -135,8 +135,14 @@ class MarketingConsentAdminExportTest extends TestCase
     {
         $origin = Lead::create(['source' => 'pessoal', 'name' => 'Origem', 'email' => 'origem@example.test', 'phone' => '+351912000111', 'interest' => 'seguro', 'status' => 'novo']);
         $this->consent('origem@example.test', ['consentable_type' => $origin->getMorphClass(), 'consentable_id' => $origin->id]);
-        Lead::create(['source' => 'pessoal', 'name' => 'Pelo email', 'email' => 'contacto@example.test', 'phone' => '936000222', 'interest' => 'seguro', 'status' => 'novo']);
+        // LF-100723: a lead já existia quando o consentimento foi dado.
+        Lead::create(['source' => 'pessoal', 'name' => 'Pelo email', 'email' => 'contacto@example.test', 'phone' => '936000222', 'interest' => 'seguro', 'status' => 'novo'])
+            ->forceFill(['created_at' => now()->subDays(4)])->saveQuietly();
         $this->consent('contacto@example.test');
+        // Uma lead criada DEPOIS do consentimento com o mesmo email (um
+        // formulário público de quem sabe o email) nunca dá o telefone.
+        $this->consent('depois@example.test');
+        Lead::create(['source' => 'centro_lf', 'name' => 'Depois', 'email' => 'depois@example.test', 'phone' => '939000333', 'interest' => 'seguro', 'status' => 'novo']);
         $this->consent('sem-telefone@example.test');
         // Um tipo de origem sem telefone (ou que já não existe) não parte a exportação.
         $this->consent('tipo-antigo@example.test', ['consentable_type' => 'App\\Models\\JaNaoExiste', 'consentable_id' => 99]);
@@ -145,6 +151,7 @@ class MarketingConsentAdminExportTest extends TestCase
         $this->assertSame("'+351912000111", $byEmail['origem@example.test'][2], 'o + do telefone leva a plica (CsvValue), não vira fórmula');
         $this->assertSame("'+351936000222", $byEmail['contacto@example.test'][2], 'o da lead com esse email (normalizado pela lead)');
         $this->assertSame('', $byEmail['sem-telefone@example.test'][2]);
+        $this->assertSame('', $byEmail['depois@example.test'][2], 'lead posterior ao consentimento');
         $this->assertSame('', $byEmail['tipo-antigo@example.test'][2]);
     }
 

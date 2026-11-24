@@ -16,6 +16,12 @@ class MidaMeetingFinancePolicy
             : Response::deny('Não tem acesso financeiro às reuniões da Mida.');
     }
 
+    /** LF-1922: the monthly limit and its alert recipients; same roles as reading (Francisco, 23/11). */
+    public function update(User $user): Response
+    {
+        return $this->viewAny($user);
+    }
+
     public function view(User $user, MidaMeeting $meeting): Response
     {
         $access = $this->viewAny($user);

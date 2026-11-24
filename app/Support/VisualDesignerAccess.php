@@ -52,9 +52,12 @@ final class VisualDesignerAccess
 
     /**
      * Dentro de `mida.*`, o que continua recusado. LF-1676: as corridas do
-     * browser (portal da Real Vida); o papel nem tem a ferramenta.
+     * browser (portal da Real Vida); o papel nem tem a ferramenta. LF-1661: os
+     * anexos do chat (documentos de clientes e fotos de CC); o papel não vê
+     * processos nem tem ferramentas para os arquivar; alargar isto é uma decisão.
      */
     public const DENIED_ROUTES = [
+        'mida.attachments.*',
         'mida.browser.*',
     ];
 

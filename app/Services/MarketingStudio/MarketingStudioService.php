@@ -110,7 +110,7 @@ TXT;
         $format = $data['format'];
         $variations = max(1, min(self::MAX_VARIATIONS, (int) $data['variations']));
         $includeMida = (bool) ($data['include_mida'] ?? false);
-        $cost = $this->estimateCost($format, $variations, ($houseId !== null ? 1 : 0) + ($includeMida ? 1 : 0));
+        $cost = $this->reservedCost($format, $variations, ($houseId !== null ? 1 : 0) + ($includeMida ? 1 : 0));
 
         $this->failStale();
 
@@ -167,7 +167,10 @@ TXT;
 
         // Só alarga um limite que já existe (pedido web). Sem limite (CLI, testes, worker)
         // não se impõe um: 300 s depois o processo inteiro morreria a meio de outra coisa.
-        ExecutionTime::extendExisting(max(300, (int) config('services.marketing_studio.image.timeout') + 60));
+        // LF-101136: com a segunda via, o pior caso é a primeira esgotar o tempo e a segunda também.
+        $timeout = (int) config('services.marketing_studio.image.timeout')
+            + ($this->generator instanceof FallbackImageGenerator ? (int) config('services.marketing_studio.image_fallback.timeout') : 0);
+        ExecutionTime::extendExisting(max(300, $timeout + 60));
 
         $row = MarketingStudioGeneration::with('house.images')->find($id);
         if (! $row) {
@@ -181,6 +184,13 @@ TXT;
             $format = MarketingStudioGeneration::FORMATS[$row->format];
             $references = $this->references($row);
             $images = $this->generator->generate($this->prompt($row), $row->variations, $format['size'], $references);
+            // LF-101136: desenhado pela segunda via = o histórico e a marca «gerado
+            // por IA» no PNG nomeiam o modelo que de facto desenhou.
+            if ($this->generator instanceof FallbackImageGenerator && filled($this->generator->lastModel())
+                && $this->generator->lastModel() !== $row->model) {
+                $row->model = $this->generator->lastModel();
+                MarketingStudioGeneration::whereKey($id)->where('generation', $generation)->update(['model' => $row->model]);
+            }
 
             // Só imagens a sério e no máximo as pedidas: um modelo que devolva
             // lixo ou a mais não enche o disco nem a quota (revisão do #795).
@@ -222,7 +232,9 @@ TXT;
                     'files' => json_encode($written),
                     // A quota e o teto contam o que ficou guardado, não o pedido.
                     'images_count' => count($written),
-                    'estimated_cost_eur' => $this->estimateCost($row->format, count($written), count($references)),
+                    // LF-101156: o custo da via que de facto desenhou.
+                    'estimated_cost_eur' => $this->estimateCost($row->format, count($written), count($references),
+                        $this->generator instanceof FallbackImageGenerator && $this->generator->usedFallback()),
                     'completed_at' => now(),
                     'error_message' => null,
                 ]);
@@ -332,12 +344,36 @@ TXT;
         return null;
     }
 
-    public function estimateCost(string $format, int $variations, int $references = 0): float
+    /**
+     * LF-101156 — o que o teto mensal reserva ao criar o pedido. Ainda não se
+     * sabe que via vai desenhar: com segunda via, o maior dos dois custos; só a
+     * segunda via disponível (primário por configurar), o dela. Sem segunda
+     * via, o de sempre.
+     */
+    public function reservedCost(string $format, int $variations, int $references = 0): float
+    {
+        $primary = $this->estimateCost($format, $variations, $references);
+        if (! $this->generator instanceof FallbackImageGenerator || ! $this->generator->fallbackAvailable()) {
+            return $primary;
+        }
+        $fallback = $this->estimateCost($format, $variations, $references, true);
+
+        return $this->generator->primaryAvailable() ? max($primary, $fallback) : $fallback;
+    }
+
+    /** @param  bool  $fallback  desenhado pela segunda via (LF-101156): o custo por imagem dela. */
+    public function estimateCost(string $format, int $variations, int $references = 0, bool $fallback = false): float
     {
         $quality = (string) config('services.marketing_studio.image.quality', 'medium');
         $sizeClass = MarketingStudioGeneration::FORMATS[$format]['size'] === '1024x1024' ? 'square' : 'portrait';
         $table = (array) config('services.marketing_studio.cost_per_image_eur', []);
         $perImage = (float) ($table[$quality][$sizeClass] ?? $table['high']['portrait'] ?? 0.25);
+        if ($fallback) {
+            // Sem preço da segunda via configurado: o mais caro da tabela.
+            $configured = (float) config('services.marketing_studio.image_fallback.cost_per_image_eur', 0);
+            $prices = array_merge([], ...array_map(fn ($row) => array_map('floatval', array_values((array) $row)), array_values($table)));
+            $perImage = $configured > 0 ? $configured : ($prices !== [] ? max($prices) : 0.25);
+        }
 
         return round($variations * $perImage + $references * (float) config('services.marketing_studio.cost_per_reference_eur', 0.01), 4);
     }

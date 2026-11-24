@@ -161,6 +161,35 @@ class MidaChatLoopTest extends TestCase
         }
     }
 
+    /**
+     * LF-1784 (a) — a usage row written while a turn runs (the provider layer
+     * calls the recorder) carries the conversation and is attributed to the
+     * Mida chat, the CONSUMERS class on the stack.
+     */
+    public function test_usage_recorded_during_a_turn_carries_the_conversation_and_the_chat_consumer(): void
+    {
+        (require database_path('migrations/2026_11_14_230000_create_mida_ai_usage_table.php'))->up();
+        $this->provider = new class extends MidaFakeProvider
+        {
+            public function chat(array $messages, array $tools = []): array
+            {
+                \App\Services\Mida\MidaAiUsageRecorder::recordChat('azure', 'gpt-test', ['outcome' => 'ok', 'prompt_tokens' => 3]);
+
+                return parent::chat($messages, $tools);
+            }
+        };
+        $this->provider->willAnswer('Resposta sintética.');
+        $conversation = $this->conversation();
+
+        $this->service()->send($conversation, $this->user(), 'Pergunta sintética');
+
+        $row = DB::table('mida_ai_usage')->sole();
+        $this->assertSame((int) $conversation->id, (int) $row->conversation_id);
+        $this->assertSame(MidaChatService::class, $row->consumer);
+        $this->assertSame('chat', $row->feature);
+        $this->assertSame(3, (int) $row->prompt_tokens);
+    }
+
     public function test_navigation_returns_an_action_without_another_provider_call(): void
     {
         $this->provider->willCallTool('navigate_platform', ['destination' => 'monthly_receipts', 'month' => 9, 'year' => 2026]);
@@ -722,7 +751,7 @@ class MidaChatLoopTest extends TestCase
      */
     public function test_a_refused_claim_only_replaces_the_sentence_that_lied(): void
     {
-        $this->provider->willAnswer('Tem 3 processos por rever. Vou abrir os processos de crédito para si.');
+        $this->provider->willAnswer('Há processos por rever. Vou abrir os processos de crédito para si.');
 
         $reply = $this->service()->send(
             $this->conversation(),
@@ -731,7 +760,7 @@ class MidaChatLoopTest extends TestCase
         );
 
         $this->assertNull($reply->navigation);
-        $this->assertStringContainsString('Tem 3 processos por rever.', $reply->content);
+        $this->assertStringContainsString('Há processos por rever.', $reply->content);
         $this->assertStringContainsString('Não tem acesso', $reply->content);
         $this->assertStringNotContainsString('Vou abrir', $reply->content);
     }
@@ -1003,7 +1032,7 @@ class MidaChatLoopTest extends TestCase
      */
     public function test_a_refusal_does_not_leave_broken_prose_behind(): void
     {
-        $this->provider->willAnswer('Tem 7 processos pendentes. A abrir os processos de crédito… já o tem no ecrã.');
+        $this->provider->willAnswer('Há processos pendentes. A abrir os processos de crédito… já o tem no ecrã.');
 
         $reply = $this->service()->send(
             $this->conversation(),
@@ -1012,7 +1041,7 @@ class MidaChatLoopTest extends TestCase
         );
 
         $this->assertNull($reply->navigation);
-        $this->assertSame('Tem 7 processos pendentes. Não tem acesso a esta página com o seu perfil.', $reply->content);
+        $this->assertSame('Há processos pendentes. Não tem acesso a esta página com o seu perfil.', $reply->content);
     }
 
     /**

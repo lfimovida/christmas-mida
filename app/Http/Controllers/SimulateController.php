@@ -43,6 +43,27 @@ class SimulateController extends Controller
      */
     private const INSURER_UNAVAILABLE_MESSAGE = 'Não foi possível contactar a seguradora. Tente novamente dentro de instantes.';
 
+    /**
+     * LF-100806 — as consultas anónimas do simulador de Acidentes Pessoais
+     * (profissões, perguntas por profissão) chamam a Real Vida, que limita o IP
+     * do nosso servidor (e aí param também os simuladores dos consultores). O
+     * throttle simulator-lookups é por IP (60/min); muitos IPs juntos não
+     * tinham teto. Só contam os pedidos ANÓNIMOS que falham a cache, i.e. os
+     * que vão mesmo sair: cada IP tem um orçamento por hora (uma cotação
+     * precisa de 1-3), e todos juntos um teto global. Quem tem sessão não conta.
+     */
+    // Revisão t3y a2 (#1131): o teto global é UM só para todo o trabalho anónimo
+    // na Real Vida (consultas e simulações), o PUBLIC_INSURER_CALLS_KEY do #1127;
+    // dois tetos independentes somavam-se contra o mesmo limite de IP.
+    public const PUBLIC_LOOKUP_MISSES_KEY = self::PUBLIC_INSURER_CALLS_KEY;
+
+    public const PUBLIC_LOOKUP_MISSES_PER_IP_PER_HOUR = 20;
+
+    public const PUBLIC_LOOKUP_MISSES_IP_KEY = 'public-ap-lookups-ip|';
+
+    /** LF-100806 — as perguntas de uma profissão, em cache como a lista de profissões. */
+    private const PA_QUESTIONS_CACHE_PREFIX = 'rv_personal_accidents_questions:';
+
     /** Teto global / limite por IP dos simuladores públicos (não é falha da seguradora). */
     private const PUBLIC_SIMULATOR_BUSY_MESSAGE = 'Simulador temporariamente indisponível, tente mais tarde ou peça contacto';
 
@@ -1769,6 +1790,21 @@ class SimulateController extends Controller
         }
     }
 
+    /**
+     * LF-100808 — estas consultas são anónimas: numa falha da Real Vida (token
+     * vazio, resposta não-2xx, exceção) o visitante recebe a mesma resposta de
+     * uma falha da seguradora (503), nunca o corpo, o status ou a mensagem da
+     * exceção (que traz o URL/anfitrião da seguradora). O detalhe fica só no
+     * log, que já é escrito antes de cada retorno.
+     */
+    private function lookupFailure(): \Illuminate\Http\JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'error' => self::INSURER_UNAVAILABLE_MESSAGE,
+        ], 503);
+    }
+
     public function getPersonalAccidentsProfessions()
     {
         $cacheKey = 'rv_personal_accidents_professions';
@@ -1781,15 +1817,16 @@ class SimulateController extends Controller
             ], 200);
         }
 
+        if ($refused = $this->anonymousLookupRefused()) {
+            return $refused;
+        }
+
         try {
             $token = $this->getRVToken('personal-accidents');
 
             if (empty($token)) {
                 Log::error("Personal Accidents Professions: Token is empty");
-                return response()->json([
-                    'success' => false,
-                    'error' => 'Failed to retrieve authentication token.',
-                ], 401);
+                return $this->lookupFailure();
             }
 
             // Use APG API endpoint
@@ -1818,16 +1855,15 @@ class SimulateController extends Controller
 
                 // API ocasionalmente devolve 200 com array vazio — nunca é resposta legítima.
                 // Não cacheamos para a próxima tentativa poder recuperar.
-                if (!is_array($data) || count($data) === 0) {
+                // LF-100806 (revisão do #1131): um objeto de erro com 200
+                // ({"error": …}) é um array PHP não vazio, mas não é uma lista.
+                if (!is_array($data) || !array_is_list($data) || count($data) === 0) {
                     Log::warning("Personal Accidents Professions: API returned empty/invalid payload", [
                         'url' => $url,
                         'status' => $response->status(),
                         'body' => $response->body(),
                     ]);
-                    return response()->json([
-                        'success' => false,
-                        'error' => 'A lista de profissões está temporariamente indisponível. Tente novamente dentro de instantes.',
-                    ], 503);
+                    return $this->lookupFailure(); // LF-100808: a mesma resposta de qualquer falha
                 }
 
                 Cache::put($cacheKey, $data, now()->addHour());
@@ -1846,10 +1882,7 @@ class SimulateController extends Controller
                 'error' => $errorMessage
             ]);
 
-            return response()->json([
-                'success' => false,
-                'error' => 'Failed to fetch professions: ' . $errorMessage,
-            ], $response->status());
+            return $this->lookupFailure();
         } catch (InsurerNotConfiguredException) {
             // LF-100406: sem credenciais não se pede nada à Real Vida; o
             // WARNING já saiu. A página mostra o toast de erro que já tinha.
@@ -1861,24 +1894,57 @@ class SimulateController extends Controller
             Log::error("Personal Accidents Professions Exception: " . $e->getMessage(), [
                 'trace' => $e->getTraceAsString()
             ]);
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+            return $this->lookupFailure();
         }
+    }
+
+    /**
+     * LF-100806 — antes de um pedido anónimo à Real Vida que falhou a cache:
+     * o orçamento do IP e o teto global. Recusa com a MESMA resposta de uma
+     * falha da seguradora (503), sem a chamar; conta o pedido se o deixar sair.
+     * Quem tem sessão nunca é travado nem contado.
+     */
+    private function anonymousLookupRefused(): ?\Illuminate\Http\JsonResponse
+    {
+        if (Auth::check()) {
+            return null;
+        }
+
+        // Revisão t3y a2 (#1131): a mesma reserva sob lock do #1127 (dois pedidos
+        // simultâneos não passam na última vaga; sem lock recusa), com o orçamento
+        // por IP das consultas e o teto global partilhado com as simulações.
+        return $this->reserveAnonymousRealVidaSlot(
+            request(),
+            self::PUBLIC_LOOKUP_MISSES_IP_KEY.request()->ip(),
+            self::PUBLIC_LOOKUP_MISSES_PER_IP_PER_HOUR,
+            'Acidentes Pessoais (consultas anónimas)',
+        );
     }
 
     public function getPersonalAccidentsQuestions($professionId)
     {
+        // LF-100806 — a rota só deixa passar dígitos (whereNumber); a chave
+        // normaliza «05» e «5» para a mesma entrada.
+        $cacheKey = self::PA_QUESTIONS_CACHE_PREFIX.(int) $professionId;
+
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached)) {
+            return response()->json([
+                'success' => true,
+                'data' => $cached,
+            ], 200);
+        }
+
+        if ($refused = $this->anonymousLookupRefused()) {
+            return $refused;
+        }
+
         try {
             $token = $this->getRVToken('personal-accidents');
 
             if (empty($token)) {
                 Log::error("Personal Accidents Questions: Token is empty");
-                return response()->json([
-                    'success' => false,
-                    'error' => 'Failed to retrieve authentication token.',
-                ], 401);
+                return $this->lookupFailure();
             }
 
             $url = "https://sims.realvidaseguros.pt/sims/apg/question/{$professionId}";
@@ -1898,6 +1964,19 @@ class SimulateController extends Controller
 
             if ($response->successful()) {
                 $data = $response->json();
+                // LF-100806 — só uma lista entra na cache. Vazia pode ser
+                // legítima (profissão sem perguntas) ou um soluço da API, como
+                // a das profissões: fica 10 min em vez de 1 h.
+                // Revisão do #1131: uma resposta 200 com um objeto de erro
+                // ({"error": …}) não são perguntas; só uma lista JSON entra.
+                if (! is_array($data) || ! array_is_list($data)) {
+                    // LF-100808 — um 200 com um objeto de erro não são
+                    // perguntas: falha genérica, o corpo fica só no log de cima.
+                    Log::warning('Personal Accidents Questions: API returned a non-list payload', ['status' => $response->status()]);
+
+                    return $this->lookupFailure();
+                }
+                Cache::put($cacheKey, $data, $data === [] ? now()->addMinutes(10) : now()->addHour());
                 Log::info("Personal Accidents Questions Success", ['data' => $data]);
                 return response()->json([
                     'success' => true,
@@ -1913,10 +1992,7 @@ class SimulateController extends Controller
                 'error' => $errorMessage
             ]);
 
-            return response()->json([
-                'success' => false,
-                'error' => 'Failed to fetch questions: ' . $errorMessage,
-            ], $response->status());
+            return $this->lookupFailure();
         } catch (InsurerNotConfiguredException) {
             // LF-100406: sem credenciais não se pede nada à Real Vida; o
             // WARNING já saiu. A página mostra o toast de erro que já tinha.
@@ -1928,10 +2004,7 @@ class SimulateController extends Controller
             Log::error("Personal Accidents Questions Exception: " . $e->getMessage(), [
                 'trace' => $e->getTraceAsString()
             ]);
-            return response()->json([
-                'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+            return $this->lookupFailure();
         }
     }
 
@@ -2317,12 +2390,27 @@ class SimulateController extends Controller
      */
     private function reservePublicInsurerSlot(Request $request): ?\Illuminate\Http\JsonResponse
     {
-        $ipKey = self::PUBLIC_INSURER_CALLS_IP_KEY.$request->ip();
+        return $this->reserveAnonymousRealVidaSlot(
+            $request,
+            self::PUBLIC_INSURER_CALLS_IP_KEY.$request->ip(),
+            self::PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR,
+            'Simuladores públicos de seguros',
+        );
+    }
+
+    /**
+     * Uma vaga no teto global anónimo da Real Vida (partilhado por simulações e
+     * consultas) e outra no orçamento por IP do chamador, numa só operação sob
+     * lock; recusa sem consumir nada quando um deles está esgotado ou o lock não
+     * chega (fail closed).
+     */
+    private function reserveAnonymousRealVidaSlot(Request $request, string $ipKey, int $ipLimit, string $label): ?\Illuminate\Http\JsonResponse
+    {
         $reason = null;
 
         try {
-            Cache::lock(self::PUBLIC_INSURER_CALLS_KEY.':lock', 10)->block(5, function () use ($ipKey, &$reason) {
-                if (RateLimiter::tooManyAttempts($ipKey, self::PUBLIC_INSURER_CALLS_PER_IP_PER_HOUR)) {
+            Cache::lock(self::PUBLIC_INSURER_CALLS_KEY.':lock', 10)->block(5, function () use ($ipKey, $ipLimit, &$reason) {
+                if (RateLimiter::tooManyAttempts($ipKey, $ipLimit)) {
                     $reason = 'ip';
                 } elseif (RateLimiter::tooManyAttempts(self::PUBLIC_INSURER_CALLS_KEY, self::PUBLIC_INSURER_CALLS_PER_HOUR)) {
                     $reason = 'global';
@@ -2342,12 +2430,12 @@ class SimulateController extends Controller
         if ($reason === 'global') {
             // Um erro por hora (chega ao GlitchTip), não um por pedido recusado.
             if (Cache::add(self::PUBLIC_INSURER_CALLS_KEY.':warned', true, 3600)) {
-                Log::error('Simuladores públicos de seguros: teto global atingido ('.self::PUBLIC_INSURER_CALLS_PER_HOUR.'/h) — pedidos recusados até a janela abrir.', [
+                Log::error($label.': teto global anónimo da Real Vida atingido ('.self::PUBLIC_INSURER_CALLS_PER_HOUR.'/h) — pedidos recusados até a janela abrir.', [
                     'rota' => $request->route()?->getName(),
                 ]);
             }
         } else {
-            Log::info("Simulador público: pedido recusado sem chamar a seguradora ({$reason}).");
+            Log::info("{$label}: pedido recusado sem chamar a seguradora ({$reason}).");
         }
 
         return response()->json([
@@ -2614,8 +2702,16 @@ class SimulateController extends Controller
      * LF-100637 — tetos de envio do link: a consulta é um botão anónimo de
      * «enviar email a este endereço». Ultrapassados, a resposta é a mesma e
      * não sai nada.
+     *
+     * LF-100799 — o teto por endereço conta pedidos de QUALQUER pessoa: quem
+     * conhece um email podia gastá-lo e deixar o dono sem link. Passa a 3 por
+     * 2 h (antes 5 por 24 h) e um link usado liberta o endereço. Por cima, no
+     * máximo 6 por 24 h (revisão do #1121: só o teto de 2 h deixava chegar 36
+     * emails não pedidos por dia); um link usado limpa os dois.
      */
-    private const ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY = 5;
+    private const ACCESS_LINK_MAX_PER_ADDRESS = 3;
+    private const ACCESS_LINK_ADDRESS_WINDOW_SECONDS = 7200;
+    private const ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY = 6;
     private const ACCESS_LINK_MAX_PER_IP_PER_HOUR = 20;
     private const ACCESS_LINK_MAX_PER_HOUR = 200;
 
@@ -2732,6 +2828,10 @@ class SimulateController extends Controller
         }
 
         Cache::forget($this->accessLinkCacheKey($hash));
+        // LF-100799: o dono usou o link: os pedidos que gastaram o teto deste
+        // endereço (dele ou de um estranho) deixam de contar.
+        RateLimiter::clear($this->accessLinkAddressKey($email));
+        RateLimiter::clear($this->accessLinkAddressDayKey($email));
 
         $ids = Simulation::where('is_public', true)
             ->where('email', $email)
@@ -2835,6 +2935,18 @@ class SimulateController extends Controller
         return 'public-simulation-access:' . $hash;
     }
 
+    /** LF-100799 — a chave do teto por endereço (envio e libertação usam a mesma). */
+    private function accessLinkAddressKey(string $email): string
+    {
+        return 'public-simulation-access-address:' . hash('sha256', $email);
+    }
+
+    /** LF-100799 — o teto diário por endereço (por cima do de 2 h). */
+    private function accessLinkAddressDayKey(string $email): string
+    {
+        return 'public-simulation-access-address-day:' . hash('sha256', $email);
+    }
+
     private function accessLinkCurrentKey(string $email): string
     {
         return 'public-simulation-access-current:' . hash('sha256', $email);
@@ -2867,14 +2979,18 @@ class SimulateController extends Controller
             }
 
             $caps = [
-                ['public-simulation-access-address:' . hash('sha256', $email), self::ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY, 86400],
+                [$this->accessLinkAddressKey($email), self::ACCESS_LINK_MAX_PER_ADDRESS, self::ACCESS_LINK_ADDRESS_WINDOW_SECONDS],
+                [$this->accessLinkAddressDayKey($email), self::ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY, 86400],
                 ['public-simulation-access-ip:' . $ip, self::ACCESS_LINK_MAX_PER_IP_PER_HOUR, 3600],
                 ['public-simulation-access-global', self::ACCESS_LINK_MAX_PER_HOUR, 3600],
             ];
             foreach ($caps as [$key, $max]) {
                 if (RateLimiter::tooManyAttempts($key, $max)) {
-                    if ($key === 'public-simulation-access-global') {
-                        Log::warning('Public simulation access link: overall hourly cap reached, no links are going out.');
+                    // LF-100799: o teto geral parado é um incidente (ninguém recebe
+                    // links): um error, que o GlitchTip apanha, no máximo um por hora.
+                    if ($key === 'public-simulation-access-global'
+                        && Cache::add('public-simulation-access-global-alerted', true, 3600)) {
+                        Log::error('Public simulation access link: overall hourly cap reached, no links are going out.');
                     }
 
                     return;

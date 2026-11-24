@@ -3,6 +3,8 @@
 namespace App\Services\Mida;
 
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -82,8 +84,23 @@ final class MidaWriteGate
     /** Unambiguous characters for the short action reference. */
     private const REFERENCE_ALPHABET = 'ACDEFHJKLMNPRTUVWXY34679';
 
+    /** mida_write_action_targets.kind for a real-estate process (LF-1913; the column is string(16)). */
+    public const TARGET_REAL_ESTATE = 'real_estate';
+
     private const TITLES = [
         'add_process_note' => 'Adicionar nota ao processo',
+        'decide_real_estate_offer' => 'Decidir uma proposta de compra no processo de Imobiliário',
+        'create_real_estate_process' => 'Criar processo de Imobiliário',
+        'request_real_estate_property_documents' => 'Pedir os documentos do imóvel ao proprietário (Imobiliário)',
+        'remind_real_estate_owner' => 'Enviar agora o lembrete ao proprietário (Imobiliário)',
+        'update_real_estate_priority' => 'Mudar a prioridade do processo de Imobiliário',
+        'update_real_estate_pending_side' => 'Mudar a pendência do processo de Imobiliário',
+        'send_real_estate_offers_to_owner' => 'Enviar as propostas ao proprietário para escolher (Imobiliário)',
+        'manage_real_estate_offer_link' => 'Abrir ou fechar o link de propostas dos compradores (Imobiliário)',
+        'send_real_estate_rgpd' => 'Enviar o pedido RGPD ao proprietário (Imobiliário)',
+        'add_real_estate_offer' => 'Registar proposta de compra no processo de Imobiliário',
+        'create_house' => 'Criar imóvel (rascunho)',
+        'add_real_estate_note' => 'Adicionar nota ao processo de Imobiliário',
         'update_process_priority' => 'Alterar a prioridade do processo',
         'update_process_stage' => 'Alterar a etapa do processo',
         'assign_process' => 'Atribuir o processo',
@@ -158,7 +175,8 @@ final class MidaWriteGate
 
         $processIds = array_values(array_map('intval', array_keys($result['process_versions'] ?? [])));
         $leadIds = self::leadIds($tool, $args, $decoded);
-        $id = app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, fn () => DB::transaction(function () use ($user, $conversationId, $tool, $args, $result, $processIds, $leadIds, $reference, $block) {
+        $realEstateIds = MidaToolEvidence::realEstateIdsOf($result);
+        $id = app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, fn () => DB::transaction(function () use ($user, $conversationId, $tool, $args, $result, $processIds, $leadIds, $realEstateIds, $reference, $block) {
             $id = (int) DB::table('mida_write_actions')->insertGetId([
             'user_id' => (int) $user->id,
             'conversation_id' => $conversationId,
@@ -176,15 +194,60 @@ final class MidaWriteGate
             ]);
             // Indexed targets: a withdrawal finds its rows without scanning.
             $targets = array_merge(array_map(fn ($pid) => ['action_id' => $id, 'kind' => 'process', 'target_id' => $pid], $processIds),
-                array_map(fn ($lid) => ['action_id' => $id, 'kind' => 'lead', 'target_id' => $lid], $leadIds));
+                array_map(fn ($lid) => ['action_id' => $id, 'kind' => 'lead', 'target_id' => $lid], $leadIds),
+                // LF-1913: a real-estate withdrawal finds its pending and consumed confirmations.
+                array_map(fn ($rid) => ['action_id' => $id, 'kind' => self::TARGET_REAL_ESTATE, 'target_id' => $rid], $realEstateIds));
             if ($targets !== []) {
                 DB::table('mida_write_action_targets')->insert($targets);
             }
 
             return $id;
         }));
+        // LF-1953 (Francisco's fran-int run, M-964J): only the arguments' hash is stored, so a
+        // typed «confirmo M-XXXX» relied on the model rebuilding the call from the block, and a
+        // block without the record id (one notification: type + date) cannot give it back.
+        // The exact call is kept, encrypted, for the preview's life (confirmationHint()).
+        Cache::put(self::ARGS_KEY.$id, Crypt::encryptString(json_encode(['tool' => $tool,
+            'args' => array_filter($args, static fn ($key) => ! is_string($key) || (! str_starts_with($key, '_') && $key !== 'dry_run'), ARRAY_FILTER_USE_KEY)],
+            JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)), now()->addMinutes(self::TTL_MINUTES));
 
         return ['id' => $id, 'reference' => $reference, 'block' => $block];
+    }
+
+    private const ARGS_KEY = 'mida.write_action.args.';
+
+    /**
+     * LF-1953 — the person typed (or tapped) «confirmo M-XXXX» for ONE action that is shown,
+     * pending and unexpired in this conversation: the model is told the exact call the preview
+     * was issued for, so it does not have to rebuild it from the block (a voice preview's
+     * block is all the history holds). authorize() still checks the reference, the
+     * arguments' hash, the source and that the block is visible: the note grants nothing.
+     */
+    public function confirmationHint(#[SensitiveParameter] string $userText, User $user, int $conversationId): ?string
+    {
+        $references = MidaConfirmation::parse($userText);
+        if ($references === null || count($references) !== 1 || ! $this->available()) {
+            return null;
+        }
+        $action = DB::table('mida_write_actions')->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
+            ->where('reference', $references[0])->whereNotNull('presented_at')->whereNull('consumed_at')
+            ->whereNull('superseded_at')->where('expires_at', '>', now())->first();
+        $stored = $action === null ? null : Cache::get(self::ARGS_KEY.$action->id);
+        if (! is_string($stored)) {
+            return null;
+        }
+        try {
+            $call = json_decode(Crypt::decryptString($stored), true, 512, JSON_THROW_ON_ERROR);
+        } catch (\Throwable) {
+            return null;
+        }
+        if (! is_array($call) || ($call['tool'] ?? null) !== $action->tool || ! is_array($call['args'] ?? null)) {
+            return null;
+        }
+
+        return 'O utilizador confirmou a ação '.$action->reference.'. Para a executar, chame agora a ferramenta '.$action->tool
+            .' exatamente com estes argumentos e dry_run=false, sem mudar nenhum: '
+            .json_encode($call['args'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).'. Não peça outra confirmação.';
     }
 
     /**
@@ -234,9 +297,36 @@ final class MidaWriteGate
                 : (is_scalar($value) ? (string) $value : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
             $lines[] = '- '.$label.': '.preg_replace('/\s*\R\s*/u', ' ', $text);
         }
+        // fran-int (#1657/#1663): after the field list a single newline glued this line to the last
+        // bullet in the widget's Markdown; a blank line makes it its own paragraph.
+        $lines[] = '';
         $lines[] = 'Nada foi alterado. Para executar, toque em «Confirmar» ou escreva «confirmo '.$reference.'».';
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * LF-100947 — the model's own text without imitations of the lines only
+     * the server writes: an action block («**Ação por confirmar (M-XXXX): …**»
+     * with its «- …» lines and «Nada foi alterado…») and an executed notice
+     * («Ação M-XXXX executada: …»). Injected text (a lead name, a process
+     * note) could otherwise make Mida print a fake block next to the real
+     * one, and the widget makes a «Confirmar» button from every block header.
+     * Matched anywhere in a line, any case, «c»/«a» for «ç»/«ã»; the real
+     * blocks are appended after this runs (MidaChatService), as Mida Meet
+     * already strips them before speaking (MeetingAssistant).
+     */
+    public static function withoutLookalikes(string $text): string
+    {
+        $stripped = preg_replace([
+            '/[*_]*A[çc][ãa]o\h+por\h+confirmar\h*\(\h*M-[A-Z0-9]{4}\h*\)\h*:[^\n]*(?:\n\h*[-*•][^\n]*)*(?:(?:\n\h*)+Nada\h+foi\h+alterado\b[^\n]*)?/iu',
+            '/[*_]*A[çc][ãa]o\h+M-[A-Z0-9]{4}\h+executada\b[^\n]*/iu',
+        ], '', $text);
+        if ($stripped === null || $stripped === $text) {
+            return $text;
+        }
+
+        return trim(preg_replace("/\n{3,}/", "\n\n", $stripped) ?? $stripped);
     }
 
     /**
@@ -532,6 +622,18 @@ final class MidaWriteGate
             ->whereIn('target_id', $leadIds)->pluck('action_id')->all());
     }
 
+    /** LF-1913: real-estate withdrawal: nothing may be confirmed for these processes any more. */
+    public function purgeRealEstate(array $realEstateIds): int
+    {
+        $realEstateIds = array_map('intval', $realEstateIds);
+        if ($realEstateIds === [] || ! $this->purgeable()) {
+            return 0;
+        }
+
+        return $this->deleteActions(DB::table('mida_write_action_targets')->where('kind', self::TARGET_REAL_ESTATE)
+            ->whereIn('target_id', $realEstateIds)->pluck('action_id')->all());
+    }
+
     /** Both tables exist: an unmigrated DB has nothing to purge and must not throw. */
     private function purgeable(): bool
     {
@@ -546,6 +648,9 @@ final class MidaWriteGate
             return 0;
         }
         DB::table('mida_write_action_targets')->whereIn('action_id', $ids)->delete();
+        foreach ($ids as $id) {
+            Cache::forget(self::ARGS_KEY.$id);   // a withdrawal purge takes the kept call with it
+        }
 
         return DB::table('mida_write_actions')->whereIn('id', $ids)->delete();
     }
@@ -562,9 +667,13 @@ final class MidaWriteGate
             return 0;
         }
         $deleted = DB::table('mida_write_actions')->whereNull('consumed_at')->where('expires_at', '<', now()->subDay())->delete();
-        $deleted += DB::table('mida_write_actions')->whereNotIn('conversation_id', DB::table('mida_conversations')->select('id'))->delete();
-
-        $deleted += DB::table('mida_write_actions')->whereNotIn('user_id', DB::table('users')->select('id'))->delete();
+        // t43 on #1663: an orphan can be minutes old, so its kept call (ARGS_KEY) goes with it.
+        $orphans = DB::table('mida_write_actions')->where(fn ($q) => $q->whereNotIn('conversation_id', DB::table('mida_conversations')->select('id'))
+            ->orWhereNotIn('user_id', DB::table('users')->select('id')))->pluck('id')->all();
+        foreach ($orphans as $id) {
+            Cache::forget(self::ARGS_KEY.$id);
+        }
+        $deleted += $orphans === [] ? 0 : DB::table('mida_write_actions')->whereIn('id', $orphans)->delete();
         DB::table('mida_write_action_targets')->whereNotIn('action_id', DB::table('mida_write_actions')->select('id'))->delete();
 
         return $deleted;

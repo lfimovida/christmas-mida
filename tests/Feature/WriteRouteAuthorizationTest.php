@@ -118,6 +118,7 @@ class WriteRouteAuthorizationTest extends TestCase
         'POST proposta/seguros/seguro-de-saude-e-hospitalizacao-step-2-post' => 'Passo do assistente de seguros; rascunho em sessão.',
         'POST proposta/seguros/seguro-de-acidentes-pessoais-step-1-post' => 'Passo do assistente de seguros; rascunho em sessão.',
         'POST proposta/seguros/submeter' => 'Submete o rascunho da própria sessão como proposta.',
+        'POST proposta/seguros/tomador-2' => 'LF-1694: passo 2 do assistente de seguros 2.0 (pergunta + tomador); escreve as chaves clássicas no rascunho da própria sessão, sem id de alvo.',
         'POST proposta/financiamentos/primeiro-titular-post' => 'Passo do assistente de financiamentos; rascunho em sessão.',
         'POST proposta/financiamentos/segundo-titular-post' => 'Passo do assistente de financiamentos; rascunho em sessão.',
         'POST proposta/financiamentos/dados-financiamento-post' => 'Passo do assistente de financiamentos; rascunho em sessão.',

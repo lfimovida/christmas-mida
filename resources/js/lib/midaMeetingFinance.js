@@ -149,6 +149,23 @@ export function limitRows(finance) {
         label: `${limit.basis === "invoiced" ? "Faturado" : "Estimado"} (${limit.currency || "moeda desconhecida"})`,
         value: limit.amount ?? "Desconhecido",
         threshold: limit.threshold ?? "Desconhecido",
-        status: limit.status === "below" ? "Abaixo" : limit.status === "reached" ? "Atingido" : limit.status === "exceeded" ? "Ultrapassado" : "Indeterminado",
+        status: limit.status === "below" ? "Abaixo" : limit.status === "near" ? "Perto (80%)" : limit.status === "reached" ? "Atingido" : limit.status === "exceeded" ? "Ultrapassado" : "Indeterminado",
     }));
+}
+
+/** LF-1922: pill text, tone and bar for the screen's monthly limit (an evaluation from reconciliation.limits). */
+export function limitState(limit) {
+    if (!limit) return { status: "none", text: "Sem limite definido", tone: "neutral", percent: null, width: "0%" };
+    const amount = limit.amount === null || limit.amount === undefined ? null : Number(limit.amount);
+    const threshold = Number(limit.threshold);
+    const ratio = amount === null || !(threshold > 0) ? null : amount / threshold;
+    const text = {
+        below: "Abaixo do limite", near: "Perto do limite (80%)", reached: "Limite atingido", exceeded: "Limite ultrapassado",
+    }[limit.status] || (limit.basis === "invoiced" && amount === null ? "Indeterminado: sem fatura" : "Indeterminado");
+    const tone = { near: "warning", reached: "warning", exceeded: "danger" }[limit.status] || "neutral";
+    return { status: limit.status, text, tone, percent: ratio === null ? null : Math.round(ratio * 100), width: `${ratio === null ? 0 : Math.min(100, Math.round(ratio * 100))}%` };
+}
+
+export function limitAlertLabel(status) {
+    return { near: "a 80%", reached: "atingido", exceeded: "ultrapassado" }[status] || status;
 }
