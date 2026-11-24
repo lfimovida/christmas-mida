@@ -661,8 +661,6 @@
   "resources/js/Components/TeamWhatsApp/TeamWhatsAppPanel.jsx [cor-do-tailwind-fora-dos-tokens] \"text-amber-800\"",
   "resources/js/Components/TeamWhatsApp/TeamWhatsAppPanel.jsx [cor-do-tailwind-fora-dos-tokens] \"flex cursor-pointer items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2\"",
   "resources/js/Components/TeamWhatsApp/TeamWhatsAppPanel.jsx [cor-do-tailwind-fora-dos-tokens] \"text-xs text-amber-900\"",
-  "resources/js/Components/Tickets/MidaTicketSuggestion.jsx [cor-do-tailwind-fora-dos-tokens] \"bg-white rounded-lg shadow-sm border border-blue-100 p-5 space-y-4\"",
-  "resources/js/Components/Tickets/MidaTicketSuggestion.jsx [cor-do-tailwind-fora-dos-tokens] \"rounded-lg bg-blue-50 border border-blue-100 p-4 text-neutral-900 max-w-none break-words\"",
   "resources/js/Components/toast.jsx [cor-do-tailwind-fora-dos-tokens] \"text-center text-emerald-500 rounded-full \"",
   "resources/js/Components/toast.jsx [cor-do-tailwind-fora-dos-tokens] \" text-red-500 rounded-full\"",
   "resources/js/Layouts/HomepageLayout.jsx [cor-do-tailwind-fora-dos-tokens] \"bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm\"",

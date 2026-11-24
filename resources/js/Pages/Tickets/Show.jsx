@@ -2,7 +2,6 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import InputError from "@/Components/InputError";
 import PrimaryButton from "@/Components/PrimaryButton";
 import TicketStatusBadge from "@/Components/Tickets/TicketStatusBadge";
-import MidaTicketSuggestion from "@/Components/Tickets/MidaTicketSuggestion";
 import { toastFlash } from "@/Components/toast";
 import { formatTicketDate, formatTicketFileSize } from "@/lib/tickets";
 import { Head, Link, router, useForm } from "@inertiajs/react";
@@ -26,7 +25,7 @@ const markdownComponents = {
 
 // LF-100391 — um ticket: a descrição, a conversa e, para quem gere os
 // tickets, o estado, a atribuição e o contexto recolhido na abertura.
-export default function TicketShow({ auth, ticket, comments = [], canManage = false, statuses = {}, managers = [], midaDraftsEnabled = false, midaSuggestion = null, midaAutomation = null, midaPending = false }) {
+export default function TicketShow({ auth, ticket, comments = [], canManage = false, statuses = {}, managers = [], midaAutomation = null, midaPending = false }) {
     const reply = useForm({ body: "" });
     const [feedbackErrors, setFeedbackErrors] = useState({});
     const [feedbackProcessing, setFeedbackProcessing] = useState(false);
@@ -130,7 +129,6 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                     )}
                                 </section>
 
-                                {canManage && midaDraftsEnabled && <MidaTicketSuggestion key={`${auth.user.id}:${ticket.id}`} ticket={ticket} suggestion={midaSuggestion} />}
 
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Conversa">
                                     <h2 className="text-sm font-bold uppercase text-neutral-600 mb-4">Conversa</h2>

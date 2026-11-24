@@ -17,7 +17,6 @@ async function load() {
         ['@/Components/InputError', `export default ({message}) => message ? <p>{message}</p> : null;`],
         ['@/Components/PrimaryButton', `export default (p) => <button {...p}>{p.children}</button>;`],
         ['@/Components/Tickets/TicketStatusBadge', `export default () => null;`],
-        ['@/Components/Tickets/MidaTicketSuggestion', `export default () => null;`],
         ['@/Components/toast', `export const toastFlash = () => {};`],
         ['@/lib/tickets', `export const formatTicketDate = () => ''; export const formatTicketFileSize = () => '';`],
     ]);
