@@ -396,9 +396,13 @@ class MidaChatService
             }
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,
-                'tool_calls' => ['memory_ids' => [], 'memory_versions' => [], 'untrusted_content' => false],
+                'tool_calls' => ['memory_ids' => [], 'memory_versions' => [], 'untrusted_content' => false]
+                    + ($navigation ? ['action_done' => self::actionDone('navigate_platform', $command, true)] : []),
             ]);
             $assistant->navigation = $navigation;
+            if ($navigation) {
+                $this->retireOlderFingerprints($conversation, (int) $assistant->getKey());
+            }
             $this->maybeAutoTitle($conversation, $carried === [] ? $userText : 'Consulta de processos');
             if ($emit) {
                 $store->emitValidated($conversation, $user, [], [], fn () => $emit('delta', ['text' => $content]));
@@ -445,6 +449,11 @@ class MidaChatService
         $final = null;
         $processIds = [];
         $navigation = null;
+        // LF-100712 — a ação de página executada neste turno, para o histórico,
+        // e a do turno anterior (a única que a guarda de repetição compara).
+        $actionDone = null;
+        $previousAction = $this->meetingTurn ? null : $this->previousAction($conversation);
+        $refusedRepeats = 0;
         $navigationWasEmitted = false;
         $bufferedDeltas = [];
         $liveDeltas = false;
@@ -597,7 +606,28 @@ class MidaChatService
                 foreach ($requiredVersions as $id => $_) {
                     $requiredVersions[$id] = $snapshots[$id] ?? 0;
                 }
-                if ($tc['name'] === 'remember' && ($requiredVersions !== [] || $toolEvidence !== [])) {
+                $refused = null;
+                if ($previousAction !== null && in_array($tc['name'], ['navigate_platform', 'open_page'], true)
+                    && MidaNavigation::repeatsAction($previousAction, $tc['name'], is_array($args) ? $args : [], $userText)
+                    && $this->targetStillOpen($tc['name'], is_array($args) ? $args : [], $user)) {
+                    // LF-100712 — o modelo repetia, tal e qual, a ação do turno
+                    // anterior (o formulário «Nova lead» outra vez numa pergunta de
+                    // contagem; DEV, conversa 443). Só essa repetição exata, e só
+                    // enquanto o alvo ainda está à frente da pessoa, é travada:
+                    // voltar a uma página que deixou, reabrir um formulário que
+                    // fechou, outro alvo ou outros argumentos passam.
+                    $refused = 'repeat_action';
+                    if (++$refusedRepeats > 1) {
+                        // Insistiu no mesmo turno: o servidor responde, sem gastar as iterações.
+                        $final = ['content' => self::alreadyOpen((string) $previousAction['label'])];
+                        if (isset($this->turnTelemetry['started_at'])) {
+                            $this->turnTelemetry['tool_calls'][] = ['name' => $tc['name'], 'duration_ms' => 0, 'result_bytes' => 0, 'ok' => false, 'refused' => $refused];
+                        }
+                        break 2;
+                    }
+                    $refusal = 'Esta ação ('.$previousAction['label'].') já foi feita na mensagem anterior e a página já está aberta. Não a repita: responda à mensagem atual do utilizador, com as ferramentas de consulta se precisar.';
+                    $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $refusal], JSON_UNESCAPED_UNICODE)];
+                } elseif ($tc['name'] === 'remember' && ($requiredVersions !== [] || $toolEvidence !== [])) {
                     // Preferences must not be learned from a prompt containing client/process data.
                     $notice = 'Não guardo memórias a partir de dados de processos. Para guardar uma preferência de trabalho, use uma conversa sem contexto de processos.';
                     $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $notice], JSON_UNESCAPED_UNICODE), 'privacy_notice' => $notice];
@@ -627,7 +657,7 @@ class MidaChatService
                         'duration_ms' => (int) round((microtime(true) - $toolStartedAt) * 1000),
                         'result_bytes' => strlen((string) ($result['content'] ?? '')),
                         'ok' => (bool) ($result['ok'] ?? false),
-                    ];
+                    ] + ($refused !== null ? ['refused' => $refused] : []);
                 }
                 if (($result['ok'] ?? false) && in_array($tc['name'], ['remember', 'forget'], true)) {
                     $memoryResult = json_decode((string) $result['content'], true);
@@ -699,6 +729,7 @@ class MidaChatService
                 }
                 if (in_array($tc['name'], ['navigate_platform', 'open_page', \App\Services\Mida\Browser\MidaBrowser::TOOL, \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL], true) && $result['ok'] && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
+                    $actionDone = self::actionDone($tc['name'], is_array($args) ? $args : [], true, (string) ($navigation['label'] ?? ''));
                     $final = ['content' => 'A abrir '.$navigation['label'].'…'];
                     if ($emit) {
                         if (! $memoryTurn && $processIds === [] && $carried === [] && $memoryVersions === []) {
@@ -907,6 +938,8 @@ class MidaChatService
                 $result = $this->tools->execute('navigate_platform', ['destination' => $claim['destination']], $user);
                 if (($result['ok'] ?? false) && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
+                    // O texto é do modelo: nenhuma frase do servidor a retirar no histórico.
+                    $actionDone = self::actionDone('navigate_platform', ['destination' => $claim['destination']], false);
                     $fulfilled = $index;
                 } else {
                     $edits[$index] = json_decode($result['content'], true)['error']
@@ -940,6 +973,9 @@ class MidaChatService
             // data.content). Emitir outro delta duplicaria a frase.
         }
 
+        if ($actionDone !== null) {
+            $toolMetadata['action_done'] = $actionDone;
+        }
         $content = $final['content'] ?: ($writeActions === [] && $serverNotice === '' ? 'Não consegui gerar uma resposta. Tente reformular a pergunta.' : '');
         if ($mixedMemoryLine !== '' && (string) ($final['content'] ?? '') === '') {
             $content = $mixedMemoryLine.($writeActions === [] && $serverNotice === '' ? "\n\n".self::REST_UNANSWERED : '');
@@ -953,7 +989,7 @@ class MidaChatService
         }
         if ($memoryVersions !== [] && $dependencies === []) {
             $assistant = $store->legacyTurn($conversation, $user, $userText, $content, $totalTokens, $memoryVersions, $toolEvidence,
-                ['untrusted_content' => $toolMetadata['untrusted_content']]);
+                ['untrusted_content' => $toolMetadata['untrusted_content']], array_intersect_key($toolMetadata, ['action_done' => true]));
         } elseif ($dependencies !== []) {
             // Only server-owned navigation confirmations reach this path with process
             // dependencies, and they name the process («A abrir o processo «LFS…»»).
@@ -970,7 +1006,7 @@ class MidaChatService
             $store->write($assistant, [['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $content]], $user, $snapshots);
             $assistant = $assistant->fresh();
         } else {
-            $question = $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []]]);
+            $question = $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => array_diff_key($toolMetadata, ['action_done' => true]) + ['memory_ids' => [], 'memory_versions' => []]]);
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => $totalTokens,
                 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []],
@@ -978,6 +1014,9 @@ class MidaChatService
         }
 
         $this->maybeAutoTitle($conversation, $dependencies === [] && $memoryVersions === [] ? $userText : 'Consulta de processos');
+        if ($actionDone !== null) {
+            $this->retireOlderFingerprints($conversation, (int) $assistant->getKey());
+        }
 
         $assistant->navigation = $navigation;
 
@@ -993,6 +1032,178 @@ class MidaChatService
         $this->presentWriteActions($writeActions, $assistant, $user, $conversation);
 
         return $assistant;
+    }
+
+    /**
+     * LF-100712 — a marca de ação de página concluída, guardada nos metadados
+     * da resposta: a ferramenta, o alvo do catálogo (form:lead_create,
+     * destination:calendar, record:process), o rótulo do catálogo («o
+     * formulário «Nova lead»», «o calendário», «o processo») e se a última
+     * parte da resposta é a confirmação «A abrir …» gerada pelo servidor.
+     * Nunca os valores pré-preenchidos nem a referência do registo, que a
+     * retirada RGPD tem de poder apagar com o conteúdo (os metadados ficavam).
+     *
+     * args_hash é um HMAC (chave da APP_KEY) da chamada, só para comparar por
+     * igualdade (MidaNavigation::repeatsAction).
+     *
+     * A ida ao portal da Real Vida (LF-1676) fica marcada como feita, mas sem
+     * args_hash (a guarda não a compara) e sem retirar a confirmação do
+     * histórico: «A abrir o portal da Real Vida (apólice …)…» é o contexto de
+     * que o modelo precisa nos turnos seguintes.
+     *
+     * F5 (revisão 17/11): a ida a um site público (SITE_TOOL) tem a mesma marca,
+     * com o site que o servidor validou («o site www…», o rótulo da navegação),
+     * nunca o texto do pedido.
+     *
+     * @return array{tool: string, target: string, label: string, confirmation: bool, args_hash?: string}
+     */
+    private static function actionDone(string $tool, array $args, bool $serverConfirmation, string $navigationLabel = ''): array
+    {
+        if ($tool === \App\Services\Mida\Browser\MidaBrowser::TOOL) {
+            return ['tool' => $tool, 'target' => 'browser:real_vida', 'label' => 'o portal da Real Vida', 'confirmation' => false];
+        }
+        if ($tool === \App\Services\Mida\Browser\MidaBrowser::SITE_TOOL) {
+            return ['tool' => $tool, 'target' => 'browser:site', 'label' => $navigationLabel !== '' ? $navigationLabel : 'o site pedido', 'confirmation' => false];
+        }
+        $tool = $tool === 'open_page' ? 'open_page' : 'navigate_platform';
+        $label = null;
+        if ($tool === 'open_page') {
+            $label = is_string($args['form'] ?? null) ? (MidaNavigation::PREFILL_FORMS[$args['form']]['label'] ?? null)
+                : (is_string($args['record_type'] ?? null) ? (MidaNavigation::RECORD_PAGES[$args['record_type']][1] ?? null) : null);
+        } elseif (is_string($args['destination'] ?? null)) {
+            $label = MidaNavigation::DESTINATIONS[$args['destination']][1] ?? null;
+        }
+
+        return ['tool' => $tool, 'target' => MidaNavigation::actionTarget($tool, $args), 'label' => $label ?? 'a página pedida',
+            'confirmation' => $serverConfirmation, 'args_hash' => MidaNavigation::actionHash($tool, $args)];
+    }
+
+    /**
+     * A ação concluída mais recente entre as últimas 5 respostas desta conversa,
+     * ou null. Um turno recusado ou só de texto não a apaga: a repetição dois
+     * turnos depois continua a ser repetição.
+     */
+    private function previousAction(MidaConversation $conversation): ?array
+    {
+        foreach ($conversation->messages()->where('role', 'assistant')->orderByDesc('id')->limit(5)->get() as $row) {
+            $done = $row->tool_calls['action_done'] ?? null;
+            if (is_array($done) && is_string($done['target'] ?? null) && is_string($done['label'] ?? null)) {
+                return $done;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * LF-100712 — o alvo desta chamada ainda está à frente da pessoa? Lido do
+     * contexto da página deste pedido (verificado pelo servidor): o formulário
+     * aberto (open_form), o registo aberto, ou a rota da página contra a rota
+     * para onde a navegação levaria. Sem contexto, ou desconhecido: false —
+     * a guarda falha aberta.
+     */
+    private function targetStillOpen(string $tool, array $args, User $user): bool
+    {
+        $page = $this->pageContext;
+        if ($page === null) {
+            return false;
+        }
+        if ($tool === 'open_page') {
+            if (is_string($args['form'] ?? null)) {
+                return ($page['open_form'] ?? null) === $args['form'];
+            }
+            $record = $page['record'] ?? null;
+
+            return $record !== null && $record['type'] === ($args['record_type'] ?? null)
+                && (int) $record['id'] === (int) MidaToolRegistry::positiveId($args['record_id'] ?? null);
+        }
+        // Uma página filtrada (pesquisa, consultor…) não é a página que a Mida abriu.
+        if (($page['route'] ?? null) === null || ($page['other_query'] ?? false) === true) {
+            return false;
+        }
+        $resolved = app(MidaNavigation::class)->resolve($args, $user);
+        $url = ($resolved['ok'] ?? false) ? ($resolved['navigation']['url'] ?? null) : null;
+
+        if (! is_string($url) || MidaPageContext::routeForPath(parse_url($url, PHP_URL_PATH) ?: null) !== $page['route']) {
+            return false;
+        }
+        // Um URL com filtros (mês/ano) só está à frente da pessoa se a página
+        // mostrar os mesmos: «Ver todos os meses» não é o recibo de outubro.
+        // Um filtro que o widget não manda: falha aberta.
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $wanted);
+        if (array_diff(array_keys($wanted), ['month', 'year']) !== []) {
+            return false;
+        }
+        $wanted = array_map('intval', $wanted);
+        $shown = (array) ($page['query'] ?? []);
+        ksort($wanted);
+        ksort($shown);
+
+        return $wanted === $shown;
+    }
+
+    /**
+     * LF-100712 — o args_hash só serve à guarda, que compara apenas com a ação
+     * mais recente: quando outra ação fica gravada, as impressões anteriores
+     * desta conversa deixam de servir e saem (a marca fica, para o histórico).
+     *
+     * Uma só instrução, sem ler e regravar: a retirada RGPD reescreve estes
+     * metadados sob os seus locks e uma cópia lida antes dela reporia o que
+     * ela apagou (recibos, tool_lead_ids). O JSON_REMOVE corre sobre a linha
+     * atual e só tira o args_hash.
+     */
+    private function retireOlderFingerprints(MidaConversation $conversation, int $keepId): void
+    {
+        $conversation->messages()->where('role', 'assistant')->where('id', '<', $keepId)
+            ->whereNotNull('tool_calls->action_done->args_hash')
+            ->toBase()->update(['tool_calls' => \Illuminate\Support\Facades\DB::raw("JSON_REMOVE(tool_calls, '$.action_done.args_hash')")]);
+    }
+
+    /** «O formulário «Nova lead» já está aberto. Em que posso ajudar?» — rótulo do catálogo, sem valores. */
+    private static function alreadyOpen(string $label): string
+    {
+        // O artigo do rótulo do catálogo dá o género e o número.
+        $state = match (true) {
+            str_starts_with($label, 'os ') => 'já estão abertos',
+            str_starts_with($label, 'as ') => 'já estão abertas',
+            str_starts_with($label, 'a ') => 'já está aberta',
+            default => 'já está aberto',
+        };
+
+        return Str::ucfirst($label).' '.$state.'. Em que posso ajudar?';
+    }
+
+    /**
+     * O que uma mensagem antiga diz ao modelo no histórico. Uma resposta que
+     * executou uma ação de página (marca action_done) é reposta como ação
+     * concluída: só com «A abrir …» ao lado do pedido com todos os argumentos,
+     * um modelo que copia padrões repetia a chamada (LF-100712, DEV conversa
+     * 443). Só sai a confirmação que o próprio servidor gerou para essa
+     * resposta (o último parágrafo, quando a marca o diz); o texto do modelo e
+     * os avisos do servidor ficam. Mensagens sem a marca ficam como estavam.
+     */
+    private static function historyContent(MidaMessage $message): string
+    {
+        $content = (string) $message->content;
+        $done = $message->role === 'assistant' ? ($message->tool_calls['action_done'] ?? null) : null;
+        if (! is_array($done) || ! is_string($done['label'] ?? null)) {
+            return $content;
+        }
+        $marker = '[Ação concluída num pedido anterior: abri '.$done['label']
+            .(($done['tool'] ?? null) === 'open_page' ? ' para o utilizador rever' : '')
+            .'. Já está feito; não repetir.]';
+        $rest = $content;
+        if (($done['confirmation'] ?? false) === true) {
+            $paragraphs = explode("\n\n", $content);
+            $last = (string) end($paragraphs);
+            if (str_starts_with($last, 'A abrir ') && str_ends_with($last, '…') && ! str_contains($last, "\n")) {
+                array_pop($paragraphs);
+                $rest = implode("\n\n", $paragraphs);
+            }
+        }
+        $rest = trim($rest);
+
+        return $rest === '' ? $marker : $marker."\n\n".$rest;
     }
 
     /**
@@ -1075,7 +1286,7 @@ class MidaChatService
                     // Only the isolated, tool-free generation receives valid email history.
                     return ['role' => $message->role, 'content' => $emailHistory
                         ? 'Contexto de emails consultado anteriormente; usar apenas fontes revalidadas na resposta.'
-                        : (string) $message->content];
+                        : self::historyContent($message)];
                 })
                 ->values()
                 ->all();

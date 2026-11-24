@@ -35,7 +35,8 @@ class MidaNavigation
         // LF-101046 — o separador «Propostas» do Rever (a mesma rota sem `view`).
         'review_proposals' => ['proposal.review', 'as propostas para rever'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
-        'leads' => ['leads.index', 'as leads'],
+        // LF-100712 — o nome que a plataforma dá ao ecrã (cartão da homepage).
+        'leads' => ['leads.index', 'o Centro de Leads'],
         'documents' => ['documents', 'os documentos'],
         'notifications' => ['notifications.index', 'as notificações'],
         'calendar' => ['calendar', 'o calendário'],
@@ -347,6 +348,108 @@ class MidaNavigation
     }
 
     /**
+     * LF-100712 — o alvo de uma ação de página, pela chave do catálogo (nunca
+     * pelo rótulo): form:lead_create, record:process, destination:calendar.
+     */
+    public static function actionTarget(string $tool, array $args): string
+    {
+        if ($tool === 'open_page') {
+            return is_string($args['form'] ?? null) ? 'form:'.$args['form']
+                : 'record:'.(is_string($args['record_type'] ?? null) ? $args['record_type'] : '');
+        }
+
+        return 'destination:'.(is_string($args['destination'] ?? null) ? $args['destination'] : '');
+    }
+
+    /**
+     * LF-100712 — a impressão digital de uma chamada: HMAC-SHA256 (chave
+     * derivada da APP_KEY) da ferramenta, do alvo e dos argumentos
+     * canonicalizados. Só serve para comparar duas chamadas por igualdade;
+     * nem os argumentos nem os valores ficam guardados.
+     */
+    public static function actionHash(string $tool, array $args): string
+    {
+        $fields = $tool === 'open_page' && is_string($args['form'] ?? null) ? (self::PREFILL_FORMS[$args['form']]['fields'] ?? []) : [];
+        $phoneKeys = array_keys(array_filter($fields, fn ($rule) => ($rule['type'] ?? null) === 'phone'));
+        $payload = json_encode([$tool, self::actionTarget($tool, $args), self::canonicalArgs($args, $phoneKeys)], JSON_UNESCAPED_UNICODE);
+
+        return hash_hmac('sha256', (string) $payload, 'mida-action|'.config('app.key'));
+    }
+
+    /**
+     * Chaves ordenadas; texto só aparado e com espaços colapsados (maiúsculas
+     * e acentos contam: «Conceicao» → «Conceição» é uma correção); números
+     * como texto («5077» = 5077); vazios e nulos largados. Os campos de
+     * telefone do catálogo (type=phone) perdem espaços, pontos, traços e um
+     * +351/00351 inicial — e só esses.
+     *
+     * @param  list<string>  $phoneKeys
+     */
+    private static function canonicalArgs(array $args, array $phoneKeys = []): array
+    {
+        $out = [];
+        foreach ($args as $key => $value) {
+            if (is_array($value)) {
+                $value = self::canonicalArgs($value, $phoneKeys);
+                if ($value === []) {
+                    continue;
+                }
+            } elseif (is_string($value) || is_int($value) || is_float($value)) {
+                $value = Str::squish((string) $value);
+                if (in_array($key, $phoneKeys, true)) {
+                    $value = (string) preg_replace('/\A(?:\+351|00351)/', '', (string) preg_replace('/[\s.()\-]+/', '', $value));
+                }
+                if ($value === '') {
+                    continue;
+                }
+            } elseif ($value === null) {
+                continue;
+            }
+            $out[(string) $key] = $value;
+        }
+        ksort($out, SORT_STRING);
+
+        return $out;
+    }
+
+    /**
+     * Um pedido explícito para (re)abrir: abre/abrir/reabre, «volta a abrir»,
+     * «de novo», «novamente», ou «outra vez» junto de um formulário/página.
+     * «Mostra-me…», «vamos ver…» ou «leva-me…» não contam: são perguntas ou
+     * navegação para onde a pessoa já está.
+     */
+    public static function reopenRequested(string $text): bool
+    {
+        $text = self::normalise($text);
+        $noun = '(?:formulario|pagina|ecra|ficha)';
+
+        return (bool) preg_match('/\b(?:abr(?:e|es|a|ir)|reabr(?:e|es|a|ir)|de novo|novamente)\b/', $text)
+            || (bool) preg_match('/\b'.$noun.'\b.{0,30}\boutra vez\b|\boutra vez\b.{0,30}\b'.$noun.'\b/', $text);
+    }
+
+    /**
+     * LF-100712 — esta chamada repete, tal e qual, uma ação já feita?
+     *
+     * A guarda visa só o bug medido (DEV, conversa 443: o formulário «Nova
+     * lead» aberto outra vez numa pergunta de contagem): a chamada é idêntica
+     * à última ação concluída (mesma ferramenta, mesmo alvo, mesmos argumentos
+     * — args_hash) e a mensagem não pede para reabrir. Qualquer argumento
+     * diferente (outro registo, outro mês, um campo tirado ou corrigido)
+     * passa. O MidaChatService só recusa se, além disto, o alvo ainda estiver
+     * à frente da pessoa (o contexto da página).
+     *
+     * @param  array{tool?: string, target?: string, args_hash?: string}  $previous  a marca action_done
+     */
+    public static function repeatsAction(array $previous, string $tool, array $args, string $text): bool
+    {
+        return ($previous['tool'] ?? null) === $tool
+            && ($previous['target'] ?? null) === self::actionTarget($tool, $args)
+            && is_string($previous['args_hash'] ?? null)
+            && hash_equals($previous['args_hash'], self::actionHash($tool, $args))
+            && ! self::reopenRequested($text);
+    }
+
+    /**
      * Substituir, no texto original, as frases indicadas — e só essas.
      *
      * Usado para trocar afirmações que não se cumpriram pelo motivo (ou por uma
@@ -613,7 +716,7 @@ class MidaNavigation
             'label' => 'o formulário «Nova lead»',
             'fields' => [
                 'name' => ['max' => 255],
-                'phone' => ['max' => 32],
+                'phone' => ['max' => 32, 'type' => 'phone'],
                 'email' => ['max' => 255],
                 'interest' => ['allowed' => \App\Models\Lead::INTERESTS],
                 'source' => ['allowed' => \App\Models\Lead::SOURCES],

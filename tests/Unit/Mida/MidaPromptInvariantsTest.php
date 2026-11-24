@@ -195,7 +195,9 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('EXECUÇÃO DE NAVEGAÇÃO', $prompt);
         foreach ([
             'não abre páginas',                                 // dizer não é fazer
-            'tem de chamar navigate_platform neste turno',      // o turno é o desta pergunta
+            'Só quando a mensagem ATUAL do utilizador pede para abrir', // LF-100712: só o pedido atual
+            'tem de o fazer neste turno',                       // o turno é o desta pergunta
+            'já estão feitas: não as repita',                   // LF-100712: a ação anterior não se repete
             'nunca copie apenas a confirmação',                 // nem reciclar a de antes
             'O servidor gera a confirmação depois de validar',  // a frase é nossa, não dela
             'Não diga que abriu ou está a abrir uma página sem executar a ferramenta',
@@ -206,6 +208,9 @@ class MidaPromptInvariantsTest extends TestCase
                 "O prompt perdeu a regra de execução de navegação \"{$rule}\" — é a única barreira contra afirmações que não nomeiam um destino."
             );
         }
+        // LF-100712 — a regra incondicional empurrava um modelo fraco a repetir a
+        // ação do turno anterior numa pergunta de consulta (DEV, conversa 443).
+        $this->assertStringNotContainsString('Para navegar tem de chamar navigate_platform neste turno', $prompt);
     }
 
     public function test_prompt_keeps_the_scope_boundary(): void
