@@ -16,6 +16,11 @@ export function consentBadge(person) {
             return { tone: 'no', label: at('Retirado RGPD', person.rejected_at) };
         case 'email_invalid':
             return { tone: 'no', label: 'Email inválido — o pedido não saiu' };
+        // LF-101093: tried and did not go out — never «Por enviar».
+        case 'send_failed':
+            return { tone: 'no', label: 'Não enviado — o envio falhou' };
+        case 'type_off':
+            return { tone: 'pending', label: 'Não enviado — tipo de email desligado' };
         case 'pending':
             return { tone: 'pending', label: 'Por enviar' };
         default:
@@ -48,6 +53,11 @@ export function insuranceProposalLabel(insuranceType) {
     const type = (insuranceType ?? '').trim();
     if (type === '') return 'proposta de seguro';
     return /^seguro\b/i.test(type) ? `proposta de ${type}` : `proposta de seguro ${type}`;
+}
+
+/** LF-101106 — the same rule once the policy is issued: «apólice de Seguro de Vida», never «apólice de seguro Seguro de Vida». */
+export function insurancePolicyLabel(insuranceType) {
+    return insuranceProposalLabel(insuranceType).replace(/^proposta/, 'apólice');
 }
 
 /**

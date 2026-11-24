@@ -177,6 +177,7 @@ class VisualDesignerAccessTest extends TestCase
             'mida.conversations.destroy',
             'mida.conversations.messages',
             'mida.conversations.messages.stream',
+            'mida.conversations.realtime-turns',
             'mida.conversations.show',
             'mida.conversations.store',
             'mida.conversations.title',

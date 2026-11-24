@@ -170,6 +170,13 @@ final class MidaPhoneClientTest extends TestCase
     {
         config(['services.mida.phone_clients.enabled' => false]);
         $this->phone('lookup')[0]->assertStatus(503);
+        // LF-101120: switched off, an unsigned or wrongly signed caller gets the 401, not the flag's 503.
+        $this->phone('lookup', [], null)[0]->assertStatus(401)->assertJson(['error' => 'unauthorized']);
+        $this->phone('lookup', [], 'another-key')[0]->assertStatus(401);
+        config(['services.mida.phone_clients.enabled' => true, 'services.mida.enabled' => false]);
+        $this->phone('lookup', [], null)[0]->assertStatus(401);
+        $this->phone('lookup')[0]->assertStatus(503);
+        config(['services.mida.enabled' => true]);
 
         config(['services.mida.phone_clients.enabled' => true]);
         $this->phone('lookup', [], null)[0]->assertStatus(401);
@@ -179,6 +186,16 @@ final class MidaPhoneClientTest extends TestCase
         [$first, $nonce] = $this->phone('lookup');
         $first->assertOk();
         $this->phone('lookup', ['nonce' => $nonce])[0]->assertStatus(409);
+    }
+
+    /** LF-101120: no key configured = no endpoint (404), whatever the flags say. */
+    public function test_without_a_key_the_endpoint_does_not_exist(): void
+    {
+        config(['services.mida.channel_doorway.key' => '']);
+
+        $this->phone('lookup', [], null)[0]->assertNotFound();
+        $this->phone('verify', [], null)[0]->assertNotFound();
+        $this->assertSame(0, MidaPhoneCall::count());
     }
 
     public function test_a_staff_number_is_refused_here(): void

@@ -11,7 +11,7 @@ export default function TeamDisplay({ title, people, currentUser, selection = nu
                     {people.map((person, i) => (
                         <li key={person?.id ?? i} className="relative z-auto">
                             {selection && person?.id != null && (
-                                <label className="absolute left-0 top-0 z-10 flex items-center gap-1 rounded-full bg-white/90 px-2 py-1 text-xs text-neutral-700 shadow-sm">
+                                <label className="absolute left-0 top-0 z-10 flex min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 items-center justify-center gap-1 rounded-full bg-white/90 px-2 py-1 text-xs text-neutral-700 shadow-sm">
                                     <input
                                         type="checkbox"
                                         checked={selection.isSelected(person.id)}

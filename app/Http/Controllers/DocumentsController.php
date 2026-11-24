@@ -416,17 +416,17 @@ class DocumentsController extends Controller
             // download.
             if ($document->encrypted && DocumentStorageService::diskFor($document->path)) {
                 $fileData = DocumentStorageService::getFileStream($document);
-                return response()->streamDownload(function () use ($fileData) {
+                return \App\Support\NoStore::apply(response()->streamDownload(function () use ($fileData) {
                     echo $fileData['contents'];
                 }, $this->friendlyDownloadName($document), [
                     'Content-Type' => $fileData['mime_type'],
-                ]);
+                ]));
             }
 
             // Everything else is served straight off whichever disk holds it.
             $disk = DocumentStorageService::diskFor($document->path);
             if ($disk) {
-                return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
+                return \App\Support\NoStore::apply(Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document)));
             }
 
             return $this->fileMissing($document);
@@ -858,7 +858,7 @@ class DocumentsController extends Controller
         if (!$disk) {
             abort(404, 'Ficheiro não encontrado.');
         }
-        return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
+        return \App\Support\NoStore::apply(Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document)));
     }
 
     /**

@@ -291,7 +291,16 @@ final class MailCircuitBreaker
         // reenvio que se segue.
         return $e instanceof TransportException
             && (int) $e->getCode() === 0
-            && preg_match(self::CONNECTION_FAILURE_PATTERN, $e->getMessage()) === 1;
+            && self::isConnectionFailureMessage($e->getMessage());
+    }
+
+    /**
+     * LF-101093 — the same test on the message alone, for a failure already
+     * stored as text (proposal_email_logs keeps only the message).
+     */
+    public static function isConnectionFailureMessage(string $message): bool
+    {
+        return preg_match(self::CONNECTION_FAILURE_PATTERN, $message) === 1;
     }
 
     /**

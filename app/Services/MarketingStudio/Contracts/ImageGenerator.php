@@ -7,7 +7,8 @@ use RuntimeException;
 /**
  * LF-1558 — quem desenha as imagens do Estúdio de Marketing.
  *
- * Hoje só o Azure OpenAI (AzureOpenAIImageGenerator, gpt-image-1); os testes
+ * O Azure OpenAI (AzureOpenAIImageGenerator), com uma segunda via opcional
+ * (FallbackImageGenerator, LF-101136); os testes
  * ligam um falso. O Estúdio fala só com isto, para um modelo novo ser uma
  * classe nova e não uma mudança no Estúdio.
  */

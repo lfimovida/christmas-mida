@@ -221,8 +221,13 @@ return Application::configure(basePath: dirname(__DIR__))
                 return response()->json(['message' => 'Página não encontrada.'], 404);
             }
 
+            // LF-100646: um link de cliente que deixou de valer (o email foi
+            // corrigido, foi substituído) diz o que fazer em vez de «não existe».
+            // Igual para um token que nunca existiu: nada se revela.
+            $publicLink = $request->is('publico/*');
+
             // Check if user is authenticated to determine which 404 page to show
-            if (\Illuminate\Support\Facades\Auth::check()) {
+            if (! $publicLink && \Illuminate\Support\Facades\Auth::check()) {
                 return \Inertia\Inertia::render('Errors/Private404', [
                     'auth' => [
                         'user' => \Illuminate\Support\Facades\Auth::user(),
@@ -243,6 +248,7 @@ return Application::configure(basePath: dirname(__DIR__))
             // the legal text.
             return \Inertia\Inertia::render('Errors/Public404', [
                 'creditIntermediary' => \App\Support\CreditIntermediary::all(),
+                'linkUnavailable' => $publicLink,
             ])
                 ->toResponse($request)
                 ->setStatusCode(404);

@@ -1377,13 +1377,45 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $emailChanged = ($validated['owner_email'] ?? null) !== $process->owner_email;
-        $process->fill($validated)->save();
+        [$linksChanged, $previousEmail, $process, $consent] = DB::transaction(function () use ($id, $validated) {
+            RealEstateProcess::whereKey($id)->lockForUpdate()->firstOrFail();
+            $process = $this->findVisible($id);
+            if (! $this->canEdit($process, 'owner')) {
+                abort(403);
+            }
+            $previousEmail = $process->owner_email;
+            $normaliseEmail = fn (?string $email) => mb_strtolower(trim((string) $email));
+            $rotate = $normaliseEmail($validated['owner_email'] ?? null) !== $normaliseEmail($previousEmail);
+            $process->fill($validated)->save();
+            $consent = null;
+            if ($rotate) {
+                RealEstateRgpdConsent::supersedePendingFor($process);
+                $consent = $process->rotateOwnerLinks($previousEmail);
+            }
+
+            return [$rotate, $previousEmail, $process, $consent];
+        });
 
         // Email novo com pedido RGPD pendente: o link antigo deixa de contar e
         // o consultor reenvia de propósito (como no crédito, superseded_at).
-        if ($emailChanged) {
-            RealEstateRgpdConsent::supersedePendingFor($process);
+        if ($linksChanged) {
+            // The email and every revocation are committed before a notice can leave.
+            $reissue = match (true) {
+                ! $consent => null,
+                blank($process->owner_email) => 'no_address',
+                default => match ($consent->sendLinkReissuedEmail($process->owner_email)) {
+                    true => 'sent', false => 'failed', null => null,
+                },
+            };
+            $sentNote = $reissue === 'sent' ? ' O novo link para consultar ou retirar o consentimento foi enviado para o novo endereço.' : '';
+
+            return match (true) {
+                $reissue === 'failed' => redirect()->back()->with('warning', 'Dados do proprietário guardados e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o proprietário não tem esse link até ao próximo email do processo. Verifique as Definições de Email e avise o proprietário.'),
+                $reissue === 'no_address' => redirect()->back()->with('warning', 'Dados do proprietário guardados e links anteriores desativados. O processo ficou sem email do proprietário, por isso o novo link de retirada do RGPD não foi enviado. Preencha o email: o link segue quando o guardar.'),
+                blank($process->owner_email) => redirect()->back()->with('success', 'Dados do proprietário guardados. Como o email foi removido, os links enviados para o endereço anterior deixaram de funcionar. Preencha o email do proprietário antes de reenviar pedidos.'),
+                blank($previousEmail) => redirect()->back()->with('success', 'Dados do proprietário guardados.' . $sentNote),
+                default => redirect()->back()->with('success', 'Dados do proprietário guardados. Como o email mudou, os links enviados para o endereço anterior deixaram de funcionar. Se houver pedidos em curso, reenvie-os a partir do processo.' . $sentNote),
+            };
         }
 
         return redirect()->back()->with('success', 'Dados do proprietário guardados.');

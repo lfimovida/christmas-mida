@@ -188,8 +188,15 @@ Só com tokens 2.0 (a guarda recusa cores antigas ou da paleta do Tailwind nesta
 | `ListRow` (LF-100728) | a linha de lista do telemóvel: `leading`, título, subtítulo, `aside` (estado) e `meta` | com `href` a linha inteira abre o registo (um só link, esticado); a caixa de seleção fica por cima e seleciona sem navegar. As ações por linha no telemóvel esperam pela Action Sheet |
 | `SelectBox` (LF-100728) | caixa de seleção nativa, com estado misto (`indeterminate`) | 20 px, área de toque de 44 px; cantos retos até haver o raio `sm` 6 px (F2) — o `rounded-lg` numa caixa de 20 px fica redondo e parece rádio |
 | `TablePager` (LF-100728) | paginação compacta «1–25 de 1.382 ‹ ›» para o cabeçalho do cartão | mesmas contas do `Pagination` (lib/clientPagination); números com `formatCountPt` (agrupa os 4 dígitos, como o PHP); com uma só página não desenha nada |
+| `Banner` (LF-100729) | aviso dentro de uma página ou cartão: `tone` (`positive`/`caution`/`negative`/`info`/`accent`), `title`, texto (children), ação opcional (`actionLabel` + `href`/`onAction`) | um por cartão, no máximo (Figma). Título e texto ≥ 4,5:1 sobre o fundo de cada tom (testado); ícone decorativo, o tom diz-se pelas palavras. Sem role por omissão; `live="polite"`/`"assertive"` só para avisos que surgem depois de uma ação |
+| `EmptyState` (LF-100729) | estado vazio: ícone (lupa por omissão; `icon={null}` tira-o), título, explicação e uma ação («Limpar filtros») | explica porquê e dá o passo seguinte; `headingLevel` 2–6 quando deve ser um título. Na `DataTable`, `empty={<EmptyState …/>}` entra sem a folga da frase simples, dentro de `role="status"` |
+| `DetailList` + `DetailRow` (LF-100729) | pares rótulo → valor de um registo (pré-visualização da lead, intervenientes) | `<dl>` com `<div><dt><dd>`; sem valor escreve «—» (o 0 é valor); `numeric` para montantes e taxas. Não é para campos editáveis |
+| `ActionButton` (LF-100729) | a cápsula secundária pequena partilhada pelo `ActionRow`, `Banner` e `EmptyState` | `href` → Link, `onClick` → button, nenhum → nada |
+| `Sparkline` (LF-100731) | a linha de tendência pequena (saiu do `KpiTile`, que a usa) | decorativa por omissão; com `label` é role="img" com nome; menos de 2 números → nada; tons `positive`/`negative`/`neutral`/`accent` |
+| `ProgressBar` (LF-100731) | barra de 4 px sobre `chart/track`; tons `accent`/`positive`/`negative`/`caution`/`inverse` | role="progressbar" com nome (`label` ou `labelledBy`); valor limitado a 0–100 (`max` converte); sem valor → sem `aria-valuenow`; o número escreve-se sempre ao lado |
+| `BarColumns` (LF-100731) | colunas por mês em CSS, a ativa a dourado (`chart/bar-active`), o valor por cima e o mês por baixo | lista com nome (`caption`), cada item lê «mês: valor»; escala do zero ao maior; sem valor → «—»; gráficos com eixos ou várias séries continuam no chart.js |
 
-Foco por teclado: `FOCUS_RING` (anel escuro de 2 px, `fg-primary`, com folga), como no Design System. Testes: `node tests/js/uiV2Components.test.mjs` e `node tests/js/uiV2DataTable.test.mjs`.
+Foco por teclado: `FOCUS_RING` (anel escuro de 2 px, `fg-primary`, com folga), como no Design System. Testes: `node tests/js/uiV2Components.test.mjs`, `node tests/js/uiV2DataTable.test.mjs`, `node tests/js/uiV2Feedback.test.mjs` e `node tests/js/uiV2Charts.test.mjs`.
 
 ## 6. Campos
 

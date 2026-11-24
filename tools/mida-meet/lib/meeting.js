@@ -23,6 +23,9 @@ import { splitSentences, bridged, isContinueText, isNegatedGoOn, bareYesNo, cont
 
 // LF-100584: the only thing said when nobody paused for her answer; the answer waits for «Mida».
 const HELD_CUE = 'Tenho uma resposta, digam «Mida» quando quiserem.';
+// LF-101022: the «Um momento…» audio, synthesised once per tts function (the worker's real one is shared by
+// every meeting) and voice, then reused. A failed synthesis is not kept.
+const HOLDING_AUDIO = new WeakMap();
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
 // Recall relative times (live and realtime): report.js relTime, one-day ceiling while the meeting runs (LF-100703).
@@ -86,6 +89,8 @@ export class Meeting {
         this.intervals = []; // { id, s, e }
         this.participants = new Map(meta.participants ? Object.entries(meta.participants) : []);
         this.pendingBare = new Map(); // speaker → expiry ms
+        this.early = null; // LF-101019: the pending { offsetSec, speaker, text, forceWeak, s, e, armed, timer } «Mida, …» seen in a partial
+        this.earlyFired = []; // LF-101019: early answers already fired (120 s: Azure finals on mixed audio can trail by ~30 s or more), matched by the finals of the same phrase
         this.assistantPending = 0; // LF-100582: until when a plain «sim»/«não» answers Mida's «Confirma …?»
         this.assistantInFlight = 0; // /assistant requests running (a yes said meanwhile is not an answer)
         this.chain = Promise.resolve();
@@ -108,6 +113,8 @@ export class Meeting {
         this.interrupted = null; // same, plus { at, rel, speaker }: waits for the interruption's transcript
         this.held = null; // an answer nobody paused for: { sentences, onDone, confirmation, private, at }
         this.cueTimer = null;
+        // LF-101022: { timer, cancelled, started, playback } of the «Um momento…» armed for the answer being prepared.
+        this.holding = null;
         this.relAnchor = null; // { rel, at }: the latest Recall timestamp and when it arrived (estimates «now» on the call's clock)
         this.segments = new Map(); // speaker name → { on, off } wall clock of their latest speech_on/off
         this.questionEnd = null; // { rel, at }: when the last «Confirma …?» finished playing
@@ -224,6 +231,8 @@ export class Meeting {
         this.chain = Promise.resolve();
         this.pendingBare.clear();
         this.assistantPending = 0;
+        // A pending early request is dropped; one already answered stays marked so its final is not answered again.
+        if (this.early) { clearTimeout(this.early.timer); this.early = null; }
         if (this.greetTimer) clearTimeout(this.greetTimer);
         this.greetTimer = null;
         this.speakDone?.resolve('interrupted');
@@ -232,6 +241,7 @@ export class Meeting {
         this.held = null;
         if (this.cueTimer) clearInterval(this.cueTimer);
         this.cueTimer = null;
+        this.dropHolding();
         this.clearBargeTimers();
         this.broadcast({ type: 'stop' });
     }
@@ -326,6 +336,11 @@ export class Meeting {
         return now - this.lastPartialAt < config.turn.partialHoldMs;
     }
 
+    /** Nobody is speaking and the last speech ended at least turn.pauseMs ago. */
+    floorFree(now = Date.now()) {
+        return !this.humanSpeaking(now) && now - this.lastHumanSpeechAt >= config.turn.pauseMs;
+    }
+
     /**
      * Wait for a real pause before taking the floor.
      * @returns {Promise<'ok'|'timeout'|'cancelled'>}
@@ -386,6 +401,8 @@ export class Meeting {
     }
 
     onPartial({ text, offsetSec, durationSec }, checkpoints = this.checkpoints) {
+        // LF-101019: the early «Mida, …» answer reads the same partials (no-op unless MIDA_STT_EARLY_ANSWER).
+        this.onEarlyPartial({ text, offsetSec, durationSec }, checkpoints);
         if (this.deleted || this.closed || !mediaAuthorized(this.meta, this.deps) || !String(text || '').trim()) return;
         const s = this.sampleToRel(offsetSec * 16000, checkpoints);
         const e = this.sampleToRel((offsetSec + durationSec) * 16000, checkpoints);
@@ -411,8 +428,9 @@ export class Meeting {
         this.speakDone?.resolve('interrupted');
         this.broadcast({ type: 'stop' });
         const latency = Date.now() - startedAt;
-        this.interrupted = { ...plan, at: Date.now(), rel: this.lastRel, speaker };
-        if (plan.said.length) {
+        // A cut «Um momento…» (LF-101022) is not something to resume: only the answer is.
+        if (!plan.holding) this.interrupted = { ...plan, at: Date.now(), rel: this.lastRel, speaker };
+        if (plan.said.length && !plan.holding) {
             const text = plan.said.join(' ');
             const rel = +this.lastRel.toFixed(2);
             store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text, mida: true, interrupted: true });
@@ -762,6 +780,8 @@ export class Meeting {
             case 'audio_mixed_raw.data': return this.onAudio(d);
             case 'participant_events.speech_on':
                 if (rel != null) this.open.set(String(p.id), rel);
+                // The same speaker goes on after a short pause: wait for the next speech_off.
+                if (this.early?.armed && this.early.speaker === this.participants.get(String(p.id))) { clearTimeout(this.early.timer); this.early.armed = false; }
                 this.onSpeechOn(String(p.id), p.name || this.participants.get(String(p.id)) || null);
                 return;
             case 'participant_events.speech_off': {
@@ -769,6 +789,7 @@ export class Meeting {
                 const s = this.open.get(String(p.id));
                 this.open.delete(String(p.id));
                 if (s != null && rel != null) this.intervals.push({ id: String(p.id), s, e: rel });
+                this.maybeAnswerEarly(this.participants.get(String(p.id)));
                 const cutoff = rel - 600;
                 if (this.intervals.length > 500) this.intervals = this.intervals.filter((i) => i.e > cutoff);
                 return;
@@ -877,7 +898,24 @@ export class Meeting {
         const s = this.sampleToRel(offsetSec * 16000, checkpoints);
         const e = this.sampleToRel((offsetSec + durationSec) * 16000, checkpoints);
         const speaker = this.speakerFor(s, e);
+        // LF-101019: a final that beats the early answer cancels it and is handled as always.
+        if (this.early && (this.early.offsetSec === offsetSec || overlaps(this.early, s, e))) { clearTimeout(this.early.timer); this.early = null; }
         if (speaker === null) return; // the bot itself
+        // A final of a phrase (or part of a split phrase) whose «Mida, …» was already answered from a
+        // partial goes to the transcript only, unless it carries a different request or the early path
+        // declined (then it is judged as always).
+        const fired = this.firedEarlyFor(offsetSec, s, e);
+        if (fired) {
+            if (fired.state === 'pending') { fired.finals.push([speaker, text, s, e]); return this.handleUtterance(speaker, text, s, e, { transcriptOnly: true }); }
+            if (fired.state === 'answered') {
+                const same = sameRequest(fired, text);
+                // decisions.jsonl only (no platform event): counts on DEV how often a final is swallowed
+                // or answered a second time before MIDA_STT_EARLY_ANSWER is switched on.
+                store.append(this.sid, 'decisions.jsonl', { at: new Date().toISOString(), kind: same ? 'early-final-skipped' : 'early-final-answered', speaker,
+                    reason: same ? 'final repeats a request already answered from a partial' : 'final carries a different or longer request: answered again' });
+                if (same) return this.handleUtterance(speaker, text, s, e, { transcriptOnly: true });
+            }
+        }
         if (!this.vadSeen && !this.vadMissingLogged) {
             // Without per-participant speech events barge-in cannot fire: make that visible once.
             this.vadMissingLogged = true;
@@ -886,12 +924,91 @@ export class Meeting {
         return this.handleUtterance(speaker, text, s, e);
     }
 
+    pruneEarlyFired() {
+        const now = Date.now();
+        this.earlyFired = this.earlyFired.filter((f) => now - f.at < 120000);
+    }
+
+    firedEarlyFor(offsetSec, s, e) {
+        this.pruneEarlyFired();
+        return this.earlyFired.find((f) => f.offsetSec === offsetSec || overlaps(f, s, e)) || null;
+    }
+
+    /** The early path finished: a final held while it was undecided is judged now if it declined. */
+    settleEarly(entry, state) {
+        if (entry.state !== 'pending') return;
+        entry.state = state;
+        const held = entry.finals.splice(0);
+        if (state !== 'declined') return;
+        for (const [speaker, text, s, e] of held) {
+            this.handleUtterance(speaker, text, s, e, { judgeOnly: true }).catch((err) => this.error('final after early decline: ' + err.message));
+        }
+    }
+
+    /**
+     * LF-101019: a partial hypothesis. Only a clear call to Mida with a request is kept: «Mida, …» at the
+     * start of the phrase (as handleUtterance would answer it), or later in a long mixed-audio phrase
+     * (then judged on the words around her name, and always through the LLM check like a mid-sentence
+     * wake word today). It is answered when its speaker stops talking (maybeAnswerEarly).
+     */
+    onEarlyPartial({ text, offsetSec, durationSec }, checkpoints = this.checkpoints) {
+        if (!config.stt.earlyAnswer || this.deleted || this.closed || !mediaAuthorized(this.meta, this.deps)) return;
+        const same = this.early && this.early.offsetSec === offsetSec ? this.early : null;
+        const cand = earlyCandidate(text);
+        // A revised hypothesis that no longer calls Mida drops the pending request.
+        if (!cand) { if (same) { clearTimeout(same.timer); this.early = null; } return; }
+        if (this.earlyFired.some((f) => f.offsetSec === offsetSec)) return; // already answered
+        const s = this.sampleToRel(offsetSec * 16000, checkpoints);
+        const e = this.sampleToRel((offsetSec + durationSec) * 16000, checkpoints);
+        // Who is talking at the end of the hypothesis, not over the whole (possibly 30 s) phrase.
+        const speaker = this.speakerFor(Math.max(s, e - 3), e);
+        if (!speaker) return;
+        if (this.early && !same) clearTimeout(this.early.timer);
+        const armedAt = same?.armed ? same.armedAt : null;
+        this.early = { offsetSec, speaker, text: cand.text, forceWeak: cand.forceWeak, s, e, armed: false, timer: null, seenAt: same?.seenAt ?? Date.now() };
+        // Changed after speech_off: the partial is not stable yet; start the wait again (bounded).
+        if (same) clearTimeout(same.timer);
+        if (armedAt != null) {
+            if (Date.now() - armedAt > config.stt.earlyAnswerMaxWaitMs) { this.early = null; return; }
+            this.armEarly(this.early, armedAt);
+        }
+    }
+
+    maybeAnswerEarly(speakerName) {
+        const early = this.early;
+        if (!early || !speakerName || speakerName !== early.speaker) return;
+        this.armEarly(early, Date.now());
+    }
+
+    /** Fire when the partial stayed unchanged for earlyAnswerDelayMs (onEarlyPartial re-arms on a change). */
+    armEarly(early, armedAt) {
+        clearTimeout(early.timer);
+        early.armed = true;
+        early.armedAt = armedAt;
+        early.timer = setTimeout(() => {
+            if (this.early !== early || this.closed || this.deleted) return;
+            this.early = null;
+            const entry = { offsetSec: early.offsetSec, s: early.s, e: early.e, words: requestWords(early.text), state: 'pending', finals: [], at: Date.now() };
+            this.pruneEarlyFired();
+            this.earlyFired.push(entry);
+            this.timing('early', { speaker: early.speaker, speech_start_rel: +early.s.toFixed(2), speech_end_rel: +early.e.toFixed(2), partial_seen_ms: early.seenAt, force_weak: early.forceWeak });
+            this.handleUtterance(early.speaker, early.text, early.s, early.e, { early: entry, forceWeak: early.forceWeak })
+                .catch((e) => this.error('early answer error: ' + e.message))
+                .finally(() => this.settleEarly(entry, 'declined'));
+        }, config.stt.earlyAnswerDelayMs);
+    }
+
     /** Entry point shared by live STT and the admin "simulate" tool (same decisions, same logs). */
-    async handleUtterance(speaker, text, s = this.nowRel(), e = s) {
+    async handleUtterance(speaker, text, s = this.nowRel(), e = s, { early = null, forceWeak = false, transcriptOnly = false, judgeOnly = false } = {}) {
         if (!mediaAuthorized(this.meta, this.deps)) return;
-        store.append(this.sid, 'live.jsonl', { rel: +s.toFixed(2), end: +e.toFixed(2), speaker, text });
-        this.emit({ kind: 'transcript', speaker, text, rel: +s.toFixed(2) });
+        // An early (partial) request is not a transcript line: the final phrase is, when it arrives.
+        // judgeOnly: a final already written while its early answer was undecided.
+        if (!early && !judgeOnly) {
+            store.append(this.sid, 'live.jsonl', { rel: +s.toFixed(2), end: +e.toFixed(2), speaker, text });
+            this.emit({ kind: 'transcript', speaker, text, rel: +s.toFixed(2) });
+        }
         this.lastRel = Math.max(this.lastRel, e);
+        if (transcriptOnly) return;
         if (this.closed || !this.avatarAllowed() || !authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         const heardAt = Date.now();
         // LF-100584: the phrase that cut Mida off. Never the «sim» of a pending action (#800).
@@ -900,6 +1017,7 @@ export class Meeting {
         const gen = this.generation;
 
         let det = detect(text);
+        if (forceWeak && det.kind === 'addressed') det = { ...det, weak: true, reason: `${det.reason}; mid-phrase in a partial` };
         const pending = this.pendingBare.get(speaker);
         if (det.kind === 'none' && pending && Date.now() <= pending) {
             this.pendingBare.delete(speaker);
@@ -920,7 +1038,7 @@ export class Meeting {
             followUp = true;
             det = { kind: 'addressed', rest: answer, reason: 'answer to a spoken confirmation', command: null, weak: false };
         }
-        this.decision(det.kind, { speaker, reason: det.reason, command: det.command, text });
+        this.decision(det.kind, { speaker, reason: det.reason, command: det.command, text, ...(early ? { early: true } : {}) });
         if (det.kind !== 'none') this.timing('heard', { speaker, speech_start_rel: +s.toFixed(2), speech_end_rel: +e.toFixed(2), heard_at_ms: heardAt, live_at: this.meta.liveAt || null });
 
         if (this.held && !followUp && (det.kind === 'bare' || (det.kind === 'addressed' && !det.weak && isContinueText(det.rest)))) {
@@ -953,6 +1071,7 @@ export class Meeting {
                 this.decision(ok ? 'weak-confirmed' : 'weak-rejected', { speaker, reason: 'LLM check of look-alike/third-person wake word' });
                 if (!ok) return this.afterFinal();
             }
+            if (early) this.settleEarly(early, 'answered');
             if (det.command === 'silence') return this.silence(speaker);
             if (det.command === 'resume') return this.resume(speaker);
             return this.enqueueAnswer(speaker, det.rest || text, { followUp, heardAt });
@@ -1020,26 +1139,95 @@ export class Meeting {
                 this.setState('idle');
                 return;
             }
-            if (this.deps.askPlatformAssistant && await this.platformAnswer(speaker, question, followUp, gen, heardAt)) return;
+            this.armHolding(gen, heardAt);
+            // LF-101021: the knowledge-base answer starts together with the platform request, not after it fails.
+            // Never for a «sim»/«não» follow-up (the platform owns the confirmation) and never spoken twice:
+            // a handled platform reply wins and the KB text is dropped unread.
+            const parallel = !!this.deps.askPlatformAssistant && config.parallelKb && !followUp;
+            let platformDone = false;
+            const wanted = () => this.speechAllowed(gen) && !platformDone;
+            const kbJob = parallel ? this.settled(this.kbAnswerText(speaker, question, wanted)) : null;
+            if (this.deps.askPlatformAssistant && await this.platformAnswer(speaker, question, followUp, gen, heardAt)) {
+                // A search still running skips its LLM call; a finished one is dropped unread.
+                platformDone = true;
+                if (kbJob) kbJob.then((r) => log(this.sid, `parallel KB answer ${r.ok ? 'unused' : 'failed, unused'} (platform answered)`));
+                return;
+            }
             if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
-            const t0 = Date.now();
-            const snippets = await this.countedSearch(question, 4, 0.3);
-            const kbMs = Date.now() - t0;
+            const kb = kbJob ? await kbJob : await this.settled(this.kbAnswerText(speaker, question, () => this.speechAllowed(gen)));
+            if (!kb.ok) throw kb.error;
+            if (kb.value.cancelled || !this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
+            const { answer, snippets, kbMs, llmMs, t0 } = kb.value;
             if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
-            const kbText = snippets.length
-                ? snippets.map((s, i) => `[${i + 1}] ${s.src}${s.h ? ' — ' + s.h : ''}\n${s.c.slice(0, 1200)}`).join('\n\n')
-                : '(nenhum excerto relevante)';
-            const answer = await this.countedChat('answer', [
-                { role: 'system', content: PERSONA() },
-                { role: 'user', content: `Transcrição recente da reunião:\n${this.recentLines(40)}\n\nExcertos da base de conhecimento:\n${kbText}\n\n${speaker} dirigiu-se a si: "${question}"\nResponda em voz (máximo 3 frases curtas).` },
-            ], { maxTokens: 220, temperature: 0.4 });
-            if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
-            this.decision('answer', { speaker, reason: `LLM ${Date.now() - t0} ms, ${snippets.length} kb snippets`, sources: snippets.map((s) => s.src) });
-            this.timing('answer_text', { speaker, path: 'kb', kb_ms: kbMs, llm_ms: Date.now() - t0 - kbMs, heard_to_text_ms: Date.now() - heardAt });
+            this.decision('answer', { speaker, reason: `LLM ${Date.now() - t0} ms, ${snippets.length} kb snippets${kbJob ? ', started with the platform request' : ''}`, sources: snippets.map((s) => s.src) });
+            this.timing('answer_text', { speaker, path: 'kb', kb_ms: kbMs, llm_ms: llmMs, parallel: !!kbJob, heard_to_text_ms: Date.now() - heardAt });
             const onDone = () => { this.lastAnswerAt = Date.now(); };
             const out = await this.speakNow(answer, gen, { onDone, heardAt });
             if (out === 'completed' || out === 'chat') onDone();
-        }).catch((e) => { if (this.speechAllowed(gen)) { this.error('answer failed: ' + e.message); this.setState('idle'); } });
+        }).catch((e) => { if (this.speechAllowed(gen)) { this.error('answer failed: ' + e.message); this.setState('idle'); } })
+            // No answer to say (dropped, silent platform reply, failure): no «Um momento…» after the fact.
+            .finally(() => this.settleHolding());
+    }
+
+    /**
+     * LF-101022: if the answer's text is not ready config.holding.afterMs after the question was heard, say
+     * the short pre-synthesised line once (never to the chat, never over someone, not in the minutes).
+     */
+    armHolding(gen, heardAt) {
+        this.dropHolding();
+        const { afterMs, phrase } = config.holding;
+        if (!afterMs || !phrase) return;
+        const h = { timer: null, cancelled: false, started: false, playback: null };
+        this.holding = h;
+        h.timer = setTimeout(() => {
+            h.timer = null;
+            if (this.holding !== h || h.cancelled || !this.speechAllowed(gen) || this.speaking) return;
+            h.playback = this.speakNow(phrase, gen, { cue: true, holding: h })
+                .then((out) => { if (out === 'completed') this.decision('holding', { reason: `answer not ready ${afterMs} ms after the question` }); return out; })
+                .catch((e) => { if (this.speechAllowed(gen)) this.error('holding line failed: ' + e.message); });
+        }, Math.max(0, heardAt + afterMs - Date.now()));
+    }
+
+    /** The answer is ready (or there is none): cancel a «Um momento…» not yet sent; wait for one already playing. */
+    async settleHolding() {
+        const h = this.holding;
+        if (!h) return;
+        this.holding = null;
+        h.cancelled = true;
+        if (h.timer) clearTimeout(h.timer);
+        h.timer = null;
+        if (h.started && h.playback) await h.playback;
+    }
+
+    dropHolding() {
+        const h = this.holding;
+        if (!h) return;
+        this.holding = null;
+        h.cancelled = true;
+        if (h.timer) clearTimeout(h.timer);
+        h.timer = null;
+    }
+
+    /** The knowledge-base answer text (search + LLM), not spoken. LF-101021: may run alongside the platform. */
+    async kbAnswerText(speaker, question, wanted = () => true) {
+        const t0 = Date.now();
+        const snippets = await this.countedSearch(question, 4, 0.3);
+        const kbMs = Date.now() - t0;
+        // Silenced / stopped / the platform answered while searching: no LLM call (and no cost) for nothing.
+        if (!wanted()) return { cancelled: true };
+        const kbText = snippets.length
+            ? snippets.map((s, i) => `[${i + 1}] ${s.src}${s.h ? ' — ' + s.h : ''}\n${s.c.slice(0, 1200)}`).join('\n\n')
+            : '(nenhum excerto relevante)';
+        const answer = await this.countedChat('answer', [
+            { role: 'system', content: PERSONA() },
+            { role: 'user', content: `Transcrição recente da reunião:\n${this.recentLines(40)}\n\nExcertos da base de conhecimento:\n${kbText}\n\n${speaker} dirigiu-se a si: "${question}"\nResponda em voz (máximo 3 frases curtas).` },
+        ], { maxTokens: 220, temperature: 0.4 });
+        return { answer, snippets, kbMs, llmMs: Date.now() - t0 - kbMs, t0 };
+    }
+
+    /** A promise that never rejects: { ok, value } or { ok: false, error } (a parallel job nobody may await). */
+    settled(p) {
+        return p.then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }));
     }
 
     /**
@@ -1110,6 +1298,8 @@ export class Meeting {
      * @returns {Promise<string|undefined>} 'completed' | 'interrupted' (barge-in) | 'held' | 'chat' | 'withheld' | a playback failure
      */
     async speakNow(text, gen, opts = {}) {
+        // LF-101022: anything else she says first lets a «Um momento…» already playing finish, or cancels it.
+        if (!opts.holding && this.holding) await this.settleHolding();
         if (!this.speechAllowed(gen)) return;
         const sentences = opts.sentences || splitSentences(text);
         if (!sentences.length) return;
@@ -1126,6 +1316,7 @@ export class Meeting {
         };
         let targets = new Set([...this.avatars].filter((ws) => ws.readyState === 1));
         if (!targets.size) {
+            if (opts.holding) return 'skipped'; // a filler is never written to the meeting chat
             if (opts.private) {
                 this.decision('chat-withheld', { reason: 'no avatar page connected: a platform reply is never written to the meeting chat' });
                 return 'withheld';
@@ -1136,6 +1327,22 @@ export class Meeting {
         const t0 = Date.now();
         const synth = (i) => {
             const line = say(i);
+            if (opts.holding) {
+                // Synthesised once and reused; no abort signal, so a barge-in never leaves a broken entry behind.
+                let cache = HOLDING_AUDIO.get(this.deps.tts);
+                if (!cache) HOLDING_AUDIO.set(this.deps.tts, cache = new Map());
+                const key = `${config.speech.voice}\n${line}`;
+                if (!cache.has(key)) {
+                    const intent = this.ledger.begin('tts');
+                    this.ledger.tts(intent, line.length, config.speech.voice);
+                    const p = Promise.resolve().then(() => this.deps.tts(line, {}))
+                        .then((r) => { this.ledger.finish(intent, true); return r; }, (error) => { this.ledger.finish(intent); cache.delete(key); throw error; });
+                    cache.set(key, p);
+                }
+                const p = cache.get(key);
+                p.catch(() => {});
+                return p;
+            }
             const intent = this.ledger.begin('tts');
             this.ledger.tts(intent, line.length, config.speech.voice);
             const p = Promise.resolve().then(() => this.deps.tts(line, { signal: this.speechAbort.signal }))
@@ -1143,7 +1350,7 @@ export class Meeting {
             p.catch(() => { /* awaited below; a prefetch abandoned by a barge-in must not be unhandled */ });
             return p;
         };
-        const plan = { gen, sentences, index: 0, bridge: !!opts.bridge, said: [], onDone: opts.onDone || null, confirmation: !!opts.confirmation, private: !!opts.private, heardAt: opts.heardAt ?? null, bargedIn: false };
+        const plan = { gen, sentences, index: 0, bridge: !!opts.bridge, said: [], onDone: opts.onDone || null, confirmation: !!opts.confirmation, private: !!opts.private, heardAt: opts.heardAt ?? null, bargedIn: false, holding: !!opts.holding };
         let next = synth(0);
         let finished = false;
         // LF-101018: tts_ms = the first sentence ready; audio_sent_ms = the first sentence sent; playback until the end.
@@ -1157,12 +1364,19 @@ export class Meeting {
                 if (i === 0) stat.ttsMs = Date.now() - t0;
                 if (!this.speechAllowed(gen)) return;
                 if (i === 0) {
-                    const floor = await this.waitForFloor(gen);
+                    // A «Um momento…» never waits for a pause: now or not at all.
+                    const floor = opts.holding ? (this.floorFree() ? 'ok' : 'timeout') : await this.waitForFloor(gen);
                     if (floor === 'cancelled' || !this.speechAllowed(gen)) return;
                     if (floor === 'timeout') {
                         // Never over someone, and never to the chat (it may hold client data): keep it.
                         if (opts.cue) { log(this.sid, 'cue skipped: still no pause'); return 'skipped'; }
                         return this.holdAnswer(plan);
+                    }
+                    // The answer became ready while the line was synthesised: it goes first, the line is dropped.
+                    // Nothing below awaits before the send, so this check and `started` cannot race the answer.
+                    if (opts.holding) {
+                        if (opts.holding.cancelled) return 'skipped';
+                        opts.holding.started = true;
                     }
                 }
                 // Someone started talking at the end of the last sentence: do not start a new one over them
@@ -1209,18 +1423,23 @@ export class Meeting {
             finished = true;
         } finally {
             if (this.speaking === plan) this.speaking = null;
-            if (stat.sentAt !== null) {
+            if (stat.sentAt !== null && !opts.holding) {
                 this.timing('speech', { tts_ms: stat.ttsMs, chars: full.length, audio_bytes: stat.bytes, audio_sent_ms: stat.sentAt,
                     heard_to_audio_sent_ms: plan.heardAt ? stat.sentAt - plan.heardAt : null, playback_ms: Date.now() - stat.sentAt,
                     outcome: plan.bargedIn ? 'interrupted' : stat.outcome });
             }
             // Cut by a failure or a stop after some sentences: the minutes still get what she said
             // (a barge-in writes its own line).
-            if (!finished && !plan.bargedIn && plan.said.length && !this.deleted) {
+            if (!finished && !plan.bargedIn && plan.said.length && !this.deleted && !opts.holding) {
                 const said = plan.said.join(' ');
                 store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text: said, mida: true, interrupted: true });
                 this.emit({ kind: 'mida_said', speaker: 'Mida', text: said, channel: 'voice', rel });
             }
+        }
+        if (opts.holding) {
+            // Not in the minutes or the live transcript: she is still preparing the answer.
+            this.setState('thinking');
+            return 'completed';
         }
         store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text: full, mida: true });
         this.emit({ kind: 'mida_said', speaker: 'Mida', text: full, channel: 'voice', rel });
@@ -1625,3 +1844,66 @@ export class Meeting {
 
 export const newSid = () => crypto.randomBytes(8).toString('hex');
 export const newToken = () => crypto.randomBytes(24).toString('hex');
+
+/**
+ * LF-101019: is this partial hypothesis a request to Mida worth answering before the final?
+ * → { text, forceWeak } or null. Commands (silêncio) and bare «Mida» wait for the final as today.
+ */
+const overlaps = (r, s, e) => Math.min(r.e, e) - Math.max(r.s, s) > 0;
+const normWords = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+/** The words of the request after «Mida» (the part that is answered), in order. */
+function requestWords(text) { const d = detect(text); return normWords(d.rest || text); }
+/**
+ * Names and numbers in the final's request (Azure writes names capitalised; partials are lower case):
+ * a capitalised word that does not start a sentence, or any word with a digit (NIF, policy, amount).
+ */
+function keyWords(rest) {
+    const out = new Set();
+    const tokens = String(rest || '').split(/\s+/).filter(Boolean);
+    tokens.forEach((t, i) => {
+        const startsSentence = i === 0 || /[.?!…:]["»”')\]]*$/.test(tokens[i - 1]);
+        if (/\d/.test(t) || (!startsSentence && /^["«(]?\p{Lu}/u.test(t))) for (const w of normWords(t)) out.add(w);
+    });
+    return out;
+}
+/**
+ * A final repeats an answered early request when it does not call Mida at all (another part of a split
+ * phrase, or a revision we can no longer unsay), or when it adds no name or number the answer did not
+ * have AND it adds at most 2 new words (Azure fixing a word, a trailing «por favor») or starts with an
+ * answered request of 5+ words (the partial already had the whole question). Otherwise (a truncated
+ * «o que cobre» answered, then the full question; «… do processo da Joana?») it is judged again.
+ */
+function sameRequest(fired, text) {
+    const d = detect(text);
+    if (d.kind === 'none') return true;
+    // The request is cut like the early one: a mid-phrase call («Bom dia a todos, Mida, qual é o
+    // estado?») is the words after her name, not the whole phrase (detect() keeps it for a mention).
+    let rest = d.rest || '';
+    if (d.kind === 'mention') {
+        const cand = earlyCandidate(text);
+        if (!cand) return true; // third person / no request: nothing new to answer
+        rest = detect(cand.text).rest || '';
+    }
+    const got = normWords(rest);
+    const answered = new Set(fired.words);
+    const added = got.filter((w) => !answered.has(w));
+    const keys = keyWords(rest);
+    if (added.some((w) => keys.has(w))) return false;
+    if (added.length <= 2) return true;
+    return fired.words.length >= 5 && fired.words.every((w, i) => got[i] === w);
+}
+
+export function earlyCandidate(text) {
+    const full = detect(text);
+    const words = (t) => t.trim().split(/\s+/).filter(Boolean);
+    if (full.kind === 'addressed' && !full.weak && !full.command) return words(full.rest).length >= 2 ? { text, forceWeak: false } : null;
+    if (full.kind !== 'mention') return null;
+    // Mid-phrase: judge her name with the two words before it (articles → third person, as in detect()).
+    const m = /\b(m[ií]da|midda|maida|meida)\b/iu.exec(text);
+    if (!m) return null;
+    const before = words(text.slice(0, m.index)).slice(-2).join(' ');
+    const window = `${before} ${text.slice(m.index)}`.trim();
+    const w = detect(window);
+    if (w.kind !== 'addressed' || w.command || words(w.rest).length < 2) return null;
+    return { text: window, forceWeak: true };
+}

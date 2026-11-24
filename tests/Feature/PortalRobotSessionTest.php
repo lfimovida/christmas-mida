@@ -394,6 +394,54 @@ class PortalRobotSessionTest extends TestCase
         $this->assertSame(1, PortalRobotRun::count());
     }
 
+    public function test_closed_callback_only_includes_the_docs_link_for_the_link_addressee(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $first = $this->holder($proposal);
+        $second = $first->replicate();
+        $second->forceFill([
+            'name' => 'Segundo Titular',
+            'email' => 'segundo.titular@example.test',
+            'nif' => '123456789',
+            'first_holder' => false,
+        ])->save();
+        foreach ($proposal->proposalRgpdConsents()->where('account_holder_id', $first->id)->get() as $consent) {
+            $copy = $consent->replicate();
+            $copy->forceFill(['account_holder_id' => $second->id, 'client_name' => $second->name,
+                'client_email' => $second->email, 'client_nif' => $second->nif,
+                'token' => bin2hex(random_bytes(32))])->save();
+        }
+
+        $firstSession = $this->openSession($proposal);
+        $this->serviceCallback($firstSession->uuid, 'authenticated', ['how' => 'detected'])->assertOk();
+        $this->closedCallback($firstSession)->assertOk();
+
+        Notification::assertSentOnDemand(FundingPortalDocumentsClientNotification::class, function ($notification, $channels, $notifiable) use ($first) {
+            $this->assertSame($first->email, $notifiable->routes['mail']);
+            $this->assertStringContainsString('/docs/', $notification->toArray($notifiable)['data']['docs_url']);
+
+            return true;
+        });
+
+        $docs = PortalRobotSessionService::offer($proposal->fresh())[$second->id]['at'];
+        [$secondSession] = PortalRobotSessionService::start($proposal->fresh(), $second->fresh(), 'at', $docs);
+        $this->assertNotNull($secondSession);
+        $this->serviceCallback($secondSession->uuid, 'authenticated', ['how' => 'detected'])->assertOk();
+        $this->closedCallback($secondSession)->assertOk();
+
+        Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 2);
+        Notification::assertSentOnDemand(FundingPortalDocumentsClientNotification::class, function ($notification, $channels, $notifiable) use ($second) {
+            if (($notifiable->routes['mail'] ?? null) !== $second->email) {
+                return false;
+            }
+
+            $this->assertNull($notification->toArray($notifiable)['data']['docs_url']);
+
+            return true;
+        });
+    }
+
     /**
      * Live run on DEV, 05/11/2026: the session is marked done before its result
      * is filed (seconds, longer when the emails fail). Meanwhile the client's
@@ -541,6 +589,9 @@ class PortalRobotSessionTest extends TestCase
         $this->assertStringContainsString('A sessão foi cancelada a seu pedido', $email['html']);
 
         // the client got in, but the login time ran out before the robot started: the service logged out first
+        // LF-101121: the history line is stamped to the second; freeze the clock so a second tick between the
+        // callback and the assertion cannot make it differ (seen 18/11 on 34bcac4 and 22/11 on 7f8fe40)
+        $this->freezeSecond();
         $other = $this->process();
         $s2 = $this->openSession($other);
         $this->serviceCallback($s2->uuid, 'failed', ['reason' => 'login_timeout', 'phase' => 'login'])->assertOk();

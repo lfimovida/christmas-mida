@@ -756,6 +756,64 @@ class InsuranceRgpdConsentTest extends TestCase
             ->where('insuranceRgpd.people.0.emission_cc_read', ['date' => null, 'consultant' => null]));
     }
 
+    // LF-101106 — the page learns whether the policy is in force; `hasPolicy` stays «any policy row».
+    public function test_the_page_tells_an_active_policy_from_an_annulled_one(): void
+    {
+        $proposal = $this->threePeople();
+        $token = $this->consentOf($proposal, 'Diana Primeira')->token;
+        $props = fn (bool $has, bool $active) => $this->get(route('public.insurance-rgpd.show', ['token' => $token]))->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('hasPolicy', $has)->where('policyActive', $active));
+
+        $props(false, false);
+        $this->makePolicyFor($proposal);
+        $props(true, true);
+        DB::table('policies')->where('proposal_id', $proposal->id)->update(['cancel_date' => '2026-11-20']);
+        $props(true, false);
+    }
+
+    // LF-101106 — «Reenviar pedido» after issue: the insured person reads about managing the policy.
+    public function test_the_insured_persons_request_speaks_of_the_policy_once_it_is_issued(): void
+    {
+        $proposal = $this->threePeople();
+        $diana = $this->consentOf($proposal, 'Diana Primeira');
+        $proposalText = 'Para analisarmos e emitirmos a sua proposta de seguro (Seguro de Vida Pleno), precisamos da sua autorização para tratar os seus dados pessoais.';
+        $policyText = 'Para gerirmos a sua apólice de seguro (Seguro de Vida Pleno) junto da seguradora, precisamos da sua autorização para tratar os seus dados pessoais.';
+
+        // On submit, no policy yet: as before.
+        Notification::assertSentOnDemand(InsuranceRgpdConsentRequestNotification::class, fn ($n, $c, $notifiable) => $notifiable->routes['mail'] === $diana->client_email
+            && str_contains($this->mailText($n, $notifiable), $proposalText)
+            && ! str_contains($this->mailText($n, $notifiable), 'apólice'));
+
+        foreach (['active' => null, 'annulled' => '2026-11-20'] as $case => $cancelDate) {
+            DB::table('policies')->where('proposal_id', $proposal->id)->delete();
+            $this->makePolicyFor($proposal);
+            DB::table('policies')->where('proposal_id', $proposal->id)->update(['cancel_date' => $cancelDate]);
+            Notification::fake();
+
+            $this->actingAs($this->consultant)
+                ->postJson(route('proposal.insurance-rgpd.resend', ['id' => $proposal->id, 'type' => 'insured_person', 'personId' => $diana->insured_person_id]))
+                ->assertOk();
+
+            Notification::assertSentOnDemandTimes(InsuranceRgpdConsentRequestNotification::class, 1);
+            Notification::assertSentOnDemand(InsuranceRgpdConsentRequestNotification::class, function ($n, $c, $notifiable) use ($diana, $policyText, $case) {
+                $text = $this->mailText($n, $notifiable);
+                $this->assertStringContainsString($policyText, $text, $case);
+                $this->assertStringNotContainsString('proposta', $text, $case);
+                $this->assertStringContainsString('Precisamos da sua autorização para tratar os seus dados na apólice de seguro.', $text, "{$case}: the preheader");
+
+                return $notifiable->routes['mail'] === $diana->client_email;
+            });
+        }
+    }
+
+    /** The rendered email as one line of text (tags dropped, spaces collapsed). */
+    private function mailText($notification, $notifiable): string
+    {
+        $html = (string) $notification->toMail($notifiable)->render();
+
+        return trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+    }
+
     private function makePolicyFor(Proposal $proposal): void
     {
         $proposal->loadProposalDetails();
