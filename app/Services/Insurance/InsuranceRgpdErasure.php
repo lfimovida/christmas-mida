@@ -66,7 +66,7 @@ final class InsuranceRgpdErasure
     private const SYSTEM_LINES = [
         '/^Submetida para validação$/u',
         '/^Pedidos de consentimento RGPD enviados \(\d+\)$/u',
-        '/^Pedido de consentimento RGPD reenviado: (Tomador( e 1\.ª pessoa segura)?|\d+\.ª pessoa segura|uma pessoa)$/u',
+        '/^Pedido de consentimento RGPD (re)?enviado: (Tomador( e 1\.ª pessoa segura)?|\d+\.ª pessoa segura|uma pessoa)$/u',
         '/^Dados apagados \(RGPD\): /u',
     ];
 

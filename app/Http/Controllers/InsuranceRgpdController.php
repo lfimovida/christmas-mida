@@ -285,6 +285,12 @@ class InsuranceRgpdController extends Controller
 
     // ------------------------------------------------------------------ S3
 
+    /**
+     * LF-100389: the states in which no request went out yet — the same rule
+     * as the page's button (rgpdSendLabel in resources/js/lib/insuranceRgpd.js).
+     */
+    public const NEVER_SENT_STATES = ['none', 'pending'];
+
     /** Reenvia o pedido (só pendente / por enviar: nunca a quem assinou ou recusou). */
     public function resend(Request $request, $id, string $type, $personId)
     {
@@ -303,6 +309,10 @@ class InsuranceRgpdController extends Controller
             return $this->reply($request, 'Esta pessoa já respondeu ao pedido de consentimento: não é possível reenviar.', 422);
         }
 
+        // The button's rule (rgpdSendLabel, U25): «Enviar pedido» while the
+        // request never went out, «Reenviar» once it did or was tried.
+        $firstSend = in_array($active?->state() ?? 'none', self::NEVER_SENT_STATES, true);
+
         $consent = InsuranceRgpdConsent::dispatchForPerson($proposal, $person, Auth::id());
         // Review #1: the person answered while this resend ran: nothing was sent.
         if ($consent->signed_at !== null || $consent->rejected_at !== null) {
@@ -320,9 +330,10 @@ class InsuranceRgpdController extends Controller
                 default => 'O pedido não saiu: confirme as Configurações de Email.',
             }, 422);
         }
-        InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD reenviado: '.($person['role'] ?? 'uma pessoa'));
+        $verb = $firstSend ? 'enviado' : 'reenviado';
+        InsuranceRgpdConsent::logHistory($proposal, Auth::id(), 'Pedido de consentimento RGPD '.$verb.': '.($person['role'] ?? 'uma pessoa'));
 
-        return $this->reply($request, 'Pedido de consentimento reenviado.');
+        return $this->reply($request, 'Pedido de consentimento '.$verb.'.');
     }
 
     // ------------------------------------------------------------------ S4

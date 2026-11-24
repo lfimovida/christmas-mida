@@ -145,6 +145,8 @@ class InsuranceRgpdErasureTest extends TestCase
         DB::table('proposal_status_histories')->insert([
             ['proposal_id' => $proposal->id, 'proposal_status_id' => $proposal->proposal_status_id, 'user_id' => $this->consultant->id, 'description' => 'Falta o IRS do Tiago Tomador', 'created_at' => now(), 'updated_at' => now()],
             ['proposal_id' => $proposal->id, 'proposal_status_id' => $proposal->proposal_status_id, 'user_id' => $this->consultant->id, 'description' => 'Pedido de consentimento RGPD reenviado: Tomador', 'created_at' => now(), 'updated_at' => now()],
+            // LF-100389: the first request of a person reads «enviado».
+            ['proposal_id' => $proposal->id, 'proposal_status_id' => $proposal->proposal_status_id, 'user_id' => $this->consultant->id, 'description' => 'Pedido de consentimento RGPD enviado: 2.ª pessoa segura', 'created_at' => now(), 'updated_at' => now()],
         ]);
         $leadId = DB::table('leads')->insertGetId(['name' => 'Tiago Tomador', 'email' => 'pessoa.200000001@example.invalid', 'phone' => '910000001', 'notes' => 'quer vida', 'source' => 'manual', 'interest' => 'seguro', 'status' => 'novo', 'proposal_id' => $proposal->id, 'created_at' => now(), 'updated_at' => now()]);
         $clientLog = DB::table('proposal_email_logs')->insertGetId(['proposal_id' => $proposal->id, 'email_type_key' => 'insurance_rgpd_consent_request', 'recipient_email' => 'pessoa.200000001@example.invalid', 'recipient_name' => 'Tiago Tomador', 'subject' => 'Consentimento — Tiago Tomador', 'sent_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
@@ -228,6 +230,7 @@ class InsuranceRgpdErasureTest extends TestCase
         $this->assertNotContains('Falta o IRS do Tiago Tomador', $lines);
         $this->assertContains(InsuranceRgpdErasure::PURGED_HISTORY_NOTE, $lines);
         $this->assertContains('Pedido de consentimento RGPD reenviado: Tomador', $lines);
+        $this->assertContains('Pedido de consentimento RGPD enviado: 2.ª pessoa segura', $lines);
         $this->assertContains('Submetida para validação', $lines);
 
         // Lead, email log (client row loses the recipient, staff row keeps it), bell.
