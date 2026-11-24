@@ -69,11 +69,26 @@ class MidaUngroundedRecordsTest extends TestCase
         $this->assertFalse(MidaUngroundedRecords::ungrounded($answer, self::context('Que leis regulam os seguros?')));
     }
 
-    public function test_an_invented_contact_list_is_ungrounded(): void
+    public function test_phone_numbers_are_not_records(): void
     {
-        $answer = "Contactos:\n- Seguradora A: 213 456 789\n- Seguradora B: 226 543 210";
+        // t43 a2 MED-1 on #1686: phone numbers are ordinary content (a no-tool answer may give them).
+        $answer = "Contactos:\n- Linha de apoio: 213 456 789\n- Assistência: 226 543 210\n- Telemóvel: 912345678";
 
-        $this->assertTrue(MidaUngroundedRecords::ungrounded($answer, self::context('Dá-me os contactos das seguradoras.')));
+        $this->assertFalse(MidaUngroundedRecords::ungrounded($answer, self::context('Dá-me os contactos.')));
+    }
+
+    public function test_a_credit_simulation_with_amounts_and_rates_is_not_records(): void
+    {
+        $answer = "Simulação:\n| Montante | Prazo | Taxa | Prestação |\n|---|---|---|---|\n| 150 000 € | 360 meses | 3,5 % | 673,57 € |\n| 200.000 € | 480 meses | 3,2% | 1.234,56 € |\n| €175000 | 420 meses | 3,4 % | 812 euros |";
+
+        $this->assertFalse(MidaUngroundedRecords::ungrounded($answer, self::context('Simula um crédito de 150 mil euros.')));
+    }
+
+    public function test_tax_deadline_dates_are_not_records(): void
+    {
+        $answer = "Prazos:\n- IRS: de 01/04/2026 a 30/06/2026\n- IMI: 1.ª prestação até 31/05/2026\n- IUC: no mês da matrícula";
+
+        $this->assertFalse(MidaUngroundedRecords::ungrounded($answer, self::context('Quais são os prazos fiscais deste ano?')));
     }
 
     public function test_a_single_record_or_plain_prose_is_left_alone(): void

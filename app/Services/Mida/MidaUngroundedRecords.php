@@ -10,8 +10,9 @@ namespace App\Services\Mida;
  * ONE model call: no tool ran, every row was invented. The prompt rules alone do
  * not stop that, so the server checks it: on a turn where no business tool ran,
  * an answer whose rows (table rows or list items) carry identifying values —
- * dates, references, numbers of 4+ digits — that appear nowhere in what the
+ * record references (proposal, process, policy numbers: 4+ digits) — that appear nowhere in what the
  * model was given (system prompt, page, history, the question) is ungrounded.
+ * Dates, amounts and phone numbers alone never are (t43 on #1686): only record references.
  *
  * Values copied from the conversation pass (a follow-up that re-orders an
  * earlier list), and so do how-to steps without record values, law citations
@@ -126,19 +127,13 @@ final class MidaUngroundedRecords
         if (count($rows) < self::MIN_ROWS) {
             return 0;
         }
-        $text = self::text($context);
-        $dates = array_fill_keys(self::dates($text), true);
-        $alnum = self::alnum($text);
+        $alnum = self::alnum(self::text($context));
 
+        // t43 a2 MED-1 on #1686: dates (IRS/IMI deadlines), money amounts and percentages
+        // (a credit simulation) and phone numbers are ordinary no-tool content; only record
+        // references (proposal/process/policy numbers) count as invented on their own.
         $invented = 0;
         foreach ($rows as $row) {
-            foreach (self::dates($row) as $date) {
-                if (! isset($dates[$date])) {
-                    $invented++;
-
-                    continue 2;
-                }
-            }
             foreach (self::references(preg_replace(self::DATE, ' ', $row) ?? $row) as $reference) {
                 if (! str_contains($alnum, $reference)) {
                     $invented++;
@@ -170,18 +165,6 @@ final class MidaUngroundedRecords
         return $rows;
     }
 
-    /** @return list<string> Y-m-d */
-    private static function dates(string $text): array
-    {
-        preg_match_all(self::DATE, $text, $matches, PREG_SET_ORDER);
-        $dates = [];
-        foreach ($matches as $m) {
-            [$y, $mo, $d] = ($m[1] ?? '') !== '' ? [$m[3], $m[2], $m[1]] : [$m[4], $m[5], $m[6]];
-            $dates[] = sprintf('%04d-%02d-%02d', (int) $y, (int) $mo, (int) $d);
-        }
-
-        return $dates;
-    }
 
     /** References with 4+ digits, separators dropped, citations skipped. @return list<string> */
     private static function references(string $row): array
@@ -194,6 +177,15 @@ final class MidaUngroundedRecords
             }
             if (preg_match(self::CITATION, substr($row, 0, $offset))) {
                 continue;
+            }
+            $after = substr($row, $offset + strlen($token), 12);
+            $before = substr($row, max(0, $offset - 6), min(6, $offset));
+            if (preg_match('/^\s*(?:€|%|eur\b|euros?\b)/iu', $after) || preg_match('/€\s*$/u', $before)
+                || preg_match('/\d,\d{1,2}$/', $token) || preg_match('/^\d{1,3}(?:[. ]\d{3})+(?:,\d+)?$/', $token)) {
+                continue;   // an amount: «1.234,56 €», «150 000 €», «3,5 %»
+            }
+            if (preg_match('/^(?:\+?351\s?)?[29]\d{2}\s?\d{3}\s?\d{3}$/', $token)) {
+                continue;   // a Portuguese phone number
             }
             $references[] = self::alnum($token);
         }
