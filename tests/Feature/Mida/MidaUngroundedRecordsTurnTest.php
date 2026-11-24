@@ -86,6 +86,72 @@ class MidaUngroundedRecordsTurnTest extends TestCase
         $this->assertSame(MidaUngroundedRecords::HONEST, $reply->fresh()->content);
     }
 
+    /** LF-101161 spec (1): hands-free voice spoke the first invented rows before the swap. */
+    public function test_a_streamed_invented_table_emits_no_delta_before_the_honest_line(): void
+    {
+        [$user, $chat] = $this->fixture('held');
+        $this->provider()->alwaysAnswers(MidaUngroundedRecordsTest::DEV_ANSWER);
+        $deltas = [];
+
+        app(MidaChatService::class)->stream($chat, $user, self::ASK, function (string $event, array $data) use (&$deltas) {
+            if ($event === 'delta') {
+                $deltas[] = (string) ($data['text'] ?? '');
+            }
+        });
+
+        $this->assertSame([MidaUngroundedRecords::HONEST], $deltas);
+    }
+
+    public function test_plain_prose_still_streams_live(): void
+    {
+        [$user, $chat] = $this->fixture('prose');
+        $prose = 'Uma proposta passa por validação, elementos e aceitação antes de ser emitida.';
+        $this->provider()->alwaysAnswers($prose);
+        $deltas = [];
+
+        app(MidaChatService::class)->stream($chat, $user, 'Como funciona uma proposta?', function (string $event, array $data) use (&$deltas) {
+            if ($event === 'delta') {
+                $deltas[] = (string) ($data['text'] ?? '');
+            }
+        });
+
+        $this->assertSame([$prose], $deltas);
+    }
+
+    public function test_a_relisted_table_is_released_once_it_passes(): void
+    {
+        [$user, $chat] = $this->fixture('release');
+        $chat->messages()->create(['role' => 'user', 'content' => self::ASK, 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]]);
+        $chat->messages()->create(['role' => 'assistant', 'content' => MidaUngroundedRecordsTest::DEV_ANSWER, 'tokens_used' => 1,
+            'tool_calls' => ['memory_ids' => [], 'memory_versions' => [], 'untrusted_content' => false]]);
+        $this->provider()->alwaysAnswers(MidaUngroundedRecordsTest::DEV_ANSWER);
+        $deltas = [];
+
+        app(MidaChatService::class)->stream($chat, $user, 'Repete a tabela, por favor.', function (string $event, array $data) use (&$deltas) {
+            if ($event === 'delta') {
+                $deltas[] = (string) ($data['text'] ?? '');
+            }
+        });
+
+        $this->assertSame([MidaUngroundedRecordsTest::DEV_ANSWER], $deltas);
+    }
+
+    /** LF-101161 spec (2): «opens the leads page» used to switch the guard off. */
+    public function test_a_page_tool_does_not_ground_an_invented_count(): void
+    {
+        [$user, $chat] = $this->fixture('pagetool');
+        $provider = $this->provider()
+            ->willCallTool('open_page', ['target' => 'no-such-page'])
+            ->willAnswer('Abri a página. Desde segunda-feira, entraram 23 leads novas.')
+            ->willCallTool('get_current_user', [], 'call_2')
+            ->willAnswer('Não consegui confirmar quantas leads entraram; veja no ecrã de Leads.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Quantas leads novas entraram esta semana?');
+
+        $this->assertSame('Não consegui confirmar quantas leads entraram; veja no ecrã de Leads.', $reply->content);
+        $this->assertStringContainsString(MidaUngroundedRecords::NUDGE, json_encode($provider->request(2)['messages'], JSON_UNESCAPED_UNICODE));
+    }
+
     public function test_a_follow_up_that_relists_the_previous_answer_is_untouched(): void
     {
         [$user, $chat] = $this->fixture('followup');

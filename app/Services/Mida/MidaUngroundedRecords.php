@@ -28,6 +28,14 @@ final class MidaUngroundedRecords
 {
     public const MIN_ROWS = 2;
 
+    /**
+     * LF-101161 — tools whose results are not platform data: opening a page or a form, the
+     * browser, the memory. Their results never ground a row or a count («abre as leads» +
+     * «entraram 23 leads» is still checked).
+     */
+    public const NON_DATA_TOOLS = ['navigate_platform', 'open_page', 'remember', 'forget',
+        Browser\MidaBrowser::TOOL, Browser\MidaBrowser::SITE_TOOL];
+
     /** One more round: the model is told, the invented rows are not sent back to it. */
     public const NUDGE = 'A resposta que ia dar apresentava registos ou contagens (datas, números, referências, quantidades) que não vieram de nenhuma ferramenta nem desta conversa: '
         .'não foram consultados e não podem ser mostrados. Chame agora a ferramenta de consulta adequada para obter os registos ou a contagem reais; '
@@ -53,7 +61,67 @@ final class MidaUngroundedRecords
      */
     public static function ungrounded(string $answer, array $context): bool
     {
-        return self::inventedRows($answer, $context) >= self::MIN_ROWS || self::inventedCounts($answer, $context) > 0;
+        $grounding = self::grounding($context);
+
+        return self::rowsAgainst($answer, $grounding, self::MIN_ROWS) >= self::MIN_ROWS || self::countsAgainst($answer, $grounding) > 0;
+    }
+
+    /**
+     * LF-101161 — the text streamed so far already carries one record reference or count the
+     * context does not back: hold the live deltas (and so the voice) until the whole answer is
+     * checked. Plain prose and grounded rows keep streaming. $grounding comes from
+     * {@see self::grounding()}, built once per model round.
+     *
+     * @param  array{text: string, alnum: string, numbers: array<int, true>}  $grounding
+     */
+    public static function partialUngrounded(string $partial, array $grounding): bool
+    {
+        if (! preg_match('/\d/', $partial)) {
+            return false;
+        }
+
+        return self::rowsAgainst($partial, $grounding, 1) > 0 || self::countsAgainst($partial, $grounding) > 0;
+    }
+
+    /**
+     * What may back an answer: every message the model was given, minus the results of
+     * {@see self::NON_DATA_TOOLS}; plus every number a data tool returned («"returned": 23»,
+     * «"total_matching": 23»), which grounds a count of any record noun.
+     *
+     * @param  array<int, array{role?: string, content?: mixed, tool_call_id?: string, tool_calls?: mixed}>  $context
+     * @return array{text: string, alnum: string, numbers: array<int, true>}
+     */
+    public static function grounding(array $context): array
+    {
+        $nonData = [];
+        foreach ($context as $message) {
+            foreach ((array) ($message['tool_calls'] ?? []) as $call) {
+                $name = $call['function']['name'] ?? $call['name'] ?? null;
+                if (in_array($name, self::NON_DATA_TOOLS, true) && isset($call['id'])) {
+                    $nonData[$call['id']] = true;
+                }
+            }
+        }
+        $text = '';
+        $numbers = [];
+        foreach ($context as $message) {
+            if (! is_string($message['content'] ?? null)) {
+                continue;
+            }
+            $isTool = ($message['role'] ?? null) === 'tool';
+            if ($isTool && isset($nonData[$message['tool_call_id'] ?? ''])) {
+                continue;
+            }
+            $text .= "\n".$message['content'];
+            if ($isTool) {
+                preg_match_all('/"[^"]*"\s*:\s*(\d+)\b/', $message['content'], $found);
+                foreach ($found[1] as $number) {
+                    $numbers[(int) $number] = true;
+                }
+            }
+        }
+
+        return ['text' => $text, 'alnum' => self::alnum($text), 'numbers' => $numbers];
     }
 
     /**
@@ -63,13 +131,19 @@ final class MidaUngroundedRecords
      */
     public static function inventedCounts(string $answer, array $context): int
     {
+        return self::countsAgainst($answer, self::grounding($context));
+    }
+
+    /** @param  array{text: string, alnum: string, numbers: array<int, true>}  $grounding */
+    private static function countsAgainst(string $answer, array $grounding): int
+    {
         $claims = self::counts($answer);
         if ($claims === []) {
             return 0;
         }
         // In the context any wording counts («23 leads» in an earlier answer, «leads: 23» in a page summary).
         $known = [];
-        preg_match_all('/(\d+)\s+(\p{L}+)(?:\s+(\p{L}+))?|(\p{L}+)\s*:\s*(\d+)/u', self::text($context), $matches, PREG_SET_ORDER);
+        preg_match_all('/(\d+)\s+(\p{L}+)(?:\s+(\p{L}+))?|(\p{L}+)\s*:\s*(\d+)/u', $grounding['text'], $matches, PREG_SET_ORDER);
         foreach ($matches as $m) {
             if (($m[1] ?? '') !== '') {
                 $known[(int) $m[1].'|'.self::stem($m[2])] = true;
@@ -81,7 +155,8 @@ final class MidaUngroundedRecords
             }
         }
 
-        return count(array_filter($claims, fn ($claim) => ! isset($known[$claim])));
+        return count(array_filter($claims, fn ($claim) => ! isset($known[$claim])
+            && ! isset($grounding['numbers'][(int) strtok($claim, '|')])));
     }
 
     /** @return list<string> «23|lead» */
@@ -105,29 +180,22 @@ final class MidaUngroundedRecords
         return $noun;
     }
 
-    /** @param  array<int, array{role?: string, content?: mixed}>  $context */
-    private static function text(array $context): string
-    {
-        $text = '';
-        foreach ($context as $message) {
-            if (is_string($message['content'] ?? null)) {
-                $text .= "\n".$message['content'];
-            }
-        }
-
-        return $text;
-    }
-
     /**
      * @param  array<int, array{role?: string, content?: mixed}>  $context
      */
     public static function inventedRows(string $answer, array $context): int
     {
+        return self::rowsAgainst($answer, self::grounding($context), self::MIN_ROWS);
+    }
+
+    /** @param  array{text: string, alnum: string, numbers: array<int, true>}  $grounding */
+    private static function rowsAgainst(string $answer, array $grounding, int $minRows): int
+    {
         $rows = self::rows($answer);
-        if (count($rows) < self::MIN_ROWS) {
+        if (count($rows) < $minRows) {
             return 0;
         }
-        $alnum = self::alnum(self::text($context));
+        $alnum = $grounding['alnum'];
 
         // t43 a2 MED-1 on #1686: dates (IRS/IMI deadlines), money amounts and percentages
         // (a credit simulation) and phone numbers are ordinary no-tool content; only record
