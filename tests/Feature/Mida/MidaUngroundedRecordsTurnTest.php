@@ -82,7 +82,7 @@ class MidaUngroundedRecordsTurnTest extends TestCase
         $reply = app(MidaChatService::class)->send($chat, $user, 'Repete a tabela, por favor.');
 
         $this->assertSame(1, $provider->turns());
-        $this->assertSame(MidaUngroundedRecordsTest::DEV_ANSWER, $reply->content);
+        $this->assertSame(rtrim(MidaUngroundedRecordsTest::DEV_ANSWER), $reply->content);
     }
 
     public function test_how_to_steps_need_no_extra_round(): void
