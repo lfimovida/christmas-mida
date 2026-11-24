@@ -206,3 +206,14 @@ test('U12/U13: a barra diz que desliza, os separadores têm 44 px ao toque e o a
     assert.match(bar, /querySelector\('\[role="tab"\]\[data-state="active"\]'\)/);
     assert.doesNotMatch(bar, /scrollIntoView/);
 });
+
+test('cartão «Informações da Apólice» da proposta: o número é texto que quebra, como na apólice (U14); «Número atual» em pt-PT', () => {
+    const code = src('Pages/Proposal/ReviewInsuranceProposal.jsx');
+    // A read-only input cut «DEMO-WA-20261124082256» at 1280 px; text wraps at any width.
+    assert.match(code, /<p className="[^"]*break-all[^"]*" data-testid="proposal-policy-number-value">\{policy\.number \|\| "N\/A"\}<\/p>/);
+    assert.doesNotMatch(code, /value=\{policy\.number \|\| "N\/A"\}/, 'no input for the number');
+    for (const page of ['Pages/Proposal/ReviewInsuranceProposal.jsx', 'Pages/Proposal/ReviewPolicy.jsx']) {
+        assert.match(src(page), />Número atual</, `${page}: pt-PT`);
+        assert.doesNotMatch(src(page), /Número actual/, `${page}: pt-PT`);
+    }
+});

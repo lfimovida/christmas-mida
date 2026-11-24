@@ -273,7 +273,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                         </p>
                         <form onSubmit={submitEdit} className="space-y-3">
                             <div>
-                                <p className="block text-xs font-medium text-neutral-700 mb-1">Número actual</p>
+                                <p className="block text-xs font-medium text-neutral-700 mb-1">Número atual</p>
                                 <div className="text-sm text-neutral-800">{policy.number || "—"}</div>
                             </div>
                             <div>

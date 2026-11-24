@@ -661,7 +661,7 @@ export default function ReviewInsuranceProposal({
                         </p>
                         <form onSubmit={submitNumberEdit} className="space-y-3">
                             <div>
-                                <p className="block text-xs font-medium text-neutral-700 mb-1">Número actual</p>
+                                <p className="block text-xs font-medium text-neutral-700 mb-1">Número atual</p>
                                 <div className="text-sm text-neutral-800">{policy.number || "—"}</div>
                             </div>
                             <div>
@@ -1077,16 +1077,12 @@ export default function ReviewInsuranceProposal({
                                             </h2>
                                             <div className="space-y-4">
                                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                                    <div>
-                                                        <label className="uppercase text-sm font-semibold mb-2 block">
+                                                    <div className="min-w-0">
+                                                        <span className="uppercase text-sm font-semibold mb-2 block">
                                                             Número da Apólice
-                                                        </label>
-                                                        <input
-                                                            type="text"
-                                                            value={policy.number || "N/A"}
-                                                            disabled
-                                                            className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
-                                                        />
+                                                        </span>
+                                                        {/* As on the policy page (U14): text, not an input, so a long number wraps and is never cut. */}
+                                                        <p className="mt-2 w-full break-all rounded-lg bg-primary-light text-accent-ink p-3 font-semibold" data-testid="proposal-policy-number-value">{policy.number || "N/A"}</p>
                                                         {canEditNumber && (
                                                             <Button variant="secondary" size="sm" className="mt-2 gap-1.5"
                                                                 type="button"
