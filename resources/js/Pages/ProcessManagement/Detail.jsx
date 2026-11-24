@@ -118,6 +118,7 @@ import { creditRoute } from "@/lib/creditListScope";
 import { BANK_STAGE_LOCKED_TITLE, canSelectStage, isBankStageLocked } from "@/lib/processStageRights";
 import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages';
 import { rgpdRejectionHeadline } from "@/lib/rgpdConsentLabels";
+import { holderSavedToast } from "@/lib/holderSaveToast";
 import { formatEuros } from "@/lib/realEstateProcess";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -1965,9 +1966,12 @@ function HolderCard({ holderNumber, title = null, isCompany = false, holderName,
                 birth_date: birthDateValue || null
             }, {
                 preserveScroll: true,
-                onSuccess: () => {
+                onSuccess: (page) => {
                     setIsEditing(false);
-                    handleToast({ message: `${nouns.One} guardado`, type: 'success', overridesFlash: true });
+                    // LF-100646: aviso do servidor sai sozinho; um sucesso que diz mais
+                    // (email mudou, links antigos deixaram de valer) vai como descrição.
+                    const toast = holderSavedToast(nouns.One, page?.props?.flash);
+                    if (toast) handleToast(toast);
                 },
                 onError: (errors) => {
                     handleToast({

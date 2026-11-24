@@ -21,6 +21,7 @@ use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Inertia\Testing\AssertableInertia as Assert;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Role;
 use Tests\Concerns\MakesRealEstateProcesses;
 use Tests\TestCase;
@@ -108,6 +109,75 @@ class RgpdWithdrawalCodeTest extends TestCase
             ->where('state', 'accepted')
             ->where('clientData.nif', '******789')
             ->where('withdrawalConfirmation.method', 'code'));
+    }
+
+    // -- LF-100646 × LF-100642: o token do link chega aos dois caminhos -------
+
+    /**
+     * Juntar os dois PRs deixava `$expectedToken` (LF-100646) dentro de
+     * withdrawConfirmed() (LF-100642) sem o receber: variável indefinida, 500
+     * em toda a retirada. E uma correção de email que rodasse o token a meio do
+     * pedido tem de travar a retirada pelo código como trava a do NIF.
+     */
+    public function test_the_code_withdrawal_goes_through_after_both_changes(): void
+    {
+        [$proposal, $consent] = $this->creditProcess();
+        $code = $this->requestCreditCode($consent);
+
+        $this->post(route('public.rgpd.reject', $consent->token), ['code' => $code])
+            ->assertRedirect(route('public.rgpd.show', $consent->token));
+
+        $this->assertNotNull($consent->fresh()->rejected_at);
+        $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+    }
+
+    public function test_the_nif_withdrawal_goes_through_after_both_changes(): void
+    {
+        $this->switchCodeEmail(false);
+        [$proposal, $consent] = $this->creditProcess();
+
+        $this->post(route('public.rgpd.reject', $consent->token), ['nif' => self::NIF])
+            ->assertRedirect(route('public.rgpd.show', $consent->token));
+
+        $this->assertNotNull($consent->fresh()->rejected_at);
+        $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function fundedOrNot(): array
+    {
+        return ['full withdrawal' => [false], 'partial (funded)' => [true]];
+    }
+
+    #[DataProvider('fundedOrNot')]
+    public function test_a_rotated_token_stops_the_confirmed_withdrawal(bool $funded): void
+    {
+        [$proposal, $consent] = $this->creditProcess(funded: $funded);
+
+        try {
+            \App\Services\RgpdConsentWithdrawalService::withdrawConfirmed($consent, \Illuminate\Http\Request::create('/', 'POST'), 'token-antes-da-correcao');
+            $this->fail('A stale link token must not withdraw.');
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+        }
+
+        $this->assertNull($consent->fresh()->rejected_at);
+        $this->assertSame(0, DB::table('rgpd_withdrawal_erasures')->where('proposal_id', $proposal->id)->count());
+        $this->assertSame(0, DB::table('rgpd_withdrawal_requests')->where('consent_id', $consent->id)->count());
+    }
+
+    #[DataProvider('fundedOrNot')]
+    public function test_a_rotated_token_stops_the_nif_withdrawal(bool $funded): void
+    {
+        [$proposal, $consent] = $this->creditProcess(funded: $funded);
+
+        try {
+            \App\Services\RgpdConsentWithdrawalService::withdraw($consent, self::NIF, \Illuminate\Http\Request::create('/', 'POST'), 'token-antes-da-correcao');
+            $this->fail('A stale link token must not withdraw.');
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+        }
+
+        $this->assertNull($consent->fresh()->rejected_at);
+        $this->assertSame(0, DB::table('rgpd_withdrawal_requests')->where('consent_id', $consent->id)->count());
     }
 
     // -- crédito: o código ---------------------------------------------------

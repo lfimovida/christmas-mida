@@ -83,10 +83,11 @@ class RgpdConsentWithdrawalService
      * controller can present friendly messages instead of 500s.
      * An enclosing caller must commit its transaction before reporting this result.
      */
-    public static function withdraw(ProposalRgpdConsent $consent, string $confirmedNif, Request $request): string
+    public static function withdraw(ProposalRgpdConsent $consent, string $confirmedNif, Request $request, ?string $expectedToken = null): string
     {
         // A failed primary transaction can leave the caller's model dirty in memory.
         $consent->refresh();
+        self::assertCurrentPublicToken($consent, $expectedToken);
         // Um co-titular que não foi quem retirou: a retirada do outro já
         // anonimizou a linha dele (nome «Removido», NIF a NULL). Sem este
         // ramo, o confronto de NIF abaixo comparava com NULL e acusava-o de
@@ -104,17 +105,20 @@ class RgpdConsentWithdrawalService
             return self::RESULT_NIF_MISMATCH;
         }
 
-        return self::withdrawConfirmed($consent, $request);
+        return self::withdrawConfirmed($consent, $request, $expectedToken);
     }
 
     /**
      * LF-100642: a retirada depois de a identidade estar confirmada — pelo
      * código de uso único (RgpdWithdrawalCode) ou pelo NIF em withdraw(). Quem
      * chama é que responde por essa confirmação.
+     * LF-100646: quem vem de um link público passa o token desse link; se uma
+     * correção de email o rodou entretanto, a retirada não acontece (404).
      */
-    public static function withdrawConfirmed(ProposalRgpdConsent $consent, Request $request): string
+    public static function withdrawConfirmed(ProposalRgpdConsent $consent, Request $request, ?string $expectedToken = null): string
     {
         $consent->refresh();
+        self::assertCurrentPublicToken($consent, $expectedToken);
         if ($consent->isRejected() || self::isAnonymised($consent)) {
             return self::hasPendingErasure((int) $consent->proposal_id) ? self::RESULT_PENDING_ERASURE : self::RESULT_ALREADY_WITHDRAWN;
         }
@@ -125,7 +129,7 @@ class RgpdConsentWithdrawalService
             // Legal retention (AML 7y, fiscal 10y) wins over RGPD Art. 17, so
             // nothing is erased. What rested on consent alone still stops
             // (LF-252, André 26/10): marketing, WhatsApp and the Mida.
-            return self::withdrawPartially($consent, $proposal);
+            return self::withdrawPartially($consent, $proposal, $expectedToken);
         }
 
         // Snapshot identity + bank-simulations flag BEFORE the transaction so
@@ -133,7 +137,9 @@ class RgpdConsentWithdrawalService
         // and tell them whether to chase the banks.
         $context = [
             'client_name' => $consent->client_name,
-            'client_email' => $consent->client_email,
+            // LF-100646: the holder's address today; a corrected email leaves
+            // the snapshot pointing at the old mailbox.
+            'client_email' => $consent->currentEmail(),
             // LF-252: the bank notice names the titular the way the bank knows
             // him; the tx anonymises both, so they are captured here.
             'client_nif' => $consent->client_nif,
@@ -159,20 +165,21 @@ class RgpdConsentWithdrawalService
                     ->whereNull('rejected_at')
                     ->whereNull('superseded_at')
                     ->where('id', '!=', $consent->id)
-                    ->get(['client_email', 'client_name'])
-                    ->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])
+                    ->get(['account_holder_id', 'client_email', 'client_name'])
+                    ->map(fn ($c) => ['email' => $c->currentEmail(), 'name' => $c->client_name])
                     ->all()
                 : [],
         ];
 
         // The primary transaction records the legal decision and its recoverable
         // cleanup intent before any auxiliary connection or advisory lock is used.
-        $recorded = DB::transaction(function () use ($proposal, $consent, $request): bool {
+        $recorded = DB::transaction(function () use ($proposal, $consent, $request, $expectedToken): bool {
             if ($proposal) {
                 $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->firstOrFail();
                 $proposal->setRawAttributes($locked->getAttributes(), true);
             }
             $consent->refresh();
+            self::assertCurrentPublicToken($consent, $expectedToken);
             if ($consent->isRejected() || self::isAnonymised($consent)
                 || ($proposal && self::hasPendingErasure((int) $proposal->id))) {
                 return false;
@@ -2221,10 +2228,12 @@ class RgpdConsentWithdrawalService
      * what keeps it in force; one row per consent makes it idempotent — a
      * second click neither writes a second request nor warns the team again.
      */
-    public static function withdrawPartially(ProposalRgpdConsent $consent, Proposal $proposal): string
+    public static function withdrawPartially(ProposalRgpdConsent $consent, Proposal $proposal, ?string $expectedToken = null): string
     {
-        $created = DB::transaction(function () use ($consent, $proposal): bool {
+        $created = DB::transaction(function () use ($consent, $proposal, $expectedToken): bool {
             Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            $consent->refresh();
+            self::assertCurrentPublicToken($consent, $expectedToken);
 
             $inserted = DB::table('rgpd_withdrawal_requests')->insertOrIgnore([
                 'kind' => self::PARTIAL_KIND_CREDIT,
@@ -2283,6 +2292,14 @@ class RgpdConsentWithdrawalService
         }
 
         return self::RESULT_PARTIAL;
+    }
+
+    /** Public bearer callers retain their original token; trusted ID callers keep their existing contract. */
+    private static function assertCurrentPublicToken(ProposalRgpdConsent $consent, ?string $expectedToken): void
+    {
+        if ($expectedToken !== null && ! hash_equals((string) $consent->token, $expectedToken)) {
+            throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(ProposalRgpdConsent::class);
+        }
     }
 
     /** When this consent's partial withdrawal was recorded, or null. */

@@ -1894,6 +1894,63 @@ class Proposal extends Model
         return $this->hasOne(InsuranceProposal::class);
     }
 
+    /**
+     * LF-100646 — o titular a quem vão os documentos e a escolha do banco: o
+     * 1.º titular, com o mesmo critério do envio.
+     */
+    public function isLinkAddressee(AccountHolder $holder): bool
+    {
+        $holders = AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id);
+        $addressee = (clone $holders)->where('first_holder', true)->first() ?? $holders->first();
+
+        return $addressee?->id === $holder->id;
+    }
+
+    /**
+     * LF-100646 — o email de um titular foi corrigido: os links já entregues
+     * ficaram na caixa antiga. Só roda o que existe: um link que nunca saiu não
+     * passa a existir. A resposta ao email roda-se em vez de se fechar, porque o
+     * estado fechado ainda mostra os nomes dos ficheiros.
+     *
+     * Um consentimento assinado não se pode reenviar, por isso o link de retirada
+     * novo vai para o endereço novo, depois do commit. Quem chama detém o lock
+     * do processo e a transação; devolve o consentimento a notificar.
+     */
+    public function rotateClientLinksFor(AccountHolder $holder): ?ProposalRgpdConsent
+    {
+        $signed = ProposalRgpdConsent::where('proposal_id', $this->id)
+            ->where('account_holder_id', $holder->id)
+            ->whereNotNull('signed_at')
+            ->whereNull('rejected_at')
+            ->whereNull('superseded_at')
+            ->orderBy('id')
+            ->get();
+        $signed->each(fn (ProposalRgpdConsent $consent) => $consent->update(['token' => ProposalRgpdConsent::generateUniqueToken()]));
+
+        ProcessClientEmailLink::where('proposal_id', $this->id)
+            ->where('account_holder_id', $holder->id)
+            ->where('status', ProcessClientEmailLink::STATUS_SENT)
+            ->get()
+            ->each(fn (ProcessClientEmailLink $link) => $link->update(['token' => ProcessClientEmailLink::generateUniqueToken()]));
+
+        if ($this->isLinkAddressee($holder)) {
+            if (! empty($this->docs_request_token)) {
+                $this->docs_request_token = \App\Services\FundingDocumentRequestService::generateUniqueToken();
+            }
+            if (! empty($this->bank_choice_token)) {
+                do {
+                    $token = Str::random(64);
+                } while (self::where('bank_choice_token', $token)->exists());
+                $this->bank_choice_token = $token;
+            }
+            $this->save();
+        }
+
+        $consent = $signed->last();
+
+        return $consent && ! $consent->withdrawalAlreadyRecorded() ? $consent : null;
+    }
+
     public function loadProposalDetails()
     {
         $mapping = [

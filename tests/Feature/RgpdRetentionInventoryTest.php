@@ -1077,8 +1077,9 @@ class RgpdRetentionInventoryTest extends TestCase
     /** Preserve reachability checks when cleanup runs after the legal decision. */
     public function test_every_purge_step_is_reached_from_transactional_recovery(): void
     {
-        // LF-100642: withdraw() confirma o NIF e entrega a withdrawConfirmed(), que faz a retirada.
-        $this->assertStringContainsString('return self::withdrawConfirmed($consent, $request);', $this->withdrawalMethod('withdraw'));
+        // LF-100642: withdraw() confirma o NIF e entrega a withdrawConfirmed(), que faz a retirada;
+        // LF-100646: com o token do link, que withdrawConfirmed() volta a verificar.
+        $this->assertStringContainsString('return self::withdrawConfirmed($consent, $request, $expectedToken);', $this->withdrawalMethod('withdraw'));
         $this->assertStringContainsString('self::reconcileWithdrawal((int) $proposal->id, false);', $this->withdrawalMethod('withdrawConfirmed'));
         preg_match_all('/DB::transaction\(function[^{]*\{(.*?)\n +\}, 3\);/s', $this->withdrawalMethod('reconcileWithdrawal'), $transactions);
         $this->assertCount(2, $transactions[1], 'a recuperação tem de conservar as fases transacionais primária e auxiliar');

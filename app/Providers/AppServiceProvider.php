@@ -509,6 +509,13 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(30)->by('token-upload:'.$tokenKey($request))->response($tooManyUploads),
             Limit::perMinute(120)->by('token-upload-ip:'.$request->ip())->response($tooManyUploads),
         ]);
+        // LF-100646 — o contrato de angariação é UM ficheiro de uma pessoa (o
+        // raciocínio do CPCV): 5 por minuto no link, 30 no IP. Soma-se ao
+        // public-token-upload na mesma rota; corre o mais apertado. Chave com hash.
+        RateLimiter::for('public-real-estate-listing-contract', fn (Request $request) => [
+            Limit::perMinute(5)->by('re-contract-token:'.$tokenKey($request))->response($tooManyUploads),
+            Limit::perMinute(30)->by('re-contract-ip:'.$request->ip())->response($tooManyUploads),
+        ]);
         // Ações de um clique (aceitar/recusar RGPD, submeter, escolher): uma
         // pessoa faz uma ou duas; 10 por minuto no link, 60 no IP.
         RateLimiter::for('public-token-action', fn (Request $request) => [

@@ -47,8 +47,10 @@ class RealEstateListingContractController extends Controller
         // Substituído (o consultor pediu de novo) ou já validado: o link está
         // na caixa errada ou o assunto está fechado. Em ambos os casos não se
         // mostram dados do proprietário nem do imóvel — lê-se como expirado.
+        // LF-100646: o processo fechado também, perguntado à porta como no CPCV.
         $state = match (true) {
             ! $contractRequest->isOpen() => 'expired',
+            $this->processClosed($contractRequest) => 'expired',
             $contractRequest->document_id !== null => 'received',
             default => 'pending',
         };
@@ -72,8 +74,8 @@ class RealEstateListingContractController extends Controller
             // before prepared contracts existed must not show a button that
             // leads to a 404.
             'hasDocument' => $state !== 'expired' && $process?->listingContractDraftDocument !== null,
-            'uploadedAt' => $contractRequest->uploaded_at?->toIso8601String(),
-            'uploadedName' => $contractRequest->document?->name,
+            'uploadedAt' => $state === 'expired' ? null : $contractRequest->uploaded_at?->toIso8601String(),
+            'uploadedName' => $state === 'expired' ? null : $contractRequest->document?->name,
             'acceptedFormats' => self::UPLOAD_MIMES,
         ]);
     }
@@ -97,7 +99,7 @@ class RealEstateListingContractController extends Controller
 
         $draft = $contractRequest->process?->listingContractDraftDocument;
 
-        if (! $contractRequest->isOpen() || ! $draft) {
+        if (! $contractRequest->isOpen() || $this->processClosed($contractRequest) || ! $draft) {
             abort(404);
         }
 
@@ -135,7 +137,7 @@ class RealEstateListingContractController extends Controller
             ->where('token', $token)
             ->firstOrFail();
 
-        if (! $contractRequest->acceptsUpload()) {
+        if (! $contractRequest->acceptsUpload() || $this->processClosed($contractRequest)) {
             abort(404);
         }
 
@@ -197,5 +199,13 @@ class RealEstateListingContractController extends Controller
         }
 
         return redirect()->route('public.real-estate-listing-contract.show', ['token' => $token]);
+    }
+
+    /** O processo já fechou? Um processo reaberto volta a abrir o link. */
+    private function processClosed(RealEstateListingContractRequest $contractRequest): bool
+    {
+        $process = $contractRequest->process;
+
+        return ! $process || $process->isCompleted();
     }
 }
