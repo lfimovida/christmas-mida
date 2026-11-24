@@ -447,9 +447,17 @@ class MidaController extends Controller
             ->whereIn('role', ['user', 'assistant'])
             ->orderBy('created_at')->orderBy('id')
             ->get(['id', 'conversation_id', 'role', 'content', 'content_format', 'tool_calls', 'created_at']);
+        // LF-1661 fatia B — os ficheiros de cada pergunta, para o histórico os
+        // mostrar (descarregar, ligar um CC). Só com a flag e só os do dono.
+        $attachments = \App\Http\Controllers\MidaAttachmentController::enabled()
+            ? \App\Models\MidaAttachment::where('conversation_id', $conversation->id)->where('user_id', Auth::id())
+                ->whereNotNull('message_id')->orderBy('id')->get()->groupBy('message_id')
+            : collect();
         return app(\App\Services\Mida\MidaFragmentStore::class)->readMessages($messages, fn () => response()->json([
             'conversation' => $conversation->only(['id', 'title']),
-            'messages' => $messages->map(fn ($message) => $message->only(['id', 'role', 'content', 'created_at'])),
+            'messages' => $messages->map(fn ($message) => $message->only(['id', 'role', 'content', 'created_at'])
+                + ($attachments->has($message->id) ? ['attachments' => $attachments[$message->id]
+                    ->map(fn ($a) => \App\Http\Controllers\MidaAttachmentController::present($a))->values()] : [])),
         ]), Auth::user());
     }
 

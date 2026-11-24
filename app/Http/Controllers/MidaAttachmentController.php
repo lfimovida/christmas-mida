@@ -8,8 +8,11 @@ use App\Models\MidaConversation;
 use App\Services\Mida\Attachments\MidaAttachmentCitizenCard;
 use App\Services\Mida\Attachments\MidaAttachmentStore;
 use App\Services\Mida\Attachments\MidaExtractionBudget;
+use App\Services\Mida\MidaToolRegistry;
+use App\Support\IdentityDocumentAccess;
 use App\Support\MidaAccess;
 use App\Support\MidaUploadLimit;
+use App\Support\ProcessManagementAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Database\QueryException;
@@ -189,6 +192,65 @@ class MidaAttachmentController extends Controller
         }
 
         return response()->json(['attachment' => self::present($outcome), 'read' => true]);
+    }
+
+    /**
+     * POST /web-api/mida/attachments/{attachment}/titulares (q) — fatia B: os
+     * titulares que a pessoa pode indicar para um CC por ler (nome do titular
+     * ou número do processo, 2+ caracteres, até 10). Só aparece o que o
+     * /titular aceitaria antes do consentimento: processo de crédito que a Mida
+     * lhe mostra (canReadProcess) e cujo CC ela pode abrir
+     * (IdentityDocumentAccess). O consentimento fica para o /titular, que diz
+     * a frase da regra à pessoa.
+     */
+    public function holders(Request $request, int $attachment, MidaToolRegistry $tools): JsonResponse
+    {
+        $this->gate($request);
+        $row = $this->ownedAttachment($attachment);
+        $q = trim((string) $request->input('q', ''));
+        $user = Auth::user();
+        if (! $row->ccLocked() || $row->proposal_id !== null || mb_strlen($q) < 2 || mb_strlen($q) > 100
+            || ! ProcessManagementAccess::allows($user)) {
+            return response()->json(['results' => []]);
+        }
+
+        $like = '%'.addcslashes($q, '%_\\').'%';
+        $scope = ProcessManagementAccess::proposalsQuery($user)
+            ->where('stage', '!=', 'Recusado RGPD')->select('proposals.id');
+        // O âmbito vem ANTES do limit(30): sem ele, 30 titulares mais recentes
+        // fora do alcance da pessoa escondiam os dela (o filtro abaixo é por linha).
+        $holders = AccountHolder::query()
+            ->whereHas('fundingProposal', fn ($f) => $f->whereIn('proposal_id', $scope))
+            ->where(fn ($w) => $w->where('name', 'like', $like)
+                ->orWhereHas('fundingProposal.proposal', fn ($p) => $p->where('number', 'like', $like)))
+            ->with('fundingProposal.proposal')
+            ->orderByDesc('id')->limit(30)->get();
+
+        $allowed = [];
+        $results = [];
+        foreach ($holders as $holder) {
+            $proposal = $holder->fundingProposal?->proposal;
+            if (! $proposal) {
+                continue;
+            }
+            $allowed[$proposal->id] ??= $tools->canReadProcess($user, (int) $proposal->id)
+                && IdentityDocumentAccess::refusal($user, $proposal) === null;
+            if (! $allowed[$proposal->id]) {
+                continue;
+            }
+            $results[] = [
+                'proposal_id' => (int) $proposal->id,
+                'process_number' => $proposal->number,
+                'account_holder_id' => (int) $holder->id,
+                'name' => $holder->name,
+                'first_holder' => (bool) $holder->first_holder,
+            ];
+            if (count($results) === 10) {
+                break;
+            }
+        }
+
+        return response()->json(['results' => $results]);
     }
 
     /** O que o browser recebe: nunca o caminho, o hash nem o texto. */

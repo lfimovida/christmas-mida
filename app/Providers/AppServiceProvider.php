@@ -673,6 +673,7 @@ class AppServiceProvider extends ServiceProvider
             // LF-1661 — anexos do chat da Mida (o limite diário de ficheiros é à parte).
             'mida-attachments-upload' => 20,
             'mida-attachments-link' => 10,
+            'mida-attachments-holders' => 60,
             // LF-100389 — escrever na conversa WhatsApp das equipas (os 60/minuto do throttle:60,1).
             'team-whatsapp' => 60,
             // LF-1772 fatia 2 — o cliente dá / retira o consentimento de gravação (página pública).
