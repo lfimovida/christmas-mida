@@ -445,6 +445,11 @@ return [
             // variable gives this default (EnvDefault); to turn transcription OFF write `(empty)` or a single space.
             'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', 'gpt-4o-mini-transcribe'),
             'transcription_language' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_LANGUAGE', 'pt'),
+            // LF-1919 FAIL 1: who transcribes the person. `speech` = the browser, with the chain's
+            // Azure Speech pt-PT recogniser (MIDA_SPEECH_KEY; then no transcription model is sent
+            // to Azure OpenAI); `realtime` = the transcription model above. Empty = `speech` where
+            // the Speech key exists, else `realtime` (MidaRealtimeSession::userTranscription).
+            'user_transcription' => EnvDefault::get('MIDA_USER_TRANSCRIPTION', ''),
             // Seconds the ephemeral secret lives (sent as expires_after; 10..7200). Empty =
             // Azure's default, and the browser then assumes the shortest plausible life.
             'secret_ttl' => EnvDefault::get('MIDA_REALTIME_SECRET_TTL', ''),
