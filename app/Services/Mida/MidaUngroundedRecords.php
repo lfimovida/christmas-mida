@@ -181,7 +181,8 @@ final class MidaUngroundedRecords
             $after = substr($row, $offset + strlen($token), 12);
             $before = substr($row, max(0, $offset - 6), min(6, $offset));
             if (preg_match('/^\s*(?:€|%|eur\b|euros?\b)/iu', $after) || preg_match('/€\s*$/u', $before)
-                || preg_match('/\d,\d{1,2}$/', $token) || preg_match('/^\d{1,3}(?:[. ]\d{3})+(?:,\d+)?$/', $token)) {
+                || preg_match('/\d,\d{1,2}$/', $token)
+                || (preg_match('/^\d{1,3}(?:[. ]\d{3})+(?:,\d+)?$/', $token) && ! self::labelled($row, $offset))) {
                 continue;   // an amount: «1.234,56 €», «150 000 €», «3,5 %»
             }
             if (preg_match('/^(?:\+?351\s?)?[29]\d{2}\s?\d{3}\s?\d{3}$/', $token)) {
@@ -191,6 +192,15 @@ final class MidaUngroundedRecords
         }
 
         return $references;
+    }
+
+    /**
+     * A grouped number glued to a word is an identifier, not an amount: «LFS.11.023» (the
+     * token starts at «11.023»), «Apólice 1.234.567», «Ref-2.345» (t44 a1 delta on #1686).
+     */
+    private static function labelled(string $row, int $offset): bool
+    {
+        return (bool) preg_match('/\p{L}[.\-\/ ]$/u', substr($row, 0, $offset));
     }
 
     private static function alnum(string $text): string

@@ -84,6 +84,22 @@ class MidaUngroundedRecordsTest extends TestCase
         $this->assertFalse(MidaUngroundedRecords::ungrounded($answer, self::context('Simula um crédito de 150 mil euros.')));
     }
 
+    public function test_process_and_policy_numbers_are_still_records_not_amounts(): void
+    {
+        // t44 a1 delta on #1686: «LFS.11.023» tokenises as «11.023» and must not pass as an amount.
+        $context = self::context('Que processos tenho abertos?');
+
+        $this->assertTrue(MidaUngroundedRecords::ungrounded("Processos:\n- LFS.11.023 Ana Silva\n- LFS.11.024 Rui Costa", $context));
+        $this->assertTrue(MidaUngroundedRecords::ungrounded("Apólices:\n- Apólice 1.234.567 — Ana\n- Apólice 2.345.678 — Rui", $context));
+    }
+
+    public function test_grouped_amounts_after_a_colon_or_in_a_cell_still_pass(): void
+    {
+        $answer = "Resumo:\n- Capital: 150 000\n- Valor do imóvel: 200.000\n| Montante |\n|---|\n| 175.000 |";
+
+        $this->assertFalse(MidaUngroundedRecords::ungrounded($answer, self::context('Resume a simulação.')));
+    }
+
     public function test_tax_deadline_dates_are_not_records(): void
     {
         $answer = "Prazos:\n- IRS: de 01/04/2026 a 30/06/2026\n- IMI: 1.ª prestação até 31/05/2026\n- IUC: no mês da matrícula";
