@@ -238,3 +238,39 @@ test('«Apólice em Risco»: a apólice abre em «Recibos», também nos avisos 
     assert.match(src('Pages/Notifications/Index.jsx'), /case 'policy_payment_at_risk':[\s\S]{0,300}router\.visit\(atRiskNoticeUrl\(data\.url\) \|\| route\('reminders\.at-risk'\)\)/);
     assert.match(src('Pages/Reminders/AtRisk.jsx'), /route\("proposal\.review-policy", \{ id: p\.policy_id, tab: "recibos" \}\)/);
 });
+
+test('barra a 390 px: o separador ativo fica todo à vista, fora do esbatido; no fim não sobra esbatido', async () => {
+    const { tabRevealScrollLeft } = await import('../../resources/js/lib/processDetailTabs.js');
+    const FADE = 48;
+    const visible = (s, tab, view) => tab.tabLeft >= s + (s > 1 ? FADE : 0) && tab.tabLeft + tab.tabWidth <= s + view.clientWidth - (s < view.scrollWidth - view.clientWidth - 1 ? FADE : 0);
+
+    // Walker at 390 px: the fallback font first (max scroll 121), then BwModelica swaps in
+    // and the list grows (max 137). The last tab is revealed on the new widths: all the way.
+    const before = { clientWidth: 342, scrollWidth: 463 };
+    const last = { tabLeft: 330, tabWidth: 129 };
+    assert.equal(tabRevealScrollLeft({ ...last, scrollLeft: 0, ...before }, FADE), 121);
+    const after = { clientWidth: 342, scrollWidth: 479 };
+    const grown = { tabLeft: 330, tabWidth: 145 };
+    const s = tabRevealScrollLeft({ ...grown, scrollLeft: 121, ...after }, FADE);
+    assert.equal(s, 137, 'the end: no right fade or arrow');
+    assert.ok(visible(s, grown, after));
+
+    // A middle tab on the right is kept a whole fade away from the edge (it was 24 px, under the 48 px fade).
+    const middle = { tabLeft: 200, tabWidth: 120 };
+    const m = tabRevealScrollLeft({ ...middle, scrollLeft: 0, ...after }, FADE);
+    assert.equal(m, 26);
+    assert.ok(visible(m, middle, after), 'clear of the right fade');
+    // …and on the left; the first tab goes back to 0 (no left fade).
+    assert.equal(tabRevealScrollLeft({ tabLeft: 120, tabWidth: 80, scrollLeft: 137, ...after }, FADE), 72);
+    assert.equal(tabRevealScrollLeft({ tabLeft: 4, tabWidth: 90, scrollLeft: 137, ...after }, FADE), 0);
+    // Already in view and clear: nothing moves.
+    assert.equal(tabRevealScrollLeft({ tabLeft: 120, tabWidth: 80, scrollLeft: 30, ...after }, FADE), 30);
+
+    // The bar: the same fade width, and the reveal runs again when the bar or its tabs change size
+    // (the font swap, a badge) — not only when the active tab changes.
+    const bar = src('Components/DetailTabsBar.jsx');
+    assert.match(bar, /const FADE_PX = 48;/);
+    assert.match(bar, /flex w-12 items-center/, 'the fade is w-12 = 48 px');
+    assert.match(bar, /tabRevealScrollLeft\(\{[\s\S]*?\}, FADE_PX\)/);
+    assert.match(bar, /new ResizeObserver\(\(\) => reveal\(\)\)[\s\S]*observer\.observe\(el\);[\s\S]*observer\.observe\(el\.firstElementChild\)/);
+});

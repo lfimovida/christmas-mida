@@ -108,3 +108,21 @@ export function detailTabHref(href, tab, available, { dropHash = false } = {}) {
     url.hash = '';
     return url.toString();
 }
+
+/**
+ * The tab bar's sideways scroll that shows the active tab whole (DetailTabsBar).
+ * `fade` is the width of the edge fade (and its arrow): the tab is kept that far
+ * from an edge, or the fade would cover it. Near either end the bar goes all
+ * the way, so the first and last tabs never sit under a fade that no longer
+ * hides anything. Returns the new scrollLeft (unchanged when already in view).
+ */
+export function tabRevealScrollLeft({ tabLeft, tabWidth, scrollLeft, clientWidth, scrollWidth }, fade = 0) {
+    const max = Math.max(0, scrollWidth - clientWidth);
+    let next = scrollLeft;
+    if (tabLeft - fade < scrollLeft) {
+        next = tabLeft - fade;
+    } else if (tabLeft + tabWidth + fade > scrollLeft + clientWidth) {
+        next = tabLeft + tabWidth + fade - clientWidth;
+    }
+    return Math.min(max, Math.max(0, next));
+}

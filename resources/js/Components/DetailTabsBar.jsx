@@ -5,7 +5,11 @@
 // • When the tabs do not fit (a phone, 4–7 tabs) the bar scrolls sideways and
 //   says so: a fade and an arrow at the edge that still hides tabs (UX U12).
 //   The arrows are a pointer aid; keyboard users move with the arrow keys.
-// • The active tab is scrolled into view on load and whenever it changes.
+// • The active tab is scrolled into view on load, whenever it changes, and
+//   whenever the bar or its tabs change size: the labels first render in the
+//   fallback font and widen when BwModelica swaps in (font-display: swap), and
+//   a scroll set before that stopped short of the end, the active tab under
+//   the fade (walkers, 390 px). It is kept clear of the fade (FADE_PX).
 // • Tabs are at least 44 px tall on a touch screen (U12).
 // • In forced colours (Windows high contrast) the active tab keeps an outline,
 //   since its dark fill is dropped there (U13, resources/css/app.css).
@@ -15,8 +19,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { TabsList, TabsTrigger } from "@/Components/ui/tabs";
+import { tabRevealScrollLeft } from "@/lib/processDetailTabs";
 
 // The forced-colours outline of the active tab is a plain rule in app.css (U13).
+// The edge fade is w-12 (48 px); a tab closer than this to an edge sits under it.
+const FADE_PX = 48;
+
 const TRIGGER = "px-4 gap-2 hover:text-neutral-900 data-[state=active]:bg-neutral-800 data-[state=active]:text-white [@media(pointer:coarse)]:min-h-[44px]";
 
 export default function DetailTabsBar({
@@ -55,18 +63,39 @@ export default function DetailTabsBar({
     }, [measure, availableKey]);
 
     // The active tab in view, sideways only (never moves the page up or down).
-    useEffect(() => {
+    // offsetLeft is relative to the scroller (`relative`), whatever its scroll.
+    const reveal = useCallback(() => {
         const el = scroller.current;
         const tab = el?.querySelector('[role="tab"][data-state="active"]');
-        if (!el || !tab) return;
-        const margin = 24;
-        if (tab.offsetLeft < el.scrollLeft) {
-            el.scrollLeft = Math.max(0, tab.offsetLeft - margin);
-        } else if (tab.offsetLeft + tab.offsetWidth > el.scrollLeft + el.clientWidth) {
-            el.scrollLeft = tab.offsetLeft + tab.offsetWidth - el.clientWidth + margin;
+        if (!el) return;
+        if (tab) {
+            const next = tabRevealScrollLeft({
+                tabLeft: tab.offsetLeft,
+                tabWidth: tab.offsetWidth,
+                scrollLeft: el.scrollLeft,
+                clientWidth: el.clientWidth,
+                scrollWidth: el.scrollWidth,
+            }, FADE_PX);
+            if (Math.abs(next - el.scrollLeft) >= 1) el.scrollLeft = next;
         }
         measure();
-    }, [activeTab, availableKey, measure]);
+    }, [measure]);
+
+    useEffect(() => {
+        reveal();
+    }, [activeTab, availableKey, reveal]);
+
+    // Again when the bar or the tab list changes size (web font swap, a badge
+    // appearing, rotating the phone): the scroll and the fades were measured
+    // on the old widths.
+    useEffect(() => {
+        const el = scroller.current;
+        if (!el || typeof ResizeObserver === "undefined") return undefined;
+        const observer = new ResizeObserver(() => reveal());
+        observer.observe(el);
+        if (el.firstElementChild) observer.observe(el.firstElementChild);
+        return () => observer.disconnect();
+    }, [reveal, availableKey]);
 
     const nudge = (direction) => {
         const el = scroller.current;
