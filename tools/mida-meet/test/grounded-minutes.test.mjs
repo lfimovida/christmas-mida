@@ -34,6 +34,15 @@ test('blocks merge in order, items keep their instant, and the ata is flagged fo
     assert.equal(r.blocks, 2); assert.equal(r.quality.requiresHumanReview, true);
 });
 
+test('«Participante» and Mida are never a task owner (LF-1780)', () => {
+    const out = normalizeBlock({ resumo: 'r', decisoes: [], questoes_em_aberto: [], tarefas: [
+        { tarefa: 'a', responsavel: 'Participante', prazo: null, instante: '01:00' },
+        { tarefa: 'b', responsavel: ' mida ', prazo: null, instante: '01:00' },
+        { tarefa: 'c', responsavel: 'Rui', prazo: null, instante: '01:00' },
+    ] });
+    assert.deepEqual(out.tarefas.map((t) => t.responsavel), [null, null, 'Rui']);
+});
+
 test('LF-100897: decisions, tasks and questions come out in transcript order across blocks; untimed items stay with their neighbour', () => {
     const a = normalizeBlock({ resumo: 'A.',
         decisoes: [{ texto: 'D 02:52', instante: '02:52' }, { texto: 'D 03:11', instante: '03:11' }, { texto: 'D 00:55', instante: '00:55' }],
