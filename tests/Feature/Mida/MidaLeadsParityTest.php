@@ -91,6 +91,66 @@ class MidaLeadsParityTest extends TestCase
         $this->assertCount(4, $this->callTool('list_leads', ['source' => 'pessoal', 'limit' => 40])['leads']);
     }
 
+    /** LF-100889 (decisão 23/11, opção A): «leads novas esta semana» = criadas desde segunda-feira, no âmbito do relatório. */
+    public function test_this_week_is_since_monday_and_in_the_report_scope(): void
+    {
+        $this->travelTo(\Carbon\CarbonImmutable::parse('2026-11-25 15:00', 'Europe/Lisbon')); // quarta-feira
+        $other = User::factory()->create();
+        $other->assignRole('Consultant');
+        $me = ['owner_id' => $this->consultant->id, 'assigned_consultant_id' => $this->consultant->id];
+        $at = fn (Lead $lead, string $when) => $lead->forceFill(['created_at' => \Carbon\CarbonImmutable::parse($when, 'Europe/Lisbon')])->save();
+        $at($this->lead($me), '2026-11-23 00:30');      // segunda, conta
+        $at($this->lead($me), '2026-11-25 09:00');      // hoje, conta
+        $at($this->lead($me), '2026-11-22 23:30');      // domingo: últimos 7 dias, mas não desta semana
+        $at($this->lead(['pool_state' => Lead::POOL_AVAILABLE_STATES[0], 'source' => 'centro_lf']), '2026-11-24 10:00'); // Centro de Leads
+        $at($this->lead(['owner_id' => $other->id, 'assigned_consultant_id' => $other->id]), '2026-11-24 10:00'); // de outra pessoa
+
+        $week = $this->callTool('get_leads_pipeline_counts')['report']['esta_semana'];
+        $this->assertSame('2026-11-23', $week['desde']);
+        $this->assertSame(2, $week['criadas'], 'só as da pessoa, desde segunda (DEV 15/11: contou o Centro e uma de 05/11)');
+
+        $listed = collect($this->callTool('list_leads', ['period' => 'esta_semana', 'limit' => 40])['leads']);
+        $this->assertSame(['centro_de_leads', 'sua', 'sua'], $listed->pluck('whose')->sort()->values()->all(), 'a lista mostra também o Centro, marcado como tal');
+    }
+
+    /** LF-100889: the report note follows the role's scope (a CEO's report is the whole company). */
+    public function test_the_report_note_follows_the_scope(): void
+    {
+        $this->assertStringContainsString('só as leads suas e da sua estrutura', $this->callTool('get_leads_pipeline_counts')['report']['note']);
+
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $this->assertNull(Lead::visibleScopeIds($ceo), 'âncora: o CEO vê a empresa toda');
+        $r = app(MidaToolRegistry::class)->execute('get_leads_pipeline_counts', [], $ceo);
+        $this->assertStringContainsString('todas as leads da empresa', json_decode($r['content'], true)['report']['note']);
+    }
+
+    /** LF-1863 (DEV: «4 no Centro de Leads», 3 mostradas): a lead cujo processo a pessoa não abre continua na lista, sem a ligação ao processo. */
+    public function test_a_lead_whose_process_the_user_cannot_open_is_listed_without_the_link(): void
+    {
+        $other = User::factory()->create();
+        \App\Models\BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $status = \App\Models\ProposalStatus::forceCreate(['slug' => 'leads-parity', 'name' => 'Leads', 'business_sector_id' => 2]);
+        $process = \App\Models\Proposal::create(['assigned_id' => $other->id, 'creator_id' => $other->id, 'business_sector_id' => 2, 'proposal_status_id' => $status->id,
+            'number' => 'LP-1', 'stage' => 'Documentos Aprovados', 'priority' => 'media']);
+        $this->assertFalse(app(MidaToolRegistry::class)->canReadProcess($this->consultant, $process->id), 'âncora: o processo não é dela');
+        $lead = $this->lead(['owner_id' => $this->consultant->id, 'assigned_consultant_id' => $this->consultant->id, 'proposal_id' => $process->id]);
+        $this->lead(['owner_id' => $this->consultant->id, 'assigned_consultant_id' => $this->consultant->id]);
+
+        $r = app(MidaToolRegistry::class)->execute('list_leads', ['limit' => 40], $this->consultant);
+        $this->assertTrue($r['ok'], (string) $r['content']);
+        $data = json_decode($r['content'], true);
+        $this->assertSame(2, $data['total_matching']);
+        $this->assertSame($data['total_matching'], $data['returned'], 'o total é o que se mostra');
+        $this->assertContains($lead->id, array_column($data['leads'], 'id'));
+        $this->assertNotContains($process->id, MidaToolRegistry::proposalsTouched('list_leads', [], $r), 'sem ligação a um processo que não abre');
+        // The chat path: the row still gets its receipt, which erasure finds by lead id (tool_lead_ids).
+        $chat = app(MidaToolRegistry::class)->executeForChat('list_leads', ['limit' => 40], $this->consultant);
+        $this->assertTrue($chat['ok'], (string) $chat['content']);
+        $this->assertArrayHasKey((string) $lead->id, $chat['row_evidence']);
+        $this->assertSame([$lead->id], app(\App\Services\Mida\MidaToolEvidence::class)->leadIds([$chat['row_evidence'][(string) $lead->id]]));
+    }
+
     /** LF-101075: «quantas leads do centro tenho ativas e qual é o meu máximo?» = o `pool` do ecrã de Leads. */
     public function test_pool_numbers_match_the_leads_screen_not_the_new_leads(): void
     {

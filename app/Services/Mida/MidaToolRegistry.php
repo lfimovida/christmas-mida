@@ -2962,6 +2962,9 @@ class MidaToolRegistry
         }
         // LF-100889: the date window is the server's, not the model's (DEV
         // 15/11: a lead of 05/11 counted as «esta semana»).
+        if (($args['period'] ?? null) === 'esta_semana' && empty($args['created_from'])) {
+            $args['created_from'] = self::leadWeekStart();
+        }
         foreach (['created_from' => '>=', 'created_to' => '<='] as $key => $op) {
             $date = self::leadDateArg($args[$key] ?? null);
             if ($date !== null) {
@@ -2993,21 +2996,35 @@ class MidaToolRegistry
         $versions = $discoveredSources === [] ? [] : app(MidaFragmentStore::class)->snapshot($discoveredSources, $user);
         $records = $this->withoutWithdrawnLeads(clone $query)->whereKey($discovered->modelKeys())->with(['assignedConsultant:id,name', 'owner:id,name']);
         $records = $order($records)->limit($limit)->get();
-        $records = $records->filter(fn (Lead $lead) => ! $lead->proposal_id || (int) ($versions[$lead->proposal_id] ?? 0) > 0)->values();
+        // LF-1863 (DEV: «4 no Centro de Leads», 3 shown): a lead whose process
+        // the user cannot open stays, as on the Leads screen; only its process
+        // link goes (erasure finds the row by its lead id, tool_lead_ids). A
+        // withdrawn process still drops the lead.
+        $unversioned = array_values(array_diff($discoveredSources, array_keys(array_filter($versions, fn ($v) => (int) $v > 0))));
+        $withdrawn = $unversioned === [] ? [] : app(MidaFragmentStore::class)->withdrawnProcessIds($unversioned);
+        $records = $records->filter(fn (Lead $lead) => ! in_array((int) $lead->proposal_id, $withdrawn, true))->values();
         $currentIds = $this->currentLeadIds($records);
-        $countBeforeValidation = $records->count();
         $records = $records->filter(fn (Lead $lead) => in_array((int) $lead->id, $currentIds, true))->values();
-        $total = max(0, $total - ($countBeforeValidation - $records->count()));
+        // Every row dropped after the count comes off the total.
+        $total = max(0, $total - ($discovered->count() - $records->count()));
         $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead, $user))->values();
+        $links = $records->filter(fn (Lead $lead) => $lead->proposal_id && (int) ($versions[$lead->proposal_id] ?? 0) > 0)
+            ->pluck('proposal_id', 'id')->all();
 
         $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows, 'pool' => self::leadPool($user)])
-            + ['process_links' => $records->pluck('proposal_id', 'id')->all()];
+            + ['process_links' => $links];
         $result['process_versions'] = [];
         foreach (self::proposalsTouched('list_leads', [], $result) as $id) {
             $result['process_versions'][$id] = $versions[$id] ?? 0;
         }
 
         return $result;
+    }
+
+    /** LF-100889: «esta semana» = since this Monday, Lisbon time (as the user reads a calendar). */
+    private static function leadWeekStart(): string
+    {
+        return now('Europe/Lisbon')->startOfWeek(\Carbon\CarbonInterface::MONDAY)->toDateString();
     }
 
     /** A YYYY-MM-DD argument, or null when absent or not a real date. */
@@ -3057,14 +3074,21 @@ class MidaToolRegistry
             ->when($scopeIds !== null, fn ($q) => $q->where(fn ($w) => $w->whereIn('owner_id', $scopeIds)->orWhereIn('assigned_consultant_id', $scopeIds)));
         $reportTotal = (int) $owned()->count();
         $won = (int) $owned()->where('status', 'ganho')->count();
+        $weekStart = self::leadWeekStart();
 
         return $this->ok([
             'total' => array_sum($byStatus),
             'by_status' => $byStatus,
             'by_whose' => $byWhose,
             'report' => [
-                'note' => 'Como o Relatório de Leads: só as leads suas e da sua estrutura (sem o Centro de Leads nem as por atribuir).',
+                // LF-100889: the CEO's report is the whole company (Centro de Leads included).
+                'note' => $scopeIds === null
+                    ? 'Como o Relatório de Leads: todas as leads da empresa, incluindo as do Centro de Leads e as por atribuir.'
+                    : 'Como o Relatório de Leads: só as leads suas e da sua estrutura (sem o Centro de Leads nem as por atribuir).',
                 'total' => $reportTotal,
+                // LF-100889 (decisão 23/11, opção A): «leads novas esta semana»
+                // = criadas desde segunda-feira, no âmbito do relatório.
+                'esta_semana' => ['desde' => $weekStart, 'criadas' => (int) $owned()->whereDate('created_at', '>=', $weekStart)->count()],
                 'novas' => (int) $owned()->where('status', 'novo')->whereNull('first_attempt_at')->where('attempt_count', 0)->count(),
                 'em_tratamento' => (int) $owned()->where(fn ($q) => $q->whereIn('status', ['contactado', 'qualificado', 'proposta'])
                     ->orWhere(fn ($w) => $w->where('status', 'novo')->where(fn ($x) => $x->whereNotNull('first_attempt_at')->orWhere('attempt_count', '>', 0))))->count(),
@@ -6908,7 +6932,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_leads',
-                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com estado, interesse, origem, data de criação e último contacto. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para períodos («esta semana», «este mês») use created_from/created_to em vez de filtrar as datas à mão. `pool` traz as leads do Centro que o utilizador tem ativas e o máximo (active_count/max_active), como o ecrã de Leads. '
+                    'description' => 'Lista leads visíveis para o utilizador (as suas / da sua estrutura, mais as que estão no Centro de Leads por atribuir), com os campos do cartão do quadro de Leads: estado, interesse, origem, prioridade (priority), classificação em estrelas (rating), tentativas de contacto (attempts), resultado do contacto (contact_outcome), data de criação e último contacto; numa tabela use estas colunas. Cada lead traz `whose`: «sua» (do utilizador), «estrutura» (de alguém da sua estrutura), «centro_de_leads» (disponível no Centro de Leads para quem a apanhar) ou «por_atribuir». Diga «tem»/«as suas leads» só para whose=sua; as do Centro de Leads são «disponíveis no Centro de Leads», nunca do utilizador. Para «esta semana» use period=esta_semana (desde segunda-feira); para outros períodos («este mês») use created_from/created_to em vez de filtrar as datas à mão. `pool` traz as leads do Centro que o utilizador tem ativas e o máximo (active_count/max_active), como o ecrã de Leads. '
                         .'Para «sem contacto há X dias/semanas» use no_contact_days (não filtre as datas de cabeça) e responda com total_matching.',
                     'parameters' => [
                         'type' => 'object',
@@ -6919,6 +6943,7 @@ class MidaToolRegistry
                             'search' => ['type' => 'string', 'description' => 'Nome, email ou telefone.'],
                             // LF-100991 — a ronda 22/23 viu a CEO receber uma lead de há 3 dias como «sem contacto há mais de uma semana».
                             'no_contact_days' => ['type' => 'integer', 'description' => 'Só leads sem contacto há pelo menos N dias (1-365): último contacto anterior a hoje − N dias, ou nunca contactadas e criadas antes disso. Ordena das mais antigas para as mais recentes.'],
+                            'period' => ['type' => 'string', 'enum' => ['esta_semana'], 'description' => 'esta_semana = criadas desde segunda-feira desta semana (o servidor calcula a data).'],
                             'created_from' => ['type' => 'string', 'description' => 'Só leads criadas nesta data ou depois (AAAA-MM-DD, inclusive).'],
                             'created_to' => ['type' => 'string', 'description' => 'Só leads criadas até esta data (AAAA-MM-DD, inclusive).'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de leads (1-40, por omissão 15).'],
@@ -6930,7 +6955,8 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'get_leads_pipeline_counts',
-                    'description' => 'Contagem das leads visíveis por estado do funil (total/by_status: inclui o Centro de Leads), por de quem são (by_whose) e os números do Relatório de Leads (report: só as suas e da estrutura — novas, em tratamento, ganhas, perdidas, taxa de conversão), e as leads do Centro de Leads que tem ativas face ao máximo (pool: active_count/max_active, como o ecrã de Leads; perguntas «quantas leads do centro tenho ativas / qual é o meu máximo» respondem-se com pool, nunca contando as «novo»). Para «as minhas leads» use report ou by_whose.sua, nunca o total.',
+                    'description' => 'Contagem das leads visíveis por estado do funil (total/by_status: inclui o Centro de Leads), por de quem são (by_whose) e os números do Relatório de Leads (report — o âmbito vem em report.note: novas, em tratamento, ganhas, perdidas, taxa de conversão, e esta_semana: as criadas desde segunda-feira), e as leads do Centro de Leads que tem ativas face ao máximo (pool: active_count/max_active, como o ecrã de Leads; perguntas «quantas leads do centro tenho ativas / qual é o meu máximo» respondem-se com pool, nunca contando as «novo»). '
+                        .'Responda com os números do relatório: «quantas leads tenho / em aberto» = report.novas + report.em_tratamento; «leads novas esta semana» = report.esta_semana.criadas (diga desde que dia); «leads novas» sem período = report.novas. Use by_whose.sua só quando perguntarem «as minhas leads» (as que são do próprio), e nunca o total, que inclui o Centro de Leads. Descreva o âmbito com report.note, nunca de cabeça.',
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
                 ],
             ],
