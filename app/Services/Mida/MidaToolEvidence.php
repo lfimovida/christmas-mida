@@ -379,13 +379,27 @@ final class MidaToolEvidence
      * call. Free text, other keys' numbers, a group with only a phone/email,
      * or no known identifiers at all: erased. An erasure
      * that misses the person is the worse mistake.
+     *
+     * LF-101144: $personNifs = each person's own NIFs (current AND historical:
+     * consent, stored plan), one list per person, [] when none is on file. A
+     * group's NIF proves «another person» only when EVERY person has a known
+     * NIF and the group's is none of them; a person without a NIF, or a NIF
+     * since corrected, leaves the call erased.
+     *
+     * @param  list<list<string|null>>  $personNifs
      */
-    public function argumentPurgePlan(#[SensitiveParameter] array $terms, #[SensitiveParameter] array $identifiers = [], #[SensitiveParameter] array $exactTerms = []): array
+    public function argumentPurgePlan(#[SensitiveParameter] array $terms, #[SensitiveParameter] array $identifiers = [], #[SensitiveParameter] array $exactTerms = [], #[SensitiveParameter] array $personNifs = []): array
     {
         $clean = static fn (array $values) => array_values(array_filter(array_map(static fn ($term) => trim((string) $term), $values)));
         $terms = $clean($terms);
         $exactTerms = $clean($exactTerms);
-        $known = self::identifierSet($identifiers);
+        $nifsPerPerson = array_map(static fn ($nifs) => self::identifierSet((array) $nifs), $personNifs);
+        // Every person's NIF known, or no NIF proves anything (fail closed).
+        $everyNifKnown = $nifsPerPerson !== [] && ! in_array([], $nifsPerPerson, true);
+        $known = self::identifierSet(array_merge($identifiers, ...array_values($nifsPerPerson)));
+        if (! $everyNifKnown) {
+            $known = [];
+        }
         $ids = [];
         $hashes = [];
         if ($terms === [] && $exactTerms === []) {

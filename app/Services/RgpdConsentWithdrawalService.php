@@ -1150,11 +1150,24 @@ class RgpdConsentWithdrawalService
             $people = collect($proposal->proposalDetails?->accountHolders ?? []);
             $identifiers = $people->flatMap(fn ($person) => [$person->nif, $person->email, $person->phone_number])
                 ->merge($proposal->proposalRgpdConsents()->get(['client_nif', 'client_email'])->flatMap(fn ($c) => [$c->client_nif, $c->client_email]));
+            // LF-101144: each person's own NIFs, the consent's (taken at signing) too, so a
+            // NIF corrected since still counts as theirs; a person with none proves nothing.
+            $consents = $proposal->proposalRgpdConsents()->get(['account_holder_id', 'client_nif', 'client_email']);
+            $belongs = fn ($consent, $person) => (int) $consent->account_holder_id === (int) $person->id
+                || ($consent->account_holder_id === null && $consent->client_email !== null && mb_strtolower((string) $consent->client_email) === mb_strtolower((string) $person->email));
+            $nifsOf = fn ($person) => array_merge([$person->nif], $consents->filter(fn ($c) => $belongs($c, $person))->pluck('client_nif')->all());
+            $personNifs = $people->map($nifsOf)->values()->all();
+            // A consent of nobody on the process now (holder removed) is a person of its own.
+            foreach ($consents->reject(fn ($c) => $people->contains(fn ($person) => $belongs($c, $person))) as $consent) {
+                $personNifs[] = [$consent->client_nif];
+            }
             if ($holder) {
                 $name = trim(preg_replace('/\s+/u', ' ', (string) $holder->name));
                 $names = count(explode(' ', $name)) >= 2 ? [$name] : [];
                 $identifiers = collect([$holder->nif, $holder->email, $holder->phone_number]);
+                $personNifs = [$nifsOf($holder)];
             }
+            $personNifs = array_map(fn ($nifs) => array_values(array_filter($nifs, fn ($nif) => trim((string) $nif) !== '' && $nif !== self::PURGED_PLACEHOLDER)), $personNifs);
             $identifiers = $identifiers->filter(fn ($value) => trim((string) $value) !== '' && $value !== self::PURGED_PLACEHOLDER)->map(fn ($value) => (string) $value)->values()->all();
             $linked = DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->pluck('mida_message_id');
             $byNumber = self::midaMessagesMatching($numbers);
@@ -1186,7 +1199,7 @@ class RgpdConsentWithdrawalService
 
             return ['message_ids' => $ids->map(fn ($id) => (int) $id)->all(), 'title_ids' => $titles->map(fn ($id) => (int) $id)->all(),
                 'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all(), 'lead_ids' => array_map('intval', $leadIds)]
-                + app(\App\Services\Mida\MidaToolEvidence::class)->argumentPurgePlan($names, $identifiers, $numbers);
+                + app(\App\Services\Mida\MidaToolEvidence::class)->argumentPurgePlan($names, $identifiers, $numbers, $personNifs);
         });
     }
 
