@@ -1372,6 +1372,13 @@ class ProposalsController extends Controller
                 : null,
             // LF-1113 fase 1b — consentimento RGPD por pessoa + correção de nome / data (null com as flags desligadas).
             'insuranceRgpd' => \App\Http\Controllers\InsuranceRgpdController::detailPayload($proposal, $user, $isCoordinator, (bool) $policy),
+            // LF-100389 phase 2 — the proposal's WhatsApp conversation (the one
+            // its policy shows whole after issue). null with the flag off or for
+            // who does not see the contact authorisation on this page.
+            'teamWhatsApp' => \App\Services\TeamWhatsApp\TeamWhatsApp::panelForProposal($user, $proposal),
+            // LF-100389 (UX U18): «Ver apólice», only to whom may open the policy page.
+            'policyUrl' => $policy instanceof Policy && self::policyViewDenial($user, $policy) === null
+                ? route('proposal.review-policy', ['id' => $policy->id]) : null,
         ]);
     }
 
@@ -1691,15 +1698,19 @@ class ProposalsController extends Controller
             \Illuminate\Support\Facades\Log::warning('Failed to send proposal status changed notification: ' . $e->getMessage());
         }
 
+        // LF-100389: the page is in tabs and this form lives only on Resumo (D1,
+        // 23/11), the page's first tab: the plain URL brings the user back to it.
+        $back = ['id' => $proposal->id];
+
         // For approval, redirect back to the proposal page with success data
         if ($newStatus->slug == 'insurance-approved' && $policy) {
-            return redirect()->route('proposal.review-insurance-specific', ['id' => $proposal->id])
+            return redirect()->route('proposal.review-insurance-specific', $back)
                 ->with('approval_success', true)
                 ->with('policy', $policy);
         }
 
         // Stay on the proposal page so the user keeps context (updated status + history)
-        return redirect()->route('proposal.review-insurance-specific', ['id' => $proposal->id]);
+        return redirect()->route('proposal.review-insurance-specific', $back);
     }
 
     /**
@@ -2167,7 +2178,8 @@ class ProposalsController extends Controller
             $proposal = Proposal::findOrFail($id);
 
             // Validate that the proposal is actually an insurance proposal
-            if ($proposal->business_sector_id != 1) {
+            // (LF-100389: the one Proposal::isInsurance rule).
+            if (! $proposal->isInsurance()) {
                 abort(404, 'This is not an insurance proposal');
             }
 
@@ -2342,7 +2354,7 @@ class ProposalsController extends Controller
                 $proposal = Proposal::findOrFail($id);
 
                 // Validate that the proposal is actually a funding proposal
-                if ($proposal->business_sector_id != 2) {
+                if (! $proposal->isCredit()) {
                     abort(404, 'This is not a funding proposal');
                 }
 
@@ -2390,11 +2402,8 @@ class ProposalsController extends Controller
                 // Delete proposal status history
                 ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
 
-                // A conversa WhatsApp, como em ProcessManagementController::delete:
-                // a FK é nullOnDelete, e sem isto as linhas ficavam sem processo,
-                // com o telefone, o texto e — desde o LF-100371 — o caminho de um
-                // ficheiro do cliente que nenhum ecrã nem retirada voltaria a alcançar.
-                \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+                // A conversa WhatsApp (linhas e, depois do commit, os ficheiros)
+                // sai com o processo: Proposal::deleting → WhatsAppLedgerCleanup.
 
                 // The process emails (LF-100372): no foreign key either.
                 \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
@@ -2413,8 +2422,8 @@ class ProposalsController extends Controller
 
                 DB::commit();
 
-                // Os ficheiros da conversa (LF-100371), depois do commit.
-                \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+                // Os ficheiros da conversa (LF-100371) saem depois do commit pelo
+                // Proposal::deleting (WhatsAppLedgerCleanup).
                 \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
                 \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
                 \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
@@ -2801,6 +2810,8 @@ class ProposalsController extends Controller
         // in the network. Strip them from the array that is sent.
         $isCoordinator = self::anonymisesClientData($user_role);
         $policyPayload = $policy->toArray();
+        // LF-100389 (R3): the payment status as the team reads it (Policy::PAYMENT_STATUS_LABELS).
+        $policyPayload['current_payment_status_label'] = $policy->paymentStatusLabel();
         // LF-100916 — the page shows the agent's name, work email and agent code.
         $policyPayload['user'] = self::userForProps($policy->user, ['email', 'agent_code']);
         // LF-100353 — the coordinator who OWNS the policy keeps their client
@@ -2848,7 +2859,23 @@ class ProposalsController extends Controller
             // LF-1773 — the client's contact authorisation (null for who does
             // not see the client, or a policy with no in-app policyholder).
             'contactConsent' => self::policyContactConsent($user, $policy),
+            // LF-100389 (UX U18): «Ver proposta Nº …», only to whom may open it.
+            'proposalLink' => self::policyProposalLink($user, $policy),
         ]);
+    }
+
+    /** The policy's insurance proposal, when this user may open its page. */
+    private static function policyProposalLink(User $user, Policy $policy): ?array
+    {
+        $proposal = $policy->proposal_id ? Proposal::query()->whereKey($policy->proposal_id)->insurance()->first() : null;
+        if ($proposal === null || \App\Support\InsuranceProposalViewAccess::refusal($user, $proposal) !== null) {
+            return null;
+        }
+
+        return [
+            'url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
+            'label' => 'Ver proposta ' . ($proposal->number ?: 'Nº ' . $proposal->id),
+        ];
     }
 
     private static function policyContactConsent(User $user, Policy $policy): ?array

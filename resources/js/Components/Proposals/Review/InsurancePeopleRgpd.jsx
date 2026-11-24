@@ -6,7 +6,7 @@ import { Button } from "@/Components/ui/button";
 import { useAskDialog } from "@/Components/AskDialog";
 import { handleToast } from "@/Components/toast";
 import { citizenCardRefusalMessage } from "@/lib/citizenCardOcr";
-import { REASON_ERROR, changedPersonFields, consentBadge, displayDate, emissionCcReadLine, reasonIsValid, rejectedAlert } from "@/lib/insuranceRgpd";
+import { REASON_ERROR, changedPersonFields, consentBadge, displayDate, emissionCcReadLine, reasonIsValid, rejectedAlert, rgpdSendLabel } from "@/lib/insuranceRgpd";
 
 const TONES = {
     ok: "bg-emerald-100 text-emerald-900",
@@ -235,7 +235,7 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
                             <div className="flex flex-wrap gap-2 sm:flex-col sm:items-end lg:flex-row lg:items-start 2xl:flex-col 2xl:items-end">
                                 {person.can_resend && (
                                     <Button id={`insurance-rgpd-resend-${key}`} variant="secondary" size="sm" type="button" className="whitespace-nowrap" disabled={busy !== null} onClick={() => resend(person)}>
-                                        {busy === `resend-${key}` ? "A reenviar…" : "Reenviar pedido"}
+                                        {rgpdSendLabel(person, busy === `resend-${key}`)}
                                     </Button>
                                 )}
                                 {person.can_read_cc && (
@@ -255,7 +255,7 @@ export default function InsurancePeopleRgpd({ proposalId, data }) {
             {consentOn && erasure && (
                 <div role="alert" className="mt-3 rounded-lg bg-red-100 px-3 py-3 text-sm text-red-900" data-testid="insurance-rgpd-erasure-pending">
                     <strong>Dados por apagar — {erasure.role} {erasure.withdrawn ? "retirou" : "recusou"} o consentimento RGPD{erasure.date ? ` a ${erasure.date}` : ""}.</strong>
-                    {erasure.can_confirm && <p className="mt-2">Se a proposta já foi enviada e a Real Vida ainda não a retirou, peça primeiro a anulação à seguradora e só depois confirme aqui.</p>}
+                    {erasure.can_confirm && <p className="mt-2">Se a proposta já foi enviada e a Real Vida ainda não a retirou, pede primeiro a anulação à seguradora e só depois confirma aqui.</p>}
                     {erasure.can_confirm && (
                         <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                             {ERASE_ACTIONS.map(([choice, label, message]) => (

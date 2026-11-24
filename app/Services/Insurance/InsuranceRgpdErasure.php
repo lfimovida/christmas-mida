@@ -66,7 +66,7 @@ final class InsuranceRgpdErasure
     private const SYSTEM_LINES = [
         '/^Submetida para validação$/u',
         '/^Pedidos de consentimento RGPD enviados \(\d+\)$/u',
-        '/^Pedido de consentimento RGPD reenviado: (Tomador( e 1\.ª pessoa segura)?|\d+\.ª pessoa segura|uma pessoa)$/u',
+        '/^Pedido de consentimento RGPD (re)?enviado: (Tomador( e 1\.ª pessoa segura)?|\d+\.ª pessoa segura|uma pessoa)$/u',
         '/^Dados apagados \(RGPD\): /u',
     ];
 
@@ -91,6 +91,17 @@ final class InsuranceRgpdErasure
     {
         DB::table('insurance_proposals')->where('proposal_id', $proposal->id)->whereNull('rgpd_erasure_requested_at')
             ->update(['rgpd_erasure_requested_at' => now()]);
+    }
+
+    /**
+     * The erasure waits for the team or is done: nothing new about the person
+     * is written for this proposal (contact authorisation, WhatsApp messages
+     * and invites). The one rule, used by ContactConsentController and the
+     * team WhatsApp (TeamWhatsApp::erasureBlocksConversation).
+     */
+    public static function blocksNewData(Proposal $proposal): bool
+    {
+        return self::pending($proposal) || self::erased($proposal);
     }
 
     /** Requested and not yet completed (flag on). */
@@ -303,6 +314,8 @@ final class InsuranceRgpdErasure
         // Before the people: they are what tells a client row from a staff row.
         RgpdConsentWithdrawalService::purgeEmailLogRows($proposal, $emails, RgpdConsentWithdrawalService::EMAIL_LOG_KEEP_CONTEXT_KEYS, self::CLIENT_TYPE_KEYS);
         RgpdConsentWithdrawalService::anonymiseWhatsAppMessages($proposal, $phones, withFiles: false);
+        // LF-100389 phase 2: the proposal's Comunicações meetings and recording consent.
+        \App\Services\TeamWhatsApp\TeamMeetings::anonymise(\App\Services\TeamWhatsApp\Conversation::SUBJECT_PROPOSAL, (int) $proposal->id, self::PLACEHOLDER);
         self::deleteMarketingConsents($proposal, $emails);
 
         // Rows kept (structure: entity type, relationship, the proposal they

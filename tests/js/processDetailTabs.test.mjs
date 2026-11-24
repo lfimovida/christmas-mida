@@ -22,6 +22,8 @@ import {
     effectiveTab,
     tabForSection,
     urlWithTab,
+    initialDetailTab,
+    detailTabHref,
 } from '../../resources/js/lib/processDetailTabs.js';
 
 const all = availableDetailTabs({ holders: true, documents: true, banks: true });
@@ -88,20 +90,39 @@ test('o URL guarda o separador sem tocar nos outros parâmetros', () => {
 // Ligação: o módulo só protege alguma coisa se a página o usar — o separador
 // inicial vem do URL, os painéis ficam montados (estado, uploads e polling
 // sobrevivem à troca) e os saltos passam por tabForSection.
+// LF-100389 (D3): the tab state lives in one hook shared by every detail page.
+const hookSrc = readFileSync(fileURLToPath(new URL('../../resources/js/lib/useDetailTab.js', import.meta.url)), 'utf8');
 const detailSrc = readFileSync(
     fileURLToPath(new URL('../../resources/js/Pages/ProcessManagement/Detail.jsx', import.meta.url)),
     'utf8',
 );
 
-test('Detail.jsx: separador inicial lido do URL', () => {
-    assert.match(detailSrc, /tabFromSearch\(window\.location\.search, /);
+test('Detail.jsx: separador inicial lido do URL (âncora do sino, depois ?tab=)', () => {
+    assert.match(detailSrc, /useDetailTab\(detailTabs, \{ fromHash: tabFromHash \}\)/);
+    assert.match(hookSrc, /initialDetailTab\(window\.location\.search, window\.location\.hash, available, fromHash\)/);
+});
+
+test('o separador inicial do crédito não muda com a peça partilhada: âncora, depois ?tab=, depois o primeiro', () => {
+    assert.equal(initialDetailTab('?tab=bancos', '#conversa-whatsapp', all, tabFromHash), 'notas');
+    assert.equal(initialDetailTab('?tab=bancos', '', all, tabFromHash), 'bancos');
+    assert.equal(initialDetailTab('?tab=bancos', '#nada', all, tabFromHash), 'bancos');
+    assert.equal(initialDetailTab('', '', all, tabFromHash), 'resumo');
+    assert.equal(initialDetailTab('?tab=bancos', '#conversa-whatsapp', all), 'bancos', 'a page without an anchor rule reads only ?tab=');
+});
+
+test('o URL do separador: igual ao de antes; ao escolher um separador, a âncora sai (U17)', () => {
+    const href = 'https://x.test/processos/9?a=1#conversa-whatsapp';
+    assert.equal(detailTabHref(href, 'bancos', all), urlWithTab(href, 'bancos', all));
+    assert.equal(detailTabHref(href, 'bancos', all, { dropHash: true }), 'https://x.test/processos/9?a=1&tab=bancos');
+    assert.equal(detailTabHref('https://x.test/processos/9?tab=bancos', 'resumo', all, { dropHash: true }), 'https://x.test/processos/9');
 });
 
 // Revisões rev-c/rev-d: o ?tab= tem de ir pelo router do Inertia; com o
 // history só, a visita seguinte repunha o URL sem ele (lib/inertiaUrl, testado
 // com o router verdadeiro em inertiaUrl.test.mjs).
 test('Detail.jsx: o ?tab= é escrito pelo router do Inertia', () => {
-    assert.match(detailSrc, /replaceUrlKeepingInertia\(next, router\)/);
+    assert.match(hookSrc, /replaceUrlKeepingInertia\(next, router\)/);
+    assert.doesNotMatch(hookSrc, /window\.history\.replaceState\(/);
     assert.doesNotMatch(detailSrc, /window\.history\.replaceState\(/);
 });
 

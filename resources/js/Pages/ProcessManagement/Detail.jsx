@@ -11,10 +11,11 @@ import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
 // LF-100369 F6 — separadores do detalhe (lógica pura, testada em tests/js).
-import { availableDetailTabs, tabFromSearch, tabFromHash, effectiveTab, tabForSection, urlWithTab, DETAIL_TABS } from "@/lib/processDetailTabs";
-import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { availableDetailTabs, tabFromHash, tabForSection, DETAIL_TABS } from "@/lib/processDetailTabs";
+import { useDetailTab } from "@/lib/useDetailTab";
+import DetailTabsBar from "@/Components/DetailTabsBar";
 import { normaliseCcInput } from "@/lib/bankCc";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/Components/ui/tabs";
+import { Tabs, TabsContent } from "@/Components/ui/tabs";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 import { maybeCompressImage } from "@/lib/compressImage";
@@ -8866,27 +8867,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         banks: showBanksCommunicationCard || showSimulationMap,
     });
     // O separador inicial: o de uma âncora do endereço (o sino abre
-    // #conversa-whatsapp, LF-1462), senão o ?tab=, senão o primeiro.
-    const [activeTabRaw, setActiveTabRaw] = useState(() => (
-        typeof window !== 'undefined'
-            ? (tabFromHash(window.location.hash, detailTabs) ?? tabFromSearch(window.location.search, detailTabs))
-            : detailTabs[0]
-    ));
-    const activeTab = effectiveTab(activeTabRaw, detailTabs);
-    const detailTabsKey = detailTabs.join(',');
-
-    // O separador vai para o URL (?tab=) — sem visita Inertia — para o
+    // #conversa-whatsapp, LF-1462), senão o ?tab=, senão o primeiro. O
+    // separador vai para o URL (?tab=) — sem visita Inertia — para o
     // recarregar, o «voltar» e o redirect-back dos formulários (o Referer leva
-    // a query) voltarem ao mesmo separador. Vai pelo router do Inertia
-    // (lib/inertiaUrl): só com o history, a visita seguinte repunha o URL sem
-    // ?tab=.
-    useEffect(() => {
-        if (typeof window === 'undefined') return;
-        const next = urlWithTab(window.location.href, activeTab, detailTabs);
-        if (next === window.location.href) return;
-        replaceUrlKeepingInertia(next, router);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTab, detailTabsKey]);
+    // a query) voltarem ao mesmo separador; pelo router do Inertia
+    // (lib/inertiaUrl). LF-100389: lib/useDetailTab, o mesmo para todos os
+    // detalhes.
+    const { activeTab, chooseTab, setActiveTab: setActiveTabRaw } = useDetailTab(detailTabs, { fromHash: tabFromHash });
+    const detailTabsKey = detailTabs.join(',');
 
     // Mostrar uma secção pelo id: primeiro o separador certo, depois o scroll.
     // Os painéis inativos ficam montados mas com display:none, sem caixa para
@@ -9398,18 +9386,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             (forceMount) e só escondidos: uploads a meio, rascunhos, o
                             auto-save do mapa e o polling continuam como antes. O ativo vai
                             para o URL (?tab=). */}
-                        <Tabs value={activeTab} onValueChange={setActiveTabRaw}>
-                            <div className="-mx-2 px-2 overflow-x-auto">
-                                {/* A página tem fundo neutral-100, o mesmo da TabsList por omissão:
-                                    a lista fica branca e o separador ativo escuro. */}
-                                <TabsList aria-label="Secções do processo" className="w-max min-w-full sm:min-w-0 justify-start bg-white shadow-sm">
-                                    {DETAIL_TABS.filter((t) => detailTabs.includes(t.id)).map((t) => (
-                                        <TabsTrigger key={t.id} value={t.id} className="px-4 hover:text-neutral-900 data-[state=active]:bg-neutral-800 data-[state=active]:text-white">
-                                            {t.label}
-                                        </TabsTrigger>
-                                    ))}
-                                </TabsList>
-                            </div>
+                        <Tabs value={activeTab} onValueChange={chooseTab}>
+                            {/* A página tem fundo neutral-100, o mesmo da TabsList por omissão:
+                                a lista fica branca e o separador ativo escuro. A barra é a
+                                partilhada (DetailTabsBar, LF-100389), sem ficar colada ao topo. */}
+                            <DetailTabsBar tabs={DETAIL_TABS} available={detailTabs} activeTab={activeTab} ariaLabel="Secções do processo" sticky={false} />
 
                             {/* Resumo — intervenientes, detalhes do financiamento e atribuição */}
                             <TabsContent value="resumo" forceMount className="mt-6 data-[state=inactive]:hidden">

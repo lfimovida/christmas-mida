@@ -302,9 +302,11 @@ class InsuranceRgpdCcReadingChoiceTest extends TestCase
 
         $alert = 'Diana Primeira diz que não autorizou a leitura do Cartão de Cidadão declarada por Rui Declarante a 19/11/2026. A cópia do CC foi apagada — peçam de novo o documento de identificação.';
         foreach ([$declarer, $assigned] as $user) {
-            Notification::assertSentTo($user, \App\Notifications\InsuranceCcReadContestedNotification::class, function ($n) use ($alert) {
+            Notification::assertSentTo($user, \App\Notifications\InsuranceCcReadContestedNotification::class, function ($n) use ($alert, $proposal) {
                 $html = view('emails.notifications.insurance-cc-read-contested', ['data' => $n->logData(), 'relatedModel' => null, 'notifiable' => null])->render();
                 $this->assertStringContainsString($alert, html_entity_decode($html));
+                // LF-100389 (tabs): the link opens «Pessoas e RGPD».
+                $this->assertSame(route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'pessoas']), $n->logData()['detail_url']);
 
                 return true;
             });

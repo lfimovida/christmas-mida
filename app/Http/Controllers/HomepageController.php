@@ -251,7 +251,8 @@ class HomepageController extends Controller
     private static function processUrl(int|string|null $policyId, int|string|null $number): ?string
     {
         if ((int) $policyId > 0) {
-            return route('proposal.review-policy', ['id' => (int) $policyId]);
+            // LF-100389 (tabs): «Recibos», with the MB references (Resumo when there are none).
+            return route('proposal.review-policy', ['id' => (int) $policyId, 'tab' => 'recibos']);
         }
 
         $number = trim((string) $number);

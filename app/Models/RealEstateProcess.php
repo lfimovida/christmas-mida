@@ -276,9 +276,9 @@ class RealEstateProcess extends Model
     protected static function booted(): void
     {
         // LF-100389 — a conversa WhatsApp da equipa vai com o processo (sem FK:
-        // a tabela é polimórfica).
+        // o assunto é polimórfico).
         static::deleted(function (RealEstateProcess $process) {
-            \App\Services\TeamWhatsApp\TeamWhatsApp::forgetSubject(\App\Services\TeamWhatsApp\TeamWhatsApp::SUBJECT_REAL_ESTATE, (int) $process->id);
+            \App\Services\WhatsAppLedgerCleanup::subject(\App\Models\WhatsAppMessage::SUBJECT_REAL_ESTATE, (int) $process->id);
         });
 
         static::saving(function (RealEstateProcess $process) {

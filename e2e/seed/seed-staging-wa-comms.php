@@ -30,7 +30,7 @@ $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateReminderLog;
-use App\Models\TeamWhatsAppMessage;
+use App\Models\WhatsAppMessage;
 use App\Models\User;
 use App\Services\TeamWhatsApp\TeamWhatsApp;
 use App\Support\Features;
@@ -101,7 +101,8 @@ if ($rows->count() > 1) {
 $process = $rows->first();
 
 if ($dry) {
-    $n = $process ? TeamWhatsAppMessage::where('subject_type', TeamWhatsApp::SUBJECT_REAL_ESTATE)->where('subject_id', $process->id)->count() : 0;
+    // LF-100389 phase 2: the panel lives in whatsapp_messages, by sector + subject.
+    $n = $process ? WhatsAppMessage::where('sector', WhatsAppMessage::SECTOR_REAL_ESTATE)->where('subject_type', TeamWhatsApp::SUBJECT_REAL_ESTATE)->where('subject_id', $process->id)->count() : 0;
     say('dry-run: processo ' . ($process ? "#{$process->id} existe (seria reposto; {$n} mensagens WhatsApp a apagar)" : 'seria criado'));
     exit(0);
 }
@@ -124,7 +125,7 @@ $id = DB::transaction(function () use ($process, $owner) {
     ])->save();
 
     // A janela começa fechada: nenhuma mensagem (recebida ou não) deste processo.
-    $deleted = TeamWhatsAppMessage::where('subject_type', TeamWhatsApp::SUBJECT_REAL_ESTATE)
+    $deleted = WhatsAppMessage::where('sector', WhatsAppMessage::SECTOR_REAL_ESTATE)->where('subject_type', TeamWhatsApp::SUBJECT_REAL_ESTATE)
         ->where('subject_id', $process->id)->delete();
     say("mensagens WhatsApp do processo apagadas: {$deleted}");
 

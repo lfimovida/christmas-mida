@@ -344,7 +344,7 @@ class InsuranceRgpdConsentController extends Controller
                 'alert' => InsuranceRgpdConsent::contestAlert((string) ($consent->client_name ?: $role), $read['consultant'] ?? null, $read['date'] ?? null, $consent->contestCopyState()),
                 'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
                 'at_formatted' => $consent->emission_cc_read_contested_at?->timezone('Europe/Lisbon')->format('d-m-Y H:i'),
-                'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
+                'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'pessoas']),
             ], $proposal);
             $this->reportUnsentNotice('insurance_cc_read_contested', $sent, $consent);
         } catch (\Throwable $e) {
@@ -512,7 +512,7 @@ class InsuranceRgpdConsentController extends Controller
                 'at_formatted' => $consent->rejected_at?->format('d-m-Y H:i'),
                 // LF-1773: this person's CC was read in the emission wizard.
                 'emission_cc_read' => $consent->emissionCcRead(),
-                'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id]),
+                'detail_url' => route('proposal.review-insurance-specific', ['id' => $proposal->id, 'tab' => 'pessoas']),
             ], $proposal);
             $this->reportUnsentNotice('insurance_rgpd_consent_rejected', $sent, $consent);
         } catch (\Throwable $e) {

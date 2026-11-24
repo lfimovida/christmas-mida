@@ -255,7 +255,7 @@ class HomepagePopupClientContactTest extends TestCase
         $policy = collect($this->homepageProps()['atRiskPolicies'])->firstWhere('number', 'POL-OPEN');
 
         $this->assertSame(5, $policy['level']);
-        $this->assertSame(route('proposal.review-policy', ['id' => $policyId]), $policy['process_url']);
+        $this->assertSame(route('proposal.review-policy', ['id' => $policyId, 'tab' => 'recibos']), $policy['process_url']);
     }
 
     public function test_an_overdue_policy_popup_opens_that_policys_page(): void
@@ -265,7 +265,7 @@ class HomepagePopupClientContactTest extends TestCase
 
         $policy = collect($this->homepageProps()['atRiskPolicies'])->firstWhere('number', 'POL-LATE');
 
-        $this->assertSame(route('proposal.review-policy', ['id' => $policyId]), $policy['process_url']);
+        $this->assertSame(route('proposal.review-policy', ['id' => $policyId, 'tab' => 'recibos']), $policy['process_url']);
     }
 
     public function test_a_policy_only_real_vida_knows_opens_the_list_searched_for_that_number(): void
@@ -290,7 +290,7 @@ class HomepagePopupClientContactTest extends TestCase
         $client = collect($this->homepageProps('2026-03-15')['birthdaysToday'])->firstWhere('number', 'POL-BDAY3');
 
         $this->assertNotNull($client, 'pré-condição: o aniversário é na data simulada');
-        $this->assertSame(route('proposal.review-policy', ['id' => $policyId]), $client['process_url']);
+        $this->assertSame(route('proposal.review-policy', ['id' => $policyId, 'tab' => 'recibos']), $client['process_url']);
     }
 
     public function test_the_consultant_can_open_the_policy_the_popup_links_to(): void

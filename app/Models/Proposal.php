@@ -266,8 +266,13 @@ class Proposal extends Model
         // one, and every link issued by number for the deleted process (emails,
         // notifications) opened somebody else's.
         static::deleting(function (Proposal $proposal) {
+            // LF-100389: the WhatsApp of the proposal (rows of every sector,
+            // the conversation files after the commit, an insurance proposal's
+            // meetings and recording consent), in one place for every delete.
+            \App\Services\WhatsAppLedgerCleanup::proposal($proposal);
+
             $number = (string) $proposal->number;
-            if ((int) $proposal->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+            if ($proposal->isCredit()
                 && ctype_digit($number)
             ) {
                 self::raiseNumberHighWater((int) $number);
@@ -1996,6 +2001,37 @@ class Proposal extends Model
         }
     }
 
+
+    /**
+     * LF-100389 — «is it an insurance proposal?», one answer: the business
+     * sector's slug. The merge migration of whatsapp_messages keeps its own
+     * literal (migrations do not depend on app code); it must match this.
+     */
+    public const INSURANCE_SECTOR_SLUG = 'insurances';
+
+    public function scopeInsurance($query)
+    {
+        return $query->byBusinessSectorSlug(self::INSURANCE_SECTOR_SLUG);
+    }
+
+    /**
+     * LF-100389 — «is it a credit process?», one answer beside isInsurance():
+     * the credit sector id the app has always keyed credit on
+     * (ProcessAssignmentService::SECTOR_CREDIT, numbering, assignment).
+     */
+    public function isCredit(): bool
+    {
+        return (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT;
+    }
+
+    public function isInsurance(): bool
+    {
+        $slug = $this->relationLoaded('businessSector')
+            ? $this->businessSector?->slug
+            : BusinessSector::whereKey($this->business_sector_id)->value('slug');
+
+        return $slug === self::INSURANCE_SECTOR_SLUG;
+    }
 
     public function scopeByBusinessSectorSlug($query, $slug)
     {

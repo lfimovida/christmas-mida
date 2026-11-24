@@ -1436,13 +1436,14 @@ Route::middleware('auth')->group(function () {
     // LF-100389 (fase 1) — conversa WhatsApp das equipas de Seguros e
     // Imobiliário. NÃO ENVIA NADA (grava «Simulação — não enviado»). Flag
     // WHATSAPP_TEAMS_ENABLED desligada = 404. O acesso é o da página do assunto
-    // (apólice / processo de imobiliário), verificado no controlador.
+    // (apólice / proposta de seguro / processo de imobiliário), verificado no
+    // controlador.
     Route::group(['prefix' => 'whatsapp-equipas/{subject}/{id}', 'middleware' => ['throttle:team-whatsapp', 'authz:resolveWritable']], function () {
-        Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
+        Route::post('/mensagens', [\App\Http\Controllers\TeamWhatsAppController::class, 'send'])->whereIn('subject', ['apolice', 'proposta', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.send');
         // Só fora de produção: uma mensagem «do cliente» para a demonstração.
-        Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
+        Route::post('/simular-recebida', [\App\Http\Controllers\TeamWhatsAppController::class, 'simulateInbound'])->whereIn('subject', ['apolice', 'proposta', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.simulate-inbound');
         // LF-1772 (fatia 2): marcar uma reunião no registo e enviar o convite.
-        Route::post('/reunioes', [\App\Http\Controllers\TeamWhatsAppController::class, 'scheduleMeeting'])->whereIn('subject', ['apolice', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.meeting');
+        Route::post('/reunioes', [\App\Http\Controllers\TeamWhatsAppController::class, 'scheduleMeeting'])->whereIn('subject', ['apolice', 'proposta', 'imobiliario'])->whereNumber('id')->name('team-whatsapp.meeting');
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {

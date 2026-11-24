@@ -224,7 +224,8 @@ class RvsSyncRiskAlertsTest extends TestCase
             // Uma só apólice conhecida: o clique abre a própria apólice.
             $policyId = Policy::where('number', '07/100003')->value('id');
             $this->assertSame(
-                route('proposal.review-policy', ['id' => $policyId], false),
+                // LF-100389 (tabs): the click lands on «Recibos» (the MB references), Resumo when there are none.
+                route('proposal.review-policy', ['id' => $policyId, 'tab' => 'recibos'], false),
                 $n->toArray($this->bruno)['data']['url'] ?? null
             );
 

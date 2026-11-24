@@ -45,7 +45,9 @@ test('os dois sentidos, cada um com «Simulação — não enviado», e o aviso 
     assert.ok(html.includes('Simulação — recebida'), html);
     assert.ok((html.match(/Simulação — não enviado/g) || []).length >= 1, html);
     assert.ok(html.includes('Modo de simulação.'), html);
-    assert.ok(html.includes('Nada é enviado ao cliente'), html);
+    assert.ok(html.includes('As mensagens da equipa não são enviadas ao cliente'), html);
+    // Without automatic sends, no word about them.
+    assert.ok(!html.includes('Os envios automáticos'), html);
     assert.ok(html.includes('Visita quinta às 15h?') && html.includes('Quinta está ótimo.'), html);
 });
 
@@ -54,10 +56,13 @@ test('caixa de escrita só com can_write; simulador só com can_simulate_inbound
     assert.ok(full.includes('Mensagem para o cliente'), full);
     assert.ok(full.includes('Simular mensagem do cliente (só DEV)'), full);
 
-    const readOnly = renderPage(Panel, { panel: { ...panel, can_write: false, can_simulate_inbound: false }, userId: 1 });
+    const readOnly = renderPage(Panel, { panel: { ...panel, can_write: false, can_simulate_inbound: false, write_blocked_label: 'Só leitura: pode ler a conversa, mas não escrever ao cliente.' }, userId: 1 });
     assert.ok(!readOnly.includes('Mensagem para o cliente'), readOnly);
     assert.ok(!readOnly.includes('Simular mensagem do cliente'), readOnly);
-    assert.ok(readOnly.includes('Pode ler a conversa, mas não escrever ao cliente.'), readOnly);
+    // UX U3: the read-only line comes first, before the simulation note and the conversation.
+    const line = readOnly.indexOf('Só leitura: pode ler a conversa');
+    assert.ok(line > -1 && line < readOnly.indexOf('Modo de simulação') && line < readOnly.indexOf('Visita quinta'), readOnly);
+    assert.ok(/role="status"[^>]*data-testid="team-whatsapp-read-only"/.test(readOnly), readOnly);
 });
 
 test('sem número utilizável avisa; sem número da equipa diz que está por definir', () => {
@@ -152,7 +157,7 @@ test('#1240: recolhido conta todas as comunicações (emails incluídos), não s
 
 test('#1240: as etiquetas de canal têm largura fixa (mensagens alinhadas)', () => {
     const html = renderPage(Panel, { panel: comms, userId: 1 });
-    const chips = html.match(/<span class="mt-1 w-20 shrink-0[^"]*"/g) || [];
+    const chips = html.match(/<span class="shrink-0 self-start rounded-full[^"]*sm:mt-1 sm:w-20[^"]*"/g) || [];
     assert.strictEqual(chips.length, 2, html);
 });
 
@@ -228,6 +233,84 @@ test('Linha do tempo: reuniões com selo próprio, filtro «Reuniões» e «Abri
     assert.ok(html.includes('rel="noopener noreferrer"'), html);
     // A WhatsApp row has no link.
     assert.strictEqual((html.match(/Abrir ligação/g) || []).length, 1, html);
+});
+
+// ------------------------------------------------- LF-100389 phase 2 (PR 1)
+
+const proposalPanel = {
+    ...panel,
+    team: 'seguros', team_label: 'Seguros', client_name: 'Joana Tomadora', client_role: 'Tomador', client_phone: '+351 9•• ••• 678',
+    messages: [
+        { id: 7, direction: 'outbound', template: 'Modelo «Proposta recebida»', body: 'Olá Joana, a sua proposta foi submetida.', status: 'delivered', status_label: 'Entregue', status_tone: 'ok', author: 'Envio automático', at_formatted: '20/11/2026 10:00' },
+        { id: 8, direction: 'outbound', body: 'Bom dia!', status: 'simulated', status_label: 'Simulação — não enviado', status_tone: 'simulated', author: 'Ana Consultora', at_formatted: '21/11/2026 10:00' },
+        { id: 9, direction: 'outbound', template: 'Modelo «Apólice emitida»', recipient: 'para Joana Tomadora · •••678', failure: 'Não foi enviado: (#131030) Recipient phone number not in allowed list', body: 'Olá Joana, a sua apólice já está emitida.', status: 'failed', status_label: 'Falhou', status_tone: 'danger', author: 'Envio automático', at_formatted: '22/11/2026 10:00' },
+    ],
+};
+
+test('fase 2: os envios automáticos aparecem com o nome do modelo e o estado em pt-PT, com a cor do seu significado', () => {
+    const html = renderPage(Panel, { panel: proposalPanel, userId: 1 });
+    assert.ok(html.includes('Modelo «Proposta recebida»') && html.includes('Modelo «Apólice emitida»'), html);
+    assert.strictEqual((html.match(/data-testid="team-whatsapp-template-name"/g) || []).length, 2, 'only the template sends carry a name');
+    assert.ok(/class="rounded-full px-2 py-0\.5 font-bold bg-success-light text-success"[^>]*data-tone="ok"[^>]*>Entregue</.test(html), html);
+    assert.ok(/bg-danger-light text-danger"[^>]*data-tone="danger"[^>]*>Falhou</.test(html), html);
+    // U5: a simulation keeps its phase-1 amber, not the warning tone.
+    assert.ok(/bg-amber-100 text-amber-900"[^>]*data-tone="simulated"[^>]*>Simulação — não enviado</.test(html), html);
+    assert.ok(!/bg-warning-light/.test(html), html);
+    // U4/U7: to whom, and why it failed, in credit's wording.
+    assert.ok(html.includes('para Joana Tomadora · •••678') && html.includes('Não foi enviado: (#131030) Recipient phone number not in allowed list'), html);
+    assert.ok(/text-danger[^"]*" data-testid="team-whatsapp-failure"/.test(html), html);
+    assert.ok(html.includes('Os envios automáticos (modelos) mostram o estado real do envio.'), html);
+    const chips = html.match(/<span class="[^"]*"[^>]*data-testid="team-whatsapp-status"/g) || [];
+    assert.strictEqual(chips.length, 3, html);
+    // A chip with no tone (emails, meetings, real estate) keeps the phase-1 look too.
+    assert.ok(/bg-amber-100 text-amber-900/.test(renderPage(Panel, { panel, userId: 1 })), 'real estate as before');
+});
+
+test('fase 2: na timeline também — nome do modelo e estado', () => {
+    const timeline = proposalPanel.messages.map((m) => ({ key: `wa-${m.id}`, channel: 'whatsapp', ...m }));
+    const html = renderPage(Panel, { panel: { ...proposalPanel, timeline }, userId: 1 });
+    assert.ok(/data-testid="team-communications-timeline"[\s\S]*Modelo «Proposta recebida»[\s\S]*>Entregue</.test(html), html);
+});
+
+test('fase 2: na página da proposta o painel usa o cartão e o título da página', () => {
+    const html = renderPage(Panel, { panel: { ...proposalPanel, timeline: [] }, userId: 1, look: 'proposal', className: '' });
+    assert.ok(/<h2 class="mb-4 text-xl font-bold uppercase text-primary">Comunicações<\/h2>/.test(html), html);
+    assert.ok(/data-testid="team-whatsapp-panel"/.test(html) && html.includes('rounded-2xl bg-white p-4 sm:p-6 lg:p-8'), html);
+    // The policy keeps its own look.
+    const onPolicy = renderPage(Panel, { panel: { ...proposalPanel, timeline: [] }, userId: 1 });
+    assert.ok(onPolicy.includes('<h2 class="mb-3 text-lg font-bold text-neutral-900">Comunicações</h2>'), onPolicy);
+});
+
+test('UX U1: janela fechada sem modelo aplicável — nada pré-escolhido, nada para enviar, e diz porquê', () => {
+    const html = renderPage(Panel, { panel: { ...proposalPanel, timeline: [], templates: [], window: { open: false, until: null, until_formatted: null } }, userId: 1 });
+    assert.ok(html.includes('ainda não há modelo para esta fase'), html);
+    assert.ok(!/<textarea/.test(html) && !html.includes('>Enviar<') && !html.includes('data-testid="team-whatsapp-template"'), html);
+});
+
+test('UX U2: sem linha de consentimento quando o servidor não a manda (o bloqueio diz tudo)', () => {
+    const html = renderPage(Panel, { panel: { ...proposalPanel, consent: null, can_write: false, write_blocked_label: 'Sem mensagens nem convites: os dados desta proposta foram ou vão ser apagados (RGPD).' }, userId: 1 });
+    assert.strictEqual((html.match(/apagados \(RGPD\)/g) || []).length, 1, html);
+    assert.ok(!html.includes('Autorização de WhatsApp'), html);
+});
+
+test('UX U6 + U8: data na linha do autor sem quebrar; filtros e «Recolher» com 44 px; campos a 16 px no telemóvel; «Enviar» livre da Mida', () => {
+    const timeline = proposalPanel.messages.map((m) => ({ key: `wa-${m.id}`, channel: 'whatsapp', ...m }));
+    const html = renderPage(Panel, { panel: { ...proposalPanel, timeline, templates: comms.templates, window: { open: true, until_formatted: '24/11/2026 10:00' } }, userId: 1 });
+    assert.ok(/<p class="flex items-start justify-between gap-2[^"]*"><span class="min-w-0 break-words">/.test(html), html);
+    assert.ok(/<span class="shrink-0 whitespace-nowrap font-normal/.test(html), html);
+    assert.ok(!/min-h-\[36px\]/.test(html), 'no 36 px targets left');
+    assert.ok(/<textarea[^>]*class="[^"]*text-base[^"]*sm:text-sm/.test(html) && /<select[^>]*class="[^"]*text-base sm:text-sm/.test(html), html);
+    assert.ok(/<div class="mr-14 grid sm:mr-0[^"]*"><button type="submit"/.test(html), html);
+});
+
+test('UX U15: depois de enviar, o foco volta à caixa e uma região viva diz o que aconteceu', () => {
+    const src = readFileSync(new URL('../../resources/js/Components/TeamWhatsApp/TeamWhatsAppPanel.jsx', import.meta.url), 'utf8');
+    // Without preserveState Inertia remounts the page and the focus falls to <body>.
+    assert.ok(/router\.post\(url,[\s\S]{0,300}preserveState: true/.test(src), 'preserveState on the send');
+    assert.ok(/onSuccess: \(\) => \{\s*reset\(""\);\s*setAnnounce\(done\);\s*focus\?\.current\?\.focus\(\);/.test(src), 'focus and announce on success');
+    assert.ok(/focus: template \? templateRef : bodyRef/.test(src), 'back to the box the user wrote in');
+    const html = renderPage(Panel, { panel, userId: 1 });
+    assert.ok(/<p class="sr-only" role="status" aria-live="polite" data-testid="team-whatsapp-announce"><\/p>/.test(html), html);
 });
 
 console.log(`${passed} passed`);
