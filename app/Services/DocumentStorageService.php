@@ -18,6 +18,9 @@ use Exception;
 
 class DocumentStorageService
 {
+    /** LF-101118 — shown to the person when the old file of a replacement could not be deleted. */
+    public const REPLACE_NOT_DELETED_MESSAGE = 'Não foi possível substituir o documento: o ficheiro anterior não pôde ser apagado. Tente novamente; se voltar a acontecer, contacte o suporte.';
+
     /**
      * The only disk that may hold a client/personal document (LF-100089).
      *
@@ -258,14 +261,36 @@ class DocumentStorageService
      */
     public static function getDecryptedContents(Document $document): string
     {
-        $disk = self::diskFor($document->path);
+        return self::readContents($document->path, (bool) $document->encrypted);
+    }
+
+    /**
+     * LF-1792 — the same read (and the same served type) for a file that has
+     * no `documents` row: the form a credit manager attaches to an «Outros
+     * documentos» request lives on its funding_required_documents row. The
+     * caller authorizes first, exactly as for a Document.
+     *
+     * @return array{contents: string, mime_type: string}
+     * @throws Exception
+     */
+    public static function getFileStreamForPath(string $path, bool $encrypted): array
+    {
+        return [
+            'contents' => self::readContents($path, $encrypted),
+            'mime_type' => self::getMimeType($path),
+        ];
+    }
+
+    private static function readContents(?string $path, bool $encrypted): string
+    {
+        $disk = self::diskFor($path);
         if (!$disk) {
-            throw new Exception("File not found: {$document->path}");
+            throw new Exception("File not found: {$path}");
         }
 
-        $encryptedContents = Storage::disk($disk)->get($document->path);
+        $encryptedContents = Storage::disk($disk)->get($path);
 
-        if ($document->encrypted) {
+        if ($encrypted) {
             try {
                 return Crypt::decrypt($encryptedContents);
             } catch (Exception $e) {
@@ -319,8 +344,11 @@ class DocumentStorageService
      * Returns false when a disk refused the delete (disks are configured not
      * to throw, so a failed delete is only a false) — LF-100657: a caller that
      * records the file as gone must check it.
+     *
+     * $logContext (LF-100803): a caller whose paths may name a person (the
+     * recruitment purge) passes the ids to log instead of the path.
      */
-    public static function deleteFile(?string $path): bool
+    public static function deleteFile(?string $path, ?array $logContext = null): bool
     {
         if (!$path) {
             return true;
@@ -329,7 +357,7 @@ class DocumentStorageService
         $ok = true;
         foreach ([self::DISK, 'public'] as $disk) {
             if (Storage::disk($disk)->exists($path) && Storage::disk($disk)->delete($path) === false) {
-                Log::warning('Could not delete stored file', ['disk' => $disk, 'path' => $path]);
+                Log::warning('Could not delete stored file', ['disk' => $disk] + ($logContext ?? ['path' => $path]));
                 $ok = false;
             }
         }
@@ -411,9 +439,6 @@ class DocumentStorageService
      */
     public static function replaceCCDocument(Document $existingDocument, UploadedFile $newFile): Document
     {
-        // Delete old file
-        self::deleteFile($existingDocument->path);
-
         // Get proposal and titular from existing document
         $proposal = $existingDocument->proposal;
         $titular = $existingDocument->getTitular();
@@ -443,14 +468,64 @@ class DocumentStorageService
         // document row pointing at a path that has nothing behind it.
         self::putEncrypted($newPath, $encryptedContents);
 
-        // Update document record
+        // LF-101118: only now, with the new file stored, the old one goes.
+        self::deleteReplacedFileOrFail($existingDocument, $newPath);
+
+        // Update document record. LF-1773: a row an RGPD purge or a contested
+        // CC reading left blanked is live again with the new file — a stale
+        // purged_at would hide it from every reader while it sits on disk.
         $existingDocument->update([
             'name' => $newFile->getClientOriginalName(),
             'path' => $newPath,
             'size' => $compressedSize ?? $newFile->getSize(),
+            'purged_at' => null,
         ]);
 
         return $existingDocument->fresh();
+    }
+
+    /**
+     * LF-101118 — the file a replacement leaves behind is deleted, or the
+     * replacement does not happen. The old image used to be deleted first and
+     * its result ignored: a disk that refused the delete (disks return false,
+     * they do not throw) left the old identity document on disk with no row
+     * pointing at it, out of reach of every later delete and RGPD purge.
+     *
+     * Called after the new file is stored. On a refused delete the new file
+     * is removed again and the row keeps its old path, so the old image is
+     * still the document's file (seen, deleted and purged like any other) and
+     * the person can retry. Except a contested CC copy already recorded for
+     * the daily retry (InsuranceRgpdConsent::tracksPendingCopy). Same path (two uploads within one second with the
+     * same extension): the new bytes overwrote the old ones, nothing to delete.
+     *
+     * @throws Exception
+     */
+    private static function deleteReplacedFileOrFail(Document $existingDocument, string $newPath): void
+    {
+        $oldPath = $existingDocument->path;
+
+        if (! $oldPath || $oldPath === $newPath) {
+            return;
+        }
+
+        if (self::deleteFile($oldPath, ['document_id' => $existingDocument->id, 'step' => 'replace'])) {
+            return;
+        }
+
+        // A contested CC copy the disk already refused is recorded for the
+        // daily retry, which deletes it by its path after a replacement
+        // (U1): not orphaned, so the team's new upload goes ahead.
+        if (\App\Models\InsuranceRgpdConsent::tracksPendingCopy($existingDocument, $oldPath)) {
+            return;
+        }
+
+        if (! self::deleteFile($newPath, ['document_id' => $existingDocument->id, 'step' => 'replace-rollback'])) {
+            Log::error('Identity document replacement: new file left on disk after a refused delete', [
+                'document_id' => $existingDocument->id,
+            ]);
+        }
+
+        throw new Exception(self::REPLACE_NOT_DELETED_MESSAGE);
     }
 
     /**
@@ -653,9 +728,6 @@ class DocumentStorageService
      */
     public static function replaceIdentityDocument(Document $existingDocument, UploadedFile $newFile): Document
     {
-        // Delete old file
-        self::deleteFile($existingDocument->path);
-
         // Get proposal and titular from existing document
         $proposal = $existingDocument->proposal;
         $titular = $existingDocument->getTitular();
@@ -690,11 +762,17 @@ class DocumentStorageService
         // document row pointing at a path that has nothing behind it.
         self::putEncrypted($newPath, $encryptedContents);
 
-        // Update document record
+        // LF-101118: only now, with the new file stored, the old one goes.
+        self::deleteReplacedFileOrFail($existingDocument, $newPath);
+
+        // Update document record. LF-1773: a row an RGPD purge or a contested
+        // CC reading left blanked is live again with the new file — a stale
+        // purged_at would hide it from every reader while it sits on disk.
         $existingDocument->update([
             'name' => $newFile->getClientOriginalName(),
             'path' => $newPath,
             'size' => $compressedSize ?? $newFile->getSize(),
+            'purged_at' => null,
         ]);
 
         return $existingDocument->fresh();

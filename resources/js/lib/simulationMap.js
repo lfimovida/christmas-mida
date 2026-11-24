@@ -721,6 +721,14 @@ export function simTotalValue(scenario, bankIdx, view) {
  *   APRESENTADO. Por defeito simFmtMoney, cujo texto é também o que o editor da
  *   GC grava nas células; a página do cliente passa o formatador pt-PT.
  */
+// LF-1819 — a Duração mostrava «40» sem unidade (validação de 13/11).
+// «1 ano», «40 anos», «25,5 anos» (vírgula decimal pt-PT).
+export function simFmtYears(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return String(val);
+    return `${String(n).replace(".", ",")} ${n === 1 ? "ano" : "anos"}`;
+}
+
 export function simBuildView(scenario, viewKey, opts = {}) {
     const view = SIM_VIEWS.find(v => v.key === viewKey) || SIM_VIEWS[0];
     const rows = simRowsForView(viewKey);
@@ -735,7 +743,7 @@ export function simBuildView(scenario, viewKey, opts = {}) {
         values: scenario.banks.map((_, i) => {
             const val = simCellValueOrNull(scenario, row.key, row.kind, i, viewKey);
             if (val === null) return "";
-            return row.kind === "duration" ? String(val) : fmtMoney(val);
+            return row.kind === "duration" ? simFmtYears(val) : fmtMoney(val);
         }),
     }));
 

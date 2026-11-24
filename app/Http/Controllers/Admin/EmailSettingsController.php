@@ -111,6 +111,9 @@ class EmailSettingsController extends Controller
             // LF-148: recipient of the "process waiting for a GC" notice. Not a
             // column — an accessor on Proposal that climbs the supervisor chain.
             'structure_ddj_id' => 'DDJ da Estrutura',
+            // LF-1773 (D): accessor on Proposal — the consultant who declared
+            // the CC reading a person of this insurance proposal contested.
+            'emission_cc_read_declarer_id' => 'Consultor que declarou a leitura do CC (seguros)',
             // LF-100383: accessor on RealEstateProcess — the consultant the card
             // shows (assigned, else creator), else the CEO.
             'responsible_consultant_id' => 'Consultor Responsável (atribuído → criador → CEO)',
@@ -134,6 +137,10 @@ class EmailSettingsController extends Controller
             'userRelatedFields' => $userRelatedFields,
             'categories' => EmailNotificationType::distinct()->pluck('category')->sort()->values(),
             'whatsapp' => $this->whatsAppSwitchState(),
+            // LF-100389 — números de WhatsApp das equipas (null com a flag desligada).
+            'whatsappTeams' => \App\Support\Features::whatsappTeams() && \App\Services\TeamWhatsApp\TeamWhatsApp::canManageSettings(auth()->user())
+                ? \App\Services\TeamWhatsApp\TeamWhatsApp::settings()
+                : null,
         ]);
     }
 
@@ -153,6 +160,55 @@ class EmailSettingsController extends Controller
             'changed_by_name' => $changedByName,
             'changed_at' => $changedBy && $row?->updated_at ? $row->updated_at->format('d-m-Y H:i') : null,
         ];
+    }
+
+    /**
+     * LF-100389 — o número de WhatsApp de cada equipa (Seguros, Imobiliário).
+     * Fase 1: só o número apresentado e «ativo»; nada é enviado. O
+     * phone_number_id da Meta é da fase 2. Só CEO e SuperAdmin
+     * (TeamWhatsApp::canManageSettings), não todo o acesso desta página.
+     */
+    public function updateWhatsAppTeams(Request $request)
+    {
+        $this->checkAccess();
+        abort_unless(\App\Support\Features::whatsappTeams(), 404);
+        abort_unless(\App\Services\TeamWhatsApp\TeamWhatsApp::canManageSettings($request->user()), 403);
+
+        $rules = ['teams' => ['required', 'array']];
+        foreach (array_keys(\App\Services\TeamWhatsApp\TeamWhatsApp::TEAMS) as $team) {
+            $rules["teams.{$team}"] = ['sometimes', 'array'];
+            $rules["teams.{$team}.phone"] = ['nullable', 'string', 'max:20'];
+            $rules["teams.{$team}.active"] = ["required_with:teams.{$team}", 'boolean'];
+        }
+        $validated = $request->validate($rules);
+
+        $teams = [];
+        $errors = [];
+        foreach (array_keys(\App\Services\TeamWhatsApp\TeamWhatsApp::TEAMS) as $team) {
+            // Só as equipas conhecidas; uma chave inventada (ex.: «credito») é ignorada.
+            if (empty($validated['teams'][$team]) || ! is_array($validated['teams'][$team])) {
+                continue;
+            }
+            $row = $validated['teams'][$team];
+            $raw = trim((string) ($row['phone'] ?? ''));
+            $e164 = $raw === '' ? null : \App\Support\PhoneNumber::toE164($raw);
+            if ($raw !== '' && $e164 === null) {
+                $errors["teams.{$team}.phone"] = 'Número inválido.';
+            }
+            $active = (bool) ($row['active'] ?? false);
+            // Only an empty field is «missing»; a mistyped one keeps «Número inválido».
+            if ($active && $raw === '') {
+                $errors["teams.{$team}.phone"] = 'Indique o número antes de ativar.';
+            }
+            $teams[$team] = ['phone' => $e164, 'active' => $active];
+        }
+        if ($errors !== []) {
+            return back()->withErrors($errors);
+        }
+
+        DB::transaction(fn () => \App\Services\TeamWhatsApp\TeamWhatsApp::saveSettings($teams, auth()->id()));
+
+        return back()->with('success', 'Números de WhatsApp das equipas guardados.');
     }
 
     /**
@@ -349,6 +405,10 @@ class EmailSettingsController extends Controller
                 'message' => 'Este é um email de teste para verificar a configuração.',
                 'notification_type' => $notificationType->name,
             ];
+            // LF-101106 — the policy variant only renders as itself with its sample data.
+            if ($notificationType->key === \App\Services\Insurance\ProposalReceivedMessage::POLICY_TYPE) {
+                $testData = $this->buildTestData($notificationType, null);
+            }
 
             // Send synchronously to each recipient
             $notificationClass = 'App\\Notifications\\' . str_replace('_', '', ucwords($notificationType->key, '_')) . 'Notification';
@@ -510,6 +570,20 @@ class EmailSettingsController extends Controller
                 'signing_url' => url('/'),
                 'consent_id' => 0,
                 'deadline_date' => now()->addDays(7)->format('d-m-Y'),
+            ];
+        }
+
+        // LF-101106 — the holder's «apólice emitida — falta um passo» (resend after issue).
+        if ($type->key === \App\Services\Insurance\ProposalReceivedMessage::POLICY_TYPE) {
+            return $generic + [
+                'first_name' => 'Nome',
+                'client_name' => 'Nome Apelido',
+                'insurance_type' => 'Seguro de Vida',
+                'proposal_id' => 0,
+                'with_rgpd' => true,
+                'policy_issued' => true,
+                'policy_number' => 'RV04/123456',
+                'consent_url' => url('/'),
             ];
         }
 

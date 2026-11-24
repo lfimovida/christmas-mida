@@ -68,6 +68,7 @@ const HELPERS = new Set([
     // de responsabilidade (opção replaceModules do renderPage). Material do
     // teste, não testes.
     'stubs/HomepageLayoutStub.jsx',
+    'stubs/PassThroughLayoutStub.jsx',
     'stubs/ResponsibilityButtonStub.jsx',
     // LF-100298 — idem para os elementos fixos ao fundo (Mida, toasts); quem
     // a corre é o avisoCookiesFixosAoFundo.
@@ -84,6 +85,12 @@ const HELPERS = new Set([
     // sininhoAvisoCookies.
     'fixtures/notificationsPage.jsx',
     'fixtures/inertiaBrowserStub.jsx',
+    // The insurance RGPD keyboard browser test (insuranceRgpdFailedKeyboard.test.mjs, ed4c15fb41)
+    // renders these pages and stubs: test material, not tests.
+    'fixtures/axiosReject422Stub.js',
+    'fixtures/inertiaReloadStub.jsx',
+    'fixtures/insuranceRgpdCardResendPage.jsx',
+    'fixtures/insuranceRgpdFailedNotificationPage.jsx',
     // LF-100387 — a página das notificações do imobiliário (o sininho que abre
     // o processo); quem a corre é o realEstateNotificationsClick.
     'fixtures/realEstateNotificationsPage.jsx',
@@ -101,6 +108,8 @@ const HELPERS = new Set([
     // LF-1629 — a mesma página, com um serviço de sessões a fingir (portalAutoFetchBackground)
     'fixtures/portalAutoFetchBackgroundPage.jsx',
     'fixtures/portalDocumentsNotificationPage.jsx',
+    // LF-101105 — the shared confirmation opened from buttons; run by askDialogReturnFocus.
+    'fixtures/askDialogFocusPage.jsx',
 ]);
 
 const SUFFIX = '.test.mjs';

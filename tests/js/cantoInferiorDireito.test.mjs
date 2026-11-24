@@ -290,6 +290,8 @@ function medirSheet(page) {
             caixaTopo: t.top,
             caixaFundo: t.bottom,
             avisoTopo: a.top,
+            // O piso da Sheet (app.css: --lf-fit-min = 12rem), em px desta página.
+            pisoPx: Math.min(window.innerHeight, 12 * parseFloat(getComputedStyle(document.documentElement).fontSize)),
             avisoAltura: a.height,
             noCompositor: noCompositor === ta ? 'compositor' : noCompositor?.closest('[aria-labelledby="cookie-consent-title"]') ? 'aviso' : noCompositor?.tagName.toLowerCase(),
             janela: window.innerHeight,
@@ -373,7 +375,14 @@ for (const { largura, altura, personalizar, piso, historico = false, conversas =
         if (piso) {
             // O piso: a Sheet não encolheu até à faixa acima do aviso, ficou
             // mais alta e passou por cima dele.
-            assert.ok(m.sheetFundo > m.avisoTopo + 10, 'no piso a Sheet cobre o aviso em vez de encolher mais');
+            // Medido contra o piso e não com uma margem fixa: a altura do aviso
+            // depende das fontes (macOS arm64 20/11: o aviso a 844×390 começa a
+            // 187 px, não a 163, e a Sheet de 192 só o cobre 5 px — o +10 de
+            // antes falhava lá com o comportamento certo).
+            // Âncora: neste caso a faixa acima do aviso é mesmo mais baixa que o piso.
+            assert.ok(m.avisoTopo < m.pisoPx - 1.5, `o caso tem de chegar ao piso (aviso desde ${m.avisoTopo}, piso ${m.pisoPx})`);
+            assert.ok(Math.abs(m.sheetAltura - m.pisoPx) <= 1.5, `no piso a Sheet fica com o piso (${m.sheetAltura} vs ${m.pisoPx})`);
+            assert.ok(m.sheetFundo > m.avisoTopo + 1.5, 'no piso a Sheet cobre o aviso em vez de encolher mais');
         } else {
             // Acima do piso nada muda face ao #377: a Sheet acaba onde o aviso
             // começa.

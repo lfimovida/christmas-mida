@@ -84,6 +84,9 @@ final class AccountDeletionGuard
      */
     public const NOT_RETAINED = [
         'academy_video_feedback.user_id' => 'reações da própria pessoa aos vídeos',
+        // LF-1712: a agenda de trabalho da própria pessoa; apagada também pelo
+        // User::deleting (no DEV há MyISAM, onde a cascata não existe).
+        'agenda_entries.owner_user_id' => 'agenda de trabalho da própria pessoa',
         'academy_video_notes.user_id' => 'notas pessoais nos vídeos',
         'academy_video_progress.user_id' => 'progresso pessoal nos vídeos',
         'academy_video_questions.user_id' => 'perguntas da própria pessoa nos vídeos (e as respostas a elas)',
@@ -94,6 +97,10 @@ final class AccountDeletionGuard
         // LF-1404: o resumo das simulações de crédito que a própria pessoa
         // fez no simulador interno (sem dados do cliente; sem filhos).
         'internal_credit_simulations.user_id' => 'resumo das simulações de crédito internas da própria pessoa',
+        // LF-1558: apagados pelo User::deleting (MarketingStudioGeneration::purgeForUser),
+        // linhas e ficheiros, também em MyISAM onde a cascata não existe.
+        'marketing_studio_generations.user_id' => 'pedidos e imagens da própria pessoa no Estúdio de Marketing',
+        'mida_channel_identities.user_id' => 'contas externas (Discord/WhatsApp/Telegram) ligadas à própria pessoa',
         'mida_conversations.user_id' => 'conversas da própria pessoa com a Mida',
         'mida_memories.user_id' => 'memórias da Mida sobre a própria pessoa',
         'notification_preferences.user_id' => 'preferências da própria pessoa',
