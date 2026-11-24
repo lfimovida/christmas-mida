@@ -53,7 +53,8 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
     const busy = processing || confirming;
     // The server's one rule (ContactPreferences::proposalState).
     const cancellable = contact.proposalState?.cancellable === true;
-    // LF-101116 (a1 LOW, t3y): a stale page that the server says now cancels still gets the NIF field.
+    // LF-101116 (a1 LOW, t3y): a stale page that the server says now cancels still gets the NIF field,
+    // and the warning sentence follows it (LOW-3): the cancel sentence whenever the NIF is asked.
     const askNif = cancellable || !!errors.contact_nif;
 
     const missing = data.email === null || data.whatsapp === null;
@@ -238,7 +239,7 @@ const RgpdPageContactSection = forwardRef(function RgpdPageContactSection({ toke
             {showWarning && (
                 <RefuseAllWarning
                     id="rgpd-contact-refuse-all"
-                    message={cancellable ? REFUSE_ALL : REFUSE_ALL_KEEPS}
+                    message={askNif ? REFUSE_ALL : REFUSE_ALL_KEEPS}
                     confirmLabel={askNif ? "Não escolher nenhuma e cancelar a proposta" : "Não quero ser contactado(a)"}
                     onBack={backToChoose}
                     onConfirm={confirmNone}

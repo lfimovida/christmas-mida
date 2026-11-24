@@ -11,6 +11,10 @@
 //   - «Escolher uma forma de contacto» and a toggle change close the warning, clear the NIF
 //     error and the typed NIF, and the hidden buttons come back;
 //   - a later both-«Não» opens a fresh warning (empty field, no error).
+//   - LOW-3 (t3y + t40, #1621): on a stale page (loaded while the proposal could not be cancelled)
+//     the server's NIF error turns the warning into the cancel one: the cancel sentence, the NIF
+//     field and the cancel button together, never the «nothing is cancelled» sentence next to a
+//     NIF field and a «cancelar a proposta» button.
 //
 // The real pages, bundled with esbuild, in Playwright's Chromium with the app's CSS. Inertia is a
 // stand-in that records the posts and lets the test answer them as the server would: a 422 sets
@@ -155,29 +159,33 @@ const radio = (page, labelledBy, name) => page.locator(`[aria-labelledby="${labe
 // The two pages, with what each hides while the warning is open and how it opens it.
 const PAGES = {
     'insurance RGPD page (pending)': {
-        open: () => open(insuranceJs, {
+        open: (cancellable = true) => open(insuranceJs, {
             state: 'pending', token: 'tok', clientName: 'Ana Silva', data: { name: 'Ana Silva' },
             contact: {
                 questions: { email: 'Podemos contactá-lo por email?', whatsapp: 'Podemos contactá-lo por WhatsApp?' },
                 answers: { email: true, whatsapp: false }, email: 'ana@example.pt', phone: '+351 912 345 678',
-                proposalState: { cancellable: true }, clientAnsweredAt: null, savedAt: null,
+                proposalState: { cancellable }, clientAnsweredAt: null, savedAt: null,
             },
         }, 'main'),
         q: 'rgpd-contact-q',
         nifId: 'rgpd-contact-refuse-all-nif',
+        cancels: 'Tem de escolher pelo menos uma forma de contacto. Se não escolher nenhuma, a sua proposta de seguro será cancelada.',
+        keeps: 'Se não escolher nenhuma, deixa de receber por email e WhatsApp os avisos sobre o seu seguro.',
         hidden: [['Aceito', true], ['Não aceito', false]],
         prepare: (page) => page.check('#terms_accepted'),
         submit: (page) => page.getByRole('button', { name: 'Aceito', exact: true }).click(),
     },
     'contact page': {
-        open: () => open(contactJs, {
+        open: (cancellable = true) => open(contactJs, {
             token: 'tok', firstName: 'Ana', insuranceName: 'Seguro de Vida', email: 'ana@example.pt', phone: '+351 912 345 678',
             questions: { email: 'Podemos contactar-te por email?', whatsapp: 'Podemos contactar-te por WhatsApp?' },
             answers: { email: true, whatsapp: false }, answeredByClient: false, savedAt: null,
-            proposalCancelled: false, proposalState: { cancellable: true, cancelled: false, policy_active: false },
+            proposalCancelled: false, proposalState: { cancellable, cancelled: false, policy_active: false },
         }, 'form'),
         q: 'contact-q',
         nifId: 'contact-refuse-all-nif',
+        cancels: 'Tens de escolher pelo menos uma forma de contacto. Se não escolheres nenhuma, a tua proposta de seguro será cancelada.',
+        keeps: 'Se não escolheres nenhuma, deixas de receber por email e WhatsApp os avisos sobre o teu seguro.',
         hidden: [['Confirmar preferências', false]],
         prepare: async () => {},
         submit: (page) => page.getByRole('button', { name: 'Confirmar preferências' }).click(),
@@ -233,6 +241,34 @@ for (const [name, p] of Object.entries(PAGES)) {
         await p.submit(page);
         await page.waitForSelector(NIF);
         assert.equal(await page.inputValue(NIF), '', 'the typed NIF is not kept');
+        assert.equal(page.errors.length, 0, page.errors.join('\n'));
+        await page.close();
+    });
+}
+
+for (const [name, p] of Object.entries(PAGES)) {
+    test(`${name}: stale page (not cancellable when loaded) — the server's NIF error turns the warning into the cancel one, sentence included (LOW-3)`, async () => {
+        const page = await p.open(false);
+        const KEEP_LABEL = 'Não quero ser contactado(a)';
+        const sentence = () => page.locator(`${WARNING} p.font-bold`).first().textContent();
+        await radio(page, `${p.q}-email`, 'Não').click();
+        await p.prepare(page);
+
+        // As loaded: nothing is cancelled, so no NIF and the «keeps» sentence.
+        await p.submit(page);
+        await page.waitForSelector(WARNING);
+        assert.equal(await sentence(), p.keeps, 'premise: the stale page warns that nothing is cancelled');
+        assert.equal(await page.locator(NIF).count(), 0, 'premise: no NIF field');
+        await page.getByRole('button', { name: KEEP_LABEL }).click();
+        await page.waitForTimeout(100);
+
+        // The server now says the answer cancels the proposal: it asks for the NIF.
+        await page.evaluate((m) => window.__finish({ errors: { contact_nif: m } }), NIF_MISSING);
+        await page.waitForSelector(NIF);
+        await page.waitForTimeout(100);
+        assert.equal(await sentence(), p.cancels, 'with the NIF asked, the warning says the proposal is cancelled');
+        assert.equal(await page.getByRole('button', { name: CONFIRM }).count(), 1, 'the cancel button');
+        assert.equal(await page.getByRole('button', { name: KEEP_LABEL }).count(), 0, 'no «keeps» button');
         assert.equal(page.errors.length, 0, page.errors.join('\n'));
         await page.close();
     });
