@@ -23,7 +23,7 @@ Ao mudar a palavra-passe, a sessão neste equipamento continua aberta e as sess�
 ## Esqueci-me da palavra-passe
 
 1. No ecrã de entrada (`/iniciar-sessao`), clique em **Esqueci-me da palavra-passe**.
-2. Em **Recuperar palavra-passe**, indique o email da sua conta e confirme.
+2. Em **Recuperar palavra-passe**, indique o email da sua conta e clique em **Enviar link**.
 3. Abra o email que recebe e siga o link para definir uma palavra-passe nova. O link é válido durante 60 minutos; se expirar, pode pedir outro.
 4. Depois de definir a palavra-passe nova, volta ao ecrã de entrada e pode entrar com ela.
 

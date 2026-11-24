@@ -52,6 +52,7 @@ class ManualPasswordProfileArticleTest extends TestCase
         'Guardado.' => ['resources/js/Pages/Profile/Partials/UpdatePasswordForm.jsx'],
         'Esqueci-me da palavra-passe' => ['resources/js/Pages/Auth/Login.jsx'],
         'Recuperar palavra-passe' => ['resources/js/Pages/Auth/ForgotPassword.jsx'],
+        'Enviar link' => ['resources/js/Pages/Auth/ForgotPassword.jsx'],
     ];
 
     public function test_every_bold_label_in_the_article_is_on_the_screen_it_names(): void
