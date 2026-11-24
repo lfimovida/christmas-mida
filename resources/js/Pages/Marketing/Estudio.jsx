@@ -50,6 +50,14 @@ function HistoryItem({ item, busy, canGenerate, onRegenerate, onEdit, onDelete }
                 <p className="text-sm text-red-700 mb-3" role="alert">{item.error}</p>
             )}
 
+            {item.status === "completed" && item.images.length > 0 && item.images.length < item.variations && (
+                // LF-101156 — a segunda via (ou o próprio modelo) pode devolver menos
+                // imagens do que as pedidas: dizê-lo, em vez de «4 variações» com 1.
+                <p className="text-sm text-neutral-700 mb-2" role="note" data-testid="studio-fewer-images">
+                    Foram geradas {item.images.length} de {item.variations} imagens: o serviço de imagens devolveu menos do que as pedidas. A quota e o custo contam só as imagens guardadas.
+                </p>
+            )}
+
             {item.images.length > 0 && (
                 // LF-1912 — o modelo de imagem erra o texto que escreve na imagem
                 // («Casa nova, vida mela», «4 gartrós»): rever antes de publicar.
