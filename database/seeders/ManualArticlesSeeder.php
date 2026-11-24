@@ -117,6 +117,8 @@ class ManualArticlesSeeder extends Seeder
     {
         $matrix = [
             ['feature_key' => null, 'title' => 'Introdução ao portal', 'category' => 'Geral', 'slug' => 'introducao', 'is_general' => true, 'roles' => [], 'summary' => 'Introdução geral ao portal L&F e às suas principais áreas.'],
+            // LF-101162 — pedido frequente nos tickets (TK-144): a página Perfil e a recuperação da palavra-passe, para todos.
+            ['feature_key' => null, 'title' => 'Alterar a palavra-passe e o perfil', 'category' => 'Geral', 'slug' => 'alterar-palavra-passe-e-perfil', 'is_general' => true, 'roles' => [], 'summary' => 'Como mudar a palavra-passe e os dados do perfil (nome, email, código de agente) e recuperar a palavra-passe esquecida.'],
 
             ['feature_key' => 'DashboardCard', 'title' => 'Dashboard', 'category' => 'Gestão', 'slug' => 'dashboard', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditManager', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'Trainee', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'], 'summary' => 'Painel de indicadores com uma visão geral da atividade consoante a área do utilizador.'],
             ['feature_key' => 'DocumentsCard', 'title' => 'Documentos', 'category' => 'Geral', 'slug' => 'documentos', 'roles' => ['AdministrativeCoordinator', 'Consultant', 'CreditManager', 'CreditTeamManager', 'FinancialDirector', 'JuniorDistrictDirector', 'MarketingDirector', 'TeamDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'], 'summary' => 'Acesso aos documentos pessoais e ficheiros partilhados na aplicação.'],

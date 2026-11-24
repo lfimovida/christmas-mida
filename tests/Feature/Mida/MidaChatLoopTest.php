@@ -751,7 +751,7 @@ class MidaChatLoopTest extends TestCase
      */
     public function test_a_refused_claim_only_replaces_the_sentence_that_lied(): void
     {
-        $this->provider->willAnswer('Tem 3 processos por rever. Vou abrir os processos de crédito para si.');
+        $this->provider->willAnswer('Há processos por rever. Vou abrir os processos de crédito para si.');
 
         $reply = $this->service()->send(
             $this->conversation(),
@@ -760,7 +760,7 @@ class MidaChatLoopTest extends TestCase
         );
 
         $this->assertNull($reply->navigation);
-        $this->assertStringContainsString('Tem 3 processos por rever.', $reply->content);
+        $this->assertStringContainsString('Há processos por rever.', $reply->content);
         $this->assertStringContainsString('Não tem acesso', $reply->content);
         $this->assertStringNotContainsString('Vou abrir', $reply->content);
     }
@@ -1032,7 +1032,7 @@ class MidaChatLoopTest extends TestCase
      */
     public function test_a_refusal_does_not_leave_broken_prose_behind(): void
     {
-        $this->provider->willAnswer('Tem 7 processos pendentes. A abrir os processos de crédito… já o tem no ecrã.');
+        $this->provider->willAnswer('Há processos pendentes. A abrir os processos de crédito… já o tem no ecrã.');
 
         $reply = $this->service()->send(
             $this->conversation(),
@@ -1041,7 +1041,7 @@ class MidaChatLoopTest extends TestCase
         );
 
         $this->assertNull($reply->navigation);
-        $this->assertSame('Tem 7 processos pendentes. Não tem acesso a esta página com o seu perfil.', $reply->content);
+        $this->assertSame('Há processos pendentes. Não tem acesso a esta página com o seu perfil.', $reply->content);
     }
 
     /**
