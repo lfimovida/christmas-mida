@@ -1824,15 +1824,25 @@ class MidaToolRegistry
         if ($onlyUnread) {
             $q = $user->unreadNotifications();
         }
+        // LF-100985 — round 18: «de hoje» was answered with notifications from
+        // 11/11 and 13/11, because nothing told the model which day it is.
+        if ((bool) ($args['only_today'] ?? false)) {
+            $q->where('created_at', '>=', now()->startOfDay());
+        }
 
         // Discovery bytes are discarded: sources must be fenced before the
         // second read supplies notification data to the model.
-        $discovered = (clone $q)->latest()->limit($limit)->get(['id', 'data']);
+        // LF-100985 — rows of processes this user cannot see are dropped below,
+        // so read a wider window and cut to $limit after the filter: with
+        // limit=1 «a mais recente» came back empty when the newest one was
+        // fenced out.
+        $window = min(max($limit * 4, 40), 120);
+        $discovered = (clone $q)->latest()->limit($window)->get(['id', 'data']);
         $discoveredSources = self::proposalsTouched('list_notifications', [], $this->ok([
             'notifications' => $discovered->map(fn ($n) => ['data' => $n->data])->all(),
         ]));
         $versions = $discoveredSources === [] ? [] : app(MidaFragmentStore::class)->snapshot($discoveredSources, $user);
-        $records = (clone $q)->whereIn('id', $discovered->modelKeys())->latest()->limit($limit)->get();
+        $records = (clone $q)->whereIn('id', $discovered->modelKeys())->latest()->limit($window)->get();
         $leadIds = $records->flatMap(fn ($notification) => self::notificationLeadIds($notification->data))->unique()->all();
         $leads = $leadIds === [] ? collect() : Lead::whereKey($leadIds)->with(['assignedConsultant:id,name', 'owner:id,name'])->get();
         $availableLeadIds = $this->currentLeadIds($leads);
@@ -1846,7 +1856,7 @@ class MidaToolRegistry
             $ids = array_merge(self::notificationProposalIds($notification->data), array_values(array_filter(array_intersect_key($leadProcesses, array_fill_keys($leadIds, true)))));
 
             return array_diff($ids, $versionedIds) === [];
-        })->map(fn ($n) => $this->notificationReadRow($n))->values();
+        })->take($limit)->map(fn ($n) => $this->notificationReadRow($n))->values();
 
         // Return the TRUE totals (not just the page size) so the model reports
         // accurate counts even when more notifications exist than the limit.
@@ -1854,6 +1864,9 @@ class MidaToolRegistry
             'returned' => $rows->count(),
             'total_unread' => $user->unreadNotifications()->count(),
             'total' => $user->notifications()->count(),
+            'today' => now()->toDateString(),
+            // t3z (#1331): total_unread is all-time; «hoje tem N» must come from here.
+            'unread_today' => $user->unreadNotifications()->where('created_at', '>=', now()->startOfDay())->count(),
             // LF-1863: the totals are the bell's (raw); say how many of THIS page
             // were held back because their client withdrew consent.
             'hidden_on_this_page' => $records->count() - $rows->count(),
@@ -6612,6 +6625,7 @@ class MidaToolRegistry
                         'type' => 'object',
                         'properties' => [
                             'only_unread' => ['type' => 'boolean', 'description' => 'Apenas não lidas.'],
+                            'only_today' => ['type' => 'boolean', 'description' => 'Apenas as recebidas hoje (desde as 00:00 de Lisboa). Use para «de hoje»; o resultado traz a data de hoje em «today» e as não lidas de hoje em «unread_today» («total_unread» conta todas as datas).'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de resultados (1-30, por omissão 10).'],
                         ],
                     ],
