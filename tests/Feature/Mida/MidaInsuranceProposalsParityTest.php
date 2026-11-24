@@ -295,5 +295,12 @@ class MidaInsuranceProposalsParityTest extends NeedsYouTestCase
 
         $all = json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', ['period' => 'tudo'], $consultant)['content'], true);
         $this->assertArrayNotHasKey('contagens', $all, 'no split when the period is everything');
+
+        // t40 a2 on #1685: «todas» or a named state is not a pending total: no split, no «N pendentes» note.
+        foreach (['todas', 'cancelada'] as $state) {
+            $other = json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', ['status' => $state], $consultant)['content'], true);
+            $this->assertArrayNotHasKey('contagens', $other, $state);
+            $this->assertStringNotContainsString('pendentes (X deste mês', $other['nota'], $state);
+        }
     }
 }

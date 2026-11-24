@@ -1737,7 +1737,9 @@ class MidaToolRegistry
         // mês». The split, and the screen's own number (this month in every state + older pending,
         // never one that already has a policy), so the answer names the right one.
         $counts = null;
-        if ($search === '' && ($args['period'] ?? 'mes_atual') !== 'tudo') {
+        // Only for the pending list (t40 a2 on #1685): with «todas» or a named state the total is
+        // not «N pendentes», and «todas» + mes_atual already IS the screen's number.
+        if ($search === '' && ($args['period'] ?? 'mes_atual') !== 'tudo' && $statusFilter === 'pendentes') {
             $start = now()->startOfMonth()->toDateString();
             $pendingIds = \App\Models\ProposalStatus::insurancePendingIds();
             $base = fn () => ReviewProposalsAccess::visibleProposalsQuery($user)
