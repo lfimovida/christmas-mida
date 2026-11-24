@@ -50,9 +50,8 @@ o que contradiz o ecrã. Cada pessoa deve ver só o que precisa.
 - O feedback do autor já vem em `comments[].feedback` (`resolved`/`unresolved`).
 
 ## Testes
-- Feature (PHP): gestor vê o cartão «Resposta»/botões e não vê a análise complementar; não-gestor não vê
-  «Gerir»/«Resposta»/análise; «Fechar ticket» e «Atribuir a mim» usam a rota de gestão com a mesma
-  autorização (não-gestor → 403).
-- JS (`node --test`): o cartão «Resposta» por estado (answered + feedback, escalated, queued) e a etiqueta
-  «Autor: …» na resposta da MIDA.
+- Só muda o front-end, por isso a prova é JS (`node --test`, padrão de `tests/js/midaTicketFeedback.test.mjs`):
+  o que gestor e não-gestor veem, o cartão «Resposta» por estado (answered com/sem feedback, fechado,
+  escalated atribuído/por atribuir, queued), os PATCH de «Fechar ticket» / «Atribuir a mim» e a etiqueta
+  «Autor: …». A autorização das ações é a de `admin.tickets.update`, já coberta pelos testes PHP existentes.
 - `designTokensGuard` verde.
