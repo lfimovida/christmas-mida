@@ -257,4 +257,50 @@ class MidaInsuranceProposalsParityTest extends NeedsYouTestCase
         $this->assertSame(collect([$oldPending, $thisMonthDone])->sort()->values()->all(), $ids, 'mês atual + pendentes antigas, como o ecrã sem datas');
         $this->assertNotContains($oldDone, $ids);
     }
+
+    /**
+     * LF-101159 (Francisco 24/11, DEV user 411: «22 … deste mês» while the screen showed 26):
+     * the default total mixes this month's pending with older pending ones. The tool now
+     * gives the split and the screen's own number.
+     */
+    public function test_the_default_total_comes_with_this_month_older_and_the_screens_number(): void
+    {
+        $consultant = $this->user('Consultant');
+        Proposal::factory()->make(['business_sector_id' => 1])->getAttributes(); // the factory's pending status first
+        $cancelled = new ProposalStatus();
+        $cancelled->forceFill(['slug' => 'insurance-cancelled', 'name' => 'Cancelada', 'business_sector_id' => 1])->save();
+        $approved = new ProposalStatus();
+        $approved->forceFill(['slug' => 'insurance-approved', 'name' => 'Aprovada', 'business_sector_id' => 1])->save();
+        $mk = fn (array $extra = []) => Proposal::factory()->create(['business_sector_id' => 1, 'creator_id' => $consultant->id] + $extra)->id;
+        $mk(); $mk();                                                          // this month, pending
+        $mk(['proposal_status_id' => $cancelled->id]);                         // this month, cancelled
+        $issued = $mk(['proposal_status_id' => $approved->id]);                // this month, approved with a policy
+        foreach (range(1, 3) as $_) {
+            $mk(['created_at' => now()->subMonths(2)]);                        // older, still pending
+        }
+        $mk(['created_at' => now()->subMonths(2), 'proposal_status_id' => $approved->id]); // older, decided
+        DB::statement('SET FOREIGN_KEY_CHECKS=0');
+        try {
+            $this->insertWithRequired('policies', ['number' => 'SYN-101159', 'user_id' => $consultant->id, 'proposal_id' => $issued]);
+        } finally {
+            DB::statement('SET FOREIGN_KEY_CHECKS=1');
+        }
+
+        $out = json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', [], $consultant)['content'], true);
+        $this->assertSame(5, $out['total']);
+        $this->assertSame(['pendentes_deste_mes' => 2, 'pendentes_de_meses_anteriores' => 3, 'como_no_ecra' => 6], $out['contagens']);
+        $this->assertStringContainsString('nunca diga «deste mês» para o total', $out['nota']);
+        $screenDefault = json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', ['status' => 'todas'], $consultant)['content'], true);
+        $this->assertSame($screenDefault['total'], $out['contagens']['como_no_ecra'], 'the screen default: this month in every state + older pending, no policy');
+
+        $all = json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', ['period' => 'tudo'], $consultant)['content'], true);
+        $this->assertArrayNotHasKey('contagens', $all, 'no split when the period is everything');
+
+        // t40 a2 on #1685: «todas» or a named state is not a pending total: no split, no «N pendentes» note.
+        foreach (['todas', 'cancelada'] as $state) {
+            $other = json_decode(app(MidaToolRegistry::class)->execute('list_insurance_proposals', ['status' => $state], $consultant)['content'], true);
+            $this->assertArrayNotHasKey('contagens', $other, $state);
+            $this->assertStringNotContainsString('pendentes (X deste mês', $other['nota'], $state);
+        }
+    }
 }
