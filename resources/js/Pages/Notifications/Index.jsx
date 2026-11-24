@@ -3,7 +3,7 @@ import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Button } from "@/Components/ui/button";
 import { rgpdConsentTitle, rgpdConsentMessage } from "@/lib/rgpdConsentLabels";
-import { insuranceNotificationTab } from "@/lib/insuranceDetailTabs";
+import { atRiskNoticeUrl, insuranceNotificationTab } from "@/lib/insuranceDetailTabs";
 
 export default function NotificationsIndex({ auth, notifications, highlightId = null }) {
     const { unreadNotificationsCount = 0 } = usePage().props;
@@ -652,8 +652,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'policy_payment_at_risk':
                 // A apólice (quando é só uma) ou «Apólices em Risco» — o destino
-                // vem do servidor, como caminho relativo (LF-100307).
-                router.visit(data.url || route('reminders.at-risk'));
+                // vem do servidor, como caminho relativo (LF-100307). LF-100389:
+                // a apólice abre em «Recibos», também nos avisos de antes dos separadores.
+                router.visit(atRiskNoticeUrl(data.url) || route('reminders.at-risk'));
                 break;
 
             case 'mida_meeting_information':

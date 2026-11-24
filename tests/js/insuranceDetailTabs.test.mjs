@@ -16,6 +16,7 @@ import {
     insuranceTabBadges,
     insuranceBadgeLabel,
     insuranceNotificationTab,
+    atRiskNoticeUrl,
     tabFromSearch,
     urlWithTab,
 } from '../../resources/js/lib/insuranceDetailTabs.js';
@@ -216,4 +217,24 @@ test('cartão «Informações da Apólice» da proposta: o número é texto que 
         assert.match(src(page), />Número atual</, `${page}: pt-PT`);
         assert.doesNotMatch(src(page), /Número actual/, `${page}: pt-PT`);
     }
+});
+
+test('«Apólice em Risco»: a apólice abre em «Recibos», também nos avisos guardados antes dos separadores', () => {
+    // A notice stored before the tabs (also in production): the bare policy URL.
+    assert.equal(atRiskNoticeUrl('/proposta/revisao/apolice/109'), '/proposta/revisao/apolice/109?tab=recibos');
+    assert.equal(atRiskNoticeUrl('/proposta/revisao/apolice/109/'), '/proposta/revisao/apolice/109/?tab=recibos');
+    // Other parameters and the anchor stay; an absolute URL stays absolute.
+    assert.equal(atRiskNoticeUrl('/proposta/revisao/apolice/109?from=bell#x'), '/proposta/revisao/apolice/109?from=bell&tab=recibos#x');
+    assert.equal(atRiskNoticeUrl('https://lfimovida.pt/proposta/revisao/apolice/7'), 'https://lfimovida.pt/proposta/revisao/apolice/7?tab=recibos');
+    // A URL that already names a tab (new notices) and the «Apólices em Risco» list are untouched.
+    assert.equal(atRiskNoticeUrl('/proposta/revisao/apolice/109?tab=recibos'), '/proposta/revisao/apolice/109?tab=recibos');
+    assert.equal(atRiskNoticeUrl('/proposta/revisao/apolice/109?tab=historico'), '/proposta/revisao/apolice/109?tab=historico');
+    assert.equal(atRiskNoticeUrl('/lembretes/apolices-em-risco?search=RV123'), '/lembretes/apolices-em-risco?search=RV123');
+    assert.equal(atRiskNoticeUrl('/proposta/revisao/apolice'), '/proposta/revisao/apolice');
+    assert.equal(atRiskNoticeUrl(undefined), undefined);
+    assert.equal(atRiskNoticeUrl(''), '');
+
+    // The bell visits it; the list links the policy number on «Recibos» too.
+    assert.match(src('Pages/Notifications/Index.jsx'), /case 'policy_payment_at_risk':[\s\S]{0,300}router\.visit\(atRiskNoticeUrl\(data\.url\) \|\| route\('reminders\.at-risk'\)\)/);
+    assert.match(src('Pages/Reminders/AtRisk.jsx'), /route\("proposal\.review-policy", \{ id: p\.policy_id, tab: "recibos" \}\)/);
 });

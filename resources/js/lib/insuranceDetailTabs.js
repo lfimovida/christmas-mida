@@ -98,3 +98,23 @@ export const INSURANCE_PROPOSAL_NOTIFICATION_TYPES = Object.keys(NOTIFICATION_TA
 export function insuranceNotificationTab(type) {
     return NOTIFICATION_TABS[type] ?? null;
 }
+
+// The «Apólice em Risco» bell notice opens its policy on «Recibos», where the
+// receipts it is about are (AtRiskAlertService::url writes `tab=recibos`).
+// Notices stored before the tabs hold the bare policy URL: those get the tab
+// here. The «Apólices em Risco» list URL and a URL that already names a tab
+// are left as they are; a relative URL stays relative.
+const POLICY_PATH = /^\/proposta\/revisao\/apolice\/\d+\/?$/;
+
+export function atRiskNoticeUrl(href) {
+    if (!href || typeof href !== "string") return href;
+    let url;
+    try {
+        url = new URL(href, "http://relative.invalid");
+    } catch {
+        return href;
+    }
+    if (!POLICY_PATH.test(url.pathname) || url.searchParams.has("tab")) return href;
+    url.searchParams.set("tab", "recibos");
+    return url.origin === "http://relative.invalid" ? `${url.pathname}${url.search}${url.hash}` : url.toString();
+}
