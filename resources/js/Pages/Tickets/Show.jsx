@@ -158,7 +158,7 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                                     <p className="text-xs text-neutral-600 mb-1">
                                                         <span className="font-semibold text-neutral-800">{c.is_mida ? "MIDA" : (c.author_name || "—")}</span>
                                                         {" · "}{formatTicketDate(c.created_at)}
-                                                        {c.is_mida && <span className="ml-2 rounded-lg bg-surface-accent-muted px-1.5 py-0.5 text-xs font-semibold text-fg-accent">Assistência automática MIDA</span>}
+                                                        {c.is_mida && <span className="ml-2 rounded-lg bg-surface-accent-muted px-1.5 py-0.5 text-xs font-semibold text-fg-primary">Assistência automática MIDA</span>}
                                                     </p>
                                                     {c.status_to && (
                                                         <p className="text-sm text-neutral-800 italic">

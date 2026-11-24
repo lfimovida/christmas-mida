@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bundleDir } from './bundleDir.mjs';
 import { act, render } from './reactHarness.mjs';
 
-// Página do ticket (docs/superpowers/specs/2026-11-24-tickets-pagina-design.md):
+// Página do ticket (decisão de Francisco, 24/11/2026):
 // a vista simples para quem não gere e a vista completa, sem «Análise complementar
 // MIDA», para quem gere. Só o que a página mostra e os PATCH que envia.
 export async function load() {
@@ -162,4 +162,13 @@ test('a closed escalated ticket has no Atribuir a mim', async () => {
     const out = html(Show, manager({ ...escalated, ticket: { ...baseProps.ticket, status: 'fechado', is_closed: true } }));
     assert.match(out, /Precisa de resposta da equipa/);
     assert.doesNotMatch(out, /Atribuir a mim/);
+});
+
+// a2 on #1694: fg-accent on accent-muted is 4.35:1; the badge text must be fg-primary.
+test('the MIDA badge text has enough contrast (fg-primary on accent-muted)', async () => {
+    const Show = await load();
+    const badge = html(Show, manager()).match(/<span[^>]*>Assistência automática MIDA<\/span>/)?.[0] ?? '';
+    assert.match(badge, /bg-surface-accent-muted/);
+    assert.match(badge, /text-fg-primary/);
+    assert.doesNotMatch(badge, /text-fg-accent/);
 });
