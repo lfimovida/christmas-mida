@@ -60,6 +60,21 @@ class MidaUngroundedRecordsTurnTest extends TestCase
         $this->assertStringNotContainsString('Ana Silva', json_encode($chat->messages()->get()->toArray(), JSON_UNESCAPED_UNICODE), 'nothing invented is stored');
     }
 
+    /** Message 12492, the turn before: «23 leads novas» from one call, no tool; DEV had 0. */
+    public function test_an_invented_count_gets_one_more_round(): void
+    {
+        [$user, $chat] = $this->fixture('count');
+        $provider = $this->provider()
+            ->willAnswer('Desde segunda-feira, entraram 23 leads novas, segundo o relatório do funil de leads.')
+            ->willCallTool('get_current_user')
+            ->willAnswer('Não consegui confirmar quantas leads entraram esta semana; veja no ecrã de Leads.');
+
+        $reply = app(MidaChatService::class)->send($chat, $user, 'Quantas leads novas entraram esta semana?');
+
+        $this->assertSame('Não consegui confirmar quantas leads entraram esta semana; veja no ecrã de Leads.', $reply->content);
+        $this->assertStringNotContainsString('23 leads', json_encode($provider->request(1)['messages'], JSON_UNESCAPED_UNICODE));
+    }
+
     public function test_streaming_ends_with_the_honest_line(): void
     {
         [$user, $chat] = $this->fixture('stream');

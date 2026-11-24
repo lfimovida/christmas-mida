@@ -50,7 +50,9 @@ class MidaUngroundedRecordsTest extends TestCase
         $context = self::context("2026/0001 05/11/2026\n2026/0002 10/11/2026");
 
         $this->assertSame(1, MidaUngroundedRecords::inventedRows(self::DEV_ANSWER, $context));
-        $this->assertFalse(MidaUngroundedRecords::ungrounded(self::DEV_ANSWER, $context), 'below MIN_ROWS');
+        // One row is below MIN_ROWS; the answer is still caught by its «Encontrei 8 propostas» count.
+        $this->assertSame(1, MidaUngroundedRecords::inventedCounts(self::DEV_ANSWER, $context));
+        $this->assertFalse(MidaUngroundedRecords::ungrounded(str_replace('Encontrei 8 propostas de seguro em curso (pendentes):', 'Em curso:', self::DEV_ANSWER), $context), 'below MIN_ROWS');
     }
 
     public function test_how_to_steps_without_record_values_pass(): void
@@ -87,5 +89,35 @@ class MidaUngroundedRecordsTest extends TestCase
         $answer = "- Reunião de equipa, 24/11/2026\n- Formação, 24/11/2026";
 
         $this->assertFalse(MidaUngroundedRecords::ungrounded($answer, self::context('O que tenho hoje?')));
+    }
+
+    public function test_the_dev_leads_count_with_nothing_behind_it_is_ungrounded(): void
+    {
+        // Conversation 5257, message 12492: one call, no tool; DEV had 0 leads since Monday.
+        $answer = 'Desde segunda-feira, entraram 23 leads novas, segundo o relatório do funil de leads.';
+
+        $this->assertSame(1, MidaUngroundedRecords::inventedCounts($answer, self::context('Quantas leads novas entraram esta semana?')));
+        $this->assertTrue(MidaUngroundedRecords::ungrounded($answer, self::context('Quantas leads novas entraram esta semana?')));
+    }
+
+    public function test_counts_stated_in_the_context_are_grounded(): void
+    {
+        $this->assertFalse(MidaUngroundedRecords::ungrounded('Tem 12 processos em curso.', self::context('Antes: tem 12 processos em curso, 3 parados.', 'Quantos eram?')));
+        $this->assertFalse(MidaUngroundedRecords::ungrounded('Entraram 23 leads novas.', self::context('Já lhe disse que entraram 23 novas leads.', 'Repete.')));
+        $this->assertFalse(MidaUngroundedRecords::ungrounded('Há 1 proposta em curso.', self::context('Página: Propostas: 1', 'Quantas há?')));
+    }
+
+    public function test_singular_and_plural_compare_equal(): void
+    {
+        $this->assertFalse(MidaUngroundedRecords::ungrounded('Tem 1 notificação por ler.', self::context('1 notificações por ler', 'E agora?')));
+        $this->assertTrue(MidaUngroundedRecords::ungrounded('Tem 4 notificações por ler.', self::context('1 notificação por ler', 'E agora?')));
+    }
+
+    public function test_numbers_in_how_to_text_are_not_counts(): void
+    {
+        $context = self::context('Como submeto uma proposta?');
+
+        $this->assertFalse(MidaUngroundedRecords::ungrounded('Carregue 2 documentos do cliente e clique em Submeter.', $context));
+        $this->assertFalse(MidaUngroundedRecords::ungrounded('O prazo é de 30 dias e pode ter até 2 titulares.', $context));
     }
 }

@@ -16,18 +16,24 @@ namespace App\Services\Mida;
  * Values copied from the conversation pass (a follow-up that re-orders an
  * earlier list), and so do how-to steps without record values, law citations
  * and answers with fewer than {@see self::MIN_ROWS} such rows.
+ *
+ * Counts too (same conversation, the turn before): «Quantas leads novas
+ * entraram esta semana?» → «Desde segunda-feira, entraram 23 leads novas» from
+ * one call, no tool; DEV had 0. A count of platform records stated with an
+ * existence verb («tem/há/entraram/encontrei N leads») that is nowhere in the
+ * context is ungrounded on its own.
  */
 final class MidaUngroundedRecords
 {
     public const MIN_ROWS = 2;
 
     /** One more round: the model is told, the invented rows are not sent back to it. */
-    public const NUDGE = 'A resposta que ia dar apresentava registos (datas, números, referências) que não vieram de nenhuma ferramenta nem desta conversa: '
-        .'não foram consultados e não podem ser mostrados. Chame agora a ferramenta de consulta adequada para obter os registos reais; '
+    public const NUDGE = 'A resposta que ia dar apresentava registos ou contagens (datas, números, referências, quantidades) que não vieram de nenhuma ferramenta nem desta conversa: '
+        .'não foram consultados e não podem ser mostrados. Chame agora a ferramenta de consulta adequada para obter os registos ou a contagem reais; '
         .'se nenhuma ferramenta servir, diga ao utilizador que não consegue confirmar esses dados e indique o ecrã onde os pode ver. Nunca invente registos.';
 
     /** The server's answer when the model still lists records it never consulted. */
-    public const HONEST = 'Não consegui confirmar esses registos na plataforma, por isso não lhe mostro uma lista que não verifiquei. Tente de novo ou consulte o ecrã respetivo.';
+    public const HONEST = 'Não consegui confirmar esses dados na plataforma, por isso não lhe mostro registos nem números que não verifiquei. Tente de novo ou consulte o ecrã respetivo.';
 
     private const DATE = '/\b(?:(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})|(\d{4})-(\d{1,2})-(\d{1,2}))\b/u';
 
@@ -37,12 +43,78 @@ final class MidaUngroundedRecords
     /** A citation of a law or regulation is not a platform record. */
     private const CITATION = '/(?:\blei|\bdecreto|\bdl|\bportaria|\bregulamento|\bdiretiva|\bdirectiva|\bartigo|\bart\.|\bn\.?\s?º)[^|\n]{0,20}$/iu';
 
+    /** «tem 12 processos», «entraram 23 leads novas», «encontrei 8 propostas de seguro». */
+    private const COUNT = '/\b(?:tem|têm|tens|há|existem|entraram|chegaram|encontrei|contei|foram\s+criad[ao]s|são|total(?:\s+de)?:?)\s+(?:\p{L}+\s+){0,2}?(\d+)\s+(?:\p{L}+\s+){0,1}?'
+        .'(leads?|processos?|propostas?|apólices?|clientes?|notificaç(?:ão|ões)|tickets?|comissões?|recibos?|imóveis?|reuniões?|tarefas?|contactos?)\b/iu';
+
     /**
      * @param  array<int, array{role?: string, content?: mixed}>  $context  the messages the model was given
      */
     public static function ungrounded(string $answer, array $context): bool
     {
-        return self::inventedRows($answer, $context) >= self::MIN_ROWS;
+        return self::inventedRows($answer, $context) >= self::MIN_ROWS || self::inventedCounts($answer, $context) > 0;
+    }
+
+    /**
+     * Counts of platform records the context never stated (number + record noun).
+     *
+     * @param  array<int, array{role?: string, content?: mixed}>  $context
+     */
+    public static function inventedCounts(string $answer, array $context): int
+    {
+        $claims = self::counts($answer);
+        if ($claims === []) {
+            return 0;
+        }
+        // In the context any wording counts («23 leads» in an earlier answer, «leads: 23» in a page summary).
+        $known = [];
+        preg_match_all('/(\d+)\s+(\p{L}+)(?:\s+(\p{L}+))?|(\p{L}+)\s*:\s*(\d+)/u', self::text($context), $matches, PREG_SET_ORDER);
+        foreach ($matches as $m) {
+            if (($m[1] ?? '') !== '') {
+                $known[(int) $m[1].'|'.self::stem($m[2])] = true;
+                if (($m[3] ?? '') !== '') {
+                    $known[(int) $m[1].'|'.self::stem($m[3])] = true;   // «23 novas leads»
+                }
+            } else {
+                $known[(int) $m[5].'|'.self::stem($m[4])] = true;
+            }
+        }
+
+        return count(array_filter($claims, fn ($claim) => ! isset($known[$claim])));
+    }
+
+    /** @return list<string> «23|lead» */
+    private static function counts(string $answer): array
+    {
+        preg_match_all(self::COUNT, $answer, $matches, PREG_SET_ORDER);
+
+        return array_map(fn ($m) => (int) $m[1].'|'.self::stem($m[2]), $matches);
+    }
+
+    /** Singular and plural compare equal: lead/leads, processo/processos, notificação/notificações. */
+    private static function stem(string $noun): string
+    {
+        $noun = mb_strtolower($noun);
+        foreach (['ções' => 'ção', 'ões' => 'ão', 'veis' => 'vel', 's' => ''] as $plural => $singular) {
+            if (str_ends_with($noun, $plural)) {
+                return mb_substr($noun, 0, mb_strlen($noun) - mb_strlen($plural)).$singular;
+            }
+        }
+
+        return $noun;
+    }
+
+    /** @param  array<int, array{role?: string, content?: mixed}>  $context */
+    private static function text(array $context): string
+    {
+        $text = '';
+        foreach ($context as $message) {
+            if (is_string($message['content'] ?? null)) {
+                $text .= "\n".$message['content'];
+            }
+        }
+
+        return $text;
     }
 
     /**
@@ -54,12 +126,7 @@ final class MidaUngroundedRecords
         if (count($rows) < self::MIN_ROWS) {
             return 0;
         }
-        $text = '';
-        foreach ($context as $message) {
-            if (is_string($message['content'] ?? null)) {
-                $text .= "\n".$message['content'];
-            }
-        }
+        $text = self::text($context);
         $dates = array_fill_keys(self::dates($text), true);
         $alnum = self::alnum($text);
 
