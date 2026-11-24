@@ -34,9 +34,10 @@ class MidaEventEntryController extends Controller
             Auth::guard('web')->logout();
             $request->session()->invalidate();
         }
-        // «Lembrar-me»: a sessão não caduca a meio do jantar; fora da janela a
-        // conta é terminada na mesma (RestrictMidaEventAccount).
-        Auth::guard('web')->login($user, true);
+        // Sem «lembrar-me» (t43): um cookie de longa duração sobreviveria à conta
+        // sair da lista. A sessão só caduca por inatividade (SESSION_LIFETIME) e o
+        // palco fala com o servidor a toda a hora; se caducar, a mesma ligação volta.
+        Auth::guard('web')->login($user);
         $request->session()->regenerate();
 
         return redirect()->route('mida.event.show');
