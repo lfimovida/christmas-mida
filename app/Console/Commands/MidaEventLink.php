@@ -43,7 +43,9 @@ class MidaEventLink extends Command
             ! filter_var(config('services.mida.event_mode_enabled', false), FILTER_VALIDATE_BOOL) ? 'MIDA_EVENT_MODE_ENABLED não está ligada.' : null,
             $until === null ? 'Falta MIDA_EVENT_UNTIL (a ligação tem de caducar).' : null,
             $until !== null && $until->isPast() ? 'MIDA_EVENT_UNTIL já passou.' : null,
-            MidaEventMode::entryAccount() === null ? 'A conta de MIDA_EVENT_ACCOUNTS não existe.' : null,
+            ($account = MidaEventMode::entryAccount()) === null ? 'A conta de MIDA_EVENT_ACCOUNTS não existe.' : null,
+            $account !== null && ! MidaEventMode::isSafeEntryAccount($account)
+                ? 'A primeira conta de MIDA_EVENT_ACCOUNTS não é uma conta de evento (tem de ser só Consultant, sem equipa): a ligação não abre contas de pessoas.' : null,
         ]);
         if ($problems !== []) {
             foreach ($problems as $problem) {

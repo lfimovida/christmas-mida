@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Auth;
  * A ligação vem de `php artisan mida:event-link`: assinada (middleware
  * signed:relative), caduca no fim da janela (MIDA_EVENT_UNTIL) e leva a chave
  * MidaEventMode::linkKey(). Só abre a conta do evento (a primeira de
- * MIDA_EVENT_ACCOUNTS), e só com o modo ligado e dentro da janela. Serve mais
+ * MIDA_EVENT_ACCOUNTS), só se for uma conta de evento (Consultant e nada
+ * mais, sem equipa: isSafeEntryAccount), e só com o modo ligado e dentro da janela. Serve mais
  * do que uma vez, de propósito: se o portátil reiniciar a meio do jantar, a
  * mesma ligação volta a entrar. A conta continua confinada à página do evento
  * (RestrictMidaEventAccount) e fecha-se sozinha no fim da janela.
@@ -26,7 +27,7 @@ class MidaEventEntryController extends Controller
     {
         $user = MidaEventMode::enabled() ? MidaEventMode::entryAccount() : null;
         if ($user === null || ! hash_equals(MidaEventMode::linkKey(), (string) $request->query('k', ''))
-            || $user->hasRole('Inactive')) {
+            || ! MidaEventMode::isSafeEntryAccount($user)) {
             abort(404);
         }
         if (Auth::check() && (int) Auth::id() !== (int) $user->id) {

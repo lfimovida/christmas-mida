@@ -190,4 +190,34 @@ class MidaEventAutonomyTest extends TestCase
         $this->assertSame(1, User::where('email', self::EVENT_EMAIL)->count());
         $this->assertSame($hash, $event->fresh()->getAuthPassword(), 'an existing account is left alone');
     }
+
+    public function test_the_link_never_opens_a_real_persons_account_listed_by_mistake(): void
+    {
+        $this->at('2026-11-27 14:00');
+        $ceo = $this->account('CEO');                       // a real CEO put first in the list by mistake
+        $this->assertSame(1, Artisan::call('mida:event-link'));
+        $this->assertStringContainsString('não é uma conta de evento', Artisan::output());
+        $key = MidaEventMode::linkKey();
+        $url = URL::temporarySignedRoute('mida.event.enter', MidaEventMode::until(), ['k' => $key], false);
+        $this->get($url)->assertNotFound();
+        $this->assertGuest();
+
+        // Consultant plus another role: refused
+        $ceo->syncRoles(['Consultant', 'CEO']);
+        $this->get($url)->assertNotFound();
+        // Consultant with someone under them (a real consultant with a team): refused
+        $ceo->syncRoles(['Consultant']);
+        User::factory()->create(['supervisor_id' => $ceo->id]);
+        $this->get($url)->assertNotFound();
+        $this->assertSame(1, Artisan::call('mida:event-link'));
+        $this->assertGuest();
+
+        // the inactive case stays refused (Inactive is a second role)
+        $ceo->subordinates()->update(['supervisor_id' => null]);
+        $ceo->assignRole('Inactive');
+        $this->get($url)->assertNotFound();
+        $ceo->removeRole('Inactive');
+        $this->get($url)->assertRedirect(route('mida.event.show'));   // a proper event account opens
+        $this->assertAuthenticatedAs($ceo);
+    }
 }
