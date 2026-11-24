@@ -9,6 +9,8 @@
 export const DATA_CHANNEL = "oai-events";
 
 /** Our own endpoints: the ephemeral session and the server-side tool runner. */
+// LF-101160: longest wait for the Speech recogniser to be listening before the realtime voice connects.
+export const TRANSCRIBER_READY_MAX_MS = 2500;
 export const SESSION_URL = "/web-api/mida/realtime/session";
 export const TOOL_URL = "/web-api/mida/realtime/tool";
 /** Usage of each response.done (recorded server-side as client-reported). */

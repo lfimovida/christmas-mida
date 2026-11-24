@@ -783,7 +783,7 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
      * @param {{ onPhrase: (text: string) => void, onError?: (failure: { code: string, message: string }) => void }} handlers
      * @returns {Promise<() => void>}
      */
-    const transcribe = useCallback(async (stream, { onPhrase, onError } = {}) => {
+    const transcribe = useCallback(async (stream, { onPhrase, onError, onStop } = {}) => {
         const { sdk, cfg } = await makeConfig();
         const recognizer = new sdk.SpeechRecognizer(cfg, sdk.AudioConfig.fromStreamInput(stream));
         let stopped = false;
@@ -816,7 +816,17 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
                 /* já fechado */
             }
         };
-        recognizer.startContinuousRecognitionAsync(undefined, (err) => fail("speech_start_failed", err));
+        // t43 LOW-2 on #1684: the stop is handed over BEFORE waiting for the start, so a
+        // start callback that never fires (stalled websocket) still leaves a way to stop it.
+        onStop?.(stop);
+        // LF-101160: resolves once the recogniser is really listening (or failed), so the
+        // realtime session can wait for it before the person is heard.
+        await new Promise((resolve) => {
+            recognizer.startContinuousRecognitionAsync(resolve, (err) => {
+                fail("speech_start_failed", err);
+                resolve();
+            });
+        });
         return stop;
     }, [makeConfig, getToken]);
 

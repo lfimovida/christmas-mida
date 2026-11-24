@@ -15,6 +15,7 @@ import {
     rmsFromTimeDomain,
     SESSION_REQUEST_TIMEOUT_MS,
     SESSION_URL,
+    TRANSCRIBER_READY_MAX_MS,
     timeoutMs,
     TOOL_URL,
     REPORT_URL,
@@ -88,6 +89,10 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
     const sessionRef = useRef(null);
     // A start that is overtaken (stop, unmount, a second start) gives up when it resumes.
     const generationRef = useRef(0);
+    // LF-101160: a start in flight (session POST, microphone, WebRTC). sessionRef is set only
+    // after the microphone, so it alone let a second tap mint a second session (DEV: a 503 4 s
+    // after a good one).
+    const startingRef = useRef(null);
     const speakingRef = useRef(false);
     // Assistant transcript per response, accumulated from the deltas.
     const transcriptsRef = useRef(new Map());
@@ -142,7 +147,11 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         if (speakingRef.current) setSpeakingBoth(false);
     }, []);
 
-    const stopListening = useCallback(() => closeSession(), [closeSession]);
+    // An explicit stop also ends a start in flight (it goes stale), so the next tap starts again.
+    const stopListening = useCallback(() => {
+        startingRef.current = null;
+        closeSession();
+    }, [closeSession]);
 
     /** Barge-in or an explicit stop: she stops talking, the session stays open. */
     const cancelSpeech = useCallback(() => {
@@ -222,8 +231,7 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         session.turn.callFinished(callId, output);
     };
 
-    const startListening = useCallback(async () => {
-        if (sessionRef.current) return;
+    const startSession = useCallback(async () => {
         const generation = ++generationRef.current;
         const stale = () => generation !== generationRef.current;
         setError(null);
@@ -273,6 +281,9 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
             if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") {
                 throw new Error("Este browser não suporta voz em tempo real.");
             }
+            // LF-101160: the Speech token and SDK load while the session is minted, so the
+            // recogniser is not still fetching them when the person starts talking.
+            if (speakerRef.current?.transcribe) speakerRef.current?.prewarm?.();
             try {
                 ({ data } = await window.axios.post(apiUrl(SESSION_URL), null, { timeout: SESSION_REQUEST_TIMEOUT_MS }));
             } catch (e) {
@@ -325,12 +336,19 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                     session.transcription = false;
                     reportTranscriptionFailure(failure);
                 };
-                speakerRef.current.transcribe(mic, { onPhrase: (text) => session.matcher?.phrase(text), onError: onTranscriberError })
-                    .then((stop) => {
-                        if (sessionRef.current === session) session.stopTranscriber = stop;
-                        else stop();
-                    })
+                const keepStop = (stop) => {
+                    if (sessionRef.current === session) session.stopTranscriber = stop;
+                    else stop();
+                };
+                const transcriberReady = speakerRef.current.transcribe(mic, { onPhrase: (text) => session.matcher?.phrase(text), onError: onTranscriberError, onStop: keepStop })
+                    .then(keepStop)
                     .catch((e) => onTranscriberError({ code: "speech_unavailable", message: e?.response?.status ? `HTTP ${e.response.status}` : String(e?.message ?? e) }));
+                // LF-101160 (DEV: «Quantas notificações tenho por ler?» saved as «Notas
+                // notificações têm que perder.»): the recogniser connected only after the
+                // person had started talking, so the first words were lost. The voice
+                // connects once it is listening, never later than TRANSCRIBER_READY_MAX_MS.
+                await Promise.race([transcriberReady, new Promise((resolve) => setTimeout(resolve, TRANSCRIBER_READY_MAX_MS))]);
+                if (stale()) return;
             }
 
             const pc = new RTCPeerConnection();
@@ -472,6 +490,18 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [closeSession, cancelSpeech]);
+
+    const startListening = useCallback(async () => {
+        if (sessionRef.current || startingRef.current) return;
+        // t43 LOW-1 on #1684: a token per start, so a stale start's finally never clears a newer one's flag.
+        const token = {};
+        startingRef.current = token;
+        try {
+            await startSession();
+        } finally {
+            if (startingRef.current === token) startingRef.current = false;
+        }
+    }, [startSession]);
 
     const toggleListening = useCallback(() => {
         const session = sessionRef.current;
