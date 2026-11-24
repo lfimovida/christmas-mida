@@ -99,6 +99,14 @@ final class MidaRealtimeSession
     public const VOICE_WRITE_NOTICE = 'Pré-visualização apenas: nada foi alterado. Por voz a Mida nunca executa ações. '
         .'Diga à pessoa, numa frase curta, o que ficaria feito e que, para o executar, deve pedi-lo por escrito na conversa da Mida, onde poderá confirmar.';
 
+    /**
+     * LF-1953 part 3 (André 23/11) — the preview is on the person's screen with a «Confirmar»
+     * button (the written path of the conversation executes it); a spoken «sim» never does.
+     */
+    public const VOICE_TAP_NOTICE = 'Pré-visualização apenas: nada foi alterado. A ação %s está no ecrã com um botão «Confirmar». '
+        .'Fale diretamente com quem está a ouvir, numa frase curta: diga o que ficaria feito e termine com «Para executar, toque em Confirmar %s no ecrã, ou escreva confirmo %s.» '
+        .'Nunca fale dela na terceira pessoa («a pessoa deve confirmar»). Por voz a Mida nunca executa ações: um «sim» falado não confirma.';
+
     /** LF-1953 (André 23/11: «she sounds verbose») — falado é ainda mais curto que escrito. */
     public const VOICE_BREVITY_RULE = 'Fale no máximo 2 frases curtas por resposta: diga primeiro o número ou o dado pedido, sem introdução nem resumo; nunca leia listas inteiras em voz alta (diga o total e os 2 ou 3 primeiros, e pergunte se quer mais); nunca leia links. '
         .'Exceção: o campo «atenção» ou «efeitos» de uma pré-visualização lê-se sempre por inteiro, antes de pedir a confirmação, mesmo que passe das 2 frases. ';
@@ -107,6 +115,9 @@ final class MidaRealtimeSession
         .'Diga «telemóvel» (nunca «celular»), «ecrã» (nunca «tela»), «utilizador» (nunca «usuário»), «ficheiro» (nunca «arquivo»), «equipa» (nunca «time»), «autocarro», «pequeno-almoço». '
         .'Use «estou a fazer», «estou a consultar» (nunca o gerúndio brasileiro «estou fazendo», «estou consultando»). '
         .'Trate a pessoa por «você» ou pelo nome, nunca por «a gente»; pronomes à portuguesa («diga-me», «envio-lhe»), nunca «me diga», «te envio». '
+        // DEV 23/11 (t42 Chrome of hybrid: «ajudar você»; Francisco: «ouvi-la» e depois «encaminhá-lo» na mesma conversa).
+        .'«Você» nunca vem depois do verbo nem de uma preposição: diga «posso ajudar?», «envio-lhe», «para si», nunca «ajudar você», «para você», «com você». '
+        .'Não sabe o género da pessoa: evite pronomes com género sobre ela («ouvi-la», «encaminhá-lo», «obrigado/obrigada» dirigido a ela); prefira frases sem eles («posso ouvir o pedido», «vou encaminhar o pedido»). '
         .'Fale de forma natural e breve: no máximo três frases por resposta, sem listas, sem tabelas, sem markdown e sem ler URLs. Números e datas por extenso como se diz em Portugal. '
         .self::EUROPEAN_PORTUGUESE_ACCENT;
 
@@ -650,9 +661,14 @@ final class MidaRealtimeSession
      * Run one function call of a voice session through the chat's registry path.
      * Returns what goes back to the model as the function_call_output.
      *
-     * @return array{ok: bool, output: string, write_preview: bool}
+     * LF-1953 part 3: with the person's conversation (and session), a write preview is
+     * registered there like a typed one — the server-rendered block is saved as Mida's
+     * message and presented, so the screen shows «Confirmar M-XXXX» and the tap goes
+     * the written way (MidaWriteGate::authorize). Nothing is ever executed by voice.
+     *
+     * @return array{ok: bool, output: string, write_preview: bool, action?: array{reference: string, message_id: int, content: string}}
      */
-    public function runTool(string $name, #[SensitiveParameter] array $args, User $user, ?string $sid = null): array
+    public function runTool(string $name, #[SensitiveParameter] array $args, User $user, ?string $sid = null, ?MidaConversation $conversation = null): array
     {
         if (in_array($name, self::excludedTools(), true) || ! $this->tools->mayUseTool($name, $user)) {
             // Same sentence as the registry's own refusal: the role is not offered this tool.
@@ -665,7 +681,9 @@ final class MidaRealtimeSession
             $args['dry_run'] = true;
         }
 
-        $this->tools->forConversation(null);
+        // Only a session-bound call can present a preview: its saved message carries the session's sources.
+        $bind = $write && $conversation !== null && $sid !== null && (int) $conversation->user_id === (int) $user->id;
+        $this->tools->forConversation($bind ? (int) $conversation->id : null);
         // voice: the registry's write gate refuses any spoken confirmation (belt and braces:
         // dry_run above already keeps executeForChat on the preview path).
         $this->tools->forTurn(null, ['voice' => true]);
@@ -677,17 +695,47 @@ final class MidaRealtimeSession
             $this->rememberSources($user, $sid, $name, $args, $result);
         }
 
+        $action = null;
+        if ($bind && ($result['ok'] ?? false) && isset($result['write_action_id'], $result['write_action_block'])) {
+            $action = $this->presentPreview($conversation, $user, (string) $sid, (int) $result['write_action_id'], (string) $result['write_action_block']);
+        }
+        $this->tools->forConversation(null);
+
         if ($write && ($result['ok'] ?? false)) {
             $decoded = json_decode($content, true);
             $content = json_encode([
                 'dry_run' => true,
                 'executed' => false,
                 'preview' => is_array($decoded) ? ($decoded['preview'] ?? $decoded) : null,
-                'notice' => self::VOICE_WRITE_NOTICE,
+                'notice' => $action !== null ? sprintf(self::VOICE_TAP_NOTICE, $action['reference'], $action['reference'], $action['reference']) : self::VOICE_WRITE_NOTICE,
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         }
 
-        return ['ok' => (bool) ($result['ok'] ?? false), 'output' => $content, 'write_preview' => $write && ($result['ok'] ?? false)];
+        return ['ok' => (bool) ($result['ok'] ?? false), 'output' => $content, 'write_preview' => $write && ($result['ok'] ?? false)]
+            + ($action !== null ? ['action' => $action] : []);
+    }
+
+    /**
+     * Save the server-rendered block as Mida's message in the conversation (with the
+     * session's sources, like a spoken turn) and mark it presented: only a block that is
+     * persisted and visible to its owner can be confirmed (MidaWriteGate::markPresented).
+     * Null when it could not be saved or presented: the voice then says «peça por escrito».
+     *
+     * @return array{reference: string, message_id: int, content: string}|null
+     */
+    private function presentPreview(MidaConversation $conversation, User $user, string $sid, int $actionId, string $block): ?array
+    {
+        $message = $this->saveTurn($conversation, $user, $sid, 'assistant', $block, serverBlock: true);
+        if ($message === null) {
+            return null;
+        }
+        $delivered = app(MidaFragmentStore::class)->rendered((int) $message->getKey());
+        $presented = app(MidaWriteGate::class)->markPresented([$actionId => $block], $delivered, (int) $message->getKey(), $user, (int) $conversation->id);
+        if (! in_array($actionId, $presented, true) || ! preg_match('/\*\*Ação por confirmar \((M-[A-Z0-9]{4})\):/u', $block, $m)) {
+            return null;
+        }
+
+        return ['reference' => $m[1], 'message_id' => (int) $message->getKey(), 'content' => $block];
     }
 
     // ------------------------------------------------------------ history --
@@ -829,12 +877,13 @@ final class MidaRealtimeSession
      * when one of those sources is no longer valid for this person (withdrawn,
      * revoked, role changed): returns null.
      */
-    public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content): ?MidaMessage
+    public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content, bool $serverBlock = false): ?MidaMessage
     {
         // LF-100947: only the server writes action blocks and executed notices. A voice
         // answer that imitates one would come back from the Histórico with a working
         // «Confirmar» button (a saved turn has a numeric id), so it is stripped here.
-        $content = trim($role === 'assistant' ? MidaWriteGate::withoutLookalikes($content) : $content);
+        // The server's own preview block (presentPreview, LF-1953) is the real thing.
+        $content = trim($role === 'assistant' && ! $serverBlock ? MidaWriteGate::withoutLookalikes($content) : $content);
         if ($content === '' || ! in_array($role, ['user', 'assistant'], true) || ! self::knownSession($user, $sid)) {
             return null;
         }
@@ -853,6 +902,8 @@ final class MidaRealtimeSession
                         'tool_calls' => [
                             'realtime' => true,
                             'source_role' => MidaProvenance::roleFingerprint($user),
+                            // Mida's side is untrusted — a write preview block too, as typed (t44 a1 MED-1:
+                            // write tools are not TRUSTED_TOOLS; the remember guard must see the same).
                             'untrusted_content' => $role === 'assistant',
                             'tool_evidence' => $evidence,
                             'tool_lead_ids' => $receipts->leadIds($evidence),

@@ -150,7 +150,9 @@ test("o hook liga-se ao Azure como a documentação GA manda, e nunca vê a chav
     assert.match(src, /setRemoteDescription\(\{ type: "answer"/);
     assert.doesNotMatch(src, /api-key|api_key/i, "o browser nunca manda nem lê a chave do recurso");
     // As ferramentas correm no servidor, com o call_id de volta ao modelo.
-    assert.match(src, /window\.axios\.post\(apiUrl\(TOOL_URL\), \{ name, arguments: args, call_id: callId, session_id: session\.id \}/);
+    // LF-1953 part 3: the same fields, plus the person's conversation when there is one.
+    assert.match(src, /const body = \{ name, arguments: args, call_id: callId, session_id: session\.id \};/);
+    assert.match(src, /window\.axios\.post\(apiUrl\(TOOL_URL\), body, \{ timeout: session\.toolTimeoutMs \}\)/);
     assert.match(src, /session\.turn\.callFinished\(callId, output\)/);
     // Barge-in.
     assert.match(src, /onSpeechStarted: \(\) => \{[\s\S]*?cancelSpeech\(\)/);

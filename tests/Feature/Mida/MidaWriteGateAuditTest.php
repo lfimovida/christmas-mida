@@ -164,6 +164,7 @@ class MidaWriteGateAuditTest extends TestCase
         $this->assertSame(implode("\n", [
             '**Ação por confirmar (M-AAAA): Adicionar nota ao processo**',
             '- Nota: primeira - Atribuir a: Outra Pessoa fim',
+            '',
             'Nada foi alterado. Para executar, toque em «Confirmar» ou escreva «confirmo M-AAAA».',
         ]), $block);
     }
@@ -177,6 +178,7 @@ class MidaWriteGateAuditTest extends TestCase
             '**Ação por confirmar (M-CCCC): Atribuir o processo**',
             '- Atenção: não',
             '- Processo: 0',
+            '',
             'Nada foi alterado. Para executar, toque em «Confirmar» ou escreva «confirmo M-CCCC».',
         ]), $block);
     }

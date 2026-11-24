@@ -5,6 +5,7 @@ namespace Tests\Feature\Mida;
 use App\Models\User;
 use App\Notifications\AcademyContractReadyNotification;
 use App\Services\Mida\MidaRealtimeSession;
+use App\Services\Mida\MidaWriteGate;
 use App\Support\VisualDesignerAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
@@ -328,6 +329,198 @@ class MidaRealtimeVoiceTest extends TestCase
         $this->assertSame(3, $user->unreadNotifications()->count(), 'nothing changed');
         // No pending action either: a voice preview can never be confirmed later.
         $this->assertSame(0, DB::table('mida_write_actions')->where('user_id', $user->id)->count());
+    }
+
+    /** LF-1953 part 3: a voice preview inside the person's conversation. @return array{0: User, 1: \App\Models\MidaConversation, 2: array<string, mixed>} */
+    private function voicePreviewInConversation(): array
+    {
+        $user = $this->staff('FinancialDirector', 'rt-tap@synthetic.test');
+        $this->notify($user, 3);
+        $conversation = \App\Models\MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $sid = MidaRealtimeSession::markSession($user);
+        // The spoken ask, saved by the widget's turn saver as the person's turn (LF-101111).
+        $this->actingAs($user)->postJson('/web-api/mida/conversations/'.$conversation->id.'/realtime-turns', [
+            'role' => 'user', 'content' => 'Marca todas as minhas notificações como lidas.', 'session_id' => $sid,
+        ])->assertOk()->assertJsonPath('saved', true);
+        $res = $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
+            'name' => 'mark_notification_read',
+            'arguments' => json_encode(['all' => true, 'dry_run' => false]),
+            'session_id' => $sid,
+            'call_id' => 'call_tap',
+            'conversation_id' => $conversation->id,
+        ])->assertOk()->assertJsonPath('ok', true)->assertJsonPath('write_preview', true);
+
+        return [$user, $conversation, $res->json()];
+    }
+
+    public function test_a_voice_preview_in_the_persons_conversation_is_shown_with_confirmar_and_executes_nothing(): void
+    {
+        [$user, $conversation, $json] = $this->voicePreviewInConversation();
+
+        $reference = $json['action']['reference'];
+        $this->assertMatchesRegularExpression('/^M-[A-Z0-9]{4}$/', $reference);
+        // The block is the server's, saved as Mida's message in that conversation and presented.
+        $message = \App\Models\MidaMessage::findOrFail($json['action']['message_id']);
+        $this->assertSame((int) $conversation->id, (int) $message->conversation_id);
+        $this->assertSame('assistant', $message->role);
+        $this->assertStringContainsString('**Ação por confirmar ('.$reference.'):', $message->content);
+        $this->assertSame($message->content, $json['action']['content']);
+        // t44 a1 MED-1: untrusted like the typed answer carrying the same block (the remember guard).
+        $this->assertTrue($message->tool_calls['untrusted_content'] ?? null);
+        $row = DB::table('mida_write_actions')->where('user_id', $user->id)->sole();
+        $this->assertSame($reference, $row->reference);
+        $this->assertNotNull($row->presented_at);
+        $this->assertNull($row->consumed_at);
+        // The model is told to point at the button, never that «sim» works.
+        $output = json_decode($json['output'], true);
+        $this->assertFalse($output['executed']);
+        // t44 a1 LOW-2: the very block the gate renders and hashes for the typed path, byte for byte.
+        $this->assertSame(MidaWriteGate::block('mark_notification_read', $reference, $output['preview']), $message->content);
+        $this->assertSame(MidaWriteGate::keyed(hash('sha256', $message->content)), $row->block_hash);
+        $this->assertSame(sprintf(MidaRealtimeSession::VOICE_TAP_NOTICE, $reference, $reference, $reference), $output['notice']);
+        $this->assertSame(3, $user->unreadNotifications()->count(), 'voice without the tap writes nothing');
+    }
+
+    public function test_the_tap_confirms_the_written_way_once_and_a_spoken_confirmation_never_does(): void
+    {
+        [$user, $conversation, $json] = $this->voicePreviewInConversation();
+        $reference = $json['action']['reference'];
+        $write = ['all' => true, 'dry_run' => false];
+        $provider = new \Tests\Fixtures\MidaFakeProvider;
+        $this->app->instance(\App\Services\Mida\Contracts\MidaProvider::class, $provider);
+        $provider->willCallTool('mark_notification_read', $write, 'call_spoken')->willAnswer('SPOKEN')
+            ->willCallTool('mark_notification_read', $write, 'call_tap')->willAnswer('DONE')
+            ->willCallTool('mark_notification_read', $write, 'call_again')->willAnswer('AGAIN');
+        $chat = app(\App\Services\Mida\MidaChatService::class);
+        $this->actingAs($user);
+
+        // A confirmation that arrives as speech (the widget's voice mark) never executes.
+        $chat->send($conversation->fresh(), $user, 'confirmo '.$reference, ['voice' => true]);
+        $this->assertSame(3, $user->fresh()->unreadNotifications()->count(), 'spoken: nothing written');
+
+        // The tap sends «confirmo M-XXXX» as a written turn of the same conversation: it runs, once.
+        $chat->send($conversation->fresh(), $user, 'confirmo '.$reference);
+        $this->assertSame(0, $user->fresh()->unreadNotifications()->count(), 'the tap executes');
+
+        $this->notify($user, 2);
+        $chat->send($conversation->fresh(), $user, 'confirmo '.$reference);
+        $this->assertSame(2, $user->fresh()->unreadNotifications()->count(), 'a used confirmation runs nothing');
+    }
+
+    /**
+     * Francisco's fran-int run (M-964J): a voice preview of ONE notification, then «confirmo M-XXXX»
+     * typed. The block holds no notification id, so the model could not rebuild the call («Não
+     * tenho aqui o detalhe da ação pendente»). The turn now carries the exact call to make.
+     */
+    public function test_a_typed_confirmation_of_a_one_notification_voice_preview_gets_the_exact_call(): void
+    {
+        $user = $this->staff('FinancialDirector', 'rt-typed@synthetic.test');
+        $id = (string) Str::uuid();
+        DB::table('notifications')->insert(['id' => $id, 'type' => \App\Notifications\ProcessNoteAddedNotification::class,
+            'notifiable_type' => $user->getMorphClass(), 'notifiable_id' => $user->id,
+            'data' => json_encode(['title' => 'Nova nota no processo de financiamento #12']), 'read_at' => null,
+            'created_at' => '2026-11-20 10:01:38', 'updated_at' => now()]);
+        $conversation = \App\Models\MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $sid = MidaRealtimeSession::markSession($user);
+        $json = $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
+            'name' => 'mark_notification_read', 'arguments' => json_encode(['notification_id' => $id]),
+            'session_id' => $sid, 'call_id' => 'call_one', 'conversation_id' => $conversation->id,
+        ])->assertOk()->assertJsonPath('write_preview', true)->json();
+        $reference = $json['action']['reference'];
+        // LOWs: the bell's title and a pt-PT date, never the class name or a raw timestamp.
+        $this->assertStringContainsString('Nova nota no processo de financiamento #12', $json['action']['content']);
+        $this->assertStringContainsString('20/11/2026', $json['action']['content']);
+        $this->assertStringNotContainsString('ProcessNoteAddedNotification', $json['action']['content']);
+        $this->assertStringContainsString("\n\nNada foi alterado.", $json['action']['content']);
+
+        $provider = new \Tests\Fixtures\MidaFakeProvider;
+        $this->app->instance(\App\Services\Mida\Contracts\MidaProvider::class, $provider);
+        $provider->willCallTool('mark_notification_read', ['notification_id' => $id, 'dry_run' => false], 'call_typed')->willAnswer('FEITO');
+        app(\App\Services\Mida\MidaChatService::class)->send($conversation->fresh(), $user, 'confirmo '.$reference);
+
+        $hint = collect($provider->messagesWithRole('system', 0))->pluck('content')->first(fn ($c) => str_contains((string) $c, 'confirmou a ação '.$reference));
+        $this->assertNotNull($hint, 'the model is told which call the confirmed preview was issued for');
+        $this->assertStringContainsString('mark_notification_read', $hint);
+        $this->assertStringContainsString($id, $hint);
+        $this->assertNotNull(DB::table('notifications')->where('id', $id)->value('read_at'), 'the typed confirmation executes');
+    }
+
+    public function test_no_call_hint_for_speech_another_reference_or_a_cancelled_preview(): void
+    {
+        [$user, $conversation, $json] = $this->voicePreviewInConversation();
+        $reference = $json['action']['reference'];
+        $provider = new \Tests\Fixtures\MidaFakeProvider;
+        $this->app->instance(\App\Services\Mida\Contracts\MidaProvider::class, $provider);
+        $provider->alwaysAnswers('X');
+        $chat = app(\App\Services\Mida\MidaChatService::class);
+        $this->actingAs($user);
+        $hinted = fn (int $turn) => collect($provider->messagesWithRole('system', $turn))->contains(fn ($m) => str_contains((string) ($m['content'] ?? $m), 'confirmou a ação'));
+
+        $chat->send($conversation->fresh(), $user, 'confirmo '.$reference, ['voice' => true]);
+        $this->assertFalse($hinted(0), 'speech never gets it');
+        $chat->send($conversation->fresh(), $user, 'confirmo M-ZZZZ');
+        $this->assertFalse($hinted(1), 'not a pending reference');
+        $chat->send($conversation->fresh(), $user, 'afinal não, deixa estar');   // cancels the pending action
+        $chat->send($conversation->fresh(), $user, 'confirmo '.$reference);
+        $this->assertFalse($hinted($provider->turns() - 1), 'a cancelled preview gives nothing');
+    }
+
+    /** t43 a2 LOW on #1663: each condition of confirmationHint() is held by a test. */
+    public function test_the_call_hint_needs_a_presented_unexpired_action_of_this_conversation(): void
+    {
+        [$user, $conversation, $json] = $this->voicePreviewInConversation();
+        $gate = app(\App\Services\Mida\MidaWriteGate::class);
+        $text = 'confirmo '.$json['action']['reference'];
+        $row = fn () => DB::table('mida_write_actions')->where('reference', $json['action']['reference']);
+        $this->assertNotNull($gate->confirmationHint($text, $user, (int) $conversation->id), 'control');
+
+        $presented = $row()->value('presented_at');
+        $row()->update(['presented_at' => null]);
+        $this->assertNull($gate->confirmationHint($text, $user, (int) $conversation->id), 'not presented');
+        $row()->update(['presented_at' => $presented]);
+
+        $other = \App\Models\MidaConversation::create(['user_id' => $user->id, 'title' => 'Outra']);
+        $this->assertNull($gate->confirmationHint($text, $user, (int) $other->id), 'another conversation');
+
+        $row()->update(['expires_at' => now()->subMinute()]);
+        $this->assertNull($gate->confirmationHint($text, $user, (int) $conversation->id), 'expired');
+    }
+
+    /** t43 a2 LOW on #1663: pruning an orphan action forgets its kept call. */
+    public function test_pruning_an_orphan_forgets_its_kept_call(): void
+    {
+        [, $conversation, $json] = $this->voicePreviewInConversation();
+        $id = (int) DB::table('mida_write_actions')->where('reference', $json['action']['reference'])->value('id');
+        $this->assertNotNull(\Illuminate\Support\Facades\Cache::get('mida.write_action.args.'.$id));
+        DB::table('mida_conversations')->where('id', $conversation->id)->delete();   // MyISAM-style: no cascade
+        app(\App\Services\Mida\MidaWriteGate::class)->prune();
+
+        $this->assertSame(0, DB::table('mida_write_actions')->where('id', $id)->count());
+        $this->assertNull(\Illuminate\Support\Facades\Cache::get('mida.write_action.args.'.$id));
+    }
+
+    public function test_a_voice_tool_call_into_someone_elses_conversation_is_refused_and_registers_nothing(): void
+    {
+        $user = $this->staff('FinancialDirector', 'rt-tap-a@synthetic.test');
+        $other = $this->staff('FinancialDirector', 'rt-tap-b@synthetic.test');
+        $this->notify($user, 2);
+        $theirs = \App\Models\MidaConversation::create(['user_id' => $other->id, 'title' => 'Nova conversa']);
+
+        $this->actingAs($user)->postJson('/web-api/mida/realtime/tool', [
+            'name' => 'mark_notification_read', 'arguments' => json_encode(['all' => true]),
+            'session_id' => MidaRealtimeSession::markSession($user), 'call_id' => 'call_x', 'conversation_id' => $theirs->id,
+        ])->assertForbidden();
+        $this->assertSame(0, DB::table('mida_write_actions')->count());
+        $this->assertSame(0, \App\Models\MidaMessage::where('conversation_id', $theirs->id)->count());
+        $this->assertSame(2, $user->unreadNotifications()->count());
+    }
+
+    /** DEV 23/11: «ajudar você» (pt-BR) and «ouvi-la» / «encaminhá-lo» in one conversation. */
+    public function test_the_pt_pt_rule_bans_the_brazilian_object_voce_and_gendered_pronouns_about_the_person(): void
+    {
+        $rule = MidaRealtimeSession::EUROPEAN_PORTUGUESE_RULE;
+        $this->assertStringContainsString('nunca «ajudar você», «para você»', $rule);
+        $this->assertStringContainsString('evite pronomes com género sobre ela («ouvi-la», «encaminhá-lo»', $rule);
     }
 
     public function test_a_tool_call_needs_a_session_this_person_minted(): void

@@ -458,6 +458,10 @@ class MidaChatService
         $memoryVersions = [];
         $toolEvidence = [];
         $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $historyCarried, $emailMode, $toolEvidence);
+        // LF-1953: «confirmo M-XXXX» typed or tapped for a shown preview (a voice one included).
+        if (! $emailMode && empty($client['voice']) && ($hint = app(MidaWriteGate::class)->confirmationHint($userText, $user, (int) $conversation->id)) !== null) {
+            $messages[] = ['role' => 'system', 'content' => $hint];
+        }
         $sources = [];
         $memoryNotices = [];
         $emailFailed = false;

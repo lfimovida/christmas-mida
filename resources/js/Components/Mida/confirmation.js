@@ -28,3 +28,18 @@ export function lastShownAnswerId(messages) {
     }
     return null;
 }
+
+/**
+ * LF-1953 part 3 — an answer's «Confirmar» buttons stay while nobody has spoken or
+ * typed since: by voice Mida's spoken reply lands AFTER the preview block, so «the
+ * last bubble» would hide them at once. A new turn of the person hides them (the
+ * server still checks the reference, its expiry and that the block is visible).
+ */
+export function confirmableAt(messages, index) {
+    const m = messages?.[index];
+    if (!m || m.role !== "assistant") return false;
+    for (let i = index + 1; i < messages.length; i++) {
+        if (messages[i].role !== "assistant") return false;
+    }
+    return true;
+}

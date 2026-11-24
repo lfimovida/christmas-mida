@@ -8,7 +8,7 @@ import { MIDA_OPEN_EVENT } from "./openEvent.js";
 import { runBrowserTask, browserTaskSummary, sendToExtension } from "./browserTask.js";
 import BrowserOpenConfirm from "./BrowserOpenConfirm.jsx";
 import { getLivePage } from "@/lib/livePageProps";
-import { confirmableReferences, lastShownAnswerId } from "./confirmation.js";
+import { confirmableAt, confirmableReferences, lastShownAnswerId } from "./confirmation.js";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress, FaHistory, FaPen, FaTrash } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
@@ -312,7 +312,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         return [m[0], buffer.slice(m[0].length)];
     };
 
-    const send = useCallback(async (dictated) => {
+    const send = useCallback(async (dictated, { tap = false } = {}) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
         if (!text || loading || historyBusy) {
             // Um ditado recusado aqui não pode marcar o próximo texto escrito
@@ -342,8 +342,10 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // mostrou, e nunca executa uma ação a partir de voz (MidaWriteGate).
         // A marca de voz é DESTE turno: lida e limpa aqui, para que um ditado
         // largado enquanto o turno carrega não mude a do turno em curso.
-        const turnVoice = lastInputVoiceRef.current;
-        lastInputVoiceRef.current = false;
+        // LF-1953 (t44 a1 LOW-3): a tap on «Confirmar» is never voice, even with a dictation
+        // still unsent in the box — and leaves that dictation's mark for when it is sent.
+        const turnVoice = tap ? false : lastInputVoiceRef.current;
+        if (!tap) lastInputVoiceRef.current = false;
         const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: turnVoice };
         // LF-1559 — a página em que a pessoa está (o servidor verifica o registo).
         // Com a flag desligada não sai nada da página (prop partilhado midaPlatformActions).
@@ -589,6 +591,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // LF-1919 option 1 (MIDA_VOICE_ENGINE=hybrid, MIDA_REALTIME_SPEECH=azure): the
         // chain's Azure pt-PT voice speaks the realtime model's text.
         speaker: speech ? azureVoice : null,
+        // LF-1953 part 3: a spoken write preview is saved in this conversation by the
+        // server; its block arrives here and is shown with «Confirmar M-XXXX».
+        conversationId: () => ensureConversationRef.current(),
+        onAction: ({ message_id: id, content }) => {
+            if (!Number.isInteger(id) || typeof content !== "string") return;
+            setMessages((m) => (m.some((x) => x.id === id) ? m : [...m, { id, role: "assistant", content }]));
+        },
         onRealtimeMessage: (message) => {
             const { id, role, content } = message;
             setMessages((m) => (m.some((x) => x.id === id)
@@ -1292,11 +1301,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                 <MidaMessage role={m.role} content={m.content} />
                                 {chatUploads && m.attachments?.length > 0 && <MidaMessageAttachments items={m.attachments} />}
                                 {/* Um toque confirma pela referência: é o caminho por voz e entre separadores. */}
-                                {i === messages.length - 1 && !loading && confirmableReferences(m).map((ref) => (
+                                {confirmableAt(messages, i) && !loading && confirmableReferences(m).map((ref) => (
                                     <div key={ref} className="flex justify-start">
                                         <button
                                             type="button"
-                                            onClick={() => send(`confirmo ${ref}`)}
+                                            onClick={() => send(`confirmo ${ref}`, { tap: true })}
                                             className="text-xs font-medium rounded-full border border-neutral-300 bg-white px-3 py-1 hover:bg-neutral-50"
                                         >
                                             Confirmar {ref}
