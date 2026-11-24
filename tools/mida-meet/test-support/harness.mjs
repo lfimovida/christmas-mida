@@ -35,6 +35,7 @@ Object.assign(process.env, {
     MIDA_MEET_ALLOW_HTTP: '1', // the fake platform listens on http://127.0.0.1
     MIDA_MEET_MAX_MEETINGS: '50',
     MIDA_MEET_AUTO_CAPTURE: '0', // suites drive «Pedir verificação» themselves; the automatic start has its own tests
+    MIDA_MEET_HOLDING_AFTER_MS: '0', // LF-101022: suites assert exact spoken lines; holding-line.test.mjs turns it on
 });
 for (const k of ['RECALL_API_KEY', 'MIDA_AZURE_API_KEY', 'MIDA_SPEECH_KEY', 'MIDA_MEET_LEGACY_ADMIN', 'MIDA_MEET_INVITES', 'RECALL_BASE']) delete process.env[k];
 

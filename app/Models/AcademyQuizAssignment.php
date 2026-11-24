@@ -78,14 +78,22 @@ class AcademyQuizAssignment extends Model
      */
     public function getTargetTrainees()
     {
+        // LF-1932 — explicit queries, with the user eager-loaded: the old lazy
+        // `$this->academyClass->enrollments` / `$e->trainee` tripped
+        // Model::preventLazyLoading() outside production, so assigning a test
+        // saved the row and then answered «Erro no servidor» without notifying.
         if ($this->trainee_id) {
-            return collect([$this->trainee]);
+            return AcademyTrainee::with('user')->whereKey($this->trainee_id)->get();
         }
-        
+
         if ($this->class_id) {
-            return $this->academyClass->enrollments->where('status', '!=', AcademyClassEnrollment::STATUS_DROPPED)->map(fn($e) => $e->trainee);
+            $traineeIds = AcademyClassEnrollment::where('class_id', $this->class_id)
+                ->where('status', '!=', AcademyClassEnrollment::STATUS_DROPPED)
+                ->pluck('trainee_id');
+
+            return AcademyTrainee::with('user')->whereIn('id', $traineeIds)->get();
         }
-        
+
         return collect();
     }
 }

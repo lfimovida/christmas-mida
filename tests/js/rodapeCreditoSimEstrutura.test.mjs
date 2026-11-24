@@ -40,7 +40,14 @@ test('o rodapé de crédito lê a entidade do config partilhado, sem texto à m�
 test('«falta/faltam» concorda com o número nas páginas do cliente', () => {
     const src = read('Pages/Public/DocumentsRequest.jsx');
     assert.doesNotMatch(src, /Ainda faltam[^\n]*missingSlots > 1/);
-    assert.strictEqual((src.match(/missingSlots === 1 \? 'falta' : 'faltam'/g) || []).length, 2);
+    // LF-1814: os textos passaram para o dicionário, com _one / _other escolhidos
+    // por `count` (core.js). A página passa o número; o dicionário concorda.
+    assert.strictEqual((src.match(/\{ count: missingSlots \}/g) || []).length, 2);
+    const dict = read('i18n/documentsRequest.js');
+    for (const k of ['submit.missing', 'confirm.title']) {
+        assert.match(dict, new RegExp(`"${k.replace('.', '\\.')}_one": "[^"]*\\bfalta\\b`));
+        assert.match(dict, new RegExp(`"${k.replace('.', '\\.')}_other": "[^"]*\\bfaltam\\b`));
+    }
     const staff = read('Components/ProcessManagement/PropertyDocsCard.jsx');
     assert.match(staff, /missing\.length === 1 \? 'falta' : 'faltam'/);
 });

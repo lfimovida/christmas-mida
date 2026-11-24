@@ -28,7 +28,7 @@ class MidaPromptInvariantsTest extends TestCase
     public function test_source_status_is_explained_without_conflating_disabled_with_missing_content(): void
     {
         $prompt = $this->promptFor('Consultant');
-        foreach (['disabled significa fonte desativada', 'no_corpus significa fonte ativa', 'no_matches significa pesquisa executada', 'unavailable significa fonte direta indisponível', 'failed significa erro', 'disabled_sources não foram consultadas'] as $rule) {
+        foreach (['disabled significa fonte desativada', 'no_corpus significa fonte ativa', 'no_matches significa pesquisa executada', 'unavailable significa fonte direta indisponível', 'failed significa erro', 'requested_norm_not_found significa', 'out_of_scope significa', 'disabled_sources não foram consultadas'] as $rule) {
             $this->assertStringContainsString($rule, $prompt);
         }
         // DEV 29/10: the codes are for the model, never for the user.
@@ -52,6 +52,25 @@ class MidaPromptInvariantsTest extends TestCase
         }
     }
 
+    /**
+     * LF-1946 (t41): the FINE and the bank comparison live in a credit process (/processos detail),
+     * so they are named only to who opens /processos; the credit simulator opens to every profile.
+     */
+    public function test_fine_and_bank_comparison_are_named_only_to_who_opens_processes(): void
+    {
+        $agent = MidaEvalGrader::fakeUser('RealEstateAgent');
+        $this->assertFalse(\App\Support\ProcessManagementAccess::allows($agent), 'premise');
+        $prompt = $this->promptFor('RealEstateAgent');
+        $this->assertStringNotContainsString('FINE, comparação de propostas', $prompt);
+        $this->assertStringNotContainsString('comparação de propostas', $prompt);
+        $this->assertStringContainsString('multirriscos exigido pelo banco num crédito à habitação (simulador de crédito)', $prompt);
+
+        foreach (['Consultant', 'CreditManager', 'CEO'] as $role) {
+            $this->assertTrue(\App\Support\ProcessManagementAccess::allows(MidaEvalGrader::fakeUser($role)), "premise: {$role}");
+            $this->assertStringContainsString('num processo de crédito (FINE, comparação de propostas, simulador de crédito)', $this->promptFor($role), $role);
+        }
+    }
+
     private function promptFor(string $role, string $name = 'Ana Ferreira'): string
     {
         $user = MidaEvalGrader::fakeUser($role, $name);
@@ -66,6 +85,16 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('Ana Ferreira', $prompt, 'She must know who she is talking to.');
         $this->assertStringContainsString('TeamDirector', $prompt, 'She must know the caller role.');
         $this->assertStringContainsString('Mida', $prompt);
+    }
+
+    public function test_the_technical_role_name_stays_out_of_the_answer(): void
+    {
+        // LF-101008 (round 31, DEV 16/11): a gestora read «para o perfil de
+        // CreditTeamManager». The model needs the role; the user never sees it.
+        $prompt = $this->promptFor('CreditTeamManager');
+
+        $this->assertStringContainsString('NUNCA o escreva na resposta', $prompt);
+        $this->assertStringContainsString('«o seu perfil»', $prompt);
     }
 
     public function test_a_follow_up_reads_the_record_again_instead_of_recalling_it(): void
@@ -166,7 +195,9 @@ class MidaPromptInvariantsTest extends TestCase
         $this->assertStringContainsString('EXECUÇÃO DE NAVEGAÇÃO', $prompt);
         foreach ([
             'não abre páginas',                                 // dizer não é fazer
-            'tem de chamar navigate_platform neste turno',      // o turno é o desta pergunta
+            'Só quando a mensagem ATUAL do utilizador pede para abrir', // LF-100712: só o pedido atual
+            'tem de o fazer neste turno',                       // o turno é o desta pergunta
+            'já estão feitas: não as repita',                   // LF-100712: a ação anterior não se repete
             'nunca copie apenas a confirmação',                 // nem reciclar a de antes
             'O servidor gera a confirmação depois de validar',  // a frase é nossa, não dela
             'Não diga que abriu ou está a abrir uma página sem executar a ferramenta',
@@ -177,6 +208,9 @@ class MidaPromptInvariantsTest extends TestCase
                 "O prompt perdeu a regra de execução de navegação \"{$rule}\" — é a única barreira contra afirmações que não nomeiam um destino."
             );
         }
+        // LF-100712 — a regra incondicional empurrava um modelo fraco a repetir a
+        // ação do turno anterior numa pergunta de consulta (DEV, conversa 443).
+        $this->assertStringNotContainsString('Para navegar tem de chamar navigate_platform neste turno', $prompt);
     }
 
     public function test_prompt_keeps_the_scope_boundary(): void

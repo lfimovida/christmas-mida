@@ -14,9 +14,10 @@
 // page is stale; changed answers keep their plain payload.
 //
 // The client must see what «Aceito» records (Ricardo, 20/11/2026):
-//   - right above «Aceito», «Ao aceitar, confirma também como prefere ser
-//     contactado: Email Sim · WhatsApp Não (pode mudar mais abaixo).», live, only
-//     while pending with both answers set and not both «Não»;
+//   - LF-101108 (Ricardo, 23/11/2026): the toggles themselves sit right above
+//     «Aceito», inside the answer form, with no «Guardar preferências»; the
+//     sentence «Ao aceitar, confirma também… (pode mudar mais abaixo).» that
+//     stood there (LF-1923) is gone;
 //   - the section's sentence says «Aceito» records the choices (pending only);
 //   - the green box says what was recorded;
 //   - after «Aceito» the focus goes to the consent result, which reads the contact
@@ -228,7 +229,7 @@ test('«Não aceito» after a change sends the new answers, as before', () => {
 test('the page: only «Aceito» asks the section to record unchanged answers', () => {
     const page = readFileSync(join(jsRoot, PAGE), 'utf8');
     const accept = page.match(/const accept = \(e\) => \{[\s\S]*?\n    \};/)?.[0] ?? '';
-    const reject = page.match(/const reject = async \(\) => \{[\s\S]*?\n    \};/)?.[0] ?? '';
+    const reject = page.match(/const reject = async \(e?\) => \{[\s\S]*?\n    \};/)?.[0] ?? '';
     assert.ok(accept && reject, 'accept and reject handlers found');
     assert.match(accept, /recordUnchanged: true/);
     assert.doesNotMatch(reject, /recordUnchanged/);
@@ -239,7 +240,8 @@ test('the page: only «Aceito» asks the section to record unchanged answers', (
 const textOf = (node) => (node.text ?? '') + (node.children ?? []).map(textOf).join('');
 const byTestId = (tree, id) => findAll(tree, (n) => n.props?.['data-testid'] === id)[0] ?? null;
 const statusRegions = (tree) => findAll(tree, (n) => n.props?.role === 'status');
-const PHRASE = (choices) => `Ao aceitar, confirma também como prefere ser contactado: ${choices} (pode mudar mais abaixo).`;
+// LF-1923's sentence above «Aceito», removed by LF-101108: never shown again.
+const OLD_PHRASE = 'Ao aceitar, confirma também como prefere ser contactado';
 const PENDING_SENTENCE = 'Indique por onde lhe podemos falar sobre o seu seguro. Ao carregar em «Aceito», estas escolhas ficam registadas com o consentimento, e pode mudá-las a qualquer momento neste mesmo link.';
 const OTHER_SENTENCE = 'Indique por onde lhe podemos falar sobre o seu seguro. Esta escolha é independente da resposta ao consentimento e pode mudá-la a qualquer momento neste mesmo link.';
 
@@ -257,24 +259,37 @@ function mountPage(props) {
 const pageProps = (contact, extra = {}) => ({ state: 'pending', token: 'tok', clientName: 'Ana Silva', data: { name: 'Ana Silva' }, contact, ...extra });
 const acceptButton = (tree) => findAll(tree, (n) => n.type === 'button' && textOf(n) === 'Aceito')[0];
 
-test('above «Aceito»: the phrase says the contact choices it records, and follows the toggles live', () => {
+const answerForm = (tree) => findAll(tree, (n) => n.type === 'form' && byTestId(n, 'insurance-rgpd-accept-hint'))[0];
+const index = (tree, node) => findAll(tree, () => true).indexOf(node);
+
+test('LF-101108 — above «Aceito»: the toggles themselves, in the answer form, following the choice live', () => {
     const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: false })));
-    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-accept-contact')), PHRASE('Email Sim · WhatsApp Não'));
-    assert.match(acceptButton(tree).props['aria-describedby'], /insurance_rgpd_accept_contact/, '«Aceito» is described by the phrase');
+    const form = answerForm(tree);
+    const accept = acceptButton(tree);
+    for (const field of ['email', 'whatsapp']) {
+        assert.ok(findAll(form, (n) => n === toggle(tree, field)).length === 1, `${field} toggle inside the answer form`);
+        assert.ok(index(tree, toggle(tree, field)) < index(tree, accept), `${field} toggle before «Aceito»`);
+    }
+    assert.deepEqual([toggle(tree, 'email').props.value, toggle(tree, 'whatsapp').props.value], [true, false]);
     choose(tree, 'whatsapp', true);
-    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-accept-contact')), PHRASE('Email Sim · WhatsApp Sim'));
     choose(tree, 'email', false);
-    assert.equal(textOf(byTestId(tree, 'insurance-rgpd-accept-contact')), PHRASE('Email Não · WhatsApp Sim'));
+    assert.deepEqual([toggle(tree, 'email').props.value, toggle(tree, 'whatsapp').props.value], [false, true], 'what «Aceito» records is what the toggles show');
+    assert.equal(accept.props['aria-describedby'], 'insurance_rgpd_accept_hint', '«Aceito» is described only by the hint (box unticked)');
     tree.unmount();
 });
 
-test('above «Aceito»: no phrase while WhatsApp is unanswered, nor with both «Não»', () => {
+test('LF-101108 — no sentence above «Aceito» pointing further down, whatever the choices', () => {
     const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: null })));
-    assert.equal(byTestId(tree, 'insurance-rgpd-accept-contact'), null, 'WhatsApp unanswered');
+    const none = (why) => {
+        assert.equal(byTestId(tree, 'insurance-rgpd-accept-contact'), null, why);
+        assert.ok(!textOf(tree).includes(OLD_PHRASE), why);
+        assert.ok(!textOf(tree).includes('pode mudar mais abaixo'), why);
+    };
+    none('WhatsApp unanswered');
     choose(tree, 'whatsapp', false);
-    assert.ok(byTestId(tree, 'insurance-rgpd-accept-contact'), 'shown once both are answered');
+    none('both answered');
     choose(tree, 'email', false);
-    assert.equal(byTestId(tree, 'insurance-rgpd-accept-contact'), null, 'both «Não»');
+    none('both «Não»');
     tree.unmount();
 });
 
@@ -460,5 +475,53 @@ test('LF-1925: once signed, no «não autorizou a leitura automática» line', (
     const { tree } = mountPage(pageProps(null, { state: 'accepted', signedAt: '2026-11-20T10:00:00Z', ccRead: WIZARD_READ, ccReadingDeclined: true }));
     assert.equal(byTestId(tree, 'insurance-rgpd-cc-reading-declined'), null);
     assert.ok(!textOf(tree).includes('Não faremos mais leituras automáticas'));
+    tree.unmount();
+});
+
+// ---- LF-101108 review (Ricardo, 23/11/2026): the both-«Não» warning posts what is on screen ----
+// «Aceito» with both «Não» opens the warning and keeps «Aceito» waiting; its confirmation used
+// to replay the consent form as it was at the press. Changed meanwhile, what is posted is the
+// form on screen at confirm time — and nothing when acceptance is now blocked.
+
+const formWithAccept = (tree) => findAll(tree, (n) => n.type === 'form' && acceptButton(n))[0];
+const input = (tree, id) => findAll(tree, (n) => n.type === 'input' && n.props.id === id)[0];
+const warning = (tree) => findAll(tree, (n) => n.type === 'warning')[0];
+function bothNoThenAccept(tree) {
+    globalThis.__rgpdPosts = [];
+    act(() => input(tree, 'terms_accepted').props.onChange({ target: { checked: true } }));
+    choose(tree, 'email', false);
+    choose(tree, 'whatsapp', false);
+    act(() => formWithAccept(tree).props.onSubmit({ preventDefault: () => {} }));
+    assert.ok(warning(tree), 'premise: the warning opened');
+    assert.deepEqual(globalThis.__rgpdPosts, [], 'premise: nothing posted before the confirmation');
+}
+
+test('LF-101108 — box unticked while the both-«Não» warning is open: its confirmation signs nothing', () => {
+    focused = [];
+    const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: true })));
+    bothNoThenAccept(tree);
+    act(() => input(tree, 'terms_accepted').props.onChange({ target: { checked: false } }));
+    // LF-101116: a cancellable proposal asks the holder's NIF in the warning — given, still nothing signed.
+    assert.equal(warning(tree).props.askNif, true, 'premise: the NIF field is shown');
+    act(() => warning(tree).props.onNifChange('123456789'));
+    act(() => warning(tree).props.onConfirm());
+    assert.deepEqual(globalThis.__rgpdPosts.map((p) => p.body), [], 'no consent posted with the box unticked on screen');
+    assert.ok(byTestId(tree, 'insurance-rgpd-accept-hint'), 'the «Aceito» hint says what is missing');
+    assert.deepEqual(focused, ['terms_accepted'], 'the focus goes to the box, never <body>');
+    tree.unmount();
+});
+
+test('LF-101108 — CC answer changed while the both-«Não» warning is open: the answer on screen is posted', () => {
+    const { tree } = mountPage(pageProps(contactProps({ email: true, whatsapp: true }), { ccRead: WIZARD_READ }));
+    act(() => input(tree, 'cc_read_answer_confirm').props.onChange());
+    bothNoThenAccept(tree);
+    act(() => input(tree, 'cc_read_answer_contest').props.onChange());
+    act(() => warning(tree).props.onNifChange('123456789'));
+    act(() => warning(tree).props.onConfirm());
+    const [post] = globalThis.__rgpdPosts;
+    assert.equal(post?.url, 'public.insurance-rgpd.accept');
+    assert.equal(post.body.cc_read_answer, 'contest', 'the CC answer on screen, not the one at the press');
+    assert.equal(post.body.terms_accepted, true);
+    assert.deepEqual(post.body.contact, { email: false, whatsapp: false, confirm_none: true, nif: '123456789' }, 'LF-101116: with the NIF');
     tree.unmount();
 });

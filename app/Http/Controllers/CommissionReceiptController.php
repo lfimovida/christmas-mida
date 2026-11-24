@@ -282,9 +282,9 @@ class CommissionReceiptController extends Controller
         try {
             $fileData = DocumentStorageService::getFileStream($receipt->document);
             
-            return response($fileData['contents'], 200)
+            return \App\Support\NoStore::apply(response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])
-                ->header('Content-Disposition', 'inline; filename="' . $receipt->file_name . '"');
+                ->header('Content-Disposition', 'inline; filename="' . $receipt->file_name . '"'));
         } catch (\Exception $e) {
             Log::error('Error viewing commission receipt: ' . $e->getMessage());
             abort(500, 'Error loading receipt');
@@ -311,9 +311,9 @@ class CommissionReceiptController extends Controller
         try {
             $fileData = DocumentStorageService::getFileStream($receipt->document);
             
-            return response($fileData['contents'], 200)
+            return \App\Support\NoStore::apply(response($fileData['contents'], 200)
                 ->header('Content-Type', $fileData['mime_type'])
-                ->header('Content-Disposition', 'attachment; filename="' . $receipt->file_name . '"');
+                ->header('Content-Disposition', 'attachment; filename="' . $receipt->file_name . '"'));
         } catch (\Exception $e) {
             Log::error('Error downloading commission receipt: ' . $e->getMessage());
             abort(500, 'Error downloading receipt');
@@ -572,8 +572,12 @@ class CommissionReceiptController extends Controller
                 throw new \Exception('Paid status not found');
             }
 
+            // LF-100957 — commissionStatus is read below for the status email;
+            // without eager-loading it, preventLazyLoading (on outside
+            // production) threw on the second commission and the whole batch
+            // rolled back with a 500.
             $commissions = Commission::whereIn('id', $validated['commission_ids'])
-                ->with('receipt')
+                ->with(['receipt', 'commissionStatus'])
                 ->get();
 
             $successCount = 0;

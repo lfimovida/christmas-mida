@@ -13,6 +13,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+    userTurnMessage,
+    USER_PENDING_TEXT,
+    USER_UNTRANSCRIBED_TEXT,
+    USER_FAILED_TEXT,
     amplitudeToViseme,
     bargeInEvents,
     createRealtimeDispatcher,
@@ -29,6 +33,7 @@ import {
     REPORT_URL,
     USAGE_URL,
     usagePayload,
+    transcriptionUsagePayload,
     TOOL_URL,
 } from "../../resources/js/Components/Mida/realtimeVoice.js";
 
@@ -121,7 +126,7 @@ test("o despacho dos eventos do realtime chama o handler certo", () => {
         ["onResponseCreated", "r1"],
         ["onAssistantDelta", "r1", "Olá"],
         ["onAssistantDone", "r1", "Olá, Francisco."],
-        ["onUserTranscript", "i1", "Quantos processos tenho?"],
+        ["onUserTranscript", "i1", "Quantos processos tenho?", null],
         ["onSpeechStarted"],
         ["onAudioStarted"],
         ["onAudioStopped"],
@@ -143,7 +148,7 @@ test("o hook liga-se ao Azure como a documentação GA manda, e nunca vê a chav
     assert.match(src, /setRemoteDescription\(\{ type: "answer"/);
     assert.doesNotMatch(src, /api-key|api_key/i, "o browser nunca manda nem lê a chave do recurso");
     // As ferramentas correm no servidor, com o call_id de volta ao modelo.
-    assert.match(src, /window\.axios\.post\(apiUrl\(TOOL_URL\), \{ name, arguments: args, call_id: callId \}/);
+    assert.match(src, /window\.axios\.post\(apiUrl\(TOOL_URL\), \{ name, arguments: args, call_id: callId, session_id: session\.id \}/);
     assert.match(src, /session\.turn\.callFinished\(callId, output\)/);
     // Barge-in.
     assert.match(src, /onSpeechStarted: \(\) => \{[\s\S]*?cancelSpeech\(\)/);
@@ -169,7 +174,11 @@ test("o hook expõe a mesma superfície que o useMidaAzureVoice", () => {
     };
     const azure = keys(read("resources/js/Components/Mida/useMidaAzureVoice.js"));
     const realtime = keys(read("resources/js/Components/Mida/useMidaRealtimeVoice.js"));
-    assert.deepEqual(realtime, azure);
+    // LF-1919 option 1: speakerIdle is the realtime hook's only extra (the Azure voice's idle, in hybrid).
+    // LF-1919 FAIL 1: transcribe is the Azure voice's only extra (it writes the person's turns for the realtime hook).
+    assert.deepEqual(realtime.filter((k) => k !== "speakerIdle"), azure.filter((k) => k !== "transcribe"));
+    assert.ok(azure.includes("transcribe"));
+    assert.ok(realtime.includes("speakerIdle"));
 });
 
 test("o widget escolhe o realtime só com a prop midaRealtime, e larga-o como os outros", () => {
@@ -291,4 +300,105 @@ test("WebRTC que nunca liga é comunicado ao disjuntor uma vez, e depois cai par
 
     const controller = read("app/Http/Controllers/MidaController.php");
     assert.match(controller, /if \(! \$breaker->allowsAttempt\(\)\) \{\s*return \$unavailable\(\);/);
+});
+
+// LF-1919 (André on DEV 20/11): his spoken turns never appeared in the chat.
+// The widget's own update rule (MidaWidget onRealtimeMessage), applied to the
+// events in the order Azure sends them: commit → her answer starts → transcript.
+const applyToChat = (messages, { id, role, content }) => (messages.some((x) => x.id === id)
+    ? messages.map((x) => (x.id === id ? { ...x, content } : x))
+    : [...messages, { id, role, content }]);
+
+test("a fala da pessoa aparece no chat, do lado dela e ANTES da resposta da Mida", () => {
+    let chat = [];
+    const h = {
+        onUserCommitted: (id) => { chat = applyToChat(chat, userTurnMessage(id, "committed", { transcription: true })); },
+        onAssistantDelta: (id, d) => { chat = applyToChat(chat, { id: `rt-${id}`, role: "assistant", content: d }); },
+        onUserTranscript: (id, t) => { chat = applyToChat(chat, userTurnMessage(id, "completed", { text: t })); },
+        onUserTranscriptFailed: (id) => { chat = applyToChat(chat, userTurnMessage(id, "failed")); },
+    };
+    const dispatch = createRealtimeDispatcher(h);
+    dispatch({ type: "input_audio_buffer.committed", item_id: "i1" });
+    dispatch({ type: "response.output_audio_transcript.delta", response_id: "r1", delta: "Olá" });
+    dispatch({ type: "conversation.item.input_audio_transcription.completed", item_id: "i1", transcript: " Olá Mida " });
+    dispatch({ type: "input_audio_buffer.committed", item_id: "i2" });
+    dispatch({ type: "conversation.item.input_audio_transcription.failed", item_id: "i2", error: { message: "x" } });
+    assert.deepEqual(chat, [
+        { id: "rt-u-i1", role: "user", content: "Olá Mida" },
+        { id: "rt-r1", role: "assistant", content: "Olá" },
+        { id: "rt-u-i2", role: "user", content: USER_FAILED_TEXT },
+    ]);
+});
+
+test("as três fases da bolha da pessoa, e sem transcrição não fica à espera para sempre", () => {
+    assert.deepEqual(userTurnMessage("a", "committed"), { id: "rt-u-a", role: "user", content: USER_PENDING_TEXT, done: false });
+    assert.deepEqual(userTurnMessage("a", "committed", { transcription: false }), { id: "rt-u-a", role: "user", content: USER_UNTRANSCRIBED_TEXT, done: true });
+    assert.equal(userTurnMessage("a", "completed", { text: "  Quantos processos?  " }).content, "Quantos processos?");
+    assert.equal(userTurnMessage("a", "completed", { text: "   " }).content, USER_FAILED_TEXT);
+    assert.equal(userTurnMessage("a", "failed").content, USER_FAILED_TEXT);
+});
+
+test("o hook lê a flag de transcrição da sessão e abre a bolha no commit", () => {
+    const hook = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
+    assert.match(hook, /session\.transcription = data\.transcription !== false;/);
+    assert.match(hook, /onUserCommitted: \(id\) => \{\s*onMessageRef\.current\?\.\(\{ \.\.\.userTurnMessage\(id, "committed", \{ transcription: session\.transcription \}\), sessionId: session\.id \}\);/);
+    assert.match(hook, /onUserTranscriptFailed:/);
+});
+
+// Francisco 23/11 (#1580): o custo da transcrição nunca era contado.
+test("a transcrição do que a pessoa disse reporta o seu próprio uso", () => {
+    const tokens = { type: "tokens", input_tokens: 120, output_tokens: 14, input_token_details: { text_tokens: 0, audio_tokens: 120 } };
+    assert.deepEqual(transcriptionUsagePayload(tokens), {
+        kind: "transcription",
+        usage: { input_token_details: { text_tokens: 0, audio_tokens: 120 }, output_token_details: { text_tokens: 14 } },
+    });
+    assert.deepEqual(transcriptionUsagePayload({ type: "tokens", input_tokens: 80, output_tokens: 9 }), {
+        kind: "transcription",
+        usage: { input_token_details: { audio_tokens: 80 }, output_token_details: { text_tokens: 9 } },
+    }, "sem detalhe, a entrada é áudio");
+    assert.equal(transcriptionUsagePayload({ type: "duration", seconds: 3.2 }), null);
+    assert.equal(transcriptionUsagePayload(null), null);
+    assert.equal(transcriptionUsagePayload({ type: "tokens" }), null);
+
+    const got = [];
+    createRealtimeDispatcher({ onUserTranscript: (...a) => got.push(a) })({
+        type: "conversation.item.input_audio_transcription.completed", item_id: "i7", transcript: " Olá ", usage: tokens,
+    });
+    assert.deepEqual(got, [["i7", "Olá", tokens]]);
+
+    const src = read("resources/js/Components/Mida/useMidaRealtimeVoice.js");
+    assert.match(src, /onUserTranscript: \(id, text, usage\) => \{[\s\S]*?const body = transcriptionUsagePayload\(usage\);\s*if \(body\) window\.axios\.post\(apiUrl\(USAGE_URL\), body,/);
+});
+
+
+// t34 23/11 (DEV FAIL 1): a transcrição falhava e o widget deitava fora o porquê
+// (era um deployment em falta no recurso). O código e a mensagem do Azure seguem
+// agora para quem trata a falha — nunca o áudio nem palavras da pessoa.
+test("a falha de transcrição traz o código e a mensagem do Azure", () => {
+    const seen = [];
+    const dispatch = createRealtimeDispatcher({ onUserTranscriptFailed: (id, failure) => seen.push([id, failure]) });
+    dispatch({ type: "conversation.item.input_audio_transcription.failed", item_id: "i9", error: { type: "invalid_request_error", code: "DeploymentNotFound", message: "The API deployment for this resource does not exist." } });
+    dispatch({ type: "conversation.item.input_audio_transcription.failed", item_id: "i10" });
+    assert.deepEqual(seen, [
+        ["i9", { code: "DeploymentNotFound", message: "The API deployment for this resource does not exist." }],
+        ["i10", { code: null, message: null }],
+    ]);
+    const hook = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
+    assert.match(hook, /onUserTranscriptFailed: \(id, failure\) => \{[\s\S]*?reportTranscriptionFailure\(failure\);/);
+    assert.match(hook, /console\.warn\("\[Mida voz\] transcrição falhou"/);
+    assert.match(hook, /kind: "transcription_failed", code, message/);
+    assert.match(hook, /if \(session\.transcriptionReported\) return;/, "uma vez por sessão, não uma por frase");
+});
+
+// t34 23/11: na voz híbrida a primeira frase esperava pelo token e pelo SDK do Azure.
+test("a voz híbrida aquece o Azure ao abrir a sessão, e o token em curso é partilhado", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const hook = readFileSync(join(here, "../../resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
+    const azure = readFileSync(join(here, "../../resources/js/Components/Mida/useMidaAzureVoice.js"), "utf8");
+    assert.match(hook, /if \(session\.speech === "azure"\) speakerRef\.current\?\.prewarm\?\.\(\);/);
+    assert.match(azure, /const prewarm = useCallback\(\(\) => \{\s*makeConfig\(false\)\.catch\(\(\) => \{\}\);/);
+    assert.match(azure, /\n\s+prewarm,\n(\s+transcribe,\n)?\s+\};\n\}/, "o hook expõe prewarm");
+    assert.match(azure, /if \(!force && tokenInflightRef\.current\) return tokenInflightRef\.current;/, "o aquecimento e a 1.ª frase partilham o pedido");
+    assert.match(azure, /if \(gen === tokenGenRef\.current\) tokenRef\.current = fresh;/, "um pedido anterior a uma mudança de voz não volta a pôr a voz antiga");
+    assert.match(azure, /tokenInflightRef\.current = null;[^\n]*\n\s+tokenGenRef\.current \+= 1;/);
 });

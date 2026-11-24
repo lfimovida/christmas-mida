@@ -1674,6 +1674,9 @@ class ProposalsController extends Controller
                     'status' => $newStatus->name,
                     'notes' => $validatedData['notes'] ?? null,
                     'agent_name' => $agentName,
+                    // LF-101130: the policy is issued in this same click, so
+                    // the email names it instead of announcing the issue.
+                    'policy_number' => $policy?->number,
                 ], $proposal);
             } elseif (str_contains($newStatus->slug, 'rejected')) {
                 \App\Services\EmailNotificationService::send('proposal_rejected', [

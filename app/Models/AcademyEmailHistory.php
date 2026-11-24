@@ -17,6 +17,12 @@ class AcademyEmailHistory extends Model
         'sent_at' => 'datetime',
     ];
 
+    /** LF-100644 — nunca histórico para um candidato já apagado (AcademyCandidate::whileExists). */
+    public function save(array $options = [])
+    {
+        return AcademyCandidate::whileExists((int) $this->candidate_id, fn () => parent::save($options));
+    }
+
     public function candidate()
     {
         return $this->belongsTo(AcademyCandidate::class, 'candidate_id');

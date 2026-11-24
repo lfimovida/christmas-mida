@@ -253,7 +253,10 @@ class InsuranceRgpdConsent extends Model
         return $this->signed_at === null && $this->rejected_at === null;
     }
 
-    /** Estado para o detalhe: pending | sent | signed | rejected | withdrawn | email_invalid. */
+    /**
+     * Estado para o detalhe: pending | sent | signed | rejected | withdrawn |
+     * email_invalid | send_failed | type_off.
+     */
     public function state(): string
     {
         return match (true) {
@@ -264,8 +267,57 @@ class InsuranceRgpdConsent extends Model
             // Never sent because the address it was tried with is not an email
             // (dispatchForPerson keeps sent_at null and the address it tried).
             ! $this->hasValidEmail() => 'email_invalid',
+            // LF-101093: tried and did not go out — the type is switched off on
+            // purpose, or the send failed (relay, template). Never «Por enviar».
+            $this->sendFailureRow() !== null => ($this->sendFailureRow()->context['reason'] ?? null) === ProposalEmailLog::REASON_TYPE_OFF ? 'type_off' : 'send_failed',
             default => 'pending',
         };
+    }
+
+    /**
+     * LF-101093 — the proposal_email_logs row of this request's last send that
+     * did not go out (reason, attempts, the «type switched off» mark live
+     * there), or null.
+     */
+    public function sendFailure(): BelongsTo
+    {
+        return $this->belongsTo(ProposalEmailLog::class, 'send_failure_log_id');
+    }
+
+    public function sendFailureRow(): ?ProposalEmailLog
+    {
+        return $this->send_failure_log_id === null ? null : $this->loadMissing('sendFailure')->sendFailure;
+    }
+
+    /**
+     * LF-101093 — why the last send failed, in the pt-PT sentence staff read
+     * (card, resend answer, bell), or null when it did not fail. The raw
+     * message stays on the log row; our own «sem destinatário» sentence is
+     * already written for staff.
+     */
+    public function sendFailureReason(): ?string
+    {
+        if ($this->state() !== 'send_failed') {
+            return null;
+        }
+        $row = $this->sendFailureRow();
+        $raw = (string) ($row->context['error'] ?? '');
+
+        return $raw === self::noRecipientReason((string) ($row->context['attempted_type_key'] ?? ''))
+            ? $raw
+            : \App\Support\MailFailureReason::forStaff($raw);
+    }
+
+    /** LF-101093 — what a switched-off type records (and the resend answers), naming the type. */
+    public static function typeOffReason(string $typeKey): string
+    {
+        return 'O tipo de email «'.ProposalEmailLog::attemptedTypeName($typeKey).'» está desligado em Admin → Definições de Email.';
+    }
+
+    /** LF-101093 — a type switched on that reached nobody (no recipient configured): a failure. */
+    public static function noRecipientReason(string $typeKey): string
+    {
+        return 'O tipo de email «'.ProposalEmailLog::attemptedTypeName($typeKey).'» não chegou a nenhum destinatário: confirme os destinatários em Admin → Definições de Email.';
     }
 
     public function hasValidEmail(): bool
@@ -436,7 +488,14 @@ class InsuranceRgpdConsent extends Model
      * Email). Quem já assinou ou recusou não é perguntado outra vez: a linha é
      * devolvida intacta e nada é enviado (a mesma regra de
      * ProposalRgpdConsent::dispatchForHolder). `sent_at` fica nulo quando o
-     * email não saiu (endereço inválido, tipo desligado, sem destinatário).
+     * email não saiu (endereço inválido, tipo desligado, falha no envio).
+     *
+     * LF-101093: a pending request whose person now has another email is
+     * superseded (its link stops working) and a new one, with its own token,
+     * goes to the new address. A send that did not go out points the consent
+     * to the proposal_email_logs row that says why (send_failure_log_id); a
+     * real failure (not a type switched off) is reported to the error tracker
+     * and rings the proposal's creator once per request.
      *
      * @param  array{type: string, id: int, name: ?string, email: ?string}  $person
      */
@@ -456,20 +515,41 @@ class InsuranceRgpdConsent extends Model
                 ->whereNull('superseded_at')
                 ->where($column, $person['id'])
                 ->latest('id')
+                // Review #1: accept/reject lock the consent row; locking it here
+                // too makes an answer and a resend wait for each other.
+                ->lockForUpdate()
                 ->first();
 
             if ($active && ($active->signed_at !== null || $active->rejected_at !== null)) {
                 return [$active, true];
             }
 
-            if ($active) {
-                $active->update([
+            // And every write is conditional on the row still being unanswered:
+            // an answer that landed anyway is returned as it is — never
+            // superseded, never asked again.
+            $unanswered = fn () => self::whereKey($active->id)->whereNull('signed_at')->whereNull('rejected_at')->whereNull('superseded_at');
+
+            if ($active && mb_strtolower(trim((string) $active->client_email)) === mb_strtolower($email)) {
+                // MySQL counts changed rows, not matched ones (same second, same
+                // values = 0): the answer is read back instead of counted.
+                $unanswered()->update([
                     'sent_at' => now(),
                     'client_email' => $email,
                     'client_name' => $person['name'],
+                    'updated_at' => now(),
                 ]);
+                $fresh = $active->fresh();
 
-                return [$active->fresh(), false];
+                return [$fresh, $fresh->signed_at !== null || $fresh->rejected_at !== null];
+            }
+
+            // LF-101093: the person's email changed — the request sent to the
+            // old address stops counting (its link answers 404, as an unknown
+            // token) and a new one goes to the new address, as credit and real
+            // estate do. The wizard's CC reading is about the person, not the
+            // request: it follows.
+            if ($active && $unanswered()->update(['superseded_at' => now(), 'updated_at' => now()]) === 0) {
+                return [$active->fresh(), true];
             }
 
             return [self::create([
@@ -479,6 +559,8 @@ class InsuranceRgpdConsent extends Model
                 'client_email' => $email,
                 'client_name' => $person['name'],
                 'sent_at' => now(),
+                'emission_cc_read_at' => $active?->emission_cc_read_at,
+                'emission_cc_read_by' => $active?->emission_cc_read_by,
             ]), false];
         });
 
@@ -494,15 +576,21 @@ class InsuranceRgpdConsent extends Model
         $holder = $person['type'] === self::PERSON_POLICYHOLDER && ClientContactConsent::insuranceEnabled()
             ? Policyholder::find($person['id'])
             : null;
-        $typeKey = $holder ? \App\Services\Insurance\ProposalReceivedMessage::TYPE : 'insurance_rgpd_consent_request';
+        // LF-101106: after issue, the holder's message is the policy variant (its own type).
+        $typeKey = $holder ? \App\Services\Insurance\ProposalReceivedMessage::typeFor($proposal, true) : 'insurance_rgpd_consent_request';
         if ($holder) {
             // Independent of the email: a holder whose email fails can still
             // be reached on WhatsApp when they said «Sim».
-            \App\Services\Insurance\ProposalReceivedMessage::sendWhatsApp($proposal, $holder, $consent->publicUrl());
+            \App\Services\Insurance\ProposalReceivedMessage::sendWhatsApp($proposal, $holder, $consent->publicUrl(), true);
         }
 
+        // Whether this request was already failing (the pointer is the last
+        // attempt's; sent_at was just stamped): the creator is rung once per request.
+        $wasFailing = ($previous = $consent->sendFailureRow()) !== null
+            && ($previous->context['reason'] ?? null) !== ProposalEmailLog::REASON_TYPE_OFF;
+
         if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            $consent->update(['sent_at' => null]);
+            $consent->update(['sent_at' => null, 'send_failure_log_id' => null]);
             Log::warning('RGPD seguro NÃO enviado — email inválido', ['proposal_id' => $proposal->id, 'consent_id' => $consent->id]);
             ProposalEmailLog::recordClientFailure(
                 $proposal,
@@ -517,10 +605,15 @@ class InsuranceRgpdConsent extends Model
 
         $proposal->loadMissing('creator');
         $details = self::details($proposal);
+        // A relay or template failure is recorded by EmailNotificationService
+        // itself, with the relay's message: compared before and after.
+        $mark = fn () => ($row = ProposalEmailLog::openFailure($proposal, $typeKey, $consent->client_email)) ? $row->id.':'.($row->context['attempts'] ?? 1) : null;
+        $before = $mark();
         $sent = false;
+        $thrown = null;
         try {
             $sent = $holder
-                ? \App\Services\Insurance\ProposalReceivedMessage::sendEmail($proposal, $holder, $consent->publicUrl(), true, $consent->client_email)
+                ? \App\Services\Insurance\ProposalReceivedMessage::sendEmailOrThrow($proposal, $holder, $consent->publicUrl(), true, $consent->client_email)
                 : EmailNotificationService::send(
                     'insurance_rgpd_consent_request',
                     [
@@ -530,30 +623,74 @@ class InsuranceRgpdConsent extends Model
                         'insurance_type' => $details?->insuranceType?->name,
                         'proposal_id' => $proposal->id,
                         'signing_url' => $consent->publicUrl(),
+                        // LF-101106 — «Reenviar pedido» after issue (annulled included, as on the page): about the policy.
+                        'policy_issued' => Policy::where('proposal_id', $proposal->id)->exists(),
                     ],
                     $proposal,
                     $consent->client_email
                 );
         } catch (\Throwable $e) {
+            $thrown = $e;
             Log::warning('RGPD seguro: falha ao enviar o pedido', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
         }
 
-        if (! $sent) {
-            $consent->update(['sent_at' => null]);
-            Log::warning('RGPD seguro: o email do pedido não saiu', ['proposal_id' => $proposal->id, 'consent_id' => $consent->id]);
-            // Tipo desligado nas Definições de Email ou sem destinatário: o
-            // processo lê «o cliente foi avisado» se isto ficar em silêncio.
-            ProposalEmailLog::recordClientFailure(
-                $proposal,
-                $typeKey,
-                $consent->client_email,
-                $consent->client_name,
-                $holder
-                    ? \App\Services\Insurance\ProposalReceivedMessage::TYPE_OFF_REASON
-                    : 'O pedido de consentimento RGPD não saiu: o tipo de email está desligado ou sem destinatário nas Configurações de Email.'
-            );
+        if ($sent) {
+            if ($consent->send_failure_log_id !== null) {
+                $consent->update(['send_failure_log_id' => null]);
+            }
+
+            return $consent->fresh();
+        }
+
+        $typeOff = false;
+        if ($before !== $mark()) {
+            // The relay's own reason, already on the proposal (one row, attempts right).
+            $row = ProposalEmailLog::openFailure($proposal, $typeKey, $consent->client_email);
+        } elseif ($thrown !== null) {
+            $row = ProposalEmailLog::recordClientFailure($proposal, $typeKey, $consent->client_email, $consent->client_name, $thrown->getMessage());
+        } elseif (! EmailNotificationService::isEnabled($typeKey)) {
+            // Switched off on purpose in Admin → Definições de Email: «não
+            // enviado — tipo desligado», never the red failure.
+            $typeOff = true;
+            $row = ProposalEmailLog::recordClientFailure($proposal, $typeKey, $consent->client_email, $consent->client_name, self::typeOffReason($typeKey), null, true, ProposalEmailLog::REASON_TYPE_OFF);
+        } else {
+            $row = ProposalEmailLog::recordClientFailure($proposal, $typeKey, $consent->client_email, $consent->client_name, self::noRecipientReason($typeKey));
+        }
+
+        $consent->update(['sent_at' => null, 'send_failure_log_id' => $row?->id]);
+        Log::warning('RGPD seguro: o email do pedido não saiu', ['proposal_id' => $proposal->id, 'consent_id' => $consent->id, 'type_off' => $typeOff]);
+
+        if (! $typeOff) {
+            // No personal data: the relay's message may quote the address.
+            report(new \RuntimeException("Insurance RGPD consent request did not go out ({$typeKey}, consent {$consent->id}, proposal {$proposal->id})"));
+            if (! $wasFailing) {
+                self::notifyFollowUpOfFailure($proposal, $consent->fresh());
+            }
         }
 
         return $consent->fresh();
+    }
+
+    /**
+     * LF-101093 — the bell when a request stops going out: to the creator if
+     * they can follow it up (open the proposal with the client's data and
+     * resend), else to the assigned user, else nobody (InsuranceRgpdResendAccess).
+     * Bell only (no email type: the email is what failed); names the person's
+     * role, never the person.
+     */
+    private static function notifyFollowUpOfFailure(Proposal $proposal, self $consent): void
+    {
+        try {
+            $recipient = \App\Support\InsuranceRgpdResendAccess::followUpRecipient(Proposal::find($proposal->id) ?? $proposal);
+            $recipient?->notify(new \App\Notifications\InsuranceRgpdRequestFailedNotification([
+                'proposal_id' => $proposal->id,
+                'proposal_number' => $proposal->number ?: 'Nº '.$proposal->id,
+                'role' => self::roleOf($proposal, $consent),
+                // UX review #3: the reason as staff read it (never the raw text).
+                'reason' => $consent->sendFailureReason(),
+            ], $proposal));
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 }

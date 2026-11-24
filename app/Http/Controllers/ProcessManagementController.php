@@ -2004,9 +2004,9 @@ class ProcessManagementController extends Controller
                 $contents = DocumentStorageService::getDecryptedContents($document);
                 $this->logDocumentsDownloaded($proposal, 1);
 
-                return response()->streamDownload(function () use ($contents) {
+                return \App\Support\NoStore::apply(response()->streamDownload(function () use ($contents) {
                     echo $contents;
-                }, $name);
+                }, $name));
             } catch (\Throwable $e) {
                 \Log::warning('Download documento: falha ao desencriptar', [
                     'document_id' => $document->id,
@@ -2023,7 +2023,7 @@ class ProcessManagementController extends Controller
         if ($disk) {
             $this->logDocumentsDownloaded($proposal, 1);
 
-            return Storage::disk($disk)->download($document->path, $name);
+            return \App\Support\NoStore::apply(Storage::disk($disk)->download($document->path, $name));
         }
 
         \Log::warning('Download documento: ficheiro não encontrado', [
@@ -2113,9 +2113,9 @@ class ProcessManagementController extends Controller
 
             $downloadName = 'documentos_' . ($proposal->number ?: $proposal->id) . '.zip';
 
-            return response()->download($zipTempPath, $downloadName, [
+            return \App\Support\NoStore::apply(response()->download($zipTempPath, $downloadName, [
                 'Content-Type' => 'application/zip',
-            ])->deleteFileAfterSend(true);
+            ])->deleteFileAfterSend(true));
         } catch (\Throwable $e) {
             if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
             if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException) {
@@ -2375,11 +2375,10 @@ class ProcessManagementController extends Controller
 
     private function canViewCreditManagerGrouping(): bool
     {
-        return in_array(
-            Auth::user()?->getRoleNames()->first(),
-            self::CREDIT_MANAGER_GROUPING_ROLES,
-            true
-        );
+        // LF-1710: a lista vive em ProcessManagementAccess, partilhada com o
+        // fornecedor «processos sem gestora» do motor «Precisa de ti»; os papéis
+        // são os de CREDIT_MANAGER_GROUPING_ROLES (LF-1862, também da Mida).
+        return ProcessManagementAccess::viewsCreditManagerGrouping(Auth::user());
     }
 
     /**
@@ -2409,9 +2408,9 @@ class ProcessManagementController extends Controller
      */
     private function unassignedQuery()
     {
-        return $this->getFilteredProposalsQuery()
-            ->whereNotIn('stage', self::COMPLETED_STAGES)
-            ->whereNull('credit_manager_id');
+        // LF-1710: a consulta vive em ProcessManagementAccess (a mesma que o
+        // motor «Precisa de ti» conta).
+        return ProcessManagementAccess::unassignedQuery(Auth::user());
     }
 
     /**
@@ -4589,7 +4588,9 @@ class ProcessManagementController extends Controller
                             'funding_documents_request', $holder, $proposal
                         ),
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
-                        'birth_date' => $holder->birth_date,
+                        // LF-100916/LF-100918: masked like nif/phone; the save keeps the
+                        // stored value for these roles (updateAccountHolder).
+                        'birth_date' => $isCoordinator ? null : $holder->birth_date,
                         'first_holder' => $holder->first_holder,
                         // Set only for a titular added to a process already
                         // running (LF-100084) — his RGPD and documents are dated
@@ -7119,11 +7120,19 @@ class ProcessManagementController extends Controller
             }
             // Re-read email AND WhatsApp evidence under the same locks (LF-1646).
             $holder = $proposal->proposalDetails->accountHolders()->whereKey($holderId)->lockForUpdate()->firstOrFail();
-            $rotate = strcasecmp(trim((string) $holder->email), trim($validated['email'])) !== 0;
-            $holder->name = $validated['name'];
-            $holder->email = $validated['email'];
-            $holder->phone_number = $validated['phone'];
-            $holder->birth_date = $birthDate;
+            // LF-100918: the coordinator roles see the holder masked («Nome
+            // (Anónimo)», anonymized@example.com, N/A, no birth date) and the card
+            // posts those values back on every save. They never saw the real ones,
+            // so for them the save keeps what is stored (no email change, no link
+            // rotation); only the WhatsApp permission below can change.
+            $masked = ProcessManagementAccess::hidesDocumentPanels(Auth::user());
+            $rotate = ! $masked && strcasecmp(trim((string) $holder->email), trim($validated['email'])) !== 0;
+            if (! $masked) {
+                $holder->name = $validated['name'];
+                $holder->email = $validated['email'];
+                $holder->phone_number = $validated['phone'];
+                $holder->birth_date = $birthDate;
+            }
             $stored = (bool) $holder->whatsapp_opt_in;
 
             // Only a change the person made on the card counts: the box differs
@@ -9837,6 +9846,10 @@ class ProcessManagementController extends Controller
         $contacted = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
             ->get()
+            // LF-101139: toBase() — with no bank emailed yet, map() over an EMPTY
+            // Eloquent collection stays Eloquent, and diff() below then called getKey()
+            // on the bank-name strings: a 500 after the response was already saved.
+            ->toBase()
             ->map(fn ($l) => $bankIdentity->currentName($l->recipient_name, $l->bank_contact_id))
             ->filter()->unique()->values();
         $respondedNames = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)

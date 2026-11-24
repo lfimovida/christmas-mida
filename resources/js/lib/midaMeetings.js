@@ -53,7 +53,47 @@ export function pollInterval(meeting) {
     if (!meeting.is_finished) return POLL_MS;
     if (meeting.status === "ended" && !meeting.has_minutes) return SLOW_POLL_MS;
     if (meeting.minutes_retry_pending && !meeting.has_minutes) return SLOW_POLL_MS;
+    // LF-100740: depois do fim, continua a perguntar só enquanto a captação
+    // estiver num estado que ainda muda (a correr, a iniciar, a parar), para o
+    // botão sair quando o worker der a paragem. `blocked` nunca sai de
+    // `blocked` (worker e MeetingCapture::apply), por isso não se pergunta.
+    // Libertada (worker sem a reunião) ou apagada (callbacks recusados), o estado
+    // guardado já não muda: deixa de perguntar.
+    if (meeting.is_finished && CAPTURE_STILL_RUNNING.includes(meeting.capture?.state)
+        && !meeting.worker_released && !meeting.transcript_purged_at) return SLOW_POLL_MS;
     return null;
+}
+
+// LF-100740 — numa reunião terminada (`ended`/`failed`, o `is_finished` do
+// servidor) os comandos ao vivo (captação, Silenciar, Sugestões, Tirar da
+// reunião, Dizer, Simular) deixam de aparecer: ficam detalhes, ata,
+// transcrição, consumos e downloads. Única exceção: «Parar captação» continua
+// enquanto a captação ainda se der como ativa, porque o servidor aceita parar
+// a captação depois do fim de propósito (válvula de segurança). Inclui
+// `blocked`: o worker bloqueia precisamente quando a gravação pode continuar
+// (provider_stop_unconfirmed, capture_start_unconfirmed,
+// unexpected_provider_capture…) e o stop() dele volta a pedir a paragem ao
+// fornecedor. Só o bloqueio por omissão do servidor (nunca houve evento de
+// captação: MeetingCapture::default, `capture_not_verified`) não mostra o
+// botão; `stored_capture_unavailable` (o estado guardado não se lê) mostra-o.
+// Depois de o worker libertar a reunião (`worker_released`) o servidor recusa a
+// paragem: em vez do botão, um aviso, e só quando a captação ainda se der como
+// possivelmente ativa. Dados apagados sem libertação não tiram o botão: o worker
+// pode ainda ter a reunião.
+const CAPTURE_STILL_RUNNING = ["capturing", "starting", "stopping"];
+const CAPTURE_NEVER_REPORTED = ["capture_not_verified"];
+
+export function meetingControls(meeting) {
+    const finished = !!meeting?.is_finished;
+    const capture = meeting?.capture ?? {};
+    const mayStillRecord = CAPTURE_STILL_RUNNING.includes(capture.state)
+        || (capture.state === "blocked" && !CAPTURE_NEVER_REPORTED.includes(capture.reason ?? "capture_not_verified"));
+    const unreachable = !!meeting?.worker_released;
+    return {
+        live: !finished,
+        stopCaptureAfterEnd: finished && mayStillRecord && !unreachable,
+        stopCaptureUnreachable: finished && mayStillRecord && unreachable,
+    };
 }
 
 export function shouldPoll(meeting) {

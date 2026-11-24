@@ -409,9 +409,17 @@ return [
         // as the Azure request header: the browser gets an ephemeral client secret plus the
         // non-secret values it needs, in the session response (MidaController::realtimeSession).
         'realtime' => [
-            // `speech` (today's chain: Azure Speech STT → the chat → Azure TTS with visemes)
-            // or `realtime`. Anything else, "" included, is `speech`.
+            // `speech` (today's chain: Azure Speech STT → the chat → Azure TTS with visemes),
+            // `realtime` (gpt-realtime listens, thinks and speaks) or `hybrid` (gpt-realtime
+            // listens and thinks in text; MIDA_REALTIME_SPEECH speaks it). Anything else,
+            // "" and `chain` included, is `speech`.
             'engine' => EnvDefault::get('MIDA_VOICE_ENGINE', 'speech'),
+            // Hybrid only: who speaks Mida's answer, `azure` (the chain's pt-PT neural voice,
+            // sentence by sentence) or `realtime` (the model's voice). azure needs MIDA_SPEECH_KEY.
+            'speech' => EnvDefault::get('MIDA_REALTIME_SPEECH', 'azure'),
+            // Hybrid + azure: the Azure voice name (e.g. pt-PT-RaquelNeural). "" = the chain's
+            // voice (Definições Gerais → MIDA_SPEECH_VOICE).
+            'hybrid_azure_voice' => EnvDefault::get('MIDA_HYBRID_AZURE_VOICE', ''),
             // Endpoint and key reuse the chat's Azure OpenAI resource unless overridden.
             'endpoint' => EnvDefault::get('MIDA_REALTIME_ENDPOINT', fn () => EnvDefault::get('MIDA_AZURE_ENDPOINT')),
             'api_key' => EnvDefault::get('MIDA_REALTIME_API_KEY', fn () => EnvDefault::get('MIDA_AZURE_API_KEY')),
@@ -432,8 +440,16 @@ return [
             'vad_eagerness' => EnvDefault::get('MIDA_REALTIME_VAD_EAGERNESS', ''),
             // Optional transcription deployment for what the person says (shown in the chat).
             // Empty = off; Mida's own words are always shown.
-            'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', ''),
+            // LF-1919: without it Azure never transcribes the person, so the chat showed only Mida's side.
+            // Accepted by the gpt-realtime-2.1 resource (client_secrets 200 on DEV, 20/11). An unset or empty
+            // variable gives this default (EnvDefault); to turn transcription OFF write `(empty)` or a single space.
+            'transcription_model' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_MODEL', 'gpt-4o-mini-transcribe'),
             'transcription_language' => EnvDefault::get('MIDA_REALTIME_TRANSCRIPTION_LANGUAGE', 'pt'),
+            // LF-1919 FAIL 1: who transcribes the person. `speech` = the browser, with the chain's
+            // Azure Speech pt-PT recogniser (MIDA_SPEECH_KEY; then no transcription model is sent
+            // to Azure OpenAI); `realtime` = the transcription model above. Empty = `speech` where
+            // the Speech key exists, else `realtime` (MidaRealtimeSession::userTranscription).
+            'user_transcription' => EnvDefault::get('MIDA_USER_TRANSCRIPTION', ''),
             // Seconds the ephemeral secret lives (sent as expires_after; 10..7200). Empty =
             // Azure's default, and the browser then assumes the shortest plausible life.
             'secret_ttl' => EnvDefault::get('MIDA_REALTIME_SECRET_TTL', ''),
@@ -471,6 +487,8 @@ return [
             // ceiling of any one token count in one response (a larger value is clamped).
             'usage_rate_per_minute' => EnvDefault::get('MIDA_REALTIME_USAGE_RATE_PER_MINUTE', 60),
             'usage_max_tokens' => EnvDefault::get('MIDA_REALTIME_USAGE_MAX_TOKENS', 100000),
+            // LF-101111: spoken turns the browser saves in the Mida history, per user per minute.
+            'turns_rate_per_minute' => EnvDefault::get('MIDA_REALTIME_TURNS_RATE_PER_MINUTE', 60),
             // Seconds after minting a session during which that person may report usage
             // or a WebRTC failure: no session, nothing to report.
             'report_window' => EnvDefault::get('MIDA_REALTIME_REPORT_WINDOW', 7200),
@@ -481,6 +499,11 @@ return [
             'api_key' => env('MIDA_AZURE_API_KEY'),
             'deployment' => EnvDefault::get('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
             'api_version' => EnvDefault::get('MIDA_AZURE_API_VERSION', '2024-10-21'),
+            // LF-101015 — gpt-5 / o-series deployments refuse `max_tokens` and `temperature`:
+            // they take `max_completion_tokens` (reasoning included) and no temperature.
+            // auto = decided by the deployment name; true/false force it. Those models also
+            // need MIDA_AZURE_API_VERSION >= 2024-12-01-preview.
+            'reasoning_params' => EnvDefault::get('MIDA_AZURE_REASONING_PARAMS', 'auto'),
             // Embeddings deployment for the product-docs knowledge base. Shares
             // the same endpoint / api_key / api_version as the chat deployment.
             'embedding_deployment' => env('MIDA_AZURE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-small'),
@@ -799,6 +822,10 @@ return [
             // (docs/features/whatsapp-meta-access.md); until then the type's
             // channel stays «Email».
             'insurance_proposal_received_client' => env('WHATSAPP_TEMPLATE_INSURANCE_PROPOSAL_RECEIVED', 'insurance_proposal_received_client'),
+            // LF-101106 — its policy variant, sent by «Reenviar pedido» once the
+            // policy is issued. Same path: approved on Meta, then its own row's
+            // channel goes to «both».
+            'insurance_policy_issued_client' => env('WHATSAPP_TEMPLATE_INSURANCE_POLICY_ISSUED', 'insurance_policy_issued_client'),
         ],
     ],
 

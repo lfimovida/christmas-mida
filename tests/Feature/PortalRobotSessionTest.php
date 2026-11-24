@@ -589,6 +589,9 @@ class PortalRobotSessionTest extends TestCase
         $this->assertStringContainsString('A sessão foi cancelada a seu pedido', $email['html']);
 
         // the client got in, but the login time ran out before the robot started: the service logged out first
+        // LF-101121: the history line is stamped to the second; freeze the clock so a second tick between the
+        // callback and the assertion cannot make it differ (seen 18/11 on 34bcac4 and 22/11 on 7f8fe40)
+        $this->freezeSecond();
         $other = $this->process();
         $s2 = $this->openSession($other);
         $this->serviceCallback($s2->uuid, 'failed', ['reason' => 'login_timeout', 'phase' => 'login'])->assertOk();

@@ -279,6 +279,10 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('mida-realtime-usage', fn (Request $request) => Limit::perMinute(\App\Services\Mida\MidaRealtimeSession::usageRatePerMinute())->by(
             $request->user() ? 'mida-realtime-usage:'.$request->user()->id : 'mida-realtime-usage-ip:'.$request->ip()
         ));
+        // LF-101111 — the spoken turns the browser saves in the history (two per exchange).
+        RateLimiter::for('mida-realtime-turns', fn (Request $request) => Limit::perMinute(\App\Services\Mida\MidaRealtimeSession::turnsRatePerMinute())->by(
+            $request->user() ? 'mida-realtime-turns:'.$request->user()->id : 'mida-realtime-turns-ip:'.$request->ip()
+        ));
 
         // LF-100649 — consultas de profissões/perguntas do simulador de
         // Acidentes Pessoais (falam com a Real Vida, também usadas pelo staff).
@@ -657,6 +661,8 @@ class AppServiceProvider extends ServiceProvider
             'insurance-person-edit' => 30,
             // LF-1773 — the team confirms the RGPD erasure of an insurance proposal.
             'insurance-rgpd-erase' => 30,
+            // LF-1712 — ler a própria agenda (os 60/minuto que tinha como `throttle:60,1`).
+            'agenda-entries' => 60,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));
