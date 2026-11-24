@@ -5120,7 +5120,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                             </span>
                                         )}
                                         {amountWarningFor(index) && (
-                                            <span className="text-xs text-amber-700 text-center" data-testid="fine-amount-warning">{amountWarningFor(index)}</span>
+                                            <span className="text-xs text-fg-caution text-center" data-testid="fine-amount-warning">{amountWarningFor(index)}</span>
                                         )}
                                     </div>
                                 ) : (
@@ -5130,7 +5130,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                             <span className="text-xs font-semibold text-primary truncate" data-testid="bank-offer-caption">{fineColumnOfferCaption(banks, index)}</span>
                                         )}
                                         {amountWarningFor(index) && (
-                                            <span className="text-xs text-amber-700" data-testid="fine-amount-warning">{amountWarningFor(index)}</span>
+                                            <span className="text-xs text-fg-caution" data-testid="fine-amount-warning">{amountWarningFor(index)}</span>
                                         )}
                                     </span>
                                 )}
