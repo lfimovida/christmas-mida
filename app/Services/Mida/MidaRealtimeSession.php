@@ -831,7 +831,10 @@ final class MidaRealtimeSession
      */
     public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content): ?MidaMessage
     {
-        $content = trim($content);
+        // LF-100947: only the server writes action blocks and executed notices. A voice
+        // answer that imitates one would come back from the Histórico with a working
+        // «Confirmar» button (a saved turn has a numeric id), so it is stripped here.
+        $content = trim($role === 'assistant' ? MidaWriteGate::withoutLookalikes($content) : $content);
         if ($content === '' || ! in_array($role, ['user', 'assistant'], true) || ! self::knownSession($user, $sid)) {
             return null;
         }
