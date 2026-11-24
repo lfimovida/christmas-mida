@@ -231,6 +231,8 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 | `MIDA_MEET_TURN_MAX_WAIT_MS` | `8000` | Longest she waits for that pause; then the answer is kept and only «Tenho uma resposta, digam «Mida» quando quiserem.» is said at the next pause (never the chat) |
 | `MIDA_MEET_HELD_ANSWER_MS` | `120000` | How long a kept answer waits for «Mida» before it is dropped (logged as `dropped`) |
 | `MIDA_MEET_PARALLEL_KB` | `1` | LF-101021: the knowledge-base answer starts together with the platform request; the platform's handled reply wins and the KB text is dropped (never for a «sim»/«não» follow-up). `0` = the old order (KB only after the platform fails) |
+| `MIDA_MEET_HOLDING_AFTER_MS` | `2000` | LF-101022: the answer's text not ready this long after the question → she says the holding phrase once (only by voice, only at a pause, not in the minutes; logged as `holding`). `0` = off |
+| `MIDA_MEET_HOLDING_PHRASE` | `Um momento…` | The holding phrase (wording is Francisco's call). Synthesised once per worker and voice, then reused |
 | `MIDA_MEET_TURN_PARTIAL_HOLD_MS` | `800` | An STT partial counts as "someone is speaking" for this long |
 | `MIDA_MEET_VAD_STALE_MS` | `30000` | A `speech_on` without `speech_off` after this long is treated as a lost event |
 | `MIDA_MEET_BARGE_IN_MIN_SPEECH_MS` | `250` | Someone else's speech must last this long before her TTS stops (shorter = blip/noise) |

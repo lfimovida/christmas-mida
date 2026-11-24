@@ -81,6 +81,12 @@ export const config = {
     // LF-101021: start the knowledge-base answer together with the platform request (the platform's handled
     // reply still wins; the KB one is used only when the platform does not handle it). '0' = one after the other.
     parallelKb: env('MIDA_MEET_PARALLEL_KB', '1').trim() !== '0',
+    // LF-101022: the answer's text not ready this long after the question → she says `phrase` once (audio
+    // synthesised once and cached). MIDA_MEET_HOLDING_AFTER_MS=0 turns it off; a blank phrase keeps the default.
+    holding: {
+        afterMs: num('MIDA_MEET_HOLDING_AFTER_MS', 2000),
+        phrase: env('MIDA_MEET_HOLDING_PHRASE').trim() || 'Um momento…',
+    },
     // LF-100584: when Mida takes the floor, and when she gives it back. VAD = Recall's per-participant
     // speech_on/speech_off; partials = Azure STT `recognizing` results.
     turn: {
