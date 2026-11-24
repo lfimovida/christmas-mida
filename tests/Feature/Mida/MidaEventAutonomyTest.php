@@ -109,8 +109,10 @@ class MidaEventAutonomyTest extends TestCase
         $this->at('2026-11-27 14:00');
         $url = $this->link();
 
-        $this->get($url)->assertRedirect(route('mida.event.show'));
+        $response = $this->get($url)->assertRedirect(route('mida.event.show'));
         $this->assertAuthenticatedAs($event);
+        // no remember-me cookie: nothing outlives the event account leaving the list (t43)
+        $this->assertEmpty(array_filter($response->headers->getCookies(), fn ($c) => str_starts_with($c->getName(), 'remember_')));
         $this->get(route('mida.event.show'))->assertOk();
         // usable again (the laptop restarted mid-dinner)
         auth()->logout();
