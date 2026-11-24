@@ -74,7 +74,7 @@ export default function MidaCitizenCardPicker({ attachment, onUnlocked }) {
     };
 
     return (
-        <div className="mt-1 w-full rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-neutral-800" data-mida-cc-picker={attachment.id}>
+        <div className="mt-1 w-full rounded-lg border border-warning/30 bg-warning-light p-2 text-xs text-neutral-800" data-mida-cc-picker={attachment.id}>
             <p className="font-medium">{CC_QUESTION}</p>
             <input
                 type="search"
