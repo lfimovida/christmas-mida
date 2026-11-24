@@ -57,7 +57,8 @@ class MidaEventAutonomyTest extends TestCase
 
     private function account(string $role = 'Consultant', string $email = self::EVENT_EMAIL): User
     {
-        $user = User::factory()->create(['email' => $email, 'email_verified_at' => now(), 'can_access_insurance' => true]);
+        $user = User::factory()->create(['email' => $email, 'email_verified_at' => now(), 'can_access_insurance' => true,
+            'name' => $role === 'Consultant' ? MidaEventMode::ACCOUNT_NAME : 'Pessoa Real']);
         $user->assignRole($role);
 
         return $user->fresh();
@@ -219,7 +220,29 @@ class MidaEventAutonomyTest extends TestCase
         $ceo->assignRole('Inactive');
         $this->get($url)->assertNotFound();
         $ceo->removeRole('Inactive');
+        $this->get($url)->assertNotFound();                            // still a real person's name
+        $ceo->forceFill(['name' => MidaEventMode::ACCOUNT_NAME])->save();
         $this->get($url)->assertRedirect(route('mida.event.show'));   // a proper event account opens
         $this->assertAuthenticatedAs($ceo);
+    }
+
+    public function test_a_real_consultant_or_one_with_direct_permissions_is_never_opened(): void
+    {
+        $this->at('2026-11-27 14:00');
+        $event = $this->account();
+        $url = URL::temporarySignedRoute('mida.event.enter', MidaEventMode::until(), ['k' => MidaEventMode::linkKey()], false);
+
+        $event->forceFill(['name' => 'Ana Consultora'])->save();            // a real consultant, no team
+        $this->get($url)->assertNotFound();
+        $this->assertSame(1, Artisan::call('mida:event-link'));
+        $event->forceFill(['name' => MidaEventMode::ACCOUNT_NAME])->save();
+
+        \Spatie\Permission\Models\Permission::findOrCreate('manage mida visual assets', 'web');
+        $event->givePermissionTo('manage mida visual assets');
+        $this->get($url)->assertNotFound();
+        $event->revokePermissionTo('manage mida visual assets');
+
+        $this->get($url)->assertRedirect(route('mida.event.show'));
+        $this->assertAuthenticatedAs($event);
     }
 }
