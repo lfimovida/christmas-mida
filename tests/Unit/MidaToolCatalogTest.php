@@ -39,6 +39,20 @@ class MidaToolCatalogTest extends TestCase
             {
                 return collect(array_filter([$this->fakeRole]));
             }
+
+            // The same answer as getRoleNames(), so a gate written with
+            // hasRole()/hasAnyRole() is tested without the roles tables.
+            public function hasRole($roles, ?string $guard = null): bool
+            {
+                return $this->hasAnyRole($roles);
+            }
+
+            public function hasAnyRole(...$roles): bool
+            {
+                $wanted = collect($roles)->flatten()->map(fn ($r) => is_string($r) ? $r : ($r->name ?? null));
+
+                return $this->fakeRole !== null && $wanted->contains($this->fakeRole);
+            }
         };
 
         // Role catalogue cases assume that the corresponding insurance page
@@ -452,5 +466,56 @@ class MidaToolCatalogTest extends TestCase
 
         $this->assertFalse($result['ok']);
         $this->assertStringContainsString('desconhecida', $result['content']);
+    }
+
+    /** LF-101025 — the trainee's own Academy pages: «Os Meus Documentos», «Os Meus Testes», «O meu contrato». */
+    public function test_the_trainee_academy_reads_follow_the_trainee_pages(): void
+    {
+        foreach (['list_my_academy_documents', 'list_my_quizzes', 'get_my_consultant_contract'] as $tool) {
+            $this->assertContains($tool, $this->toolNames('Trainee'), "Trainee {$tool}");
+            $this->assertNotContains($tool, $this->registry()->availableWriteTools($this->fakeUser('Trainee')), "{$tool} only reads");
+            foreach (['CEO', 'CreditManager', 'AcademyDirector', 'Trainer', 'OperationsDirector'] as $role) {
+                $this->assertNotContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+        }
+        // Who was a trainee and was converted keeps reading the contract (the menu's
+        // rule, ConsultantContractAccess::allows: a contract on the account), nothing
+        // else of the trainee area; the same role never converted gets no contract.
+        foreach (\App\Models\AcademyTrainee::POST_TRAINEE_ROLES as $role) {
+            $converted = array_map(fn (array $d) => $d['function']['name'],
+                $this->registry()->definitionsForUser($this->fakeUser($role, ['academy_contract_id' => 1])));
+            $this->assertContains('get_my_consultant_contract', $converted, "converted {$role}");
+            $this->assertNotContains('list_my_quizzes', $converted, $role);
+            $this->assertNotContains('list_my_academy_documents', $converted, $role);
+            $this->assertNotContains('get_my_consultant_contract', $this->toolNames($role), "{$role} never converted");
+        }
+    }
+
+    /** LF-101025 — the trainer's home and the videos' Q&A page reach the routes' roles only. */
+    public function test_the_trainer_academy_reads_follow_the_trainer_routes(): void
+    {
+        foreach (['get_trainer_dashboard', 'list_video_questions'] as $tool) {
+            foreach (['Trainer', 'AcademyDirector', 'CEO', 'SuperAdmin'] as $role) {
+                $this->assertContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            foreach (['Trainee', 'Consultant', 'CreditManager', 'OperationsDirector'] as $role) {
+                $this->assertNotContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            $this->assertNotContains($tool, $this->registry()->availableWriteTools($this->fakeUser('Trainer')), "{$tool} only reads");
+        }
+    }
+
+    /** LF-101025 — the Academy management pages: the read group of routes/academy.php, nothing wider. */
+    public function test_the_academy_management_reads_follow_the_academy_routes(): void
+    {
+        foreach (['get_academy_overview', 'list_academy_classes', 'list_academy_trainees'] as $tool) {
+            foreach (['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'NorthCoordinator', 'AdministrativeCoordinator'] as $role) {
+                $this->assertContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            foreach (['Trainer', 'Trainee', 'Consultant', 'CreditManager', 'TeamDirector', 'FinancialDirector'] as $role) {
+                $this->assertNotContains($tool, $this->toolNames($role), "{$role} {$tool}");
+            }
+            $this->assertNotContains($tool, $this->registry()->availableWriteTools($this->fakeUser('CEO')), "{$tool} only reads");
+        }
     }
 }
