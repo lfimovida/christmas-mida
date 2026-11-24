@@ -725,7 +725,7 @@ final class MidaRealtimeSession
      */
     private function presentPreview(MidaConversation $conversation, User $user, string $sid, int $actionId, string $block): ?array
     {
-        $message = $this->saveTurn($conversation, $user, $sid, 'assistant', $block);
+        $message = $this->saveTurn($conversation, $user, $sid, 'assistant', $block, serverBlock: true);
         if ($message === null) {
             return null;
         }
@@ -877,12 +877,13 @@ final class MidaRealtimeSession
      * when one of those sources is no longer valid for this person (withdrawn,
      * revoked, role changed): returns null.
      */
-    public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content): ?MidaMessage
+    public function saveTurn(MidaConversation $conversation, User $user, string $sid, string $role, #[SensitiveParameter] string $content, bool $serverBlock = false): ?MidaMessage
     {
         // LF-100947: only the server writes action blocks and executed notices. A voice
         // answer that imitates one would come back from the Histórico with a working
         // «Confirmar» button (a saved turn has a numeric id), so it is stripped here.
-        $content = trim($role === 'assistant' ? MidaWriteGate::withoutLookalikes($content) : $content);
+        // The server's own preview block (presentPreview, LF-1953) is the real thing.
+        $content = trim($role === 'assistant' && ! $serverBlock ? MidaWriteGate::withoutLookalikes($content) : $content);
         if ($content === '' || ! in_array($role, ['user', 'assistant'], true) || ! self::knownSession($user, $sid)) {
             return null;
         }

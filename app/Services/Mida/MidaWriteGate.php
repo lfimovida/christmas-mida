@@ -319,7 +319,7 @@ final class MidaWriteGate
     public static function withoutLookalikes(string $text): string
     {
         $stripped = preg_replace([
-            '/[*_]*A[çc][ãa]o\h+por\h+confirmar\h*\(\h*M-[A-Z0-9]{4}\h*\)\h*:[^\n]*(?:\n\h*[-*•][^\n]*)*(?:\n\h*Nada\h+foi\h+alterado\b[^\n]*)?/iu',
+            '/[*_]*A[çc][ãa]o\h+por\h+confirmar\h*\(\h*M-[A-Z0-9]{4}\h*\)\h*:[^\n]*(?:\n\h*[-*•][^\n]*)*(?:(?:\n\h*)+Nada\h+foi\h+alterado\b[^\n]*)?/iu',
             '/[*_]*A[çc][ãa]o\h+M-[A-Z0-9]{4}\h+executada\b[^\n]*/iu',
         ], '', $text);
         if ($stripped === null || $stripped === $text) {
