@@ -89,7 +89,8 @@ class MidaExternalSearchService
     /**
      * Official identifiers named in a text, as comparable keys: «02/IMPIC/2020»,
      * «nº 2/IMPIC/2020/BCFT» → «2/impic/2020»; «Aviso n.º 1/2022» → «aviso:1/2022»
-     * (a bare number/year only counts with its document type). Leading zeros
+     * (a bare number/year only counts with its document type, «NR» or a «-R»
+     * suffix: «NR 13/2020-R», «13/2020-R» → «norma:13/2020»). Leading zeros
      * are not significant; the year always is.
      *
      * @return list<string>
@@ -102,9 +103,14 @@ class MidaExternalSearchService
         foreach ($parts as $part) {
             $keys[] = $part[1].'/'.$part[2].'/'.$part[3];
         }
-        preg_match_all('~\b(aviso|instrucao|norma|circular|regulamento)\b[^/\d]{0,40}0*(\d{1,4})\s*/\s*((?:19|20)\d{2})\b(?!\s*/)~', $ascii, $parts, PREG_SET_ORDER);
+        preg_match_all('~\b(aviso|instrucao|norma|nr|circular|regulamento)\b[^/\d]{0,40}0*(\d{1,4})\s*/\s*((?:19|20)\d{2})\b(?!\s*/)~', $ascii, $parts, PREG_SET_ORDER);
         foreach ($parts as $part) {
-            $keys[] = $part[1].':'.$part[2].'/'.$part[3];
+            $keys[] = ($part[1] === 'nr' ? 'norma' : $part[1]).':'.$part[2].'/'.$part[3];
+        }
+        // LF-101012 — «13/2020-R» alone is an ASF Norma Regulamentar.
+        preg_match_all('~\b0*(\d{1,4})\s*/\s*((?:19|20)\d{2})\s*-\s*r\b~', $ascii, $parts, PREG_SET_ORDER);
+        foreach ($parts as $part) {
+            $keys[] = 'norma:'.$part[1].'/'.$part[2];
         }
 
         return array_values(array_unique($keys));
