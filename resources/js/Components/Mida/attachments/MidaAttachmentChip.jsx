@@ -19,7 +19,7 @@ export default function MidaAttachmentChip({ item, onRemove, onUnlocked }) {
     const ccLocked = ready && item.id && item.cc_suspected && item.cc_locked;
 
     return (
-        <div className={`min-w-0 max-w-full rounded-lg border px-2 py-1 text-xs ${item.status === "error" ? "border-red-300 bg-red-50" : "border-neutral-200 bg-white"}`} data-mida-attachment={item.id ?? item.key} data-status={item.status ?? "ready"}>
+        <div className={`min-w-0 max-w-full rounded-lg border px-2 py-1 text-xs ${item.status === "error" ? "border-danger/30 bg-danger-light" : "border-neutral-200 bg-white"}`} data-mida-attachment={item.id ?? item.key} data-status={item.status ?? "ready"}>
             <div className="flex items-center gap-1.5 min-w-0">
                 <Icon className="h-3.5 w-3.5 shrink-0 text-neutral-500" aria-hidden="true" />
                 {ready && item.id && !onRemove ? (
@@ -44,14 +44,14 @@ export default function MidaAttachmentChip({ item, onRemove, onUnlocked }) {
                     </button>
                 )}
             </div>
-            {item.status === "error" && <p role="alert" className="mt-0.5 text-red-700">{item.error}</p>}
+            {item.status === "error" && <p role="alert" className="mt-0.5 text-fg-negative">{item.error}</p>}
             {ccLocked && (
                 <>
                     <button
                         type="button"
                         onClick={() => setPickerOpen((v) => !v)}
                         aria-expanded={pickerOpen}
-                        className="mt-1 flex items-center gap-1 font-medium text-amber-800 hover:text-amber-950"
+                        className="mt-1 flex items-center gap-1 font-medium text-fg-caution hover:text-neutral-900"
                     >
                         <FaIdCard className="h-3.5 w-3.5" aria-hidden="true" />
                         Cartão de Cidadão por ligar — indicar processo e titular

@@ -1103,4 +1103,103 @@ class MarketingStudioTest extends TestCase
             set_time_limit(0);
         }
     }
+
+    // ------------------------------------------------- LF-101156 segunda via: custo, aviso, .env.example
+
+    public function test_lf101156_a_request_drawn_by_the_fallback_costs_the_fallback_price(): void
+    {
+        $png = base64_encode(self::png('1024x1024'));
+        foreach ([[0.5, 0.5], [0, 0.25]] as [$configured, $expected]) {
+            $this->twoProviders();
+            config(['services.marketing_studio.image_fallback.cost_per_image_eur' => $configured]);
+            Http::fake([
+                'studio.openai.azure.com/*' => Http::response(['error' => ['code' => 'server_error']], 503),
+                'backup.services.ai.azure.com/*' => Http::response(['data' => [['b64_json' => $png]]]),
+            ]);
+            $this->realGenerator();
+
+            $id = $this->ask($this->person('CEO'))->assertStatus(202)->json('id');
+
+            $row = MarketingStudioGeneration::findOrFail($id);
+            $this->assertSame('completed', $row->status);
+            $this->assertSame('flux-2-pro', $row->model);
+            // configurado = esse; vazio = o mais caro da tabela (high/portrait 0,25), nunca o medium do primário (0,042).
+            $this->assertEqualsWithDelta($expected, (float) $row->estimated_cost_eur, 1e-9, "fallback price {$configured}");
+        }
+    }
+
+    public function test_lf101156_a_request_drawn_by_the_primary_keeps_todays_price(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image_fallback.cost_per_image_eur' => 0.5]);
+        Http::fake(['studio.openai.azure.com/*' => Http::response(['data' => [['b64_json' => base64_encode(self::png('1024x1024'))]]])]);
+        $this->realGenerator();
+
+        $id = $this->ask($this->person('CEO'))->assertStatus(202)->json('id');
+
+        $row = MarketingStudioGeneration::findOrFail($id);
+        $this->assertSame('gpt-image-1-5', $row->model);
+        $this->assertEqualsWithDelta(0.042, (float) $row->estimated_cost_eur, 1e-9, 'medium/square, as today');
+    }
+
+    public function test_lf101156_the_ceiling_reserves_the_dearer_provider_until_it_is_known_which_draws(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image_fallback.cost_per_image_eur' => 0.5]);
+        $studio = fn () => app(MarketingStudioService::class);
+
+        $this->realGenerator();
+        $this->assertEqualsWithDelta(1.0, $studio()->reservedCost('post', 2), 1e-9, 'max(2×0,042, 2×0,5)');
+
+        config(['services.marketing_studio.image_fallback.cost_per_image_eur' => 0.01]);
+        $this->assertEqualsWithDelta(0.084, $studio()->reservedCost('post', 2), 1e-9, 'a cheaper fallback never lowers the reservation');
+
+        config(['services.marketing_studio.image.api_key' => '', 'services.marketing_studio.image_fallback.cost_per_image_eur' => 0.5]);
+        $this->realGenerator();
+        $this->assertEqualsWithDelta(1.0, $studio()->reservedCost('post', 2), 1e-9, 'only the fallback can draw: its price');
+
+        // Sem segunda via: o de sempre.
+        config(['services.marketing_studio.image_fallback.deployment' => '', 'services.marketing_studio.image.api_key' => 'secret-key']);
+        $this->realGenerator();
+        $this->assertEqualsWithDelta(0.084, $studio()->reservedCost('post', 2), 1e-9);
+
+        // E o teto recusa o que só cabia com o preço do primário.
+        config(['services.marketing_studio.image_fallback.deployment' => 'flux-2-pro']);
+        $this->realGenerator();
+        $this->setting(MarketingStudioAccess::BUDGET_KEY, '0.10', 'string');
+        $this->ask($this->person('CEO'), ['variations' => 2])->assertStatus(422)->assertJsonPath('errors.studio.0', MarketingStudioService::BUDGET_MESSAGE);
+        $this->assertSame(0, MarketingStudioGeneration::count());
+    }
+
+    public function test_lf101156_a_half_configured_fallback_is_logged_by_name_never_by_value(): void
+    {
+        $this->twoProviders();
+        config(['services.marketing_studio.image_fallback.api_key' => '', 'services.marketing_studio.image_fallback.endpoint' => '']);
+        Http::fake(['studio.openai.azure.com/*' => Http::response(['error' => ['code' => 'server_error']], 503)]);
+        \Illuminate\Support\Facades\Log::spy();
+
+        try {
+            $this->realGenerator()->generate('prompt', 1, '1024x1024');
+            $this->fail('expected the primary failure');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIImageGenerator::FAILED_MESSAGE, $e->getMessage(), 'the same error as before');
+        }
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->withArgs(function (string $message, array $context): bool {
+            return str_contains($message, 'fallback is not fully configured')
+                && $context['missing'] === ['services.marketing_studio.image_fallback.endpoint', 'services.marketing_studio.image_fallback.api_key']
+                && ! str_contains(json_encode($context), 'secret-key');
+        })->once();
+    }
+
+    public function test_lf101156_env_example_lists_every_fallback_variable(): void
+    {
+        preg_match_all('/MARKETING_STUDIO_IMAGE_FALLBACK_[A-Z_]+/', file_get_contents(config_path('services.php')), $m);
+        $keys = array_values(array_unique($m[0]));
+        $this->assertCount(8, $keys, 'premise: the 7 of LF-101136 + the cost of LF-101156');
+        $example = file_get_contents(base_path('.env.example'));
+        foreach ($keys as $key) {
+            $this->assertMatchesRegularExpression('/^#?\s*'.$key.'=/m', $example, $key.' missing from .env.example');
+        }
+    }
 }

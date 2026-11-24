@@ -75,7 +75,7 @@ export function MidaPendingAttachments({ attachments }) {
     if (!attachments?.enabled || (attachments.items.length === 0 && !attachments.notice)) return null;
     return (
         <div className="border-t bg-white px-3 pt-2 space-y-1" data-mida-pending-attachments>
-            {attachments.notice && <p role="alert" className="text-xs text-red-700">{attachments.notice}</p>}
+            {attachments.notice && <p role="alert" className="text-xs text-fg-negative">{attachments.notice}</p>}
             {attachments.items.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                     {attachments.items.map((item) => (

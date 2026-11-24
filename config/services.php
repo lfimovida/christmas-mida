@@ -1108,6 +1108,10 @@ return [
             'timeout' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_TIMEOUT', 120),
             // Imagens por pedido (1-4); menos do que as pedidas é aceite.
             'max_n' => (int) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_MAX_N', 1),
+            // LF-101156 — custo por imagem (EUR) da segunda via, para o teto mensal.
+            // Vazio/0 = o valor mais caro de cost_per_image_eur (prudente: nunca
+            // reserva menos do que a segunda via pode custar).
+            'cost_per_image_eur' => (float) EnvDefault::get('MARKETING_STUDIO_IMAGE_FALLBACK_COST_PER_IMAGE_EUR', 0),
         ],
         // Estimativa por imagem (EUR), por qualidade e formato do pedido
         // (square = 1024x1024; portrait = 1024x1536). Arredondada para cima a
