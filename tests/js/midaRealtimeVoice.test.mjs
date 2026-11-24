@@ -35,6 +35,7 @@ import {
     usagePayload,
     transcriptionUsagePayload,
     TOOL_URL,
+    REALTIME_ERROR_MESSAGE,
 } from "../../resources/js/Components/Mida/realtimeVoice.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -119,6 +120,7 @@ test("o despacho dos eventos do realtime chama o handler certo", () => {
     dispatch({ type: "response.function_call_arguments.done", call_id: "c1", name: "list_processes", arguments: '{"a":1}' });
     dispatch({ type: "response.done", response: { id: "r1" } });
     dispatch({ type: "error", error: { code: "response_cancel_not_active", message: "Cancellation failed: no active response found" } });
+    dispatch({ type: "error", error: { code: "invalid_value", message: "Audio content of 5550ms is already shorter than 5820ms" } });
     dispatch({ type: "error", error: { message: "Falhou" } });
     dispatch({ type: "rate_limits.updated" });
     dispatch(null);
@@ -132,7 +134,7 @@ test("o despacho dos eventos do realtime chama o handler certo", () => {
         ["onAudioStopped"],
         ["onFunctionCall", { callId: "c1", name: "list_processes", arguments: '{"a":1}' }],
         ["onResponseDone", "r1", null],
-        ["onError", "Falhou"],
+        ["onError", REALTIME_ERROR_MESSAGE, "Falhou"],
     ]);
 });
 
@@ -300,6 +302,17 @@ test("WebRTC que nunca liga é comunicado ao disjuntor uma vez, e depois cai par
 
     const controller = read("app/Http/Controllers/MidaController.php");
     assert.match(controller, /if \(! \$breaker->allowsAttempt\(\)\) \{\s*return \$unavailable\(\);/);
+});
+
+test("LF-1919: um erro do serviço chega à pessoa em português; o texto do serviço só vai para a consola", () => {
+    assert.match(REALTIME_ERROR_MESSAGE, /^A voz em tempo real/);
+    const hook = readFileSync(join(root, "resources/js/Components/Mida/useMidaRealtimeVoice.js"), "utf8");
+    const onError = hook.slice(hook.indexOf("onError: (message, detail)"), hook.indexOf("onError: (message, detail)") + 200);
+    assert.ok(onError.includes("setError(message)"), "o ecrã mostra a frase");
+    assert.ok(onError.includes("console.warn") && !onError.includes("setError(detail)"), "o texto bruto fica na consola");
+    const got = [];
+    createRealtimeDispatcher({ onError: (...a) => got.push(a) })({ type: "error", error: { message: "Audio content of 1ms is ALREADY SHORTER THAN 2ms" } });
+    assert.deepEqual(got, [], "o corte depois do fim do áudio não é erro para a pessoa");
 });
 
 // LF-1919 (André on DEV 20/11): his spoken turns never appeared in the chat.

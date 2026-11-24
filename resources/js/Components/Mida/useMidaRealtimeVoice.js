@@ -433,7 +433,10 @@ export function useMidaRealtimeVoice({ onViseme, onSpeechEnd, onRealtimeMessage,
                 onFunctionCall: (call) => {
                     void runTool(session, call);
                 },
-                onError: (message) => setError(message),
+                onError: (message, detail) => {
+                    if (detail) console.warn("[Mida realtime]", detail);
+                    setError(message);
+                },
             });
             channel.addEventListener("message", (e) => {
                 let evt = null;
