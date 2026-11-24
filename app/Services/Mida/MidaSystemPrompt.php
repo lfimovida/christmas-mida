@@ -570,6 +570,15 @@ class MidaSystemPrompt
         if ($routeRoles('academy.index')) {
             $lines[] = 'Academia → /academia (turmas, módulos, vídeos, questionários, calendário de formações).';
         }
+        // LF-100965 — só o formando tem progresso próprio (/academia/meu-progresso é
+        // role:Trainee). Sem isto, a quem não é formando a Mida lia o artigo do
+        // painel de acompanhamento e apresentava o percurso dos formandos como
+        // «o seu progresso».
+        if (! $routeRoles('academy.trainee.progress')) {
+            $lines[] = 'Formações próprias: este perfil não é formando, por isso não tem formações, progresso nem testes da Academia por fazer. '
+                .'Os cartões «Acompanhamento da Academia» e «Acompanhamento Pós-Formação» mostram o percurso dos formandos, nunca o de quem pergunta; '
+                .'se perguntar pelas suas formações ou pelo seu progresso, diga que não está inscrito como formando e, se tiver esses cartões, explique o que mostram.';
+        }
         $lines[] = 'Equipa → '.$join([
             // LF-100195 — a mesma guarda do OrganogramaController.
             '/organograma' => OrganogramaAccess::allows($user),
