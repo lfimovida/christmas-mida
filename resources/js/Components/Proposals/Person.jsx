@@ -54,12 +54,16 @@ const Person = forwardRef(function Person({
     insuranceTypeId = null,
     policyHolderIsCompany = false,
     ccFirst = null,
+    // LF-1694 — a proposta 2.0 grava o tomador pela sua própria rota, com a
+    // resposta «o tomador é a pessoa segura?» junta (extraFields).
+    postRoute = null,
+    extraFields = null,
     // LF-1773 — set by the server on the policyholder's own step, only with
     // INSURANCE_CONTACT_CONSENT_ENABLED.
     asksContactConsent = false,
 }, ref) {
     // Initialize useForm for the current insured person
-    const { data, setData, post, processing, errors, reset, clearErrors } = useForm({
+    const { data, setData, post, processing, errors, reset, transform, clearErrors } = useForm({
         entity_type: isPolicyHolder ? (stepData?.entity_type || "") : "singular",
         name: stepData?.name || "",
         taxpayer_number: stepData?.taxpayer_number || "",
@@ -298,6 +302,7 @@ const Person = forwardRef(function Person({
     };
 
     const getPostRoute = () => {
+        if (postRoute) return postRoute;
         if (isPolicyHolder) return route("proposal.policyholder-post");
         else if (currentInsuredPerson === 1)
             return route("proposal.first-insured-person-post");
@@ -311,6 +316,7 @@ const Person = forwardRef(function Person({
 
     const submit = (e) => {
         e.preventDefault();
+        if (extraFields) transform((d) => ({ ...d, ...extraFields }));
         post(getPostRoute(), {
             onSuccess: () => {
                 reset();

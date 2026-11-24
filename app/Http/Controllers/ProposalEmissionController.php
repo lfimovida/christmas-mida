@@ -147,7 +147,7 @@ class ProposalEmissionController extends Controller
      * (LF-100140). O ramo "sou eu próprio" mantém o passo utilizável por
      * qualquer perfil que o alcance sem alargar nada.
      */
-    private function assertCanIssueAs(int $creatorId): void
+    public static function assertCanIssueAs(int $creatorId): void
     {
         $user = Auth::user();
 
@@ -375,7 +375,7 @@ class ProposalEmissionController extends Controller
             if ($creatorId === false) {
                 abort(422, 'Rascunho com autor inválido.');
             }
-            $this->assertCanIssueAs($creatorId);
+            self::assertCanIssueAs($creatorId);
             $draftData['creator_id'] = $creatorId;
         }
 

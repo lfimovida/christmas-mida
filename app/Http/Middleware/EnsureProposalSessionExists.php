@@ -33,7 +33,14 @@ class EnsureProposalSessionExists
             'proposal.restore-draft',
             'proposal.drafts.import',
             'proposal.drafts.destroy',
+            // LF-1694 — entrada da proposta de seguro 2.0 (semeia a sessão).
+            'proposal.insurance.start',
         ], true)) {
+            return $next($request);
+        }
+
+        // LF-1694 — flag off: the 2.0 pages are 404 (controller), never a redirect.
+        if (str_starts_with((string) $request->route()->getName(), 'proposal.insurance.') && ! \App\Support\Features::insuranceProposal2()) {
             return $next($request);
         }
 
