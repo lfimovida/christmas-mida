@@ -67,7 +67,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const soundTestRef = useRef(null);
     const sendRef = useRef(null);
     const turnRef = useRef(0);
-    // LF-1737 H1: the open stream of the current turn, cut on «offline», on a new turn or after 40 s without bytes.
+    // LF-1737 H1: the open stream of the current turn, cut on «offline», on a new turn or after STREAM_IDLE_MS (60 s) without bytes.
     const streamRef = useRef(null);
 
     const markStep = useCallback((key, state, note = "") => {

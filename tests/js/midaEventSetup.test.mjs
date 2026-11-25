@@ -111,7 +111,11 @@ test('the setup page no longer says André hands over a password', () => {
 
 // LF-1737 H1 — a stream that stalls (no bytes, connection still open) is cut, so the
 // offline banner and the reconnect probe take over instead of a frozen stage.
-const { readEventStream } = await loadModule('Components/Mida/Event/eventChecklist.js');
+const { readEventStream, STREAM_IDLE_MS } = await loadModule('Components/Mida/Event/eventChecklist.js');
+
+test('the idle cut waits out two 429 retries (2 × 30 s) and stays within a minute on the stage', () => {
+    assert.equal(STREAM_IDLE_MS, 60000);
+});
 
 const stalledFetch = (chunks) => async () => ({
     ok: true, status: 200, headers: { get: () => 'text/event-stream' },

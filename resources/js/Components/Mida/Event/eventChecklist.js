@@ -132,8 +132,13 @@ export function isSessionLost(status) {
 /** A frase dita quando a ligação volta. */
 export const BACK_LINE = "Já voltei! Onde é que íamos? Podem repetir, por favor.";
 
-/** LF-1737 H1: an open stream that sends no bytes for this long is cut (the event Wi-Fi can stall without closing). */
-export const STREAM_IDLE_MS = 40000;
+/**
+ * LF-1737 H1: an open stream that sends no bytes for this long is cut (the event Wi-Fi can
+ * stall without closing, and then no «offline» event fires). 60 s, not less: one model call
+ * may wait out two 429 Retry-After pauses (~30 s each) without sending a byte (t6y on #1096).
+ * A server heartbeat would let this go lower: follow-up card after the event.
+ */
+export const STREAM_IDLE_MS = 60000;
 
 /**
  * LF-1737 H1 — POST the turn and read the SSE body as text chunks, cut by `controller`:
