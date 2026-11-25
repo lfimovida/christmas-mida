@@ -6164,11 +6164,6 @@ class MidaToolRegistry
     }
 
     /**
-     * LF-1559 (revisão #794) — um id de registo vindo do modelo: um inteiro
-     * positivo ou uma string só de dígitos. `[42]`, `true`, `"42abc"` e `42.9`
-     * passavam por (int) ou FILTER_VALIDATE_INT e abriam o registo 1 ou 42.
-     */
-    /**
      * LF-1737 — greet_guest: nada vai à base de dados. O nome e a área voltam
      * ao MidaChatService, que os entrega ao palco (o evento SSE `guest`).
      */
@@ -6185,6 +6180,11 @@ class MidaToolRegistry
         return ['ok' => true, 'content' => json_encode(['shown' => true] + $guest, JSON_UNESCAPED_UNICODE), 'guest' => $guest];
     }
 
+    /**
+     * LF-1559 (revisão #794) — um id de registo vindo do modelo: um inteiro
+     * positivo ou uma string só de dígitos. `[42]`, `true`, `"42abc"` e `42.9`
+     * passavam por (int) ou FILTER_VALIDATE_INT e abriam o registo 1 ou 42.
+     */
     public static function positiveId(mixed $value): ?int
     {
         if (is_string($value) && preg_match('/^[0-9]{1,18}$/D', $value) === 1) {

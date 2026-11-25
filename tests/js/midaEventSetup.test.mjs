@@ -108,3 +108,54 @@ test('the setup page no longer says André hands over a password', () => {
     assert.doesNotMatch(html, /André/);
     assert.match(html, /não é preciso palavra-passe/);
 });
+
+// LF-1737 H1 — a stream that stalls (no bytes, connection still open) is cut, so the
+// offline banner and the reconnect probe take over instead of a frozen stage.
+const { readEventStream } = await loadModule('Components/Mida/Event/eventChecklist.js');
+
+const stalledFetch = (chunks) => async () => ({
+    ok: true, status: 200, headers: { get: () => 'text/event-stream' },
+    body: new ReadableStream({
+        start(c) { chunks.forEach((t) => c.enqueue(new TextEncoder().encode(t))); /* then nothing, never closed */ },
+    }),
+});
+
+test('a stream with no bytes for the idle window is cut and rejects', async () => {
+    const got = [];
+    const started = Date.now();
+    await assert.rejects(
+        readEventStream(stalledFetch(['event: delta\ndata: {"content":"Olá"}\n\n']), '/x', {}, { idleMs: 60, onText: (t) => got.push(t) }),
+        /idle/,
+    );
+    assert.equal(got.length, 1, 'the bytes that did arrive were read');
+    assert.ok(Date.now() - started < 2000, 'cut soon after the idle window');
+});
+
+test('bytes keep the stream alive; a normal end resolves', async () => {
+    const got = [];
+    const fetchImpl = async () => ({
+        ok: true, status: 200, headers: { get: () => 'text/event-stream' },
+        body: new ReadableStream({
+            async start(c) {
+                for (const t of ['a', 'b', 'c']) { await new Promise((r) => setTimeout(r, 40)); c.enqueue(new TextEncoder().encode(t)); }
+                c.close();
+            },
+        }),
+    });
+    await readEventStream(fetchImpl, '/x', {}, { idleMs: 70, onText: (t) => got.push(t) });
+    assert.deepEqual(got, ['a', 'b', 'c'], 'each chunk resets the 70 ms timer, so 3 × 40 ms never trips it');
+});
+
+test('a fetch that never answers is cut too, and the caller can abort (offline, new turn)', async () => {
+    await assert.rejects(readEventStream(() => new Promise(() => {}), '/x', {}, { idleMs: 50, onText: () => {} }), /idle/);
+    const controller = new AbortController();
+    const p = readEventStream(stalledFetch([]), '/x', {}, { controller, idleMs: 60000, onText: () => {} });
+    controller.abort(new Error('offline'));
+    await assert.rejects(p, /offline/);
+});
+
+test('check() can refuse the response (session lost) before anything is read', async () => {
+    await assert.rejects(readEventStream(stalledFetch(['x']), '/x', {}, {
+        idleMs: 1000, onText: () => assert.fail('nothing read'), check: () => { throw new Error('session'); },
+    }), /session/);
+});

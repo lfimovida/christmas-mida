@@ -131,3 +131,49 @@ export function isSessionLost(status) {
 
 /** A frase dita quando a ligação volta. */
 export const BACK_LINE = "Já voltei! Onde é que íamos? Podem repetir, por favor.";
+
+/** LF-1737 H1: an open stream that sends no bytes for this long is cut (the event Wi-Fi can stall without closing). */
+export const STREAM_IDLE_MS = 40000;
+
+/**
+ * LF-1737 H1 — POST the turn and read the SSE body as text chunks, cut by `controller`:
+ * after `idleMs` with no bytes (the timer restarts on every chunk), or when the caller
+ * aborts it (window «offline», a new turn). A cut rejects, so the page's catch shows the
+ * offline banner and the reconnect probe takes over. `check(response)` may throw (session
+ * lost, not a stream). Races every await with the abort, so a stalled fetch or a stalled
+ * read never hangs the turn even where the body ignores the signal.
+ */
+export async function readEventStream(fetchImpl, url, init, { controller = new AbortController(), idleMs = STREAM_IDLE_MS, check, onText }) {
+    const { signal } = controller;
+    const cut = new Promise((_, reject) => {
+        const fail = () => reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason ?? "aborted")));
+        if (signal.aborted) fail();
+        else signal.addEventListener("abort", fail, { once: true });
+    });
+    cut.catch(() => {});
+    let timer;
+    const arm = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(new Error("idle")), idleMs);
+    };
+    let reader = null;
+    try {
+        arm();
+        const response = await Promise.race([fetchImpl(url, { ...init, signal }), cut]);
+        check?.(response);
+        reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        // eslint-disable-next-line no-constant-condition
+        while (true) {
+            const { done, value } = await Promise.race([reader.read(), cut]);
+            if (done) break;
+            arm();
+            onText(decoder.decode(value, { stream: true }));
+        }
+    } catch (e) {
+        reader?.cancel?.().catch?.(() => {});
+        throw e;
+    } finally {
+        clearTimeout(timer);
+    }
+}
