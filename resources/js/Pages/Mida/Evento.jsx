@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAMES, OPENING_LINE, connectionBanner, isSessionLost, nextGuests, parseSseBlocks, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAMES, OPENING_LINE, connectionBanner, isSessionLost, nextGuests, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -67,6 +67,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const soundTestRef = useRef(null);
     const sendRef = useRef(null);
     const turnRef = useRef(0);
+    // LF-1737 H1: the open stream of the current turn, cut on «offline», on a new turn or after STREAM_IDLE_MS (60 s) without bytes.
+    const streamRef = useRef(null);
 
     const markStep = useCallback((key, state, note = "") => {
         setStatus((s) => ({ ...s, [key]: { state, note } }));
@@ -204,6 +206,14 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         };
     }, [checkInternet]);
 
+    // LF-1737 H1: when the laptop says the network is gone, the open turn is cut at once
+    // (its catch shows the banner and the reconnect probe takes over).
+    useEffect(() => {
+        const cut = () => streamRef.current?.abort(new Error("offline"));
+        window.addEventListener("offline", cut);
+        return () => window.removeEventListener("offline", cut);
+    }, []);
+
     // ------------------------------------------------------------- palco --
 
     const ensureConversation = useCallback(async () => {
@@ -217,6 +227,9 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         const text = String(raw ?? "").trim();
         if (!text) return;
         const turn = ++turnRef.current;
+        streamRef.current?.abort(new Error("superseded"));
+        const controller = new AbortController();
+        streamRef.current = controller;
         voiceRef.current?.cancelSpeech?.();
         setLoading(true);
         let full = "";
@@ -252,7 +265,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         };
         try {
             const id = await ensureConversation();
-            const response = await fetch(apiUrl(`/web-api/mida/conversations/${id}/messages/stream`), {
+            let raw = "";
+            await readEventStream(fetch, apiUrl(`/web-api/mida/conversations/${id}/messages/stream`), {
                 method: "POST",
                 credentials: "same-origin",
                 headers: {
@@ -262,32 +276,33 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     "X-XSRF-TOKEN": xsrf(),
                 },
                 body: JSON.stringify({ message: text, voice: true }),
+            }, {
+                controller,
+                check: (response) => {
+                    if (isSessionLost(response.status)) {
+                        setConnection("session");
+                        throw new Error("session");
+                    }
+                    if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
+                        throw new Error(`Mida stream ${response.status}`);
+                    }
+                },
+                onText: (text) => {
+                    raw += text;
+                    const parsed = parseSseBlocks(raw);
+                    raw = parsed.rest;
+                    parsed.events.forEach(handle);
+                },
             });
-            if (isSessionLost(response.status)) {
-                setConnection("session");
-                throw new Error("session");
-            }
-            if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
-                throw new Error(`Mida stream ${response.status}`);
-            }
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let raw = "";
-            // eslint-disable-next-line no-constant-condition
-            while (true) {
-                const { done: finished, value } = await reader.read();
-                if (finished) break;
-                raw += decoder.decode(value, { stream: true });
-                const parsed = parseSseBlocks(raw);
-                raw = parsed.rest;
-                parsed.events.forEach(handle);
-            }
             setConnection("ok");
         } catch (e) {
+            // A turn replaced by a newer one (or by «Sair») is not a lost connection.
+            if (e?.message === "superseded") return;
             if (turn === turnRef.current) setAnswer(ERROR_TEXT);
             // A verificação abaixo descobre sozinha quando a ligação volta.
             if (e?.message !== "session") setConnection("offline");
         } finally {
+            if (streamRef.current === controller) streamRef.current = null;
             if (turn === turnRef.current) setLoading(false);
         }
     }, [ensureConversation, eventVoice]);
@@ -306,6 +321,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
 
     const stop = useCallback(() => {
         turnRef.current += 1;
+        streamRef.current?.abort(new Error("superseded"));
         voiceRef.current?.cancelSpeech?.();
         voiceRef.current?.stopListening?.();
         setStage(false);
@@ -423,7 +439,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                 </Button>
             </div>
             {banner && (
-                <p role="alert" data-testid="event-connection" className="mx-auto mt-4 max-w-7xl rounded-xl border border-line-on-band bg-surface-on-band px-4 py-3 text-lg font-semibold text-fg-on-band">
+                <p role="alert" data-testid="event-connection" className="mx-auto mt-4 max-w-7xl rounded-2xl border border-line-on-band bg-surface-on-band px-4 py-3 text-lg font-semibold text-fg-on-band">
                     {banner}
                 </p>
             )}
