@@ -338,6 +338,8 @@ return [
         // Os jogos que a Mida dinamiza (MidaEventGames): JSON, ou JSON em base64.
         // Vazio = resources/mida/event-games.json.
         'event_games' => (string) EnvDefault::get('MIDA_EVENT_GAMES', ''),
+        // O tempo máximo do árbitro dos jogos (segundos, mínimo 6), antes do «done» do palco.
+        'event_referee_timeout_seconds' => (int) EnvDefault::get('MIDA_EVENT_REFEREE_TIMEOUT', 8),
 
         // Quem, de entre quem VÊ a Mida (Definições Gerais → «Quem vê a Mida»),
         // tem também o avatar 3D e a voz (microfone + leitura em voz alta).

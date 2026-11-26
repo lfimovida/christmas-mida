@@ -266,6 +266,86 @@ class MidaEventGamesTest extends TestCase
         $this->assertNull(MidaEventGames::board($conversation->id));
     }
 
+    public function test_the_referee_gets_its_own_short_budget_inside_the_turn(): void
+    {
+        config(['services.mida.event_referee_timeout_seconds' => 8]);
+        $provider = new class extends MidaFakeProvider implements \App\Services\Mida\Contracts\MidaConfiguredProvider
+        {
+            public ?float $deadline = null;
+
+            public ?\Closure $assert = null;
+
+            public function withTurnBudget(float $deadline, \Closure $assertActive): self
+            {
+                $copy = clone $this;
+                $copy->deadline = $deadline;
+                $copy->assert = $assertActive;
+
+                return $copy;
+            }
+
+            public function model(): string
+            {
+                return 'fake';
+            }
+        };
+
+        $long = MidaEventGames::refereeProvider($provider, microtime(true) + 90);
+        $this->assertNotSame($provider, $long);
+        $this->assertEqualsWithDelta(microtime(true) + 8, $long->deadline, 0.5);
+        // Never past the end of the turn, never under 6 s when asked for less.
+        $this->assertEqualsWithDelta(microtime(true) + 3, MidaEventGames::refereeProvider($provider, microtime(true) + 3)->deadline, 0.5);
+        config(['services.mida.event_referee_timeout_seconds' => 1]);
+        $this->assertEqualsWithDelta(microtime(true) + 6, MidaEventGames::refereeProvider($provider, microtime(true) + 90)->deadline, 0.5);
+        // Out of time = the budget check throws (the referee then leaves the board as it was).
+        $late = MidaEventGames::refereeProvider($provider, microtime(true) - 1);
+        $this->expectException(\RuntimeException::class);
+        ($late->assert)();
+    }
+
+    public function test_a_referee_that_fails_like_a_busy_azure_never_holds_the_turn(): void
+    {
+        $event = $this->eventAccount();
+        $this->actingAs($event);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+        MidaEventGames::addPoints($conversation->id, 'Quiz de Natal', [['name' => 'Rui', 'points' => 1]]);
+        $provider = new class extends MidaFakeProvider
+        {
+            public function chat(array $messages, array $tools = []): array
+            {
+                if (count($this->requests) >= 1) {
+                    $this->requests[] = ['messages' => $messages, 'tools' => $tools];
+                    throw new \App\Services\Mida\MidaProviderException('timeout', 408);
+                }
+
+                return parent::chat($messages, $tools);
+            }
+        };
+        $provider->willAnswer('Muito bem, Ana, mais 1 ponto!');
+
+        $reply = $this->turn($event, $conversation, $provider, 'Ana: bacalhau');
+
+        $this->assertSame(2, $provider->turns());
+        $this->assertSame('Muito bem, Ana, mais 1 ponto!', $reply->content);
+        $this->assertNull($reply->scoreboard);
+        $this->assertSame([['name' => 'Rui', 'points' => 1]], MidaEventGames::board($conversation->id)['scores']);
+    }
+
+    public function test_the_referee_only_runs_when_the_reply_talks_of_points(): void
+    {
+        $event = $this->eventAccount();
+        $this->actingAs($event);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+        $provider = (new MidaFakeProvider)->willAnswer('Olá Rui, bem-vindo ao jantar!');
+
+        $this->turn($event, $conversation, $provider, 'Sou o Rui');
+
+        $this->assertSame(1, $provider->turns());
+        $this->assertTrue(MidaEventGames::mayScore('Muito bem, Ana, mais 1 ponto!'));
+        $this->assertTrue(MidaEventGames::mayScore('A pontuação: Ana 2.'));
+        $this->assertFalse(MidaEventGames::mayScore('Próxima pergunta: qual é o rio?'));
+    }
+
     public function test_no_referee_call_without_a_game_that_scores(): void
     {
         config(['services.mida.event_games' => json_encode(['games' => [['title' => 'História', 'points' => 0]]])]);

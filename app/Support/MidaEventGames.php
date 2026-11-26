@@ -276,6 +276,32 @@ final class MidaEventGames
     }
 
     /**
+     * t76 MEDIUM-1 — o provider do árbitro: o do turno, com um prazo próprio e
+     * curto (MIDA_EVENT_REFEREE_TIMEOUT, mínimo 6 s, nunca para lá do fim do
+     * turno). Sem ele, um Azure lento ou ocupado (60 s por pedido + esperas de
+     * 429 + a perna de reserva) segurava o «done» do palco e o microfone.
+     */
+    public static function refereeProvider(\App\Services\Mida\Contracts\MidaProvider $provider, float $turnDeadline): \App\Services\Mida\Contracts\MidaProvider
+    {
+        if (! $provider instanceof \App\Services\Mida\Contracts\MidaConfiguredProvider) {
+            return $provider;
+        }
+        $deadline = min($turnDeadline, microtime(true) + max(6, (int) config('services.mida.event_referee_timeout_seconds', 8)));
+
+        return $provider->withTurnBudget($deadline, static function () use ($deadline): void {
+            if (microtime(true) > $deadline) {
+                throw new \RuntimeException('LF-1737: games referee out of time');
+            }
+        });
+    }
+
+    /** t76 LOW-2: o árbitro só corre quando a resposta fala de pontos (a Mida diz sempre «mais 1 ponto»). */
+    public static function mayScore(string $reply): bool
+    {
+        return preg_match('/\bpontos?\b|\bpontua/iu', $reply) === 1;
+    }
+
+    /**
      * O máximo de pontos de UMA resposta nesse jogo: o maior entre os pontos do
      * jogo e os de cada pergunta. Jogo desconhecido = o maior de todos os jogos.
      *

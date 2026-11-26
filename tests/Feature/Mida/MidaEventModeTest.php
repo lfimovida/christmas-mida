@@ -316,10 +316,8 @@ class MidaEventModeTest extends TestCase
         $this->assertStringNotContainsString('CONTEXTO DA PÁGINA', $system);
         $this->assertStringNotContainsString($lead->reference(), $system);
         $this->assertStringNotContainsString('(id '.$lead->id.')', $system);
-        // The turn, then the games referee (MidaEventGames::referee): no tools, and the page never reaches it either.
-        $this->assertSame(2, $provider->turns());
-        $this->assertSame([], $provider->request(1)['tools']);
-        $this->assertStringNotContainsString($lead->reference(), json_encode($provider->request(1)['messages'], JSON_UNESCAPED_UNICODE));
+        // A reply with no points never calls the games referee (MidaEventGames::mayScore).
+        $this->assertSame(1, $provider->turns());
     }
 
     public function test_a_tool_the_registry_lets_through_is_still_never_offered_in_event_mode(): void

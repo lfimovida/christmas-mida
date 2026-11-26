@@ -1170,8 +1170,13 @@ class MidaChatService
         $assistant->navigation = $navigation;
         $assistant->guests = $guests;
         // LF-1737 — the referee reads the reply the room just heard and moves the board.
-        if ($this->eventTurn && $content !== '') {
-            $scoreboard = \App\Support\MidaEventGames::referee($this->provider, (int) $conversation->id, $userText, $content);
+        // t76 MEDIUM-1: it runs before 'done' (the stage waits and the mic stays shut),
+        // so it gets its own short budget inside the turn's: a slow or busy Azure
+        // costs at most MIDA_EVENT_REFEREE_TIMEOUT seconds, never the 60 s request
+        // + 429 retries + fallback leg. LOW-2: only when the reply talks of points.
+        if ($this->eventTurn && $content !== '' && \App\Support\MidaEventGames::mayScore($content)) {
+            $referee = \App\Support\MidaEventGames::refereeProvider($this->provider, $deadline);
+            $scoreboard = \App\Support\MidaEventGames::referee($referee, (int) $conversation->id, $userText, $content);
             if ($scoreboard !== null && $emit) {
                 $emit('score', $scoreboard);
             }
