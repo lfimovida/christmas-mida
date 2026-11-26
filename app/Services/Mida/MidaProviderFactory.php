@@ -93,6 +93,9 @@ final class MidaProviderFactory
      */
     public const CONSUMERS = [
         \App\Services\Mida\MidaChatService::class => 'chat',
+        // LF-1737 — the games referee of the Christmas dinner: called with the chat
+        // service's own provider, after an event turn, with that turn's reply.
+        \App\Support\MidaEventGames::class => 'chat',
         // LF-101089 — a Mida ao telefone com clientes: o mesmo modelo do chat, sem ferramentas.
         \App\Services\Mida\Phone\MidaPhoneClientAssistant::class => 'chat',
         \App\Services\ProcessEmail\EmailAiSummarizer::class => 'email_summary',

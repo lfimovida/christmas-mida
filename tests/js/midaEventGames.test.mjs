@@ -23,6 +23,14 @@ test('a scoreboard replaces the previous one, sorted by points', () => {
     assert.deepEqual(second, { game: 'Quiz', scores: [{ name: 'Rui', points: 3 }, { name: 'Ana', points: 1 }] });
 });
 
+test('a partial update in the same game keeps the others; a new game starts a new board', () => {
+    const board = { game: 'Quiz', scores: [{ name: 'Ana', points: 1 }, { name: 'Rui', points: 1 }] };
+    assert.deepEqual(nextScoreboard(board, { game: 'quiz', scores: [{ name: 'rui', points: 2 }] }),
+        { game: 'quiz', scores: [{ name: 'rui', points: 2 }, { name: 'Ana', points: 1 }] });
+    assert.deepEqual(nextScoreboard(board, { game: 'Adivinha quem', scores: [{ name: 'Eva', points: 1 }] }),
+        { game: 'Adivinha quem', scores: [{ name: 'Eva', points: 1 }] });
+});
+
 test('an invalid scoreboard keeps the previous one', () => {
     const board = { game: 'Quiz', scores: [{ name: 'Ana', points: 1 }] };
     assert.equal(nextScoreboard(board, null), board);

@@ -199,7 +199,7 @@ class MidaEventModeTest extends TestCase
         $event = $this->eventAccount();
 
         $this->assertTrue(MidaEventMode::forUser($event));
-        $this->assertSame(['greet_guest', 'update_score'], $this->toolNames($event));
+        $this->assertSame(['greet_guest'], $this->toolNames($event));
         $this->assertSame([], app(MidaToolRegistry::class)->availableWriteTools($event));
 
         $prompt = $this->prompt($event);
@@ -285,7 +285,7 @@ class MidaEventModeTest extends TestCase
 
         $assistant = app(MidaChatService::class)->send($conversation, $event, 'Eu sou a Ana e trabalho no Crédito', ['shown_message_id' => null, 'voice' => true]);
 
-        $this->assertSame(['greet_guest', 'update_score'], $provider->offeredTools(0));
+        $this->assertSame(['greet_guest'], $provider->offeredTools(0));
         $this->assertStringContainsString(MidaEventMode::PROMPT_MARKER, $provider->systemPrompt(0));
         $this->assertSame([['name' => 'Ana', 'area' => 'Crédito']], $assistant->guests);
         $this->assertSame('Muito prazer, Ana!', $assistant->content);
@@ -316,7 +316,10 @@ class MidaEventModeTest extends TestCase
         $this->assertStringNotContainsString('CONTEXTO DA PÁGINA', $system);
         $this->assertStringNotContainsString($lead->reference(), $system);
         $this->assertStringNotContainsString('(id '.$lead->id.')', $system);
-        $this->assertSame(1, $provider->turns());
+        // The turn, then the games referee (MidaEventGames::referee): no tools, and the page never reaches it either.
+        $this->assertSame(2, $provider->turns());
+        $this->assertSame([], $provider->request(1)['tools']);
+        $this->assertStringNotContainsString($lead->reference(), json_encode($provider->request(1)['messages'], JSON_UNESCAPED_UNICODE));
     }
 
     public function test_a_tool_the_registry_lets_through_is_still_never_offered_in_event_mode(): void
@@ -342,7 +345,7 @@ class MidaEventModeTest extends TestCase
 
         app(MidaChatService::class)->send($conversation, $event, 'Olá', ['shown_message_id' => null, 'voice' => true]);
 
-        $this->assertSame(['greet_guest', 'update_score'], $provider->offeredTools(0));
+        $this->assertSame(['greet_guest'], $provider->offeredTools(0));
     }
 
     public function test_the_stream_sends_a_guest_event(): void
@@ -397,7 +400,7 @@ class MidaEventModeTest extends TestCase
                 ->where('eventVoice', true)
                 ->where('eventAvatar', true)
                 ->where('midaEnabled', true));
-        $this->assertSame(['greet_guest', 'update_score'], $this->toolNames($event));
+        $this->assertSame(['greet_guest'], $this->toolNames($event));
 
         // Fora da lista, o mesmo papel continua sem Mida (lista por omissão).
         $consultant = $this->user('Consultant', 'consultor@synthetic.test');

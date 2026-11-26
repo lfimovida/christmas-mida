@@ -54,22 +54,33 @@ export function nextGuests(chips, guest) {
     const key = name.toLocaleLowerCase("pt-PT");
     const index = chips.findIndex((chip) => chip.name.toLocaleLowerCase("pt-PT") === key);
     if (index === -1) return [...chips, { name, area }];
-    return chips.map((chip, i) => (i === index ? { name, area } : chip));
+    // Um segundo cumprimento sem área (ex.: no meio de um jogo) não apaga a que já havia.
+    return chips.map((chip, i) => (i === index ? { name, area: area || chip.area } : chip));
 }
 
 /**
- * O quadro de pontuação que update_score mandou mostrar: troca o quadro
- * inteiro (a Mida manda sempre os totais). Um quadro inválido deixa o anterior.
+ * O quadro de pontuação que update_score mandou mostrar. Cada linha é o TOTAL
+ * dessa pessoa: no mesmo jogo, as linhas novas substituem as dessa pessoa e as
+ * outras ficam (o modelo às vezes manda só quem pontuou); um jogo novo começa
+ * um quadro novo. Um quadro inválido deixa o anterior.
  */
 export function nextScoreboard(board, score) {
     const rows = Array.isArray(score?.scores) ? score.scores : null;
     if (!rows) return board;
     const clean = rows
         .map((row) => ({ name: typeof row?.name === "string" ? row.name.trim() : "", points: Number(row?.points) }))
-        .filter((row) => row.name && Number.isFinite(row.points))
-        .sort((a, b) => b.points - a.points);
+        .filter((row) => row.name && Number.isFinite(row.points));
     if (clean.length === 0) return board;
-    return { game: typeof score?.game === "string" ? score.game.trim() : "", scores: clean };
+    const game = typeof score?.game === "string" ? score.game.trim() : "";
+    const key = (name) => name.toLocaleLowerCase("pt-PT");
+    const same = board && key(board.game || "") === key(game);
+    const merged = same ? [...board.scores] : [];
+    for (const row of clean) {
+        const index = merged.findIndex((r) => key(r.name) === key(row.name));
+        if (index === -1) merged.push(row);
+        else merged[index] = row;
+    }
+    return { game, scores: merged.sort((a, b) => b.points - a.points) };
 }
 
 /** Os botões vindos do servidor (MidaEventGames), ou os de sempre se não vierem. */

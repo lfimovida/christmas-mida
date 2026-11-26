@@ -34,21 +34,11 @@ final class MidaEventMode
     /** Uma frase que só o prompt do evento contém (os testes procuram-na). */
     public const PROMPT_MARKER = 'MODO EVENTO — JANTAR DE NATAL DA L&F';
 
-    /** A primeira ferramenta do modo evento (os nomes no palco). */
+    /** A única ferramenta do modo evento. */
     public const TOOL = 'greet_guest';
 
-    /** A pontuação dos jogos no palco (MidaEventGames). Também não escreve nada. */
-    public const SCORE_TOOL = 'update_score';
-
-    /** As ÚNICAS ferramentas do modo evento; nenhuma existe para mais ninguém. */
-    public const TOOLS = [self::TOOL, self::SCORE_TOOL];
-
+    /** As linhas do quadro de pontuação dos jogos (MidaEventGames). */
     public const SCORE_MAX_ROWS = 30;
-
-    public static function isEventTool(string $name): bool
-    {
-        return in_array($name, self::TOOLS, true);
-    }
 
     /** Os jogos de antes da lista (MidaEventGames), se a lista não se ler de todo. */
     private const LEGACY_GAMES = 'JOGOS (quando lhe pedirem, ou para animar): '

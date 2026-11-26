@@ -93,12 +93,12 @@ class MidaEventGamesTest extends TestCase
         config(['services.mida.event_games' => json_encode(self::GAMES)]);
         $prompt = $this->prompt($this->eventAccount());
 
-        $this->assertStringContainsString('JOGO 1 — «Quiz do Francisco». Regras: Uma pergunta de cada vez.. Pontos por resposta certa: 2.', $prompt);
+        $this->assertStringContainsString('JOGO 1 — «Quiz do Francisco». Regras: Uma pergunta de cada vez. Pontos por resposta certa: 2.', $prompt);
         $this->assertStringContainsString('P1: Em que ano nasceu a L&F? Opções: 2005 / 2009. [Resposta certa, só para si: 2009]', $prompt);
         $this->assertStringContainsString('P2: Qual é a cor do Natal?', $prompt);
         $this->assertStringContainsString('Fecho: Feliz Natal!', $prompt);
         $this->assertStringContainsString('JOGO 2 — «Mímica»', $prompt);
-        $this->assertStringContainsString('update_score', $prompt);
+        $this->assertStringContainsString('mais 1 ponto', $prompt);
         $this->assertStringContainsString('NUNCA a diga antes de alguém responder', $prompt);
         // The games block replaces the old fixed games, never adds to them.
         $this->assertStringNotContainsString('Quiz de Natal da L&F', $prompt);
@@ -161,77 +161,106 @@ class MidaEventGamesTest extends TestCase
                 ->where('games.1.message', 'Vamos jogar «Mímica»! Apresenta o jogo, explica as regras e começa.'));
     }
 
-    // ---------------------------------------------------------- update_score --
+    // ------------------------------------------------------------- referee --
 
-    public function test_update_score_is_offered_to_nobody_else(): void
+    public function test_the_score_tool_does_not_exist_for_anyone(): void
     {
-        $ceo = $this->user('CEO', 'outro@synthetic.test');
-        $names = array_map(fn ($def) => $def['function']['name'], app(MidaToolRegistry::class)->definitionsForUser($ceo));
+        $names = array_map(fn ($def) => $def['function']['name'], app(MidaToolRegistry::class)->definitionsForUser($this->eventAccount()));
 
-        $this->assertNotContains(MidaEventMode::SCORE_TOOL, $names);
-        $this->assertFalse(app(MidaToolRegistry::class)->mayUseTool(MidaEventMode::SCORE_TOOL, $ceo));
-        $this->assertFalse(app(MidaToolRegistry::class)->execute(MidaEventMode::SCORE_TOOL, ['game' => 'Quiz', 'scores' => [['name' => 'Ana', 'points' => 1]]], $ceo)['ok']);
+        $this->assertSame(['greet_guest'], $names);
     }
 
-    public function test_update_score_is_gone_when_the_mode_is_off(): void
+    private function turn(User $event, MidaConversation $conversation, MidaFakeProvider $provider, string $text): \App\Models\MidaMessage
     {
-        $event = $this->eventAccount();
-        config(['services.mida.event_mode_enabled' => false]);
+        $this->app->instance(MidaProvider::class, $provider);
 
-        $this->assertFalse(app(MidaToolRegistry::class)->mayUseTool(MidaEventMode::SCORE_TOOL, $event));
+        return app(MidaChatService::class)->send($conversation, $event, $text, ['shown_message_id' => null, 'voice' => true]);
     }
 
-    public function test_update_score_writes_nothing_and_returns_the_sorted_board(): void
-    {
-        $event = $this->eventAccount();
-        $writes = [];
-        DB::listen(function ($query) use (&$writes) {
-            if (preg_match('/^\s*(insert|update|delete|replace|alter|create|drop|truncate)\b/i', $query->sql)) {
-                $writes[] = $query->sql;
-            }
-        });
-
-        $result = app(MidaToolRegistry::class)->execute(MidaEventMode::SCORE_TOOL, ['game' => 'Quiz de Natal', 'scores' => [
-            ['name' => ' Rui ', 'points' => 1],
-            ['name' => 'Ana', 'points' => 3],
-            ['name' => 'rui', 'points' => 2],
-            ['name' => '', 'points' => 5],
-            ['name' => 'Zé', 'points' => 'muitos'],
-            ['name' => 'Eva', 'points' => 2.0],
-        ]], $event);
-
-        $this->assertTrue($result['ok']);
-        $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [
-            ['name' => 'Ana', 'points' => 3], ['name' => 'rui', 'points' => 2], ['name' => 'Eva', 'points' => 2],
-        ]], $result['score']);
-        $this->assertSame([], $writes);
-    }
-
-    public function test_update_score_refuses_an_empty_board(): void
-    {
-        $event = $this->eventAccount();
-        $registry = app(MidaToolRegistry::class);
-
-        $this->assertFalse($registry->execute(MidaEventMode::SCORE_TOOL, ['game' => 'Quiz'], $event)['ok']);
-        $this->assertFalse($registry->execute(MidaEventMode::SCORE_TOOL, ['game' => 'Quiz', 'scores' => [['name' => '  ', 'points' => 1]]], $event)['ok']);
-        $big = $registry->execute(MidaEventMode::SCORE_TOOL, ['game' => 'Quiz', 'scores' => array_map(fn ($i) => ['name' => "P$i", 'points' => $i], range(1, 50))], $event);
-        $this->assertCount(MidaEventMode::SCORE_MAX_ROWS, $big['score']['scores']);
-    }
-
-    public function test_a_turn_returns_the_scoreboard_to_the_stage(): void
+    public function test_the_referee_moves_the_board_from_what_mida_said(): void
     {
         $event = $this->eventAccount();
         $this->actingAs($event);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+        $writesBefore = DB::table('mida_messages')->count();
+
+        $first = $this->turn($event, $conversation, (new MidaFakeProvider)
+            ->willAnswer('Muito bem, Ana, mais 1 ponto! Próxima pergunta…')
+            ->willAnswer('{"game": "Quiz de Natal", "awards": [{"name": "Ana", "points": 1}]}'), 'Sou a Ana, é a 6 de janeiro');
+        $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 1]]], $first->scoreboard);
+
         $provider = (new MidaFakeProvider)
-            ->willCallTool(MidaEventMode::SCORE_TOOL, ['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 1]]])
-            ->willAnswer('Certo, Ana! Um ponto para ti.');
-        $this->app->instance(MidaProvider::class, $provider);
+            ->willAnswer('Certo, Rui, mais 2 pontos!')
+            ->willAnswer('Aqui vai: {"game": "Quiz de Natal", "awards": [{"name": "Rui", "points": 2}, {"name": "ana", "points": 1}]}');
+        $second = $this->turn($event, $conversation, $provider, 'Rui: Douro');
+        $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 2], ['name' => 'Rui', 'points' => 2]]], $second->scoreboard);
+
+        // The referee gets no tools and the reply as data; the next turn tells Mida the official totals, last.
+        $this->assertSame([], $provider->request(1)['tools']);
+        $this->assertStringContainsString('Certo, Rui, mais 2 pontos!', (string) end($provider->request(1)['messages'])['content']);
+        $next = (new MidaFakeProvider)->willAnswer('Ana 2, Rui 2.')->willAnswer('{"game": "Quiz de Natal", "awards": []}');
+        $third = $this->turn($event, $conversation, $next, 'Qual é a pontuação?');
+        $last = end($next->request(0)['messages']);
+        $this->assertSame('system', $last['role']);
+        $this->assertStringContainsString('PONTUAÇÃO NO ECRÃ NESTE MOMENTO: «Quiz de Natal»: Ana 2, Rui 2.', $last['content']);
+        $this->assertNull($third->scoreboard);
+        // Only the turns' own messages were written: the board lives in the cache.
+        $this->assertSame($writesBefore + 6, DB::table('mida_messages')->count());
+    }
+
+    public function test_a_new_game_starts_a_new_board(): void
+    {
+        config(['services.mida.event_games' => json_encode(self::GAMES)]);
+        MidaEventGames::addPoints(7, 'Quiz do Francisco', [['name' => 'Ana', 'points' => 2]]);
+
+        $this->assertSame(['game' => 'Mímica', 'scores' => [['name' => 'Rui', 'points' => 1]]], MidaEventGames::addPoints(7, 'Mímica', [['name' => 'Rui', 'points' => 1]]));
+        $this->assertSame(['game' => 'Mímica', 'scores' => [['name' => 'Rui', 'points' => 2]]], MidaEventGames::addPoints(7, '', [['name' => 'rui', 'points' => 1]]));
+    }
+
+    public function test_a_broken_referee_never_breaks_the_turn(): void
+    {
+        $event = $this->eventAccount();
+        $this->actingAs($event);
         $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
 
-        $assistant = app(MidaChatService::class)->send($conversation, $event, 'Sou a Ana, é bacalhau', ['shown_message_id' => null, 'voice' => true]);
+        // Not JSON, then nothing scripted at all (the fake throws): the reply stays, the board does not move.
+        $a = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Muito bem, Ana!')->willAnswer('a Ana ganhou'), 'Ana: bacalhau');
+        $b = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Muito bem, Rui!'), 'Rui: bolo-rei');
+        $c = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Boa!')
+            ->willAnswer('{"awards": [{"name": "Ana", "points": 1000}, {"name": "", "points": 1}, {"name": "Eva", "points": "2"}, {"name": "Rui", "points": 0}]}'), 'x');
 
-        $this->assertSame(['greet_guest', 'update_score'], $provider->offeredTools(0));
-        $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 1]]], $assistant->scoreboard);
-        $this->assertSame([], $assistant->guests);
+        $this->assertSame('Muito bem, Ana!', $a->content);
+        $this->assertSame('Muito bem, Rui!', $b->content);
+        $this->assertNull($a->scoreboard);
+        $this->assertNull($b->scoreboard);
+        $this->assertNull($c->scoreboard);
+        $this->assertNull(MidaEventGames::board($conversation->id));
+    }
+
+    public function test_no_referee_call_without_a_game_that_scores(): void
+    {
+        config(['services.mida.event_games' => json_encode(['games' => [['title' => 'História', 'points' => 0]]])]);
+        $event = $this->eventAccount();
+        $this->actingAs($event);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+        $provider = (new MidaFakeProvider)->willAnswer('Era uma vez…');
+
+        $this->turn($event, $conversation, $provider, 'Conta uma história');
+
+        $this->assertSame(1, $provider->turns());
+    }
+
+    public function test_other_accounts_never_get_a_referee_call_or_a_board_note(): void
+    {
+        $ceo = $this->user('CEO', 'outro@synthetic.test');
+        $this->actingAs($ceo);
+        $conversation = MidaConversation::create(['user_id' => $ceo->id, 'title' => 'Nova conversa']);
+        $provider = (new MidaFakeProvider)->willAnswer('Olá!');
+
+        $reply = $this->turn($ceo, $conversation, $provider, 'Olá');
+
+        $this->assertSame(1, $provider->turns());
+        $this->assertNull($reply->scoreboard);
+        $this->assertStringNotContainsString('PONTUAÇÃO NO ECRÃ', json_encode($provider->request(0)['messages'], JSON_UNESCAPED_UNICODE));
     }
 }

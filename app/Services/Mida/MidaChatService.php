@@ -491,11 +491,11 @@ class MidaChatService
         }
         if ($this->eventTurn) {
             // Defence in depth: MidaToolRegistry::userMayUse already narrows it.
-            $toolDefs = array_values(array_filter($toolDefs, fn ($def) => \App\Support\MidaEventMode::isEventTool($def['function']['name'])));
+            $toolDefs = array_values(array_filter($toolDefs, fn ($def) => $def['function']['name'] === \App\Support\MidaEventMode::TOOL));
         }
         // LF-1737 — the name chips greet_guest asked the stage to show.
         $guests = [];
-        // LF-1737 — the last scoreboard update_score asked the stage to show.
+        // LF-1737 — the games board after this turn (MidaEventGames referee), or null.
         $scoreboard = null;
         $this->tools->forConversation($conversation->id);
         // Writes need the user's own confirmation in this message (MidaWriteGate).
@@ -770,12 +770,6 @@ class MidaChatService
                     $guests[] = $result['guest'];
                     if ($emit) {
                         $emit('guest', $result['guest']);
-                    }
-                }
-                if ($tc['name'] === \App\Support\MidaEventMode::SCORE_TOOL && ($result['ok'] ?? false) && isset($result['score'])) {
-                    $scoreboard = $result['score'];
-                    if ($emit) {
-                        $emit('score', $result['score']);
                     }
                 }
                 if (isset($this->turnTelemetry['started_at'])) {
@@ -1175,6 +1169,13 @@ class MidaChatService
 
         $assistant->navigation = $navigation;
         $assistant->guests = $guests;
+        // LF-1737 — the referee reads the reply the room just heard and moves the board.
+        if ($this->eventTurn && $content !== '') {
+            $scoreboard = \App\Support\MidaEventGames::referee($this->provider, (int) $conversation->id, $userText, $content);
+            if ($scoreboard !== null && $emit) {
+                $emit('score', $scoreboard);
+            }
+        }
         $assistant->scoreboard = $scoreboard;
 
         if ($emit && ! $navigationWasEmitted && ! $liveDeltas) {
@@ -1535,6 +1536,11 @@ class MidaChatService
         // LF-1942 — um pedido de SMS: dizer que não e acabar aí (ver impossibleRequestHint).
         if (! $emailMode && ($hint = MidaSystemPrompt::impossibleRequestHint($userText)) !== null) {
             $merged[] = ['role' => 'system', 'content' => $hint];
+        }
+        // LF-1737 — the games board as the stage shows it, last (measured 26/11: earlier
+        // in the prompt she re-added the points of the history on top of it).
+        if ($this->eventTurn && ($note = \App\Support\MidaEventGames::boardNote((int) $conversation->id)) !== '') {
+            $merged[] = ['role' => 'system', 'content' => $note];
         }
 
         return $merged;
