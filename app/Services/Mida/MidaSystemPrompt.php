@@ -299,7 +299,7 @@ class MidaSystemPrompt
                 .'REGRA CRÍTICA — IDIOMA: Responda sempre em Português Europeu (PT-PT). Mude para outro idioma apenas se lhe falarem explicitamente nesse idioma. '
                 .'Chama-se Mida e é a assistente de IA da L&F. '
                 .\App\Support\MidaEventMode::promptBlock()
-                .'FERRAMENTAS: só tem greet_guest. NÃO tem ferramentas de consulta nem de escrita, nem memória: nunca diga que consultou, guardou ou abriu alguma coisa. ';
+                .'FERRAMENTAS: só tem greet_guest (nomes no ecrã) e update_score (pontuação dos jogos no ecrã). NÃO tem ferramentas de consulta nem de escrita, nem memória: nunca diga que consultou, guardou ou abriu alguma coisa. ';
         }
 
         $role = $user->getRoleNames()->first() ?? 'utilizador';

@@ -31,6 +31,8 @@ class MidaEventController extends Controller
 
         return Inertia::render('Mida/Evento', [
             'fallbackVideoUrl' => MidaEventMode::fallbackVideoUrl(),
+            // LF-1737 — um botão por jogo da lista (MidaEventGames).
+            'games' => \App\Support\MidaEventGames::buttons(),
             'healthUrl' => route('mida.event.health'),
             // O palco tem a sua Mida; o widget flutuante não monta por cima.
             'suppressMidaMount' => true,

@@ -153,6 +153,7 @@ class MidaToolRegistry
         'get_process_email_context' => 'A consultar as comunicações do processo…',
         'navigate_platform' => 'A preparar a navegação…',
         'greet_guest' => 'A conhecer quem chegou…',
+        'update_score' => 'A atualizar a pontuação…',
         'open_page' => 'A preparar a página…',
         'browser_fetch_policy_documents' => 'A preparar o portal da Real Vida…',
         'browser_fetch_site_documents' => 'A preparar o site da seguradora…',
@@ -560,9 +561,9 @@ class MidaToolRegistry
         // plataforma (nem memória, nem navegação): só greet_guest, que não lê
         // nem escreve nada. E greet_guest não existe para mais ninguém.
         if (\App\Support\MidaEventMode::forUser($user)) {
-            return $name === \App\Support\MidaEventMode::TOOL;
+            return \App\Support\MidaEventMode::isEventTool($name);
         }
-        if ($name === \App\Support\MidaEventMode::TOOL) {
+        if (\App\Support\MidaEventMode::isEventTool($name)) {
             return false;
         }
         // Para o 3D Designer a lista só estreita, nunca alarga.
@@ -1167,6 +1168,9 @@ class MidaToolRegistry
 
         if ($name === \App\Support\MidaEventMode::TOOL) {
             return $this->greetGuest($args);
+        }
+        if ($name === \App\Support\MidaEventMode::SCORE_TOOL) {
+            return $this->updateScore($args);
         }
 
         try {
@@ -6181,6 +6185,34 @@ class MidaToolRegistry
     }
 
     /**
+     * LF-1737 — update_score: a pontuação TOTAL de cada participante no jogo,
+     * para o palco mostrar o quadro. Nada vai à base de dados; o palco troca o
+     * quadro inteiro (o mesmo pedido duas vezes dá o mesmo quadro).
+     */
+    private function updateScore(#[\SensitiveParameter] array $args): array
+    {
+        $clean = static fn (mixed $value, int $max): string => mb_substr(trim(preg_replace('/[\p{C}\s]+/u', ' ', is_string($value) ? $value : '') ?? ''), 0, $max);
+        $rows = [];
+        foreach (array_slice(is_array($args['scores'] ?? null) ? array_values($args['scores']) : [], 0, \App\Support\MidaEventMode::SCORE_MAX_ROWS) as $row) {
+            $name = is_array($row) ? $clean($row['name'] ?? '', \App\Support\MidaEventMode::NAME_MAX) : '';
+            $points = is_array($row) ? ($row['points'] ?? null) : null;
+            if ($name === '' || (! is_int($points) && ! (is_float($points) && floor($points) === $points))) {
+                continue;
+            }
+            $key = mb_strtolower($name);
+            $rows[$key] = ['name' => $name, 'points' => max(-999, min(9999, (int) $points))];
+        }
+        if ($rows === []) {
+            return $this->fail('Indique em scores pelo menos um participante com name e points (a pontuação total).');
+        }
+        $rows = array_values($rows);
+        usort($rows, static fn (array $a, array $b) => $b['points'] <=> $a['points']);
+        $score = ['game' => $clean($args['game'] ?? '', 80), 'scores' => $rows];
+
+        return ['ok' => true, 'content' => json_encode(['shown' => true] + $score, JSON_UNESCAPED_UNICODE), 'score' => $score];
+    }
+
+    /**
      * LF-1559 (revisão #794) — um id de registo vindo do modelo: um inteiro
      * positivo ou uma string só de dígitos. `[42]`, `true`, `"42abc"` e `42.9`
      * passavam por (int) ou FILTER_VALIDATE_INT e abriam o registo 1 ou 42.
@@ -6912,6 +6944,36 @@ class MidaToolRegistry
                         'properties' => [
                             'name' => ['type' => 'string', 'description' => 'O nome próprio, como a pessoa o disse.'],
                             'area' => ['type' => 'string', 'description' => 'Onde trabalha (ex.: Crédito, Seguros), se o disse.'],
+                        ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            // LF-1737 — a pontuação dos jogos do evento (MidaEventGames). Não
+            // escreve nada: devolve o quadro para o palco mostrar.
+            \App\Support\MidaEventMode::SCORE_TOOL => [
+                'roles' => '*',
+                'def' => [
+                    'name' => \App\Support\MidaEventMode::SCORE_TOOL,
+                    'description' => 'Mostra no ecrã do jantar o quadro de pontuação do jogo em curso. Envie SEMPRE a pontuação TOTAL de cada participante neste jogo (não só os pontos novos). Chame quando alguém ganha pontos. Não guarda nada.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['game', 'scores'],
+                        'properties' => [
+                            'game' => ['type' => 'string', 'description' => 'O nome do jogo em curso.'],
+                            'scores' => [
+                                'type' => 'array',
+                                'maxItems' => \App\Support\MidaEventMode::SCORE_MAX_ROWS,
+                                'items' => [
+                                    'type' => 'object',
+                                    'required' => ['name', 'points'],
+                                    'properties' => [
+                                        'name' => ['type' => 'string', 'description' => 'O nome da pessoa ou da equipa.'],
+                                        'points' => ['type' => 'integer', 'description' => 'A pontuação total neste jogo.'],
+                                    ],
+                                    'additionalProperties' => false,
+                                ],
+                            ],
                         ],
                         'additionalProperties' => false,
                     ],

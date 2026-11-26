@@ -57,6 +57,29 @@ export function nextGuests(chips, guest) {
     return chips.map((chip, i) => (i === index ? { name, area } : chip));
 }
 
+/**
+ * O quadro de pontuação que update_score mandou mostrar: troca o quadro
+ * inteiro (a Mida manda sempre os totais). Um quadro inválido deixa o anterior.
+ */
+export function nextScoreboard(board, score) {
+    const rows = Array.isArray(score?.scores) ? score.scores : null;
+    if (!rows) return board;
+    const clean = rows
+        .map((row) => ({ name: typeof row?.name === "string" ? row.name.trim() : "", points: Number(row?.points) }))
+        .filter((row) => row.name && Number.isFinite(row.points))
+        .sort((a, b) => b.points - a.points);
+    if (clean.length === 0) return board;
+    return { game: typeof score?.game === "string" ? score.game.trim() : "", scores: clean };
+}
+
+/** Os botões vindos do servidor (MidaEventGames), ou os de sempre se não vierem. */
+export function gameButtons(games) {
+    const list = Array.isArray(games)
+        ? games.filter((g) => g && typeof g.label === "string" && g.label.trim() && typeof g.message === "string" && g.message.trim())
+        : [];
+    return list.length > 0 ? list.map((g, i) => ({ key: String(g.key || i), label: g.label, message: g.message })) : GAMES;
+}
+
 /** O que os botões dos jogos dizem à Mida (uma mensagem pré-definida). */
 export const GAMES = [
     { key: "quiz", label: "Quiz de Natal", message: "Vamos jogar o Quiz de Natal da L&F! Faz-nos a primeira pergunta." },

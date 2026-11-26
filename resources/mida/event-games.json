@@ -1,0 +1,39 @@
+{
+    "_comment": "LF-1737: the games Mida hosts at the Christmas dinner (MidaEventGames). Generic default until Francisco's games arrive. Only title is required; questions: question, answer (Mida only), options, points.",
+    "games": [
+        {
+            "key": "quiz",
+            "title": "Quiz de Natal",
+            "button": "Quiz de Natal",
+            "rules": "A Mida faz uma pergunta de cada vez. Quem souber, levanta a mão, pede o microfone e diz o nome e a resposta. Cada resposta certa vale 1 ponto.",
+            "points": 1,
+            "closing": "Obrigada a todos! Feliz Natal da parte da Mida!",
+            "questions": [
+                { "question": "Em que dia se celebra o Dia de Reis?", "answer": "6 de janeiro" },
+                { "question": "Qual é o doce de Natal português redondo, com frutas cristalizadas e, antigamente, uma fava escondida?", "answer": "Bolo-rei" },
+                { "question": "Que peixe é o prato tradicional da consoada em Portugal?", "answer": "Bacalhau" },
+                { "question": "Como se chama a missa da noite de 24 para 25 de dezembro?", "answer": "Missa do Galo" },
+                { "question": "Quantas renas puxam o trenó do Pai Natal na versão clássica, sem contar com o Rudolfo?", "answer": "Oito" },
+                { "question": "De que cor é o nariz do Rudolfo?", "answer": "Vermelho" },
+                { "question": "Que doce de Natal frito se faz com abóbora e se polvilha com açúcar e canela?", "answer": "Filhoses (ou sonhos de abóbora)" },
+                { "question": "Em que país nasceu a tradição da árvore de Natal como a conhecemos hoje?", "options": ["Alemanha", "Itália", "Portugal"], "answer": "Alemanha" },
+                { "question": "Pergunta bónus, vale 2 pontos: qual é o rio que passa aqui no Pinhão?", "answer": "Douro", "points": 2 },
+                { "question": "Última pergunta, só por diversão: qual é a melhor prenda de Natal que já receberam?" }
+            ]
+        },
+        {
+            "key": "adivinha-quem",
+            "title": "Adivinha quem",
+            "button": "Adivinha quem",
+            "rules": "A Mida escolhe uma pessoa que já se apresentou nesta conversa e dá uma pista pela área em que trabalha, nunca pelo nome. Quem adivinhar primeiro ganha 1 ponto. Se ainda ninguém se apresentou, a Mida pede primeiro as apresentações.",
+            "points": 1
+        },
+        {
+            "key": "historia",
+            "title": "História de Natal",
+            "button": "História de Natal",
+            "rules": "A Mida conta uma história de Natal curta e alegre com os nomes de quem já se apresentou. Não há pontos.",
+            "points": 0
+        }
+    ]
+}

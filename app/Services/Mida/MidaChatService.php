@@ -491,10 +491,12 @@ class MidaChatService
         }
         if ($this->eventTurn) {
             // Defence in depth: MidaToolRegistry::userMayUse already narrows it.
-            $toolDefs = array_values(array_filter($toolDefs, fn ($def) => $def['function']['name'] === \App\Support\MidaEventMode::TOOL));
+            $toolDefs = array_values(array_filter($toolDefs, fn ($def) => \App\Support\MidaEventMode::isEventTool($def['function']['name'])));
         }
         // LF-1737 — the name chips greet_guest asked the stage to show.
         $guests = [];
+        // LF-1737 — the last scoreboard update_score asked the stage to show.
+        $scoreboard = null;
         $this->tools->forConversation($conversation->id);
         // Writes need the user's own confirmation in this message (MidaWriteGate).
         $this->tools->forTurn($userText, $client);
@@ -770,6 +772,12 @@ class MidaChatService
                         $emit('guest', $result['guest']);
                     }
                 }
+                if ($tc['name'] === \App\Support\MidaEventMode::SCORE_TOOL && ($result['ok'] ?? false) && isset($result['score'])) {
+                    $scoreboard = $result['score'];
+                    if ($emit) {
+                        $emit('score', $result['score']);
+                    }
+                }
                 if (isset($this->turnTelemetry['started_at'])) {
                     $this->turnTelemetry['tool_calls'][] = [
                         'name' => MidaToolRegistry::isKnownTool($tc['name']) ? $tc['name'] : 'unknown',
@@ -1023,6 +1031,7 @@ class MidaChatService
             }
             $this->presentWriteActions($writeActions, $assistant, $user, $conversation);
             $assistant->guests = $guests;
+            $assistant->scoreboard = $scoreboard;
 
             return $assistant;
         }
@@ -1166,6 +1175,7 @@ class MidaChatService
 
         $assistant->navigation = $navigation;
         $assistant->guests = $guests;
+        $assistant->scoreboard = $scoreboard;
 
         if ($emit && ! $navigationWasEmitted && ! $liveDeltas) {
             if ($dependencies === [] && $memoryVersions === [] && $toolEvidence === [] && $bufferedDeltas !== []) {
