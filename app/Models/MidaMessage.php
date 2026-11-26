@@ -16,6 +16,9 @@ class MidaMessage extends Model
     // LF-1737 — nomes dos convidados desta resposta (evento SSE `guest`); só na resposta, nunca persistido.
     public array $guests = [];
 
+    // LF-1737 — o quadro de pontuação desta resposta (evento SSE `score`); só na resposta, nunca persistido.
+    public ?array $scoreboard = null;
+
     protected $guarded = [];
 
     protected $hidden = ['content_format', 'tool_calls'];

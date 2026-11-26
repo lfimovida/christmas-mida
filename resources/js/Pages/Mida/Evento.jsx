@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Head, usePage } from "@inertiajs/react";
 import { FaCompress, FaMicrophone, FaMicrophoneSlash, FaPlay } from "react-icons/fa";
 import { apiUrl } from "@/Utils/apiUrl";
@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAMES, OPENING_LINE, connectionBanner, isSessionLost, nextGuests, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, connectionBanner, controlForKey, gameButtons, isSessionLost, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -40,13 +40,18 @@ const splitSpeakable = (buffer) => {
 
 const ERROR_TEXT = "Ups, perdi a ligação por um instante. Podem repetir?";
 
-export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false }) {
+export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false, games = null }) {
     const { midaVisualAssets = null } = usePage().props;
 
     const [done, setDone] = useState({ tv: false, net: false, sound: false, mic: false });
     const [status, setStatus] = useState({});
     const [stage, setStage] = useState(false);
     const [guests, setGuests] = useState([]);
+    // LF-1737 jogos: o último quadro que o árbitro dos jogos mandou mostrar.
+    const [scoreboard, setScoreboard] = useState(null);
+    const buttons = useMemo(() => gameButtons(games), [games]);
+    // Os comandos do jogo só aparecem (e as teclas só valem) depois de começar um jogo.
+    const [playing, setPlaying] = useState(false);
     const [answer, setAnswer] = useState(OPENING_LINE);
     const [loading, setLoading] = useState(false);
     const [typed, setTyped] = useState("");
@@ -245,6 +250,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         const handle = ({ event, data }) => {
             if (turn !== turnRef.current) return;
             if (event === "guest") setGuests((g) => nextGuests(g, data));
+            else if (event === "score") setScoreboard((b) => nextScoreboard(b, data));
             else if (event === "delta") {
                 full += data.text ?? "";
                 setAnswer(stripMarkdownForSpeech(full) || full);
@@ -254,6 +260,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                 const streamed = full;
                 if (data.content) full = data.content;
                 (data.guests ?? []).forEach((guest) => setGuests((g) => nextGuests(g, guest)));
+                if (data.scoreboard) setScoreboard((b) => nextScoreboard(b, data.scoreboard));
                 setAnswer(stripMarkdownForSpeech(full) || full);
                 if (eventVoice) {
                     if (full !== streamed) voiceRef.current?.speak?.(full);
@@ -306,6 +313,19 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             if (turn === turnRef.current) setLoading(false);
         }
     }, [ensureConversation, eventVoice]);
+
+    // LF-1737 jogos: as teclas do modo apresentador (→ próxima, «p» pontuação, «b» parar), só durante um jogo.
+    useEffect(() => {
+        if (!playing) return undefined;
+        const onKey = (event) => {
+            const control = controlForKey(event);
+            if (!control || loadingRef.current) return;
+            event.preventDefault();
+            send(control.message);
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [playing, send]);
     sendRef.current = send;
 
     const start = useCallback(async () => {
@@ -476,20 +496,52 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             ))}
                         </ul>
                     )}
+                    {scoreboard && (
+                        <div className="mt-5 rounded-2xl bg-surface-on-band px-5 py-4" data-testid="event-scoreboard">
+                            <p className="text-sm font-semibold uppercase tracking-wide text-fg-on-band-secondary">{scoreboard.game || "Pontuação"}</p>
+                            <ol className="mt-2 space-y-1" aria-label="Pontuação">
+                                {scoreboard.scores.map((row, i) => (
+                                    <li key={row.name} className="flex items-baseline justify-between gap-4 text-xl lg:text-2xl">
+                                        <span>{i + 1}. {row.name}</span>
+                                        <span className="font-semibold tabular-nums">{row.points}</span>
+                                    </li>
+                                ))}
+                            </ol>
+                        </div>
+                    )}
                     <div className="mt-6 flex flex-wrap gap-2">
-                        {GAMES.map((game) => (
+                        {buttons.map((game) => (
                             <Button
                                 key={game.key}
                                 type="button"
                                 variant="ghost"
                                 disabled={loading}
-                                onClick={() => send(game.message)}
+                                onClick={() => {
+                                    setPlaying(true);
+                                    send(game.message);
+                                }}
                                 className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
                             >
                                 {game.label}
                             </Button>
                         ))}
                     </div>
+                    {playing && (
+                        <div className="mt-3 flex flex-wrap gap-2" aria-label="Comandos do jogo">
+                            {GAME_CONTROLS.map((control) => (
+                                <Button
+                                    key={control.key}
+                                    type="button"
+                                    variant="ghost"
+                                    disabled={loading}
+                                    onClick={() => send(control.message)}
+                                    className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
+                                >
+                                    {control.label}
+                                </Button>
+                            ))}
+                        </div>
+                    )}
                     <form
                         className="mt-6 flex gap-2"
                         onSubmit={(e) => {

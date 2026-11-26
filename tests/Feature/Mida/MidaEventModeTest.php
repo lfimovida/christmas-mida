@@ -316,6 +316,7 @@ class MidaEventModeTest extends TestCase
         $this->assertStringNotContainsString('CONTEXTO DA PÁGINA', $system);
         $this->assertStringNotContainsString($lead->reference(), $system);
         $this->assertStringNotContainsString('(id '.$lead->id.')', $system);
+        // A reply with no points never calls the games referee (MidaEventGames::mayScore).
         $this->assertSame(1, $provider->turns());
     }
 

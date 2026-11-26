@@ -54,7 +54,60 @@ export function nextGuests(chips, guest) {
     const key = name.toLocaleLowerCase("pt-PT");
     const index = chips.findIndex((chip) => chip.name.toLocaleLowerCase("pt-PT") === key);
     if (index === -1) return [...chips, { name, area }];
-    return chips.map((chip, i) => (i === index ? { name, area } : chip));
+    // Um segundo cumprimento sem área (ex.: no meio de um jogo) não apaga a que já havia.
+    return chips.map((chip, i) => (i === index ? { name, area: area || chip.area } : chip));
+}
+
+/**
+ * O quadro de pontuação que o árbitro dos jogos (MidaEventGames::referee) mandou mostrar. Cada linha é o TOTAL
+ * dessa pessoa: no mesmo jogo, as linhas novas substituem as dessa pessoa e as
+ * outras ficam (o servidor manda o quadro inteiro); um jogo novo começa
+ * um quadro novo. Um quadro inválido deixa o anterior.
+ */
+export function nextScoreboard(board, score) {
+    const rows = Array.isArray(score?.scores) ? score.scores : null;
+    if (!rows) return board;
+    const clean = rows
+        .map((row) => ({ name: typeof row?.name === "string" ? row.name.trim() : "", points: Number(row?.points) }))
+        .filter((row) => row.name && Number.isFinite(row.points));
+    if (clean.length === 0) return board;
+    const game = typeof score?.game === "string" ? score.game.trim() : "";
+    const key = (name) => name.toLocaleLowerCase("pt-PT");
+    const same = board && key(board.game || "") === key(game);
+    const merged = same ? [...board.scores] : [];
+    for (const row of clean) {
+        const index = merged.findIndex((r) => key(r.name) === key(row.name));
+        if (index === -1) merged.push(row);
+        else merged[index] = row;
+    }
+    return { game, scores: merged.sort((a, b) => b.points - a.points) };
+}
+
+/** Os botões vindos do servidor (MidaEventGames), ou os de sempre se não vierem. */
+export function gameButtons(games) {
+    const list = Array.isArray(games)
+        ? games.filter((g) => g && typeof g.label === "string" && g.label.trim() && typeof g.message === "string" && g.message.trim())
+        : [];
+    return list.length > 0 ? list.map((g, i) => ({ key: String(g.key || i), label: g.label, message: g.message })) : GAMES;
+}
+
+/**
+ * Os comandos de quem conduz o jogo no portátil (aparecem depois de começar um
+ * jogo). As teclas imitam o modo apresentador: → próxima, «b» parar.
+ */
+export const GAME_CONTROLS = [
+    { key: "next", label: "Próxima pergunta", message: "Próxima pergunta, por favor.", hotkey: "ArrowRight" },
+    { key: "score", label: "Pontuação", message: "Qual é a pontuação?", hotkey: "p" },
+    { key: "stop", label: "Parar o jogo", message: "Vamos parar o jogo por agora.", hotkey: "b" },
+];
+
+/** O comando de uma tecla, ou null (nunca enquanto se escreve num campo). */
+export function controlForKey(event) {
+    const tag = String(event?.target?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || event?.target?.isContentEditable) return null;
+    if (event?.ctrlKey || event?.metaKey || event?.altKey) return null;
+    const key = String(event?.key || "");
+    return GAME_CONTROLS.find((c) => c.hotkey === key || c.hotkey === key.toLowerCase()) || null;
 }
 
 /** O que os botões dos jogos dizem à Mida (uma mensagem pré-definida). */

@@ -495,6 +495,8 @@ class MidaChatService
         }
         // LF-1737 — the name chips greet_guest asked the stage to show.
         $guests = [];
+        // LF-1737 — the games board after this turn (MidaEventGames referee), or null.
+        $scoreboard = null;
         $this->tools->forConversation($conversation->id);
         // Writes need the user's own confirmation in this message (MidaWriteGate).
         $this->tools->forTurn($userText, $client);
@@ -1023,6 +1025,7 @@ class MidaChatService
             }
             $this->presentWriteActions($writeActions, $assistant, $user, $conversation);
             $assistant->guests = $guests;
+            $assistant->scoreboard = $scoreboard;
 
             return $assistant;
         }
@@ -1166,6 +1169,7 @@ class MidaChatService
 
         $assistant->navigation = $navigation;
         $assistant->guests = $guests;
+        $assistant->scoreboard = null;
 
         if ($emit && ! $navigationWasEmitted && ! $liveDeltas) {
             if ($dependencies === [] && $memoryVersions === [] && $toolEvidence === [] && $bufferedDeltas !== []) {
@@ -1177,6 +1181,20 @@ class MidaChatService
             }
         }
         $this->presentWriteActions($writeActions, $assistant, $user, $conversation);
+        // t73 MED: after the reply's deltas went out, so the room hears Mida first; 'done' carries the board.
+        // LF-1737 — the referee reads the reply the room just heard and moves the board.
+        // t76 MEDIUM-1: it runs before 'done' (the stage waits and the mic stays shut),
+        // so it gets its own short budget inside the turn's: a slow or busy Azure
+        // costs at most MIDA_EVENT_REFEREE_TIMEOUT seconds, never the 60 s request
+        // + 429 retries + fallback leg. LOW-2: only when the reply talks of points.
+        if ($this->eventTurn && $content !== '' && \App\Support\MidaEventGames::mayScore($content)) {
+            $referee = \App\Support\MidaEventGames::refereeProvider($this->provider, $deadline);
+            $scoreboard = \App\Support\MidaEventGames::referee($referee, (int) $conversation->id, $userText, $content);
+            if ($scoreboard !== null && $emit) {
+                $emit('score', $scoreboard);
+            }
+        }
+        $assistant->scoreboard = $scoreboard;
 
         return $assistant;
     }
@@ -1525,6 +1543,11 @@ class MidaChatService
         // LF-1942 — um pedido de SMS: dizer que não e acabar aí (ver impossibleRequestHint).
         if (! $emailMode && ($hint = MidaSystemPrompt::impossibleRequestHint($userText)) !== null) {
             $merged[] = ['role' => 'system', 'content' => $hint];
+        }
+        // LF-1737 — the games board as the stage shows it, last (measured 26/11: earlier
+        // in the prompt she re-added the points of the history on top of it).
+        if ($this->eventTurn && ($note = \App\Support\MidaEventGames::boardNote((int) $conversation->id)) !== '') {
+            $merged[] = ['role' => 'system', 'content' => $note];
         }
 
         return $merged;
