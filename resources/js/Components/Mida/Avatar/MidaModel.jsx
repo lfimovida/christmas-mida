@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { useVisualAssetLease } from "./visualAssetCache";
 import { applyIdleOffset, findBoneRoles, idleEntry, idleOffsets, motionClipNames, nextSaccade } from "./proceduralIdle";
 import { applyHairCutout } from "./hairCutout";
+import { modelTop } from "./avatarFraming";
 import { EXPECTED_CLIPS, reportForView, tolerantGlbLoader } from "./glbReport";
 
 // Bump MODEL_VERSION whenever public/mida/avatar/mida.glb changes so browsers
@@ -58,7 +59,7 @@ export function combinedBustOffset(scene) {
  * blink / eyeBlinkLeft / eyeBlinkRight, mouthSmile, ...
  */
 
-const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null, sceneConfig = null, onReport = null }, ref) {
+const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion = false, lipSync = false, variant = "bust", assetUrls = null, sceneConfig = null, onReport = null, onBounds = null }, ref) {
     const group = useRef(null);
     const url = variant === "full" ? assetUrls?.full || MODEL_URL_FULL : assetUrls?.bust || MODEL_URL;
     // LF-101082: tolerant load, a texture whose image is missing is dropped (warning) instead of
@@ -221,7 +222,25 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     const blinkRef = useRef({ start: null, next: rand(2.5, 6) });
     const visemeRef = useRef(0);
 
+    // LF-1737: report the top of the model once per loaded scene, from the first rendered frame
+    // (world matrices, pose and the release's scale/offset applied), so the camera can fit it.
+    const boundsFor = useRef(null);
+    const reportBounds = () => {
+        if (!onBounds || boundsFor.current === scene || !group.current) return;
+        boundsFor.current = scene;
+        group.current.updateMatrixWorld(true);
+        let head = null;
+        scene.traverse((o) => {
+            if (o.isSkinnedMesh) o.skeleton?.update();
+            if (!head && o.isBone && /^head(\.?x)?$/i.test(o.name)) head = o;
+        });
+        const box = new THREE.Box3().setFromObject(scene, true);
+        const headY = head ? head.getWorldPosition(new THREE.Vector3()).y : null;
+        onBounds(modelTop(box.isEmpty() ? NaN : box.max.y, headY));
+    };
+
     useFrame(() => {
+        reportBounds();
         // prefers-reduced-motion: no continuous animation loops. Clip
         // crossfades above still happen (they're one-off, not looping).
         if (reducedMotion) return;
