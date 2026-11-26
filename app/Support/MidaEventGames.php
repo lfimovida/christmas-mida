@@ -253,7 +253,9 @@ final class MidaEventGames
         foreach (array_slice(is_array($json['awards'] ?? null) ? array_values($json['awards']) : [], 0, MidaEventMode::SCORE_MAX_ROWS) as $row) {
             $name = is_array($row) ? self::text($row['name'] ?? '', MidaEventMode::NAME_MAX) : '';
             $points = is_array($row) ? ($row['points'] ?? null) : null;
-            if ($name === '' || ! is_int($points) || $points < -self::MAX_POINTS || $points > self::MAX_POINTS || $points === 0) {
+            // t44 L1: never negative (a guest could talk someone's score away) and
+            // never more than the game's own maximum for one answer.
+            if ($name === '' || ! is_int($points) || $points <= 0) {
                 continue;
             }
             $awards[] = ['name' => $name, 'points' => $points];
@@ -264,8 +266,30 @@ final class MidaEventGames
         $title = self::text($json['game'] ?? '', 80);
         $known = array_column($games, 'title');
         $game = in_array($title, $known, true) ? $title : (string) ($board['game'] ?? ($known[0] ?? ''));
+        $max = self::maxAward($games, $game);
+        if ($max <= 0) {
+            return null;
+        }
+        $awards = array_map(static fn (array $a) => ['name' => $a['name'], 'points' => min($a['points'], $max)], $awards);
 
         return self::addPoints($conversationId, $game, $awards);
+    }
+
+    /**
+     * O máximo de pontos de UMA resposta nesse jogo: o maior entre os pontos do
+     * jogo e os de cada pergunta. Jogo desconhecido = o maior de todos os jogos.
+     *
+     * @param  array<int, array<string, mixed>>  $games
+     */
+    public static function maxAward(array $games, string $game): int
+    {
+        $matching = array_values(array_filter($games, static fn (array $g) => $g['title'] === $game)) ?: $games;
+        $max = 0;
+        foreach ($matching as $g) {
+            $max = max($max, $g['points'], ...array_map(static fn (array $q) => $q['points'], $g['questions'] ?: [['points' => 0]]));
+        }
+
+        return $max;
     }
 
     /**

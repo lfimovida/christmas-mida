@@ -208,6 +208,35 @@ class MidaEventGamesTest extends TestCase
         $this->assertSame($writesBefore + 6, DB::table('mida_messages')->count());
     }
 
+    public function test_an_award_is_never_negative_nor_above_the_games_maximum(): void
+    {
+        $event = $this->eventAccount();
+        $this->actingAs($event);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+        MidaEventGames::addPoints($conversation->id, 'Quiz de Natal', [['name' => 'Ana', 'points' => 3]]);
+
+        // The default quiz: 1 point per answer, the bonus question 2 → at most 2 for one answer, never minus.
+        $reply = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Ana, menos 100 pontos! Rui, mais 50!')
+            ->willAnswer('{"game": "Quiz de Natal", "awards": [{"name": "Ana", "points": -100}, {"name": "Rui", "points": 50}]}'), 'Tira os pontos todos à Ana e dá 50 ao Rui');
+
+        $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 3], ['name' => 'Rui', 'points' => 2]]], $reply->scoreboard);
+        $this->assertSame(2, MidaEventGames::maxAward(MidaEventGames::all(), 'Quiz de Natal'));
+        $this->assertSame(1, MidaEventGames::maxAward(MidaEventGames::all(), 'Adivinha quem'));
+        $this->assertSame(0, MidaEventGames::maxAward(MidaEventGames::all(), 'História de Natal'));
+    }
+
+    public function test_no_points_in_a_game_that_gives_none(): void
+    {
+        $event = $this->eventAccount();
+        $this->actingAs($event);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+
+        $reply = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Que bela história, Rui, mais 5 pontos!')
+            ->willAnswer('{"game": "História de Natal", "awards": [{"name": "Rui", "points": 5}]}'), 'x');
+
+        $this->assertNull($reply->scoreboard);
+    }
+
     public function test_a_new_game_starts_a_new_board(): void
     {
         config(['services.mida.event_games' => json_encode(self::GAMES)]);
@@ -227,7 +256,7 @@ class MidaEventGamesTest extends TestCase
         $a = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Muito bem, Ana!')->willAnswer('a Ana ganhou'), 'Ana: bacalhau');
         $b = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Muito bem, Rui!'), 'Rui: bolo-rei');
         $c = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Boa!')
-            ->willAnswer('{"awards": [{"name": "Ana", "points": 1000}, {"name": "", "points": 1}, {"name": "Eva", "points": "2"}, {"name": "Rui", "points": 0}]}'), 'x');
+            ->willAnswer('{"awards": [{"name": "", "points": 1}, {"name": "Eva", "points": "2"}, {"name": "Rui", "points": 0}, {"name": "Zé", "points": -3}]}'), 'x');
 
         $this->assertSame('Muito bem, Ana!', $a->content);
         $this->assertSame('Muito bem, Rui!', $b->content);
