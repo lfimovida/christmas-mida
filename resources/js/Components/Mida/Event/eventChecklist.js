@@ -83,6 +83,15 @@ export function nextScoreboard(board, score) {
     return { game, scores: merged.sort((a, b) => b.points - a.points) };
 }
 
+/** Quantas linhas do quadro o palco mostra (t34, ensaio 26/11: 13+ linhas empurravam os botões para fora do ecrã). */
+export const SCOREBOARD_ROWS = 8;
+
+/** As linhas que o palco mostra (as primeiras, já ordenadas) e quantas ficam de fora. */
+export function visibleScores(scores, max = SCOREBOARD_ROWS) {
+    const rows = Array.isArray(scores) ? scores : [];
+    return { shown: rows.slice(0, max), more: Math.max(0, rows.length - max) };
+}
+
 /** Os botões vindos do servidor (MidaEventGames), ou os de sempre se não vierem. */
 export function gameButtons(games) {
     const list = Array.isArray(games)
