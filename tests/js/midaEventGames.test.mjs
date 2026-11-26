@@ -49,3 +49,16 @@ test('the presenter keys drive the game, never while typing', () => {
     assert.equal(controlForKey({ key: 'x', target: {} }), null);
     assert.deepEqual(GAME_CONTROLS.map((c) => c.key), ['next', 'score', 'stop']);
 });
+
+const { visibleScores, SCOREBOARD_ROWS } = await loadModule('Components/Mida/Event/eventChecklist.js');
+
+test('the stage shows at most 8 rows and says how many are left out', () => {
+    const rows = Array.from({ length: 13 }, (_, i) => ({ name: `P${i}`, points: 13 - i }));
+    assert.equal(SCOREBOARD_ROWS, 8);
+    const { shown, more } = visibleScores(rows);
+    assert.equal(shown.length, 8);
+    assert.equal(shown[0].name, 'P0');
+    assert.equal(more, 5);
+    assert.deepEqual(visibleScores(rows.slice(0, 3)), { shown: rows.slice(0, 3), more: 0 });
+    assert.deepEqual(visibleScores(null), { shown: [], more: 0 });
+});

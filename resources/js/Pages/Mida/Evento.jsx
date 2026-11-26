@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, connectionBanner, controlForKey, gameButtons, isSessionLost, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, isSessionLost, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -499,14 +499,18 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     {scoreboard && (
                         <div className="mt-5 rounded-2xl bg-surface-on-band px-5 py-4" data-testid="event-scoreboard">
                             <p className="text-sm font-semibold uppercase tracking-wide text-fg-on-band-secondary">{scoreboard.game || "Pontuação"}</p>
-                            <ol className="mt-2 space-y-1" aria-label="Pontuação">
-                                {scoreboard.scores.map((row, i) => (
-                                    <li key={row.name} className="flex items-baseline justify-between gap-4 text-xl lg:text-2xl">
-                                        <span>{i + 1}. {row.name}</span>
-                                        <span className="font-semibold tabular-nums">{row.points}</span>
+                            {/* Nunca empurra os comandos: no máximo SCOREBOARD_ROWS linhas, altura limitada. */}
+                            <ol className="mt-2 max-h-[17rem] space-y-1 overflow-hidden" aria-label="Pontuação">
+                                {visibleScores(scoreboard.scores).shown.map((row, i) => (
+                                    <li key={row.name} className="flex min-w-0 items-baseline justify-between gap-4 text-lg lg:text-xl">
+                                        <span className="min-w-0 truncate">{i + 1}. {row.name}</span>
+                                        <span className="shrink-0 font-semibold tabular-nums">{row.points}</span>
                                     </li>
                                 ))}
                             </ol>
+                            {visibleScores(scoreboard.scores).more > 0 && (
+                                <p className="mt-1 text-sm text-fg-on-band-secondary">e mais {visibleScores(scoreboard.scores).more}</p>
+                            )}
                         </div>
                     )}
                     <div className="mt-6 flex flex-wrap gap-2">
