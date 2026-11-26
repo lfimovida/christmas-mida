@@ -3,6 +3,8 @@ import { useFrame } from "@react-three/fiber";
 import { useAnimations, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { useVisualAssetLease } from "./visualAssetCache";
+import { applyIdleOffset, findBoneRoles, idleEntry, idleOffsets, motionClipNames, nextSaccade } from "./proceduralIdle";
+import { applyHairCutout } from "./hairCutout";
 import { EXPECTED_CLIPS, reportForView, tolerantGlbLoader } from "./glbReport";
 
 // Bump MODEL_VERSION whenever public/mida/avatar/mida.glb changes so browsers
@@ -26,6 +28,9 @@ const CLIP_FOR_STATE = {
 const MOUTH_OPEN_CANDIDATES = ["viseme_aa", "aa_02", "aa_ah_ax_01", "jawOpen"];
 
 const rand = (min, max) => min + Math.random() * (max - min);
+// Scratch objects for the procedural bust (no allocation per frame).
+const idleQuat = new THREE.Quaternion();
+const idleEuler = new THREE.Euler();
 
 // A combined GLB (one file with the whole character, origin at her feet) in the bust view: the
 // bust camera looks at the model origin, so the model is moved down until the head centre sits
@@ -63,6 +68,22 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     const dynamicUrl = assetUrls?.[variant] || null;
     useVisualAssetLease(dynamicUrl, scene);
     const { actions, names } = useAnimations(animations, group);
+    // LF-1737: a GLB whose clips are all single-frame poses (Mida 3.0's «Idle») has no motion: the
+    // pose is still played (her arms down, the tablet in her hands) and the body is kept alive on top.
+    const procedural = useMemo(() => motionClipNames(animations).length === 0, [animations]);
+    const idleRig = useMemo(() => {
+        if (!procedural) return null;
+        const bones = [];
+        scene.traverse((o) => { if (o.isBone) bones.push(o); });
+        const roles = findBoneRoles(bones.map((b) => b.name));
+        const byName = new Map(bones.map((b) => [b.name, b]));
+        // The offset goes on top of whatever the bone holds (rest, or the mixer's pose); applyIdleOffset
+        // keeps that base itself, because the mixer writes a one-key pose only once (t72, #1854).
+        const entries = Object.entries(roles).map(([role, name]) => idleEntry(role, byName.get(name)));
+        return { entries, saccade: null };
+    }, [procedural, scene, animations]);
+    // LF-1737: V03's opaque hair cards drawn as cut-outs (hairCutout.js); other models untouched.
+    useEffect(() => { applyHairCutout(scene); }, [scene]);
     // One combined GLB serves both views: it carries the body clips, so both views use the
     // full-body clip map, and the bust view frames her head instead of loading a head-only file.
     const combined = !!assetUrls?.combined;
@@ -268,7 +289,7 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
         }
 
         // Head bone: breathing-scale nods and a slow drift; more when speaking.
-        if (!names.length && headBone.current && headBase.current) {
+        if (!names.length && headBone.current && headBase.current && !idleRig?.entries.some((e) => e.role === "head")) {
             const b = headBone.current, base = headBase.current;
             const amp = state === "speaking" ? 1.0 : state === "listening" ? 0.5 : 0.35;
             const nod = Math.sin(t * 1.7) * 0.02 * amp + Math.sin(t * 0.37) * 0.015;
@@ -277,6 +298,17 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
             b.rotation.x = THREE.MathUtils.lerp(b.rotation.x, base.x + nod, 0.08);
             b.rotation.y = THREE.MathUtils.lerp(b.rotation.y, base.y + turn, 0.08);
             b.rotation.z = THREE.MathUtils.lerp(b.rotation.z, base.z + tilt, 0.08);
+        }
+
+        // LF-1737: the procedural body (breathing, neck/head drift, eye saccades) on a pose-only model.
+        if (idleRig) {
+            idleRig.saccade = nextSaccade(t, idleRig.saccade);
+            const offsets = idleOffsets(t, state, idleRig.saccade);
+            idleRig.entries.forEach((entry) => {
+                const o = offsets[entry.role];
+                if (!o) return;
+                applyIdleOffset(entry, idleQuat.setFromEuler(idleEuler.set(o[0], o[1], o[2])));
+            });
         }
 
         const mouthOpen = MOUTH_OPEN_CANDIDATES.find(hasMorph);
