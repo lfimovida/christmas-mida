@@ -52,13 +52,25 @@ function StudioEnvironment({ intensity = 0.32 }) {
     return null;
 }
 
+// LF-1737 (Indy, #lf-3d 26/11; tested by Francisco on DEV: «muito mais natural»): a portrait lens,
+// 85 mm for the bust and 70 mm for the full body (35 mm film, 24 mm tall), with the camera moved back
+// by the same ratio so she fills the frame exactly as before (a release's camera_distance keeps
+// meaning «the distance at the old 34° lens»). The distance, not the fov, is what flattens the
+// perspective that sat heavy on her.
+const lensFov = (mm) => (2 * Math.atan(12 / mm) * 180) / Math.PI;
+const BUST_FOV = lensFov(85); // ≈ 16.1° (was 30°)
+const FULL_FOV = lensFov(70); // ≈ 19.4° (was 34°)
+const keepFraming = (oldFov, newFov) => Math.tan(((oldFov / 2) * Math.PI) / 180) / Math.tan(((newFov / 2) * Math.PI) / 180);
+const BUST_DISTANCE = 0.62 * keepFraming(30, BUST_FOV); // ≈ 1.17
+const FULL_SCALE = keepFraming(34, FULL_FOV); // ≈ 1.78: 3.9 → ≈ 6.9
+
 function CameraTarget({ variant, config }) {
     const { camera, invalidate } = useThree();
     useEffect(() => {
         const full = variant === "full";
         const y = full ? config?.camera_target_y ?? 0.86 : -0.02;
-        camera.position.set(full ? config?.camera_x ?? 0 : 0, y, full ? config?.camera_distance ?? 3.9 : 0.62);
-        camera.fov = full ? 34 : 30;
+        camera.position.set(full ? config?.camera_x ?? 0 : 0, y, full ? (config?.camera_distance ?? 3.9) * FULL_SCALE : BUST_DISTANCE);
+        camera.fov = full ? FULL_FOV : BUST_FOV;
         camera.lookAt(0, y, 0);
         camera.updateProjectionMatrix();
         invalidate();
@@ -100,8 +112,8 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
             // so she stands inside the frame with air above and ground below her.
             camera={
                 variant === "full"
-                    ? { position: [0, 0.86, 3.9], fov: 34 }
-                    : { position: [0, -0.02, 0.62], fov: 30 }
+                    ? { position: [0, 0.86, 3.9 * FULL_SCALE], fov: FULL_FOV }
+                    : { position: [0, -0.02, BUST_DISTANCE], fov: BUST_FOV }
             }
         >
             <CameraTarget variant={variant} config={sceneConfig} />
