@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, OPENING_LINE, connectionBanner, gameButtons, isSessionLost, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, connectionBanner, controlForKey, gameButtons, isSessionLost, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -50,6 +50,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     // LF-1737 jogos: o último quadro que update_score mandou mostrar.
     const [scoreboard, setScoreboard] = useState(null);
     const buttons = useMemo(() => gameButtons(games), [games]);
+    // Os comandos do jogo só aparecem (e as teclas só valem) depois de começar um jogo.
+    const [playing, setPlaying] = useState(false);
     const [answer, setAnswer] = useState(OPENING_LINE);
     const [loading, setLoading] = useState(false);
     const [typed, setTyped] = useState("");
@@ -311,6 +313,19 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             if (turn === turnRef.current) setLoading(false);
         }
     }, [ensureConversation, eventVoice]);
+
+    // LF-1737 jogos: as teclas do modo apresentador (→ próxima, «p» pontuação, «b» parar), só durante um jogo.
+    useEffect(() => {
+        if (!playing) return undefined;
+        const onKey = (event) => {
+            const control = controlForKey(event);
+            if (!control || loadingRef.current) return;
+            event.preventDefault();
+            send(control.message);
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [playing, send]);
     sendRef.current = send;
 
     const start = useCallback(async () => {
@@ -501,13 +516,32 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                 type="button"
                                 variant="ghost"
                                 disabled={loading}
-                                onClick={() => send(game.message)}
+                                onClick={() => {
+                                    setPlaying(true);
+                                    send(game.message);
+                                }}
                                 className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
                             >
                                 {game.label}
                             </Button>
                         ))}
                     </div>
+                    {playing && (
+                        <div className="mt-3 flex flex-wrap gap-2" aria-label="Comandos do jogo">
+                            {GAME_CONTROLS.map((control) => (
+                                <Button
+                                    key={control.key}
+                                    type="button"
+                                    variant="ghost"
+                                    disabled={loading}
+                                    onClick={() => send(control.message)}
+                                    className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
+                                >
+                                    {control.label}
+                                </Button>
+                            ))}
+                        </div>
+                    )}
                     <form
                         className="mt-6 flex gap-2"
                         onSubmit={(e) => {

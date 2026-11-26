@@ -37,3 +37,15 @@ test('an invalid scoreboard keeps the previous one', () => {
     assert.equal(nextScoreboard(board, { scores: 'x' }), board);
     assert.equal(nextScoreboard(board, { scores: [{ name: '', points: 2 }, { name: 'Zé', points: 'muitos' }] }), board);
 });
+
+const { controlForKey, GAME_CONTROLS } = await loadModule('Components/Mida/Event/eventChecklist.js');
+
+test('the presenter keys drive the game, never while typing', () => {
+    assert.equal(controlForKey({ key: 'ArrowRight', target: { tagName: 'BODY' } })?.key, 'next');
+    assert.equal(controlForKey({ key: 'B', target: { tagName: 'DIV' } })?.key, 'stop');
+    assert.equal(controlForKey({ key: 'p', target: {} })?.key, 'score');
+    assert.equal(controlForKey({ key: 'b', target: { tagName: 'INPUT' } }), null);
+    assert.equal(controlForKey({ key: 'ArrowRight', ctrlKey: true, target: {} }), null);
+    assert.equal(controlForKey({ key: 'x', target: {} }), null);
+    assert.deepEqual(GAME_CONTROLS.map((c) => c.key), ['next', 'score', 'stop']);
+});

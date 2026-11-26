@@ -91,6 +91,25 @@ export function gameButtons(games) {
     return list.length > 0 ? list.map((g, i) => ({ key: String(g.key || i), label: g.label, message: g.message })) : GAMES;
 }
 
+/**
+ * Os comandos de quem conduz o jogo no portátil (aparecem depois de começar um
+ * jogo). As teclas imitam o modo apresentador: → próxima, «b» parar.
+ */
+export const GAME_CONTROLS = [
+    { key: "next", label: "Próxima pergunta", message: "Próxima pergunta, por favor.", hotkey: "ArrowRight" },
+    { key: "score", label: "Pontuação", message: "Qual é a pontuação?", hotkey: "p" },
+    { key: "stop", label: "Parar o jogo", message: "Vamos parar o jogo por agora.", hotkey: "b" },
+];
+
+/** O comando de uma tecla, ou null (nunca enquanto se escreve num campo). */
+export function controlForKey(event) {
+    const tag = String(event?.target?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || event?.target?.isContentEditable) return null;
+    if (event?.ctrlKey || event?.metaKey || event?.altKey) return null;
+    const key = String(event?.key || "");
+    return GAME_CONTROLS.find((c) => c.hotkey === key || c.hotkey === key.toLowerCase()) || null;
+}
+
 /** O que os botões dos jogos dizem à Mida (uma mensagem pré-definida). */
 export const GAMES = [
     { key: "quiz", label: "Quiz de Natal", message: "Vamos jogar o Quiz de Natal da L&F! Faz-nos a primeira pergunta." },
