@@ -1169,6 +1169,19 @@ class MidaChatService
 
         $assistant->navigation = $navigation;
         $assistant->guests = $guests;
+        $assistant->scoreboard = null;
+
+        if ($emit && ! $navigationWasEmitted && ! $liveDeltas) {
+            if ($dependencies === [] && $memoryVersions === [] && $toolEvidence === [] && $bufferedDeltas !== []) {
+                foreach ($bufferedDeltas as $delta) {
+                    $emit('delta', $delta);
+                }
+            } else {
+                $store->emitMessage($assistant, $user, fn ($fresh) => $emit('delta', ['text' => (string) $fresh->content]));
+            }
+        }
+        $this->presentWriteActions($writeActions, $assistant, $user, $conversation);
+        // t73 MED: after the reply's deltas went out, so the room hears Mida first; 'done' carries the board.
         // LF-1737 — the referee reads the reply the room just heard and moves the board.
         // t76 MEDIUM-1: it runs before 'done' (the stage waits and the mic stays shut),
         // so it gets its own short budget inside the turn's: a slow or busy Azure
@@ -1182,17 +1195,6 @@ class MidaChatService
             }
         }
         $assistant->scoreboard = $scoreboard;
-
-        if ($emit && ! $navigationWasEmitted && ! $liveDeltas) {
-            if ($dependencies === [] && $memoryVersions === [] && $toolEvidence === [] && $bufferedDeltas !== []) {
-                foreach ($bufferedDeltas as $delta) {
-                    $emit('delta', $delta);
-                }
-            } else {
-                $store->emitMessage($assistant, $user, fn ($fresh) => $emit('delta', ['text' => (string) $fresh->content]));
-            }
-        }
-        $this->presentWriteActions($writeActions, $assistant, $user, $conversation);
 
         return $assistant;
     }

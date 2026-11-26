@@ -331,6 +331,35 @@ class MidaEventGamesTest extends TestCase
         $this->assertSame([['name' => 'Rui', 'points' => 1]], MidaEventGames::board($conversation->id)['scores']);
     }
 
+    public function test_the_room_hears_the_reply_before_the_referee_runs(): void
+    {
+        $event = $this->eventAccount();
+        $this->actingAs($event);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+        // A buffered turn (greet_guest ran first): its text is emitted at the end of the turn.
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('greet_guest', ['name' => 'Ana'])
+            ->willAnswer('Muito bem, Ana, mais 1 ponto!')
+            ->willAnswer('{"game": "Quiz de Natal", "awards": [{"name": "Ana", "points": 1}]}');
+        $this->app->instance(MidaProvider::class, $provider);
+        $events = [];
+
+        $reply = app(MidaChatService::class)->stream($conversation, $event, 'Sou a Ana, é a 6 de janeiro', function (string $name, array $data) use (&$events, $provider) {
+            $events[] = [$name, $provider->turns()];
+        }, ['shown_message_id' => null, 'voice' => true]);
+
+        $names = array_column($events, 0);
+        $this->assertContains('delta', $names);
+        $this->assertSame('score', end($names));
+        // Every delta went out before the referee's model call (turn 3) started.
+        foreach ($events as [$name, $turns]) {
+            if ($name === 'delta') {
+                $this->assertSame(2, $turns);
+            }
+        }
+        $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 1]]], $reply->scoreboard);
+    }
+
     public function test_the_referee_only_runs_when_the_reply_talks_of_points(): void
     {
         $event = $this->eventAccount();
