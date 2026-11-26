@@ -47,7 +47,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const [status, setStatus] = useState({});
     const [stage, setStage] = useState(false);
     const [guests, setGuests] = useState([]);
-    // LF-1737 jogos: o último quadro que update_score mandou mostrar.
+    // LF-1737 jogos: o último quadro que o árbitro dos jogos mandou mostrar.
     const [scoreboard, setScoreboard] = useState(null);
     const buttons = useMemo(() => gameButtons(games), [games]);
     // Os comandos do jogo só aparecem (e as teclas só valem) depois de começar um jogo.

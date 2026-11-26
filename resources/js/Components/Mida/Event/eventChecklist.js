@@ -59,9 +59,9 @@ export function nextGuests(chips, guest) {
 }
 
 /**
- * O quadro de pontuação que update_score mandou mostrar. Cada linha é o TOTAL
+ * O quadro de pontuação que o árbitro dos jogos (MidaEventGames::referee) mandou mostrar. Cada linha é o TOTAL
  * dessa pessoa: no mesmo jogo, as linhas novas substituem as dessa pessoa e as
- * outras ficam (o modelo às vezes manda só quem pontuou); um jogo novo começa
+ * outras ficam (o servidor manda o quadro inteiro); um jogo novo começa
  * um quadro novo. Um quadro inválido deixa o anterior.
  */
 export function nextScoreboard(board, score) {

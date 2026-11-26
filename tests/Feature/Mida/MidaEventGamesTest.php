@@ -360,6 +360,36 @@ class MidaEventGamesTest extends TestCase
         $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 1]]], $reply->scoreboard);
     }
 
+    public function test_the_stream_endpoint_sends_the_score_event_and_done_carries_the_board(): void
+    {
+        $event = $this->eventAccount();
+        $provider = (new MidaFakeProvider)
+            ->willAnswer('Muito bem, Ana, mais 1 ponto!')
+            ->willAnswer('{"game": "Quiz de Natal", "awards": [{"name": "Ana", "points": 1}]}');
+        $this->app->instance(MidaProvider::class, $provider);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+
+        $body = $this->actingAs($event)->post("/web-api/mida/conversations/{$conversation->id}/messages/stream", ['message' => 'Ana: 6 de janeiro'])
+            ->assertOk()->streamedContent();
+
+        $this->assertStringContainsString("event: score\ndata: {\"game\":\"Quiz de Natal\",\"scores\":[{\"name\":\"Ana\",\"points\":1}]}", $body);
+        $this->assertStringContainsString('"scoreboard":{"game":"Quiz de Natal","scores":[{"name":"Ana","points":1}]}', $body);
+        $this->assertLessThan(strpos($body, 'event: score'), strpos($body, 'event: delta'));
+    }
+
+    public function test_the_referees_game_title_is_matched_without_case(): void
+    {
+        $event = $this->eventAccount();
+        $this->actingAs($event);
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+        MidaEventGames::addPoints($conversation->id, 'Quiz de Natal', [['name' => 'Ana', 'points' => 3]]);
+
+        $reply = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Boa, Rui, mais 1 ponto!')
+            ->willAnswer('{"game": " adivinha QUEM ", "awards": [{"name": "Rui", "points": 1}]}'), 'É a Ana!');
+
+        $this->assertSame(['game' => 'Adivinha quem', 'scores' => [['name' => 'Rui', 'points' => 1]]], $reply->scoreboard);
+    }
+
     public function test_the_referee_only_runs_when_the_reply_talks_of_points(): void
     {
         $event = $this->eventAccount();

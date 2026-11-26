@@ -264,8 +264,16 @@ final class MidaEventGames
             return null;
         }
         $title = self::text($json['game'] ?? '', 80);
+        // t71: «adivinha quem» is «Adivinha quem»: match without case, keep the list's own title.
         $known = array_column($games, 'title');
-        $game = in_array($title, $known, true) ? $title : (string) ($board['game'] ?? ($known[0] ?? ''));
+        $canonical = null;
+        foreach ($known as $candidate) {
+            if (mb_strtolower(trim($candidate)) === mb_strtolower(trim($title))) {
+                $canonical = $candidate;
+                break;
+            }
+        }
+        $game = $canonical ?? (string) ($board['game'] ?? ($known[0] ?? ''));
         $max = self::maxAward($games, $game);
         if ($max <= 0) {
             return null;
