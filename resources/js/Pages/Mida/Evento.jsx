@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -54,7 +54,10 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     // Os comandos do jogo só aparecem (e as teclas só valem) depois de começar um jogo.
     const [playing, setPlaying] = useState(false);
     // LF-1737: the game started by button, for the ranking's title before the first point.
-    const [playingGame, setPlayingGame] = useState("");
+    const [playingGame, setPlayingGame] = useState(null);
+    // André 27/11: the stage countdown of a game with a «timer» (end time in ms; null = off).
+    const [timerEnd, setTimerEnd] = useState(null);
+    const [now, setNow] = useState(() => Date.now());
     const playingRef = useRef(false);
     playingRef.current = playing;
     // LF-1737 (Natal): a phrase not addressed to her lights a small dot for 2 s. Its words are
@@ -100,13 +103,15 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const answerRef = useRef(OPENING_LINE);
     answerRef.current = answer;
     const speechEndAtRef = useRef(0);
+    // Prod 27/11: during a game, a phrase without «Mida» counts only while she waits for an answer.
+    const gameOpen = () => gameAwaitsAnswer({ playing: playingRef.current, speaking: Boolean(voiceRef.current?.speaking), answer: answerRef.current, sinceEndMs: Date.now() - speechEndAtRef.current });
     const echo = (text) => isOwnEcho(text, answerRef.current, { speaking: Boolean(voiceRef.current?.speaking), sinceEndMs: Date.now() - speechEndAtRef.current });
     const voice = useMidaAzureVoice({
         // Paused = not hands-free: the hook does not reopen the recognizer after its session ends.
         continuous: handsFree({ stage, paused }),
         // t75 MEDIUM: table chatter must not cut her off mid-answer (the phrase would then be ignored
         // and she would just go quiet): only her name, or a game answer, interrupts her.
-        shouldBargeIn: (partial) => mayBargeIn(partial, { playing: playingRef.current }) && !echo(partial),
+        shouldBargeIn: (partial) => mayBargeIn(partial, { playing: gameOpen() }) && !echo(partial),
         // LF-1737 (t34): bias Azure towards her name, so «Mida» is not heard as «Mídia» / «média».
         phrases: STAGE_PHRASES,
         onTranscript: (text) => {
@@ -119,7 +124,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             // Her own voice through the room speaker is not a guest.
             if (echo(text)) return;
             // She answers only when someone says «Mida» (games: the players answer without it).
-            const routed = routeTranscript(text, { playing: playingRef.current });
+            const routed = routeTranscript(text, { playing: gameOpen() });
             if (routed.action === "send") {
                 sendRef.current?.(routed.text);
                 return;
@@ -383,6 +388,31 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     }, [playing, send]);
     sendRef.current = send;
 
+    // Prod 27/11: the game ends when she says its closing line (not only on «Parar»).
+    useEffect(() => {
+        if (playing && playingGame?.closing && gameEnded(answer, playingGame.closing)) setPlaying(false);
+    }, [answer, playing, playingGame]);
+    useEffect(() => {
+        if (!playing) {
+            setPlayingGame(null);
+            setTimerEnd(null);
+        }
+    }, [playing]);
+    // André 27/11 («Vendam-me isto!»): the countdown; at zero she is told the time is up.
+    useEffect(() => {
+        if (timerEnd === null) return undefined;
+        const id = setInterval(() => {
+            const t = Date.now();
+            setNow(t);
+            if (t >= timerEnd) {
+                clearInterval(id);
+                setTimerEnd(null);
+                sendRef.current?.(`Acabou o tempo de preparação de «${playingGame?.label || "jogo"}»! Continua o jogo.`);
+            }
+        }, 250);
+        return () => clearInterval(id);
+    }, [timerEnd, playingGame]);
+
     const start = useCallback(async () => {
         try {
             await document.documentElement.requestFullscreen?.();
@@ -600,7 +630,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     )}
                     {(() => {
                         // LF-1737 (André 27/11): the live ranking, always on screen during a game.
-                        const ranking = rankingView({ scoreboard, playing, gameLabel: playingGame });
+                        const ranking = rankingView({ scoreboard, playing: playing && playingGame?.scored !== false, gameLabel: playingGame?.label || "" });
                         if (!ranking) return null;
                         return (
                             <div className="mt-5 rounded-2xl bg-surface-on-band px-5 py-4" data-testid="event-scoreboard">
@@ -633,7 +663,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                 disabled={loading}
                                 onClick={() => {
                                     setPlaying(true);
-                                    setPlayingGame(game.label);
+                                    setPlayingGame(game);
                                     send(game.message);
                                 }}
                                 className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
@@ -659,7 +689,26 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                     {control.label}
                                 </Button>
                             ))}
+                            {playingGame?.timer > 0 && timerEnd === null && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    data-testid="event-timer-start"
+                                    onClick={() => {
+                                        setNow(Date.now());
+                                        setTimerEnd(Date.now() + playingGame.timer * 1000);
+                                    }}
+                                    className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
+                                >
+                                    Cronómetro {formatCountdown(playingGame.timer * 1000)}
+                                </Button>
+                            )}
                         </div>
+                    )}
+                    {timerEnd !== null && (
+                        <p data-testid="event-timer" aria-live="off" className="mt-4 text-6xl font-semibold tabular-nums lg:text-8xl">
+                            {formatCountdown(timerEnd - now)}
+                        </p>
                     )}
                     <form
                         className="mt-6 flex gap-2"

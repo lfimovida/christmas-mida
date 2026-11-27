@@ -23,8 +23,8 @@ test("each score updates it, top first", () => {
 
 test("the page renders the ranking through rankingView, the button sets the game", () => {
     const page = read("resources/js/Pages/Mida/Evento.jsx");
-    assert.match(page, /rankingView\(\{ scoreboard, playing, gameLabel: playingGame \}\)/);
-    assert.match(page, /setPlaying\(true\);\s*setPlayingGame\(game\.label\);/);
+    assert.match(page, /rankingView\(\{ scoreboard, playing: playing && playingGame\?\.scored !== false, gameLabel: playingGame\?\.label \|\| "" \}\)/);
+    assert.match(page, /setPlaying\(true\);\s*setPlayingGame\(game\);/);
     assert.match(page, /data-testid="event-ranking-empty"/);
 });
 

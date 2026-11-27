@@ -19,6 +19,10 @@ use Illuminate\Support\Facades\Log;
  *    "rules": "…", "points": 1, "closing": "…",
  *    "questions": [{"question": "…", "answer": "…", "options": ["…"], "points": 2}]}
  * Um jogo sem perguntas é conduzido pelas regras (ex.: «Adivinha quem»).
+ * Opcionais (André 27/11): «message» = o que o botão diz à Mida (por omissão «Vamos jogar…»;
+ * ex.: «Momento dos presentes», que não é um jogo); «timer» = segundos de um cronómetro no palco
+ * (ex.: 180 para os 3 minutos de preparação do «Vendam-me isto!»). Um jogo com points 0 e sem
+ * perguntas com pontos não mostra o ranking.
  *
  * Nada disto é guardado: a pontuação vive na conversa e no palco
  * (o árbitro, MidaEventGames::referee), como os nomes de greet_guest.
@@ -135,6 +139,8 @@ final class MidaEventGames
                 'points' => $points,
                 'closing' => self::text($game['closing'] ?? '', self::MAX_TEXT),
                 'questions' => $questions,
+                'message' => self::text($game['message'] ?? '', self::MAX_TEXT),
+                'timer' => is_int($game['timer'] ?? null) || (is_string($game['timer'] ?? null) && ctype_digit($game['timer'])) ? max(0, min(900, (int) $game['timer'])) : 0,
             ];
         }
 
@@ -349,7 +355,11 @@ final class MidaEventGames
         return array_map(static fn (array $g) => [
             'key' => $g['key'],
             'label' => $g['button'],
-            'message' => 'Vamos jogar «'.$g['title'].'»! Apresenta o jogo, explica as regras e começa.',
+            'message' => ($g['message'] ?? '') !== '' ? $g['message'] : 'Vamos jogar «'.$g['title'].'»! Apresenta o jogo, explica as regras e começa.',
+            // André 27/11: a countdown on the stage (seconds; 0 = none) and whether the ranking shows.
+            'timer' => (int) ($g['timer'] ?? 0),
+            'scored' => $g['points'] > 0 || array_filter($g['questions'], static fn ($q) => $q['points'] > 0) !== [],
+            'closing' => $g['closing'],
         ], self::all());
     }
 

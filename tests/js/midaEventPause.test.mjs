@@ -66,7 +66,7 @@ test('the room sees the pause', () => {
 // (The page itself needs the Azure hook and Inertia; these pin the wiring in its source.)
 test('Evento.jsx: every path that reopens the microphone or sends a phrase honours the pause', () => {
     assert.match(page, /continuous:\s*handsFree\(\{\s*stage,\s*paused\s*\}\)/, 'hook hands-free follows the pause');
-    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*if \(echo\(text\)\) return;\s*\/\/[^\n]*\n\s*const routed = routeTranscript\(text, \{ playing: playingRef\.current \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
+    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*if \(echo\(text\)\) return;\s*\/\/[^\n]*\n\s*const routed = routeTranscript\(text, \{ playing: gameOpen\(\) \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
     assert.match(page, /if \(stageRef\.current && !pausedRef\.current && !voiceRef\.current\?\.listening\) voiceRef\.current\?\.startListening/, 'end of her speech does not reopen');
     assert.match(page, /shouldReopenMic\(\{[^}]*paused: pausedRef\.current/, 'watchdog gets the pause');
     assert.match(page, /if \(paused\) voiceRef\.current\?\.stopListening\?\.\(\);\s*else if \(!voice\.listening && !voice\.speaking\) voiceRef\.current\?\.startListening/, 'hands-free effect: pause closes, resume reopens');
@@ -144,7 +144,9 @@ test('Evento.jsx: an ignored phrase lights a dot for 2 s and its words never rea
     // The setup mic test is handled before any wake-word routing.
     assert.ok(page.indexOf('micTestRef.current(text);') < page.indexOf('routeTranscript(text'), 'mic test first');
     assert.equal((page.match(/if \(control\.key === "stop"\) setPlaying\(false\);/g) || []).length, 2, 'button and «b» key');
-    assert.equal((page.match(/setPlaying\(false\);/g) || []).length, 4, 'start, stop, and the two «Parar o jogo» paths');
+    assert.equal((page.match(/setPlaying\(false\);/g) || []).length, 5, 'start, stop, the two «Parar o jogo» paths and the closing line');
+    // prod 27/11: and the closing line ends it too
+    assert.match(page, /gameEnded\(answer, playingGame\.closing\)\) setPlaying\(false\)/);
 });
 
 // ------------------------------------------------------- barge-in (t75 MEDIUM) --
@@ -160,7 +162,7 @@ test('room talk does not cut her off; her name or a game answer does', () => {
 test('the hook asks shouldBargeIn before cutting her off, and defaults to the old behaviour', () => {
     assert.match(hook, /shouldBargeIn, phrases \} = \{\}\) \{/);
     assert.match(hook, /if \(partial\.length >= 4 && \(shouldBargeInRef\.current\?\.\(partial\) \?\? true\)\) \{\s*cancelSpeech\(\);/);
-    assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: playingRef\.current \}\)/);
+    assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: gameOpen\(\) \}\)/);
 });
 
 // André #43 (27/11): the rule on stage, and her name as an Azure phrase hint (t34).

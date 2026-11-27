@@ -97,7 +97,17 @@ export function gameButtons(games) {
     const list = Array.isArray(games)
         ? games.filter((g) => g && typeof g.label === "string" && g.label.trim() && typeof g.message === "string" && g.message.trim())
         : [];
-    return list.length > 0 ? list.map((g, i) => ({ key: String(g.key || i), label: g.label, message: g.message })) : GAMES;
+    return list.length > 0
+        ? list.map((g, i) => ({
+              key: String(g.key || i),
+              label: g.label,
+              message: g.message,
+              // André 27/11: a stage countdown (s), whether the ranking shows, and the closing line that ends the game.
+              timer: Number.isFinite(Number(g.timer)) ? Math.max(0, Math.min(900, Math.round(Number(g.timer)))) : 0,
+              scored: g.scored !== false,
+              closing: typeof g.closing === "string" ? g.closing : "",
+          }))
+        : GAMES;
 }
 
 /**
@@ -372,4 +382,31 @@ export function rankingView({ scoreboard = null, playing = false, gameLabel = ""
     const { shown, more } = visibleScores(scoreboard?.scores);
     const game = scoreboard?.game || gameLabel || "";
     return { title: game ? `Ranking · ${game}` : "Ranking", rows: shown, more, empty: shown.length === 0 };
+}
+
+/**
+ * LF-1737 (André 27/11, prod: «she starts answering without being called after a while»).
+ * A game button used to switch her to «answer everything» until someone pressed «Parar»: a game that
+ * ended by itself left the whole room talking to her. Now, during a game, a phrase WITHOUT «Mida»
+ * reaches her only while she is waiting for an answer: she is not speaking, her last line asked
+ * something («?» near its end) and it ended less than GAME_ANSWER_WINDOW_MS ago.
+ */
+export const GAME_ANSWER_WINDOW_MS = 45000;
+export function gameAwaitsAnswer({ playing = false, speaking = false, answer = "", sinceEndMs = Infinity } = {}) {
+    if (!playing || speaking) return false;
+    if (!(sinceEndMs >= 0 && sinceEndMs <= GAME_ANSWER_WINDOW_MS)) return false;
+    return String(answer ?? "").slice(-250).includes("?");
+}
+
+/** The game is over when she says its closing line (letters only, case and accents kept loose). */
+export function gameEnded(answer, closing) {
+    const norm = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-PT").replace(/[^a-z0-9]+/g, " ").trim();
+    const c = norm(closing);
+    return c.length >= 8 && norm(answer).includes(c.slice(0, 40));
+}
+
+/** «02:59» for the stage countdown. */
+export function formatCountdown(ms) {
+    const total = Math.max(0, Math.ceil(Number(ms) / 1000) || 0);
+    return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }

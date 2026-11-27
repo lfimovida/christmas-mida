@@ -129,6 +129,38 @@ class MidaEventGamesTest extends TestCase
         $this->assertSame($fromFile, array_column(MidaEventGames::all(), 'title'));
     }
 
+    public function test_a_button_can_carry_its_own_message_a_timer_and_no_ranking(): void
+    {
+        // André 27/11 (Aleksandra): «Momento dos presentes» is not a game (own message, no points);
+        // «Vendam-me isto!» has a 3-minute countdown on the stage.
+        config(['services.mida.event_games' => json_encode(['games' => [
+            ['key' => 'presentes', 'title' => 'Momento dos presentes', 'points' => 0, 'message' => 'Anuncia os presentes!'],
+            ['key' => 'vendam', 'title' => 'Vendam-me isto!', 'points' => 3, 'timer' => 180],
+            ['key' => 'longo', 'title' => 'Longo', 'timer' => 99999],
+            ['key' => 'mau', 'title' => 'Mau', 'timer' => 'três'],
+        ]])]);
+        MidaEventGames::flush();
+        $b = MidaEventGames::buttons();
+        $this->assertSame(['key' => 'presentes', 'label' => 'Momento dos presentes', 'message' => 'Anuncia os presentes!', 'timer' => 0, 'scored' => false, 'closing' => ''], $b[0]);
+        $this->assertSame('Vamos jogar «Vendam-me isto!»! Apresenta o jogo, explica as regras e começa.', $b[1]['message']);
+        $this->assertSame([180, true], [$b[1]['timer'], $b[1]['scored']]);
+        $this->assertSame(900, $b[2]['timer']);
+        $this->assertSame(0, $b[3]['timer']);
+    }
+
+    public function test_the_shipped_list_has_aleksandras_two_items_after_the_existing_games(): void
+    {
+        config(['services.mida.event_games' => '']);
+        MidaEventGames::flush();
+        $keys = array_column(MidaEventGames::all(), 'key');
+        $this->assertSame('quiz', $keys[0]);
+        $this->assertSame(['vendam-me-isto', 'presentes'], array_slice($keys, -2));
+        $prompt = MidaEventGames::promptBlock();
+        $this->assertStringContainsString('«Vendam-me isto!»', $prompt);
+        $this->assertStringContainsString('perfume Dior com aroma a bacalhau', $prompt);
+        $this->assertStringContainsString('«Momento dos presentes»', $prompt);
+    }
+
     public function test_the_list_is_cleaned_and_bounded(): void
     {
         $games = MidaEventGames::parse(['games' => [
