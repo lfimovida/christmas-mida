@@ -59,11 +59,15 @@ test("André 27/11: people are tags, actions are buttons; during a game guests c
 });
 
 test("t70 Chrome 1920: Azure's «Kiss de Natal» still switches to the quiz; the phrase list biases towards the modes", async () => {
-    for (const t of ["Mida, ativa o Kiss de Natal", "Mida, ativa o kiss", "Mida, vamos jogar o quis de natal", "Mida, começa o cuiz"]) assert.equal(key(t), "quiz", t);
+    for (const t of ["Mida, ativa o Kiss de Natal", "Mida, ativa o kiss", "Mida, começa o cuiz"]) assert.equal(key(t), "quiz", t);
     assert.equal(key("Mida, eu quis dizer outra coisa"), null);
+    // t75: «quis» is everyday pt-PT, never the quiz
+    assert.equal(key("Mida, quis saber se vamos jantar"), null);
+    assert.equal(key("Mida, agora quis"), null);
     const { STAGE_PHRASES, teamLines } = await import("../../resources/js/Components/Mida/Event/eventChecklist.js");
     assert.ok(STAGE_PHRASES.includes("Quizz de Natal") && STAGE_PHRASES.includes("Mida"));
     // t75 LOWs
     assert.deepEqual(teamLines("Equipa 1: Ana e Rui. Equipa 2: Eva. Equipa 1 vende o perfume!"), ["Equipa 1: Ana e Rui", "Equipa 2: Eva"]);
     assert.deepEqual(teamLines("A Equipa um tem a Ana e o Rui, a Equipa dois tem a Eva"), ["Equipa um tem a Ana e o Rui", "Equipa dois tem a Eva"]);
+    assert.deepEqual(teamLines("Equipa 1: Ana, Rita, e, Equipa 2: Eva"), ["Equipa 1: Ana, Rita", "Equipa 2: Eva"]);
 });

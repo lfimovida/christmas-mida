@@ -480,8 +480,8 @@ const modeNorm = (t) =>
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .toLocaleLowerCase("pt-PT")
-        // t70 Chrome 1920: Azure writes «Quizz» as «Kiss» (8/8).
-        .replace(/\b(quizz?e?s?|kiss?|kis|quis|kuizz?|cuizz?|qwiz)\b/g, "quiz")
+        // t70 Chrome 1920: Azure writes «Quizz» as «Kiss» (8/8). Never «quis» (everyday pt-PT, t75).
+        .replace(/\b(quizz?e?s?|kiss?|kis|kuizz?|cuizz?|qwiz)\b/g, "quiz")
         .replace(/[^a-z0-9]+/g, " ")
         .trim();
 export function modeFromSpeech(raw, buttons = []) {
@@ -523,7 +523,12 @@ export function teamLines(text) {
         if (seen.has(n)) continue;
         seen.add(n);
         // t75 LOW: drop the joining word left before the next team («…Rui, a» / «…Rui e»)
-        lines.push(p.split(/(?<=[.!?])\s/)[0].replace(/[\s,;]+(a|e|na|para a)$/i, "").replace(/[.;,]\s*$/, ""));
+        let line = p.split(/(?<=[.!?])\s/)[0];
+        for (let prev = ""; prev !== line; ) {
+            prev = line;
+            line = line.replace(/[\s,;]+(a|e|na|para a)$/i, "").replace(/[.;,\s]+$/, "");
+        }
+        lines.push(line);
     }
     return lines.length ? lines.slice(0, 6) : [t];
 }
