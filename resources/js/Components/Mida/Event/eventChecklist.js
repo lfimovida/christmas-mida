@@ -339,6 +339,10 @@ export function saveOpenMic(storage, on) {
         // private window / blocked storage: the toggle still works for this page
     }
 }
+/** t73 a1 (7b11b5c): a game that takes only «Mida, …» (bare_answers false, «Vendam-me isto!») keeps the rule, toggle or not. */
+export function openMicActive({ openMic = false, playing = false, bareAnswers = true } = {}) {
+    return Boolean(openMic) && !(playing && bareAnswers === false);
+}
 const openFor = ({ openMic = false, timerRunning = false }) => Boolean(openMic) && !timerRunning;
 
 /** What happens to a heard phrase on stage: "send" (with text) or "ignore". */
