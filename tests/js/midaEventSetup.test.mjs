@@ -172,6 +172,9 @@ test('the mic step says what the voice error was, or the old sentence when there
     assert.match(micFailNote(''), /^Não ouvi nada/);
     assert.equal(micFailNote('WebSocket error 1006'), 'O reconhecimento de voz falhou: WebSocket error 1006. Tente outra vez; se repetir, use o «Vídeo da Mida».');
     assert.ok(micFailNote('x'.repeat(500)).length < 300, 'capped');
+    for (const busy of ['NotReadableError: Could not start audio source', 'Could not start audio source', 'Device in use']) {
+        assert.match(micFailNote(busy), /^O microfone está ocupado .*Feche outras apps que usem o microfone/, busy);
+    }
     const { readFileSync } = await import('node:fs');
     const page = readFileSync(new URL('../../resources/js/Pages/Mida/Evento.jsx', import.meta.url), 'utf8');
     assert.match(page, /if \(voice\.error && micTestFailRef\.current\) micTestFailRef\.current\(micFailNote\(voice\.error\)\);/);
