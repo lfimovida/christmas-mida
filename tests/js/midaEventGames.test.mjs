@@ -10,7 +10,7 @@ const { gameButtons, nextScoreboard, GAMES } = await loadModule('Components/Mida
 
 test('the buttons are the server list, or the old ones when it is missing or empty', () => {
     const list = [{ key: 'quiz', label: 'Quiz do Francisco', message: 'Vamos jogar «Quiz do Francisco»!' }];
-    assert.deepEqual(gameButtons(list), list);
+    assert.deepEqual(gameButtons(list), [{ ...list[0], timer: 0, scored: true, closing: '', bareAnswers: true }]);
     assert.deepEqual(gameButtons(null), GAMES);
     assert.deepEqual(gameButtons([]), GAMES);
     assert.deepEqual(gameButtons([{ key: 'x', label: '  ', message: 'm' }]), GAMES);

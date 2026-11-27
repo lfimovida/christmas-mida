@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -43,16 +43,42 @@ const ERROR_TEXT = "Ups, perdi a ligação por um instante. Podem repetir?";
 
 export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false, games = null }) {
     const { midaVisualAssets = null } = usePage().props;
+    const buttons = useMemo(() => gameButtons(games), [games]);
+    // André 27/11: a reload picks up the same conversation, game, scores, names, teams and countdown.
+    const [restored] = useState(() => {
+        let local = null;
+        try {
+            local = JSON.parse(window.localStorage.getItem(STAGE_STORAGE_KEY) || "null");
+        } catch {
+            /* sem armazenamento local: fica só a cópia do servidor */
+        }
+        return restoredStage({ local, buttons, build: STAGE_BUILD });
+    });
 
     const [done, setDone] = useState({ tv: false, net: false, sound: false, mic: false });
     const [status, setStatus] = useState({});
     const [stage, setStage] = useState(false);
-    const [guests, setGuests] = useState([]);
+    const [guests, setGuests] = useState(restored.guests);
     // LF-1737 jogos: o último quadro que o árbitro dos jogos mandou mostrar.
-    const [scoreboard, setScoreboard] = useState(null);
-    const buttons = useMemo(() => gameButtons(games), [games]);
+    const [scoreboard, setScoreboard] = useState(restored.scoreboard);
+    const scoreboardRef = useRef(restored.scoreboard);
+    scoreboardRef.current = scoreboard;
     // Os comandos do jogo só aparecem (e as teclas só valem) depois de começar um jogo.
-    const [playing, setPlaying] = useState(false);
+    const [playing, setPlaying] = useState(Boolean(restored.playingGame));
+    // LF-1737: the game started by button, for the ranking's title before the first point.
+    const [playingGame, setPlayingGame] = useState(restored.playingGame);
+    const [teams, setTeams] = useState(restored.teams);
+    const teamsRef = useRef(restored.teams);
+    teamsRef.current = teams;
+    // t73/t75/t34: the setup screen says a saved dinner will continue, and offers to start fresh.
+    const [resumeAt, setResumeAt] = useState(restored.conversationId ? restored.savedAt || Date.now() : null);
+    const playingGameRef = useRef(restored.playingGame);
+    playingGameRef.current = playingGame;
+    // André 27/11: the stage countdown of a game with a «timer» (end time in ms; null = off).
+    const [timerEnd, setTimerEnd] = useState(restored.timerEnd);
+    const timerEndRef = useRef(restored.timerEnd);
+    timerEndRef.current = timerEnd;
+    const [now, setNow] = useState(() => Date.now());
     const playingRef = useRef(false);
     playingRef.current = playing;
     // LF-1737 (Natal): a phrase not addressed to her lights a small dot for 2 s. Its words are
@@ -71,7 +97,9 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     loadingRef.current = loading;
 
     const avatarRef = useRef(null);
-    const conversationRef = useRef(null);
+    const conversationRef = useRef(restored.conversationId);
+    // André 27/11: if the saved conversation is gone, the new one starts with the teams + scores as context.
+    const contextRef = useRef("");
     const stageRef = useRef(false);
     stageRef.current = stage;
     // LF-1737 (Natal): «Pausar escuta» — the microphone stays closed until «Retomar escuta».
@@ -98,13 +126,15 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const answerRef = useRef(OPENING_LINE);
     answerRef.current = answer;
     const speechEndAtRef = useRef(0);
-    const echo = (text) => isOwnEcho(text, answerRef.current, { speaking: Boolean(voiceRef.current?.speaking), sinceEndMs: Date.now() - speechEndAtRef.current });
+    // Prod 27/11: during a game, a phrase without «Mida» counts only while she waits for an answer.
+    const gameOpen = () => gameAwaitsAnswer({ playing: playingRef.current, timerRunning: timerEndRef.current !== null, bareAnswers: playingGameRef.current?.bareAnswers !== false, speaking: Boolean(voiceRef.current?.speaking), answer: answerRef.current, sinceEndMs: Date.now() - speechEndAtRef.current });
+    const echo = (text, minWords = 1) => isOwnEcho(text, answerRef.current, { speaking: Boolean(voiceRef.current?.speaking), sinceEndMs: Date.now() - speechEndAtRef.current, minWords });
     const voice = useMidaAzureVoice({
         // Paused = not hands-free: the hook does not reopen the recognizer after its session ends.
         continuous: handsFree({ stage, paused }),
         // t75 MEDIUM: table chatter must not cut her off mid-answer (the phrase would then be ignored
         // and she would just go quiet): only her name, or a game answer, interrupts her.
-        shouldBargeIn: (partial) => mayBargeIn(partial, { playing: playingRef.current }) && !echo(partial),
+        shouldBargeIn: (partial) => mayBargeIn(partial, { playing: gameOpen() }) && !echo(partial),
         // LF-1737 (t34): bias Azure towards her name, so «Mida» is not heard as «Mídia» / «média».
         phrases: STAGE_PHRASES,
         onTranscript: (text) => {
@@ -115,9 +145,9 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             // A phrase already in flight when the pause was pressed is dropped, never answered.
             if (!stageRef.current || pausedRef.current) return;
             // Her own voice through the room speaker is not a guest.
-            if (echo(text)) return;
+            if (echo(text, gameOpen() ? 3 : 1)) return;
             // She answers only when someone says «Mida» (games: the players answer without it).
-            const routed = routeTranscript(text, { playing: playingRef.current });
+            const routed = routeTranscript(text, { playing: gameOpen() });
             if (routed.action === "send") {
                 sendRef.current?.(routed.text);
                 return;
@@ -279,7 +309,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         return conversationRef.current;
     }, []);
 
-    const send = useCallback(async (raw) => {
+    const send = useCallback(async (raw, retried = false) => {
         const text = String(raw ?? "").trim();
         if (!text) return;
         const turn = ++turnRef.current;
@@ -333,7 +363,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     "X-Requested-With": "XMLHttpRequest",
                     "X-XSRF-TOKEN": xsrf(),
                 },
-                body: JSON.stringify({ message: text, voice: true }),
+                body: JSON.stringify({ message: contextRef.current ? `${contextRef.current}\n\n${text}` : text, voice: true }),
             }, {
                 controller,
                 check: (response) => {
@@ -341,6 +371,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                         setConnection("session");
                         throw new Error("session");
                     }
+                    // A saved conversation that no longer opens (deleted, another account): start a new one.
+                    if (response.status === 403 || response.status === 404) throw new Error("gone");
                     if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
                         throw new Error(`Mida stream ${response.status}`);
                     }
@@ -352,8 +384,14 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     parsed.events.forEach(handle);
                 },
             });
+            contextRef.current = "";
             setConnection("ok");
         } catch (e) {
+            if (e?.message === "gone" && conversationRef.current && !retried) {
+                conversationRef.current = null;
+                contextRef.current = resumeContext({ teams: teamsRef.current, scoreboard: scoreboardRef.current, game: playingGameRef.current?.label || "" });
+                return sendRef.current?.(text, true);
+            }
             // A turn replaced by a newer one (or by «Sair») is not a lost connection.
             if (e?.message === "superseded") return;
             if (turn === turnRef.current) setAnswer(ERROR_TEXT);
@@ -381,6 +419,69 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     }, [playing, send]);
     sendRef.current = send;
 
+    // André 27/11: her line with the teams stays on screen during the game (and survives a reload).
+    useEffect(() => {
+        const line = playing ? teamsLine(answer) : "";
+        if (line) setTeams(line);
+    }, [answer, playing]);
+    // André 27/11: save the stage on the server (and in the browser) as it changes.
+    useEffect(() => {
+        const id = conversationRef.current;
+        if (!id) return undefined;
+        const state = { conversation_id: id, game: playing ? playingGame?.key || null : null, timer_end: timerEnd, guests, teams };
+        try {
+            window.localStorage.setItem(STAGE_STORAGE_KEY, JSON.stringify({ ...state, board: scoreboard, build: STAGE_BUILD, saved_at: Date.now() }));
+        } catch {
+            /* sem armazenamento local */
+        }
+        return undefined;
+    }, [answer, playing, playingGame, timerEnd, guests, teams, scoreboard]);
+
+    // «Recomeçar do zero» (t73/t75/t34): forget the saved stage everywhere; the next turn opens a new conversation.
+    const resetStage = useCallback(() => {
+        if (!window.confirm("Recomeçar do zero? A Mida esquece os nomes, as equipas e os pontos guardados.")) return;
+        try {
+            window.localStorage.removeItem(STAGE_STORAGE_KEY);
+        } catch {
+            /* sem armazenamento local */
+        }
+        contextRef.current = "";
+        conversationRef.current = null;
+        setGuests([]);
+        setScoreboard(null);
+        setPlaying(false);
+        setPlayingGame(null);
+        setTimerEnd(null);
+        setTeams("");
+        setResumeAt(null);
+    }, []);
+
+    // Prod 27/11: the game ends when she says its closing line (not only on «Parar»).
+    useEffect(() => {
+        if (playing && playingGame?.closing && gameEnded(answer, playingGame.closing)) setPlaying(false);
+    }, [answer, playing, playingGame]);
+    useEffect(() => {
+        if (!playing) {
+            setPlayingGame(null);
+            setTimerEnd(null);
+        }
+    }, [playing]);
+    // André 27/11 («Vendam-me isto!»): the countdown; at zero she is told the time is up.
+    useEffect(() => {
+        if (timerEnd === null) return undefined;
+        const id = setInterval(() => {
+            const t = Date.now();
+            setNow(t);
+            if (t >= timerEnd) {
+                clearInterval(id);
+                setTimerEnd(null);
+                // t75 LOW: paused = the host has the room; the countdown just stops at zero.
+                if (!pausedRef.current) sendRef.current?.(`Acabou o tempo de preparação de «${playingGame?.label || "jogo"}»! Continua o jogo.`);
+            }
+        }, 250);
+        return () => clearInterval(id);
+    }, [timerEnd, playingGame]);
+
     const start = useCallback(async () => {
         try {
             await document.documentElement.requestFullscreen?.();
@@ -390,13 +491,16 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         // André (Natal, 27/11 13Z): the stage opens LISTENING, no click needed (she only answers
         // «Mida, …», so the room does not trigger her); «m» / «Pausar escuta» still pauses.
         setPaused(false);
-        setPlaying(false);
+        // André 27/11: after a reload the game (and its teams) carry on; a fresh stage starts clean.
+        const resuming = Boolean(conversationRef.current);
+        if (!resuming) setPlaying(false);
         setStage(true);
         // LF-1737: on a narrow screen «Começar» is reached by scrolling; the stage opens at the top,
         // or Mida's head starts above the screen.
         window.scrollTo?.(0, 0);
-        setAnswer(OPENING_LINE);
-        if (eventVoice) voiceRef.current?.speak?.(OPENING_LINE);
+        const line = resuming ? RESUME_LINE : OPENING_LINE;
+        setAnswer(line);
+        if (eventVoice) voiceRef.current?.speak?.(line);
     }, [eventVoice]);
 
     const stop = useCallback(() => {
@@ -513,6 +617,16 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     fallbackVideoUrl={fallbackVideoUrl}
                     notice={!eventVoice ? "A voz da Mida não está configurada neste ambiente (falta a chave de voz do Azure): sem ela não há teste de som nem de microfone." : ""}
                 />
+                {resumeAt !== null && (
+                    <div data-testid="event-resume" className="mx-auto mt-6 flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-line-subtle bg-surface-raised px-5 py-4">
+                        <p className="text-base">
+                            «Começar» continua o jantar guardado às {new Date(resumeAt).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })} (nomes, equipas e pontos).
+                        </p>
+                        <Button type="button" variant="secondary" data-testid="event-reset" onClick={resetStage}>
+                            Recomeçar do zero
+                        </Button>
+                    </div>
+                )}
                 {status.mic?.state === "checking" && (
                     <div className="fixed lf-lift-above-cookies left-1/2 w-64 -translate-x-1/2 rounded-full bg-surface-raised p-2 shadow-lg" style={{ "--lf-lift-base": "1rem" }} aria-label="Nível do microfone">
                         <div className="h-2 rounded-full bg-status-positive transition-[width] duration-75 motion-reduce:transition-none" style={{ width: `${Math.round(micLevel * 100)}%` }} />
@@ -596,23 +710,38 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             ))}
                         </ul>
                     )}
-                    {scoreboard && (
-                        <div className="mt-5 rounded-2xl bg-surface-on-band px-5 py-4" data-testid="event-scoreboard">
-                            <p className="text-sm font-semibold uppercase tracking-wide text-fg-on-band-secondary">{scoreboard.game || "Pontuação"}</p>
-                            {/* Nunca empurra os comandos: no máximo SCOREBOARD_ROWS linhas, altura limitada. */}
-                            <ol className="mt-2 max-h-[17rem] space-y-1 overflow-hidden" aria-label="Pontuação">
-                                {visibleScores(scoreboard.scores).shown.map((row, i) => (
-                                    <li key={row.name} className="flex min-w-0 items-baseline justify-between gap-4 text-lg lg:text-xl">
-                                        <span className="min-w-0 truncate">{i + 1}. {row.name}</span>
-                                        <span className="shrink-0 font-semibold tabular-nums">{row.points}</span>
-                                    </li>
-                                ))}
-                            </ol>
-                            {visibleScores(scoreboard.scores).more > 0 && (
-                                <p className="mt-1 text-sm text-fg-on-band-secondary">e mais {visibleScores(scoreboard.scores).more}</p>
-                            )}
+                    {playing && teams && (
+                        <div className="mt-5 rounded-2xl bg-surface-on-band px-5 py-4" data-testid="event-teams">
+                            <p className="text-base font-semibold uppercase tracking-wide text-fg-on-band-secondary lg:text-lg">Equipas</p>
+                            <p className="mt-2 max-h-[12rem] overflow-hidden text-lg leading-snug lg:text-xl">{teams}</p>
                         </div>
                     )}
+                    {(() => {
+                        // LF-1737 (André 27/11): the live ranking, always on screen during a game.
+                        const ranking = rankingView({ scoreboard, playing: playing && playingGame?.scored !== false, gameLabel: playingGame?.label || "" });
+                        if (!ranking) return null;
+                        return (
+                            <div className="mt-5 rounded-2xl bg-surface-on-band px-5 py-4" data-testid="event-scoreboard">
+                                <p className="text-base font-semibold uppercase tracking-wide text-fg-on-band-secondary lg:text-lg">{ranking.title}</p>
+                                {ranking.empty ? (
+                                    <p data-testid="event-ranking-empty" className="mt-2 text-lg lg:text-2xl">Ainda sem pontos</p>
+                                ) : (
+                                    /* Nunca empurra os comandos: no máximo SCOREBOARD_ROWS linhas, altura limitada. */
+                                    <ol className="mt-2 max-h-[20rem] space-y-1 overflow-hidden" aria-label="Pontuação">
+                                        {ranking.rows.map((row, i) => (
+                                            <li key={row.name} className={`flex min-w-0 items-baseline justify-between gap-4 text-xl lg:text-2xl ${i === 0 ? "font-semibold" : ""}`}>
+                                                <span className="min-w-0 truncate">{i + 1}. {row.name}</span>
+                                                <span className="shrink-0 font-semibold tabular-nums">{row.points}</span>
+                                            </li>
+                                        ))}
+                                    </ol>
+                                )}
+                                {ranking.more > 0 && (
+                                    <p className="mt-1 text-sm text-fg-on-band-secondary">e mais {ranking.more}</p>
+                                )}
+                            </div>
+                        );
+                    })()}
                     <div className="mt-6 flex flex-wrap gap-2">
                         {buttons.map((game) => (
                             <Button
@@ -622,6 +751,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                 disabled={loading}
                                 onClick={() => {
                                     setPlaying(true);
+                                    setPlayingGame(game);
+                                    setTeams("");
                                     send(game.message);
                                 }}
                                 className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
@@ -647,7 +778,26 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                     {control.label}
                                 </Button>
                             ))}
+                            {playingGame?.timer > 0 && timerEnd === null && (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    data-testid="event-timer-start"
+                                    onClick={() => {
+                                        setNow(Date.now());
+                                        setTimerEnd(Date.now() + playingGame.timer * 1000);
+                                    }}
+                                    className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
+                                >
+                                    Cronómetro {formatCountdown(playingGame.timer * 1000)}
+                                </Button>
+                            )}
                         </div>
+                    )}
+                    {timerEnd !== null && (
+                        <p data-testid="event-timer" aria-live="off" className="mt-4 text-6xl font-semibold tabular-nums lg:text-8xl">
+                            {formatCountdown(timerEnd - now)}
+                        </p>
                     )}
                     <form
                         className="mt-6 flex gap-2"

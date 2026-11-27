@@ -19,6 +19,10 @@ use Illuminate\Support\Facades\Log;
  *    "rules": "…", "points": 1, "closing": "…",
  *    "questions": [{"question": "…", "answer": "…", "options": ["…"], "points": 2}]}
  * Um jogo sem perguntas é conduzido pelas regras (ex.: «Adivinha quem»).
+ * Opcionais (André 27/11): «message» = o que o botão diz à Mida (por omissão «Vamos jogar…»;
+ * ex.: «Momento dos presentes», que não é um jogo); «timer» = segundos de um cronómetro no palco
+ * (ex.: 180 para os 3 minutos de preparação do «Vendam-me isto!»). Um jogo com points 0 e sem
+ * perguntas com pontos não mostra o ranking.
  *
  * Nada disto é guardado: a pontuação vive na conversa e no palco
  * (o árbitro, MidaEventGames::referee), como os nomes de greet_guest.
@@ -135,6 +139,10 @@ final class MidaEventGames
                 'points' => $points,
                 'closing' => self::text($game['closing'] ?? '', self::MAX_TEXT),
                 'questions' => $questions,
+                'message' => self::text($game['message'] ?? '', self::MAX_TEXT),
+                // t73/t75: a game where only «Mida, …» counts (votes, ads): no bare answers.
+                'bare_answers' => ($game['bare_answers'] ?? true) !== false,
+                'timer' => is_int($game['timer'] ?? null) || (is_string($game['timer'] ?? null) && ctype_digit($game['timer'])) ? max(0, min(900, (int) $game['timer'])) : 0,
             ];
         }
 
@@ -349,7 +357,12 @@ final class MidaEventGames
         return array_map(static fn (array $g) => [
             'key' => $g['key'],
             'label' => $g['button'],
-            'message' => 'Vamos jogar «'.$g['title'].'»! Apresenta o jogo, explica as regras e começa.',
+            'message' => ($g['message'] ?? '') !== '' ? $g['message'] : 'Vamos jogar «'.$g['title'].'»! Apresenta o jogo, explica as regras e começa.',
+            // André 27/11: a countdown on the stage (seconds; 0 = none) and whether the ranking shows.
+            'timer' => (int) ($g['timer'] ?? 0),
+            'scored' => $g['points'] > 0 || array_filter($g['questions'], static fn ($q) => $q['points'] > 0) !== [],
+            'closing' => $g['closing'],
+            'bare_answers' => $g['bare_answers'] ?? true,
         ], self::all());
     }
 
@@ -362,7 +375,7 @@ final class MidaEventGames
         }
         $out = 'JOGOS — é a Mida que os conduz, por voz, para a sala inteira. Os jogos são SÓ estes, pela ordem da lista (se lhe pedirem outro, proponha um destes). '
             .'COMO CONDUZIR UM JOGO: (a) anuncie o jogo com entusiasmo e explique as regras em 1-2 frases; (b) se o jogo tem perguntas, faça-as UMA de cada vez, pela ordem do guião, lendo a pergunta (e as opções, se as houver) e depois PARE e espere pela resposta — nunca responda à sua própria pergunta na mesma mensagem; '
-            .'(c) quando alguém responder, peça o nome (ou a equipa) se não o disse, diga se acertou e qual era a resposta certa, numa frase; '
+            .'(c) quando alguém responder SEM dizer o nome (ou a equipa): ainda NÃO diga se acertou, NÃO dê pontos e NÃO passe à pergunta seguinte — pergunte só «Quem respondeu?» e espere pelo nome; nunca dê pontos a ninguém sem nome. Com o nome, diga se acertou e qual era a resposta certa, numa frase; '
             .'(d) as respostas chegam por transcrição automática de voz: aceite respostas com o mesmo sentido ou parecidas no som; se não perceber, peça para repetir; se ninguém souber, diga a resposta e passe à seguinte; '
             .'(e) PONTUAÇÃO: o ecrã mostra um quadro que se atualiza sozinho a partir do que diz; quando alguém acerta, diga SEMPRE o nome e os pontos que ganhou agora (ex.: «Muito bem, Ana, mais 1 ponto!»); diga o total de vez em quando, sem ler o quadro todo a cada pergunta. Não volte a chamar greet_guest para quem já se apresentou; '
             .'(f) uma resposta a uma pergunta anterior, depois de já ter passado à seguinte, não conta: diga com simpatia que essa já passou e repita a pergunta atual; não repita perguntas já feitas nesta conversa; quando acabarem as perguntas, anuncie quem ganhou, dê os parabéns e diga a frase de fecho (se houver); depois proponha o jogo seguinte da lista, sem o começar antes de a sala dizer que sim; '

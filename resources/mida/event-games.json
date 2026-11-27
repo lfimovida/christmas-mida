@@ -34,6 +34,24 @@
             "button": "História de Natal",
             "rules": "A Mida conta uma história de Natal curta e alegre com os nomes de quem já se apresentou. Não há pontos.",
             "points": 0
+        },
+        {
+            "key": "vendam-me-isto",
+            "bare_answers": false,
+            "title": "Vendam-me isto!",
+            "button": "Vendam-me isto!",
+            "points": 3,
+            "timer": 180,
+            "rules": "Desafio de Marketing, de criatividade e improvisação. (1) A Mida divide as pessoas que já se apresentaram nesta conversa em 3 equipas com o mesmo número de pessoas (se ainda ninguém se apresentou, pede primeiro as apresentações) e diz em voz alta quem fica em cada uma: Equipa 1, Equipa 2 e Equipa 3. (2) Sorteia para cada equipa um produto diferente desta lista e diz qual calhou a cada uma: um perfume Dior com aroma a bacalhau; uma árvore de Natal com mensalidade e contrato de fidelização; uma meia inteligente que escolhe sozinha quando quer ser lavada; neve em spray para quem vive no Algarve e tem saudades de um Natal branco; uma aplicação que inventa desculpas para quem ainda não comprou os presentes de Natal; um frasco de ar puro da Serra de Monchique, vendido como produto de luxo; uma vela aromática com cheiro a sardinhas assadas. Neste jogo só ouve quem começa pelo seu nome; durante a preparação e os anúncios não responde. (3) Explica: cada equipa cria uma campanha publicitária para vender o produto à sala, como se fosse o artigo mais exclusivo, luxuoso e indispensável do mercado (um slogan, uma história, uma pequena representação, ou fingir que gravam um anúncio para uma grande marca); têm 3 minutos para preparar e depois 30 a 60 segundos para apresentar; quem está ao portátil carrega no «Cronómetro» do ecrã. Durante a preparação a Mida fica calada. (4) Quando o tempo acabar, chama as equipas uma a uma para apresentar e aplaude cada anúncio com uma frase. (5) No fim pede a cada pessoa que vote começando pelo nome dela, sem o dizer em voz alta (ex.: «comecem pelo meu nome e digam: voto na equipa…»), na campanha mais criativa, mais convincente e mais divertida; conta os votos e anuncia a equipa vencedora, que ganha 3 pontos (diga «Equipa N, mais 3 pontos!»).",
+            "closing": "Lembrem-se: não importa o produto que vos calhou, o que importa é saber vendê-lo!"
+        },
+        {
+            "key": "presentes",
+            "title": "Momento dos presentes",
+            "button": "Momento dos presentes",
+            "points": 0,
+            "rules": "Não é um jogo: é o anúncio do momento da entrega dos presentes, quando quem está ao portátil o pedir. Não há pontos.",
+            "message": "Chegou o momento dos presentes! Anuncia-o à sala de uma forma divertida e surpreendente, com suspense: chegou a hora de escolher o vencedor, de descobrir quem foi o Pai Natal secreto de cada um e de ver quem preparou o presente mais criativo. No máximo 4 frases curtas."
         }
     ]
 }

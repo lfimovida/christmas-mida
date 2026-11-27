@@ -97,7 +97,18 @@ export function gameButtons(games) {
     const list = Array.isArray(games)
         ? games.filter((g) => g && typeof g.label === "string" && g.label.trim() && typeof g.message === "string" && g.message.trim())
         : [];
-    return list.length > 0 ? list.map((g, i) => ({ key: String(g.key || i), label: g.label, message: g.message })) : GAMES;
+    return list.length > 0
+        ? list.map((g, i) => ({
+              key: String(g.key || i),
+              label: g.label,
+              message: g.message,
+              // André 27/11: a stage countdown (s), whether the ranking shows, and the closing line that ends the game.
+              timer: Number.isFinite(Number(g.timer)) ? Math.max(0, Math.min(900, Math.round(Number(g.timer)))) : 0,
+              scored: g.scored !== false,
+              closing: typeof g.closing === "string" ? g.closing : "",
+              bareAnswers: g.bare_answers !== false,
+          }))
+        : GAMES;
 }
 
 /**
@@ -353,10 +364,105 @@ export const ECHO_WINDOW_MS = 2500;
 
 const echoWords = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
 
-export function isOwnEcho(heard, spoken, { speaking = false, sinceEndMs = Infinity } = {}) {
+export function isOwnEcho(heard, spoken, { speaking = false, sinceEndMs = Infinity, minWords = 1 } = {}) {
     if (!speaking && !(sinceEndMs <= ECHO_WINDOW_MS)) return false;
     const words = echoWords(heard);
     if (words.length === 0) return false;
+    // t75 LOW: a short final answer («Alemanha», an option she just read out) is a guest, not her echo:
+    // the caller asks minWords 3 only for final phrases while a game waits for an answer. Barge-in
+    // sees partials (1-2 words first), so it keeps the default 1 (t73/t75 FAIL on 753d729).
+    if (words.length < minWords) return false;
     const mine = new Set(echoWords(spoken));
     return words.filter((w) => mine.has(w)).length / words.length >= 0.8;
 }
+
+/**
+ * LF-1737 (André 27/11): during a game the ranking is ALWAYS on screen, from the first question
+ * (empty: «Ainda sem pontos»), top first, updated by every score event. Outside a game it shows
+ * only once someone has points (as before).
+ */
+export function rankingView({ scoreboard = null, playing = false, gameLabel = "" } = {}) {
+    if (!scoreboard && !playing) return null;
+    const { shown, more } = visibleScores(scoreboard?.scores);
+    const game = scoreboard?.game || gameLabel || "";
+    return { title: game ? `Ranking · ${game}` : "Ranking", rows: shown, more, empty: shown.length === 0 };
+}
+
+/**
+ * LF-1737 (André 27/11, prod: «she starts answering without being called after a while»).
+ * A game button used to switch her to «answer everything» until someone pressed «Parar»: a game that
+ * ended by itself left the whole room talking to her. Now, during a game, a phrase WITHOUT «Mida»
+ * reaches her only while she is waiting for an answer: she is not speaking, her last line asked
+ * something («?» near its end) and it ended less than GAME_ANSWER_WINDOW_MS ago.
+ */
+export const GAME_ANSWER_WINDOW_MS = 45000;
+export function gameAwaitsAnswer({ playing = false, speaking = false, answer = "", sinceEndMs = Infinity, timerRunning = false, bareAnswers = true } = {}) {
+    // t73/t75: never while a countdown runs (team prep), never in a game that takes only «Mida, …».
+    if (!playing || speaking || timerRunning || !bareAnswers) return false;
+    if (!(sinceEndMs >= 0 && sinceEndMs <= GAME_ANSWER_WINDOW_MS)) return false;
+    return String(answer ?? "").slice(-250).includes("?");
+}
+
+/** The game is over when she says its closing line (letters only, case and accents kept loose). */
+export function gameEnded(answer, closing) {
+    const norm = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-PT").replace(/[^a-z0-9]+/g, " ").trim();
+    const c = norm(closing);
+    return c.length >= 8 && norm(answer).includes(c.slice(0, 40));
+}
+
+/** «02:59» for the stage countdown. */
+export function formatCountdown(ms) {
+    const total = Math.max(0, Math.ceil(Number(ms) / 1000) || 0);
+    return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/**
+ * André 27/11 («if we refresh we lose the team»): the stage after a reload. The server's copy
+ * (MidaEventStage) wins; the browser's copy is the fallback when the server has none (or is
+ * unreachable). Returns the initial state the page starts from.
+ */
+export const STAGE_STORAGE_KEY = "lf-mida-event-stage";
+/** This build's id: the URL of this hashed chunk changes on every build (a new deploy starts clean). */
+export const STAGE_BUILD = (() => {
+    try {
+        return String(import.meta.url || "");
+    } catch {
+        return "";
+    }
+})();
+
+/** André 27/11: what a NEW conversation is told when the saved one no longer opens. */
+export function resumeContext({ teams = "", scoreboard = null, game = "" } = {}) {
+    const parts = [];
+    if (game) parts.push(`Estamos a meio do jogo «${game}».`);
+    if (teams) parts.push(`As equipas, como as anunciou: ${teams}`);
+    const rows = Array.isArray(scoreboard?.scores) ? scoreboard.scores : [];
+    if (rows.length) parts.push(`Pontuação até agora: ${rows.map((r) => `${r.name} ${r.points}`).join(", ")}.`);
+    return parts.length ? `[A página recarregou; continue de onde ficou. ${parts.join(" ")}]` : "";
+}
+export function restoredStage({ saved = null, local = null, buttons = [], now = Date.now(), build = "" } = {}) {
+    // t34: the browser's copy from another build (a test before the update) never carries over.
+    const localOk = local && local.conversation_id && (!build || local.build === build);
+    const s = saved && saved.conversation_id ? saved : localOk ? local : null;
+    if (!s) return { conversationId: null, guests: [], scoreboard: null, playingGame: null, timerEnd: null, teams: "", savedAt: null };
+    const game = s.game ? buttons.find((b) => b.key === s.game) || null : null;
+    const end = Number(s.timer_end);
+    return {
+        conversationId: Number(s.conversation_id) || null,
+        guests: Array.isArray(s.guests) ? s.guests.filter((g) => g && typeof g.name === "string" && g.name.trim()) : [],
+        scoreboard: s.board && Array.isArray(s.board.scores) ? s.board : null,
+        playingGame: game,
+        timerEnd: game && Number.isFinite(end) && end > now ? end : null,
+        teams: typeof s.teams === "string" ? s.teams : "",
+        savedAt: Number.isFinite(Number(s.saved_at)) && Number(s.saved_at) > 0 ? Number(s.saved_at) : null,
+    };
+}
+
+/** Her line that says the teams («Equipa 1 … Equipa 2 …»), kept on screen during the game. */
+export function teamsLine(text) {
+    const t = String(text ?? "");
+    return /equipa\s*(1|um)\b/i.test(t) && /equipa\s*(2|dois)\b/i.test(t) ? t : "";
+}
+
+/** What she says when the stage reopens after a reload (no «Mida» in it: no echo). */
+export const RESUME_LINE = "Já voltei! Continuamos de onde ficámos.";
