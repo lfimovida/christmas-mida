@@ -466,3 +466,44 @@ export function teamsLine(text) {
 
 /** What she says when the stage reopens after a reload (no «Mida» in it: no echo). */
 export const RESUME_LINE = "Já voltei! Continuamos de onde ficámos.";
+
+/**
+ * LF-1737 (André 27/11): a guest switches the mode by voice: «Mida, ativa o Quizz de Natal»,
+ * «Mida, vamos jogar adivinha quem», «Mida, começa o vendam-me isto». Only when addressed by name.
+ * Loose: quiz/quizz, with or without «de Natal», ativa/começa/vamos jogar/joga/inicia/abre, or just
+ * the name. Returns the button to press, or null.
+ */
+const MODE_VERBS = /\b(ativa|ative|ativar|ativem|liga|comeca|comecem|comecar|comece|inicia|iniciar|inicie|abre|abrir|abra|vamos|joga|jogar|jogamos|bora|poe|quero|queremos|passa|muda|mudar|agora)\b/;
+const MODE_FILLER = new Set(["de", "do", "da", "dos", "das", "o", "a", "os", "as", "me", "natal", "jogo", "modo", "ao", "para", "o", "um", "uma"]);
+const modeNorm = (t) =>
+    String(t ?? "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLocaleLowerCase("pt-PT")
+        .replace(/quizz?e?s?\b/g, "quiz")
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
+export function modeFromSpeech(raw, buttons = []) {
+    const w = wakeWord(raw);
+    if (!w.addressed) return null;
+    const text = modeNorm(w.text);
+    if (!text) return null;
+    const words = new Set(text.split(" "));
+    let best = null;
+    for (const b of Array.isArray(buttons) ? buttons : []) {
+        const tokens = modeNorm(b.label).split(" ").filter((t) => t && !MODE_FILLER.has(t));
+        if (tokens.length === 0 || !tokens.every((t) => words.has(t))) continue;
+        // the name with a verb, or (almost) only the name
+        const rest = [...words].filter((x) => !tokens.includes(x) && !MODE_FILLER.has(x));
+        if (!MODE_VERBS.test(text) && rest.length > 1) continue;
+        if (!best || tokens.length > best.n) best = { b, n: tokens.length };
+    }
+    return best ? best.b : null;
+}
+
+/** The stage hint: how to switch mode by voice, with the modes listed. */
+export function modeHint(buttons = []) {
+    const labels = (Array.isArray(buttons) ? buttons : []).map((b) => b.label).filter(Boolean);
+    if (labels.length === 0) return null;
+    return { say: `Diga: «Mida, ativa o ${labels[0]}» — ou toque num botão`, modes: labels };
+}

@@ -1,0 +1,39 @@
+// LF-1737 (André 27/11): «Mida, ativa o Quizz de Natal» switches the stage mode, like its button.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { modeFromSpeech, modeHint } from "../../resources/js/Components/Mida/Event/eventChecklist.js";
+
+const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
+const buttons = JSON.parse(read("resources/mida/event-games.json")).games.map((g) => ({ key: g.key, label: g.button || g.title }));
+const key = (t) => modeFromSpeech(t, buttons)?.key ?? null;
+
+test("every mode by voice, loose wording", () => {
+    for (const t of ["Mida, ativa o quiz de natal", "Mida, ativa o Quizz de Natal", "Mida, vamos jogar o quiz", "Mida, começa o quizz", "Mida, quiz de Natal!"]) assert.equal(key(t), "quiz", t);
+    for (const t of ["Mida, ativa o adivinha quem", "Mida, vamos jogar adivinha quem"]) assert.ok(key(t)?.startsWith("adivinha"), t);
+    for (const t of ["Mida, ativa a história de Natal", "Mida, começa a historia"]) assert.ok(key(t)?.startsWith("hist"), t);
+    for (const t of ["Mida, ativa o vendam-me isto", "Mida, vamos jogar vendam me isto!", "Mida, começa o Vendam-me isto"]) assert.equal(key(t), "vendam-me-isto", t);
+    for (const t of ["Mida, ativa o momento dos presentes", "Mida, é o momento dos presentes"]) assert.equal(key(t), "presentes", t);
+});
+
+test("never without her name, never from an ordinary sentence", () => {
+    assert.equal(key("ativa o quiz de natal"), null);
+    assert.equal(key("vamos jogar o quiz"), null);
+    assert.equal(key("Mida, quem ganhou o quiz no ano passado na festa da empresa?"), null);
+    assert.equal(key("Mida, eu sou a Ana e trabalho no crédito"), null);
+    assert.equal(key("Mida, adivinha quem sou eu hoje"), null);
+});
+
+test("the stage hint lists the modes", () => {
+    const h = modeHint(buttons);
+    assert.match(h.say, /^Diga: «Mida, ativa o Quizz de Natal» — ou toque num botão$/);
+    assert.ok(h.modes.includes("Vendam-me isto!") && h.modes.includes("Momento dos presentes"));
+    assert.equal(modeHint([]), null);
+});
+
+test("the page: voice and button start a mode the same way, before routing; hint on stage", () => {
+    const page = read("resources/js/Pages/Mida/Evento.jsx");
+    assert.match(page, /const mode = modeFromSpeech\(text, buttonsRef\.current\);\s*if \(mode\) \{\s*startGameRef\.current\?\.\(mode\);\s*return;\s*\}\s*const routed = routeTranscript/);
+    assert.match(page, /onClick=\{\(\) => startGame\(game\)\}/);
+    assert.match(page, /data-testid="event-mode-hint"/);
+});

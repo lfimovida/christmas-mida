@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, modeFromSpeech, modeHint, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -44,6 +44,9 @@ const ERROR_TEXT = "Ups, perdi a ligação por um instante. Podem repetir?";
 export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false, games = null }) {
     const { midaVisualAssets = null } = usePage().props;
     const buttons = useMemo(() => gameButtons(games), [games]);
+    const buttonsRef = useRef(buttons);
+    buttonsRef.current = buttons;
+    const startGameRef = useRef(null);
     // André 27/11: a reload picks up the same conversation, game, scores, names, teams and countdown.
     const [restored] = useState(() => {
         let local = null;
@@ -147,6 +150,12 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             // Her own voice through the room speaker is not a guest.
             if (echo(text, gameOpen() ? 3 : 1)) return;
             // She answers only when someone says «Mida» (games: the players answer without it).
+            // André 27/11: «Mida, ativa o Quizz de Natal» switches the mode, like its button.
+            const mode = modeFromSpeech(text, buttonsRef.current);
+            if (mode) {
+                startGameRef.current?.(mode);
+                return;
+            }
             const routed = routeTranscript(text, { playing: gameOpen() });
             if (routed.action === "send") {
                 sendRef.current?.(routed.text);
@@ -418,6 +427,15 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         return () => window.removeEventListener("keydown", onKey);
     }, [playing, send]);
     sendRef.current = send;
+
+    // A mode starts the same way from its button or by voice («Mida, ativa o …»).
+    const startGame = useCallback((game) => {
+        setPlaying(true);
+        setPlayingGame(game);
+        setTeams("");
+        send(game.message);
+    }, [send]);
+    startGameRef.current = startGame;
 
     // André 27/11: her line with the teams stays on screen during the game (and survives a reload).
     useEffect(() => {
@@ -742,19 +760,20 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             </div>
                         );
                     })()}
-                    <div className="mt-6 flex flex-wrap gap-2">
+                    {modeHint(buttons) && (
+                        <div data-testid="event-mode-hint" className="mt-6 rounded-2xl bg-surface-on-band px-5 py-3">
+                            <p className="text-base font-semibold lg:text-xl">{modeHint(buttons).say}</p>
+                            <p className="mt-1 text-sm text-fg-on-band-secondary lg:text-base">Modos: {modeHint(buttons).modes.join(" · ")}</p>
+                        </div>
+                    )}
+                    <div className="mt-3 flex flex-wrap gap-2">
                         {buttons.map((game) => (
                             <Button
                                 key={game.key}
                                 type="button"
                                 variant="ghost"
                                 disabled={loading}
-                                onClick={() => {
-                                    setPlaying(true);
-                                    setPlayingGame(game);
-                                    setTeams("");
-                                    send(game.message);
-                                }}
+                                onClick={() => startGame(game)}
                                 className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
                             >
                                 {game.label}
