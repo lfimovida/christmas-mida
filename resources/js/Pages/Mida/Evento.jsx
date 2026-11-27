@@ -744,7 +744,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     {guests.length > 0 && !playing && (
                         <ul className="mt-5 flex flex-wrap gap-1.5" aria-label="Quem já se apresentou" data-testid="event-guests">
                             {guests.map((g) => (
-                                <li key={g.name} className="inline-flex cursor-default select-none items-center gap-1.5 rounded-md border border-line-on-band px-2.5 py-1 text-sm text-fg-on-band-secondary">
+                                <li key={g.name} className="inline-flex cursor-default select-none items-center gap-1.5 rounded-lg border border-line-on-band px-2.5 py-1 text-sm text-fg-on-band-secondary">
                                     <FaUser className="h-3 w-3" aria-hidden="true" />
                                     {g.name}{g.area ? ` · ${g.area}` : ""}
                                 </li>
@@ -752,7 +752,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                         </ul>
                     )}
                     {playing && teams && (
-                        <div className="mt-4 rounded-md border border-line-on-band px-4 py-3" data-testid="event-teams">
+                        <div className="mt-4 rounded-lg border border-line-on-band px-4 py-3" data-testid="event-teams">
                             <p className="text-sm font-semibold uppercase tracking-wide text-fg-on-band-secondary">Equipas</p>
                             <ul className="mt-1 space-y-0.5 text-lg leading-snug lg:text-xl">
                                 {teamLines(teams).map((line, i) => (
@@ -802,7 +802,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                 size="lg"
                                 disabled={loading}
                                 onClick={() => startGame(game)}
-                                className="shadow-md"
+                                className="shadow-sm"
                             >
                                 <FaPlay className="h-3.5 w-3.5" aria-hidden="true" />
                                 {game.label}
@@ -821,7 +821,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                         if (control.key === "stop") setPlaying(false);
                                         send(control.message);
                                     }}
-                                    className="shadow-md"
+                                    className="shadow-sm"
                                 >
                                     {control.label}
                                 </Button>
@@ -835,7 +835,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                         setNow(Date.now());
                                         setTimerEnd(Date.now() + playingGame.timer * 1000);
                                     }}
-                                    className="shadow-md"
+                                    className="shadow-sm"
                                 >
                                     <FaStopwatch className="h-3.5 w-3.5" aria-hidden="true" />
                                     Cronómetro {formatCountdown(playingGame.timer * 1000)}

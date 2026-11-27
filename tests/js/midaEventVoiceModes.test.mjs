@@ -49,7 +49,7 @@ test("André 27/11: people are tags, actions are buttons; during a game guests c
     ]);
     const page = read("resources/js/Pages/Mida/Evento.jsx");
     // guest tags: square, outlined, not clickable-looking; collapsed while playing
-    assert.match(page, /guests\.length > 0 && !playing[\s\S]{0,400}rounded-md border border-line-on-band/);
+    assert.match(page, /guests\.length > 0 && !playing[\s\S]{0,400}rounded-lg border border-line-on-band/);
     assert.match(page, /guests\.length > 0 && playing[\s\S]{0,120}data-testid="event-guests-collapsed"/);
     assert.doesNotMatch(page, /rounded-full bg-surface-on-band px-4 py-1\.5/);
     // action buttons: filled accent with an icon
