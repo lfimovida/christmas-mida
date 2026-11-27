@@ -129,7 +129,15 @@ export const reportSpeechFailure = (stage, detail = null, kind = "event") => {
  * @param {{ onTranscript?: (text: string) => void, onViseme?: (visemeId: number, audioOffsetMs: number) => void, onSpeechEnd?: () => void, shouldBargeIn?: (partial: string) => boolean }} opts
  *   shouldBargeIn (LF-1737, optional): whether an interim phrase may cut her off. Default: any phrase does.
  */
-export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continuous = false, shouldBargeIn, phrases } = {}) {
+/** LF-1737 (André 27/11, «sometimes a non-Portuguese voice»): the native voice a stage falls back to. */
+export const NATIVE_PT_VOICE = "pt-PT-FernandaNeural";
+
+/** A multilingual voice (e.g. en-US-Ava HD) can slip out of pt-PT on short lines; nativeOnly keeps a pt-PT one. */
+export function stageVoice(voice, nativeOnly = false) {
+    return nativeOnly && !String(voice ?? "").startsWith("pt-PT") ? NATIVE_PT_VOICE : voice;
+}
+
+export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continuous = false, shouldBargeIn, phrases, nativeOnly = false } = {}) {
     const [listening, setListening] = useState(false);
     const [speaking, setSpeaking] = useState(false);
     const [error, setError] = useState(null);
@@ -145,6 +153,9 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     // LF-1737 (optional): words Azure should expect (a phrase list), e.g. her name on the event stage.
     const phrasesRef = useRef(phrases);
     phrasesRef.current = phrases;
+    // LF-1737 (optional): the event stage always speaks with a native pt-PT voice.
+    const nativeOnlyRef = useRef(nativeOnly);
+    nativeOnlyRef.current = nativeOnly;
 
     // { token, region, voice, expiresAt }. O prazo vem do `expires_at` que o
     // servidor devolve (o `exp` do próprio JWT do Azure), nunca de uma conta
@@ -232,8 +243,11 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         const cfg = sdk.SpeechConfig.fromAuthorizationToken(t.token, t.region);
         cfg.speechRecognitionLanguage = AZURE_LANG;
         cfg.speechSynthesisLanguage = AZURE_LANG;
-        cfg.speechSynthesisVoiceName = t.voice;
-        return { sdk, cfg, voice: t.voice, style: t.style || null, rate: t.rate || '0%', pitch: t.pitch || '0%' };
+        const voice = stageVoice(t.voice, nativeOnlyRef.current);
+        const swapped = voice !== t.voice;
+        cfg.speechSynthesisVoiceName = voice;
+        // A swapped voice drops the catalogue style/pitch made for the other one.
+        return { sdk, cfg, voice, style: swapped ? null : t.style || null, rate: t.rate || '0%', pitch: swapped ? '0%' : t.pitch || '0%' };
     }, [getToken]);
 
     /**

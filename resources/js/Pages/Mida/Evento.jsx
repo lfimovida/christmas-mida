@@ -141,6 +141,9 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         shouldBargeIn: (partial) => mayBargeIn(partial, { playing: gameOpen() }) && !echo(partial),
         // LF-1737 (t34): bias Azure towards her name, so «Mida» is not heard as «Mídia» / «média».
         phrases: STAGE_PHRASES,
+        // André 27/11 (prod): «sometimes a non-Portuguese voice»: a multilingual voice (Ava HD) slips out of
+        // pt-PT on short lines («Quizz», names); the dinner stage always speaks with a native pt-PT voice.
+        nativeOnly: true,
         onTranscript: (text) => {
             if (micTestRef.current) {
                 micTestRef.current(text);

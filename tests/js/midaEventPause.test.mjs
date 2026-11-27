@@ -161,7 +161,7 @@ test('room talk does not cut her off; her name or a game answer does', () => {
 });
 
 test('the hook asks shouldBargeIn before cutting her off, and defaults to the old behaviour', () => {
-    assert.match(hook, /shouldBargeIn, phrases \} = \{\}\) \{/);
+    assert.match(hook, /shouldBargeIn, phrases(, nativeOnly = false)? \} = \{\}\) \{/);
     assert.match(hook, /if \(partial\.length >= 4 && \(shouldBargeInRef\.current\?\.\(partial\) \?\? true\)\) \{\s*cancelSpeech\(\);/);
     assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: gameOpen\(\) \}\)/);
 });
