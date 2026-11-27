@@ -23,8 +23,8 @@ test("during a game, a phrase without «Mida» counts only while she waits for a
 
 test("the page routes and barges in through gameOpen(), not the bare playing flag", () => {
     const page = read("resources/js/Pages/Mida/Evento.jsx");
-    assert.match(page, /routeTranscript\(text, \{ playing: gameOpen\(\) \}\)/);
-    assert.match(page, /mayBargeIn\(partial, \{ playing: gameOpen\(\) \}\)/);
+    assert.match(page, /routeTranscript\(text, \{ playing: gameOpen\(\), \.\.\.micRule\(\) \}\)/);
+    assert.match(page, /mayBargeIn\(partial, \{ playing: gameOpen\(\), \.\.\.micRule\(\) \}\)/);
     assert.doesNotMatch(page, /routeTranscript\(text, \{ playing: playingRef\.current \}\)/);
     assert.match(page, /gameEnded\(answer, playingGame\.closing\)\) setPlaying\(false\)/);
 });
