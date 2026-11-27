@@ -41,14 +41,24 @@ test("a guest's real introduction is never taken for her echo", () => {
     assert.equal(isOwnEcho("", spoken, { speaking: true }), false);
     // t75 LOW: a one- or two-word answer she just listed is a guest answering, never her echo
     const options = "Em que país nasceu a árvore de Natal? Opções: Alemanha, Itália ou Portugal.";
-    assert.equal(isOwnEcho("Alemanha", options, { speaking: true }), false);
-    assert.equal(isOwnEcho("Sou a Ana, Alemanha", options, { sinceEndMs: 500 }), false);
+    assert.equal(isOwnEcho("Alemanha", options, { speaking: true, minWords: 3 }), false);
+    assert.equal(isOwnEcho("Sou a Ana, Alemanha", options, { sinceEndMs: 500, minWords: 3 }), false);
+    // t73/t75: barge-in sees partials (1-2 words first): with the default floor her own partials are echo
+    assert.equal(isOwnEcho("Alemanha", options, { speaking: true }), true);
+    assert.equal(isOwnEcho("Em que país", options, { speaking: true }), true);
+    assert.equal(isOwnEcho("Eu sou a Mida", "Olá! Eu sou a Mida, a assistente da L&F.", { speaking: true }), true);
 });
 
 test("the stage wires the echo guard into both the transcript and the barge-in", () => {
     const page = read("resources/js/Pages/Mida/Evento.jsx");
     assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: gameOpen\(\) \}\) && !echo\(partial\)/);
-    assert.match(page, /if \(echo\(text\)\) return;/);
+    assert.match(page, /if \(echo\(text, gameOpen\(\) \? 3 : 1\)\) return;/);
     assert.match(page, /onSpeechEnd: \(\) => \{\s*speechEndAtRef\.current = Date\.now\(\);/);
     assert.match(page, /answerRef\.current = answer;/);
+});
+
+test("t73/t75: the 3-word floor is only for final phrases while a game waits; barge-in keeps the default", () => {
+    const page = read("resources/js/Pages/Mida/Evento.jsx");
+    assert.match(page, /&& !echo\(partial\),/);
+    assert.match(page, /if \(echo\(text, gameOpen\(\) \? 3 : 1\)\) return;/);
 });

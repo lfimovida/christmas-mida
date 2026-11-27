@@ -105,7 +105,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const speechEndAtRef = useRef(0);
     // Prod 27/11: during a game, a phrase without «Mida» counts only while she waits for an answer.
     const gameOpen = () => gameAwaitsAnswer({ playing: playingRef.current, speaking: Boolean(voiceRef.current?.speaking), answer: answerRef.current, sinceEndMs: Date.now() - speechEndAtRef.current });
-    const echo = (text) => isOwnEcho(text, answerRef.current, { speaking: Boolean(voiceRef.current?.speaking), sinceEndMs: Date.now() - speechEndAtRef.current });
+    const echo = (text, minWords = 1) => isOwnEcho(text, answerRef.current, { speaking: Boolean(voiceRef.current?.speaking), sinceEndMs: Date.now() - speechEndAtRef.current, minWords });
     const voice = useMidaAzureVoice({
         // Paused = not hands-free: the hook does not reopen the recognizer after its session ends.
         continuous: handsFree({ stage, paused }),
@@ -122,7 +122,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             // A phrase already in flight when the pause was pressed is dropped, never answered.
             if (!stageRef.current || pausedRef.current) return;
             // Her own voice through the room speaker is not a guest.
-            if (echo(text)) return;
+            if (echo(text, gameOpen() ? 3 : 1)) return;
             // She answers only when someone says «Mida» (games: the players answer without it).
             const routed = routeTranscript(text, { playing: gameOpen() });
             if (routed.action === "send") {

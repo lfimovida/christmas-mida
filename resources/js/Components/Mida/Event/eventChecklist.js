@@ -363,11 +363,14 @@ export const ECHO_WINDOW_MS = 2500;
 
 const echoWords = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
 
-export function isOwnEcho(heard, spoken, { speaking = false, sinceEndMs = Infinity } = {}) {
+export function isOwnEcho(heard, spoken, { speaking = false, sinceEndMs = Infinity, minWords = 1 } = {}) {
     if (!speaking && !(sinceEndMs <= ECHO_WINDOW_MS)) return false;
     const words = echoWords(heard);
-    // t75 LOW: a short answer («Alemanha», one of the options she just read out) is a guest, not her echo.
-    if (words.length < 3) return false;
+    if (words.length === 0) return false;
+    // t75 LOW: a short final answer («Alemanha», an option she just read out) is a guest, not her echo:
+    // the caller asks minWords 3 only for final phrases while a game waits for an answer. Barge-in
+    // sees partials (1-2 words first), so it keeps the default 1 (t73/t75 FAIL on 753d729).
+    if (words.length < minWords) return false;
     const mine = new Set(echoWords(spoken));
     return words.filter((w) => mine.has(w)).length / words.length >= 0.8;
 }
