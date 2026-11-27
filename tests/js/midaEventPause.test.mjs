@@ -80,6 +80,8 @@ test('Evento.jsx: every path that reopens the microphone or sends a phrase honou
 test('Evento.jsx: a visible button and the «m» key, reset by «Começar» and «Sair»', () => {
     assert.match(page, /data-testid="event-pause"/);
     assert.match(page, /aria-pressed=\{paused\}/);
+    // t70 Chrome 1440: an inline pill sat glued to the status line and hid its end: the button gets its own line.
+    assert.match(page, /onClick=\{togglePause\}\s*className=\{`mt-4 flex w-fit items-center/);
     assert.match(page, /paused \? "Retomar escuta" : "Pausar escuta"/);
     assert.match(page, /if \(!isPauseKey\(event\)\) return;/);
     // André (Natal): «Começar» opens the stage PAUSED; «Sair» clears it.

@@ -564,7 +564,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             data-testid="event-pause"
                             aria-pressed={paused}
                             onClick={togglePause}
-                            className={`mt-4 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-base font-semibold ${paused ? "bg-status-caution text-fg-primary" : "bg-surface-on-band"}`}
+                            className={`mt-4 flex w-fit items-center gap-2 rounded-full px-5 py-2.5 text-base font-semibold ${paused ? "bg-status-caution text-fg-primary" : "bg-surface-on-band"}`}
                         >
                             {paused ? <FaPlay className="h-4 w-4" /> : <FaPause className="h-4 w-4" />}
                             {paused ? "Retomar escuta" : "Pausar escuta"}
