@@ -66,8 +66,12 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     // LF-1737: the game started by button, for the ranking's title before the first point.
     const [playingGame, setPlayingGame] = useState(restored.playingGame);
     const [teams, setTeams] = useState(restored.teams);
+    const playingGameRef = useRef(restored.playingGame);
+    playingGameRef.current = playingGame;
     // André 27/11: the stage countdown of a game with a «timer» (end time in ms; null = off).
     const [timerEnd, setTimerEnd] = useState(restored.timerEnd);
+    const timerEndRef = useRef(restored.timerEnd);
+    timerEndRef.current = timerEnd;
     const [now, setNow] = useState(() => Date.now());
     const playingRef = useRef(false);
     playingRef.current = playing;
@@ -115,7 +119,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     answerRef.current = answer;
     const speechEndAtRef = useRef(0);
     // Prod 27/11: during a game, a phrase without «Mida» counts only while she waits for an answer.
-    const gameOpen = () => gameAwaitsAnswer({ playing: playingRef.current, speaking: Boolean(voiceRef.current?.speaking), answer: answerRef.current, sinceEndMs: Date.now() - speechEndAtRef.current });
+    const gameOpen = () => gameAwaitsAnswer({ playing: playingRef.current, timerRunning: timerEndRef.current !== null, bareAnswers: playingGameRef.current?.bareAnswers !== false, speaking: Boolean(voiceRef.current?.speaking), answer: answerRef.current, sinceEndMs: Date.now() - speechEndAtRef.current });
     const echo = (text, minWords = 1) => isOwnEcho(text, answerRef.current, { speaking: Boolean(voiceRef.current?.speaking), sinceEndMs: Date.now() - speechEndAtRef.current, minWords });
     const voice = useMidaAzureVoice({
         // Paused = not hands-free: the hook does not reopen the recognizer after its session ends.
@@ -438,7 +442,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             if (t >= timerEnd) {
                 clearInterval(id);
                 setTimerEnd(null);
-                sendRef.current?.(`Acabou o tempo de preparação de «${playingGame?.label || "jogo"}»! Continua o jogo.`);
+                // t75 LOW: paused = the host has the room; the countdown just stops at zero.
+                if (!pausedRef.current) sendRef.current?.(`Acabou o tempo de preparação de «${playingGame?.label || "jogo"}»! Continua o jogo.`);
             }
         }, 250);
         return () => clearInterval(id);

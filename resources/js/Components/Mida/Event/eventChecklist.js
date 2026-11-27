@@ -106,6 +106,7 @@ export function gameButtons(games) {
               timer: Number.isFinite(Number(g.timer)) ? Math.max(0, Math.min(900, Math.round(Number(g.timer)))) : 0,
               scored: g.scored !== false,
               closing: typeof g.closing === "string" ? g.closing : "",
+              bareAnswers: g.bare_answers !== false,
           }))
         : GAMES;
 }
@@ -395,8 +396,9 @@ export function rankingView({ scoreboard = null, playing = false, gameLabel = ""
  * something («?» near its end) and it ended less than GAME_ANSWER_WINDOW_MS ago.
  */
 export const GAME_ANSWER_WINDOW_MS = 45000;
-export function gameAwaitsAnswer({ playing = false, speaking = false, answer = "", sinceEndMs = Infinity } = {}) {
-    if (!playing || speaking) return false;
+export function gameAwaitsAnswer({ playing = false, speaking = false, answer = "", sinceEndMs = Infinity, timerRunning = false, bareAnswers = true } = {}) {
+    // t73/t75: never while a countdown runs (team prep), never in a game that takes only «Mida, …».
+    if (!playing || speaking || timerRunning || !bareAnswers) return false;
     if (!(sinceEndMs >= 0 && sinceEndMs <= GAME_ANSWER_WINDOW_MS)) return false;
     return String(answer ?? "").slice(-250).includes("?");
 }

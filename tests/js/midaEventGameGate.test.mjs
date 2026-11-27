@@ -37,7 +37,8 @@ test("the game ends on its closing line", () => {
 
 test("buttons carry timer, scored and closing; countdown format", () => {
     const [b] = gameButtons([{ key: "v", label: "Vendam-me isto!", message: "m", timer: 180, scored: true, closing: "c" }]);
-    assert.deepEqual(b, { key: "v", label: "Vendam-me isto!", message: "m", timer: 180, scored: true, closing: "c" });
+    assert.deepEqual(b, { key: "v", label: "Vendam-me isto!", message: "m", timer: 180, scored: true, closing: "c", bareAnswers: true });
+    assert.equal(gameButtons([{ key: "v", label: "V", message: "m", bare_answers: false }])[0].bareAnswers, false);
     assert.equal(gameButtons([{ key: "p", label: "P", message: "m", scored: false }])[0].scored, false);
     assert.equal(formatCountdown(180000), "03:00");
     assert.equal(formatCountdown(59001), "01:00");
@@ -57,4 +58,16 @@ test("Aleksandra's items are data: «Vendam-me isto!» (3 min, the 7 products) a
     assert.equal(gifts.points, 0);
     assert.match(gifts.message, /Pai Natal secreto/);
     assert.match(gifts.message, /presente mais criativo/);
+});
+
+test("t73/t75: the gate is closed while the prep countdown runs and in a game without bare answers", () => {
+    const open = { playing: true, speaking: false, answer: "Estão prontos?", sinceEndMs: 10000 };
+    assert.equal(gameAwaitsAnswer(open), true);
+    assert.equal(gameAwaitsAnswer({ ...open, timerRunning: true }), false);
+    assert.equal(gameAwaitsAnswer({ ...open, bareAnswers: false }), false);
+    const page = read("resources/js/Pages/Mida/Evento.jsx");
+    assert.match(page, /timerRunning: timerEndRef\.current !== null, bareAnswers: playingGameRef\.current\?\.bareAnswers !== false/);
+    assert.match(page, /if \(!pausedRef\.current\) sendRef\.current\?\.\(`Acabou o tempo/);
+    const sell = JSON.parse(read("resources/mida/event-games.json")).games.find((g) => g.key === "vendam-me-isto");
+    assert.equal(sell.bare_answers, false);
 });

@@ -141,7 +141,7 @@ class MidaEventGamesTest extends TestCase
         ]])]);
         MidaEventGames::flush();
         $b = MidaEventGames::buttons();
-        $this->assertSame(['key' => 'presentes', 'label' => 'Momento dos presentes', 'message' => 'Anuncia os presentes!', 'timer' => 0, 'scored' => false, 'closing' => ''], $b[0]);
+        $this->assertSame(['key' => 'presentes', 'label' => 'Momento dos presentes', 'message' => 'Anuncia os presentes!', 'timer' => 0, 'scored' => false, 'closing' => '', 'bare_answers' => true], $b[0]);
         $this->assertSame('Vamos jogar «Vendam-me isto!»! Apresenta o jogo, explica as regras e começa.', $b[1]['message']);
         $this->assertSame([180, true], [$b[1]['timer'], $b[1]['scored']]);
         $this->assertSame(900, $b[2]['timer']);
@@ -159,6 +159,10 @@ class MidaEventGamesTest extends TestCase
         $this->assertStringContainsString('«Vendam-me isto!»', $prompt);
         $this->assertStringContainsString('perfume Dior com aroma a bacalhau', $prompt);
         $this->assertStringContainsString('«Momento dos presentes»', $prompt);
+        // t73/t75: in «Vendam-me isto!» only «Mida, …» counts (prep chatter, ads, votes).
+        $sell = collect(MidaEventGames::buttons())->firstWhere('key', 'vendam-me-isto');
+        $this->assertFalse($sell['bare_answers']);
+        $this->assertTrue(collect(MidaEventGames::buttons())->firstWhere('key', 'quiz')['bare_answers']);
     }
 
     public function test_the_list_is_cleaned_and_bounded(): void

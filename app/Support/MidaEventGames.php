@@ -140,6 +140,8 @@ final class MidaEventGames
                 'closing' => self::text($game['closing'] ?? '', self::MAX_TEXT),
                 'questions' => $questions,
                 'message' => self::text($game['message'] ?? '', self::MAX_TEXT),
+                // t73/t75: a game where only «Mida, …» counts (votes, ads): no bare answers.
+                'bare_answers' => ($game['bare_answers'] ?? true) !== false,
                 'timer' => is_int($game['timer'] ?? null) || (is_string($game['timer'] ?? null) && ctype_digit($game['timer'])) ? max(0, min(900, (int) $game['timer'])) : 0,
             ];
         }
@@ -360,6 +362,7 @@ final class MidaEventGames
             'timer' => (int) ($g['timer'] ?? 0),
             'scored' => $g['points'] > 0 || array_filter($g['questions'], static fn ($q) => $q['points'] > 0) !== [],
             'closing' => $g['closing'],
+            'bare_answers' => $g['bare_answers'] ?? true,
         ], self::all());
     }
 
