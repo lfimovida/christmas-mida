@@ -320,3 +320,16 @@ export function routeTranscript(raw, { playing = false } = {}) {
 export function mayBargeIn(partial, { playing = false } = {}) {
     return !!playing || wakeWord(partial).addressed;
 }
+
+/** LF-1737: the mic step's failure note, with the voice's own error when there is one. */
+export function micFailNote(error) {
+    const base = "Não ouvi nada. Aproxime o microfone, confirme que está ligado e tente outra vez.";
+    const detail = String(error ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (!detail) return base;
+    // Chrome's NotReadableError («Could not start audio source»): another app (Teams, Zoom, the
+    // Windows recorder) holds the microphone, or the device is busy.
+    if (/NotReadable|could not start (audio|source)|device in use|in use by another/i.test(detail)) {
+        return `O microfone está ocupado (${detail}). Feche outras apps que usem o microfone (Teams, Zoom, gravador) e tente outra vez.`;
+    }
+    return `O reconhecimento de voz falhou: ${detail}. Tente outra vez; se repetir, use o «Vídeo da Mida».`;
+}

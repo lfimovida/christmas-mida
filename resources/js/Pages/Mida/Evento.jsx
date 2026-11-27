@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -39,6 +39,7 @@ const splitSpeakable = (buffer) => {
 };
 
 const ERROR_TEXT = "Ups, perdi a ligação por um instante. Podem repetir?";
+
 
 export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false, games = null }) {
     const { midaVisualAssets = null } = usePage().props;
@@ -79,6 +80,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     pausedRef.current = paused;
     // O que fazer com o próximo texto ouvido / o fim da próxima fala.
     const micTestRef = useRef(null);
+    // LF-1737 (27/11, «teste» not picked up): the mic test's own failure, so a voice error ends it at once with its text.
+    const micTestFailRef = useRef(null);
     const soundTestRef = useRef(null);
     const sendRef = useRef(null);
     const turnRef = useRef(0);
@@ -201,21 +204,34 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             markStep("mic", "fail", "O Chrome não deixou usar o microfone. Carregue no cadeado ao lado do endereço, permita o microfone e tente outra vez.");
             return;
         }
-        const timer = setTimeout(() => {
+        const fail = (note) => {
+            clearTimeout(timer);
             micTestRef.current = null;
+            micTestFailRef.current = null;
             voiceRef.current?.stopListening?.();
             stopMeter();
-            markStep("mic", "fail", "Não ouvi nada. Aproxime o microfone, confirme que está ligado e tente outra vez.");
+            markStep("mic", "fail", note);
+        };
+        const timer = setTimeout(() => {
+            fail(micFailNote(voiceRef.current?.error));
         }, 15000);
+        micTestFailRef.current = fail;
         micTestRef.current = (text) => {
             clearTimeout(timer);
             micTestRef.current = null;
+            micTestFailRef.current = null;
             voiceRef.current?.stopListening?.();
             stopMeter();
             markStep("mic", "ok", `Ouvi: «${String(text).trim().slice(0, 80)}».`);
         };
         voiceRef.current?.startListening?.();
     }, [eventVoice, markStep]);
+
+    // The setup page never showed voice.error: an STT failure (token, socket, a second capture refused)
+    // looked like silence for 15 s. Now it ends the mic test at once and says what happened.
+    useEffect(() => {
+        if (voice.error && micTestFailRef.current) micTestFailRef.current(micFailNote(voice.error));
+    }, [voice.error]);
 
     const onStep = useCallback((key) => {
         if (key === "tv") markStep("tv", "ok");
@@ -548,7 +564,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             data-testid="event-pause"
                             aria-pressed={paused}
                             onClick={togglePause}
-                            className={`mt-4 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-base font-semibold ${paused ? "bg-status-caution text-fg-primary" : "bg-surface-on-band"}`}
+                            className={`mt-4 flex w-fit items-center gap-2 rounded-full px-5 py-2.5 text-base font-semibold ${paused ? "bg-status-caution text-fg-primary" : "bg-surface-on-band"}`}
                         >
                             {paused ? <FaPlay className="h-4 w-4" /> : <FaPause className="h-4 w-4" />}
                             {paused ? "Retomar escuta" : "Pausar escuta"}
