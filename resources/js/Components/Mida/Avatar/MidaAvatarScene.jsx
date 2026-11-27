@@ -6,6 +6,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import MidaModel from "./MidaModel";
 import MidaEnvironment from "./MidaEnvironment";
 import { useVisualAssetLeases } from "./visualAssetCache";
+import { fitFullFrame } from "./avatarFraming";
 
 class EnvironmentBoundary extends Component {
     constructor(props) {
@@ -64,17 +65,21 @@ const keepFraming = (oldFov, newFov) => Math.tan(((oldFov / 2) * Math.PI) / 180)
 const BUST_DISTANCE = 0.62 * keepFraming(30, BUST_FOV); // ≈ 1.17
 const FULL_SCALE = keepFraming(34, FULL_FOV); // ≈ 1.78: 3.9 → ≈ 6.9
 
-function CameraTarget({ variant, config }) {
+function CameraTarget({ variant, config, modelTop = null }) {
     const { camera, invalidate } = useThree();
     useEffect(() => {
         const full = variant === "full";
-        const y = full ? config?.camera_target_y ?? 0.86 : -0.02;
-        camera.position.set(full ? config?.camera_x ?? 0 : 0, y, full ? (config?.camera_distance ?? 3.9) * FULL_SCALE : BUST_DISTANCE);
+        // LF-1737: the full body frames the model it shows (avatarFraming.js): a taller model, or
+        // one with a hat (V03), widens the frame upwards; release 3 fits and keeps these numbers.
+        const fit = full
+            ? fitFullFrame({ targetY: config?.camera_target_y ?? 0.86, distance: (config?.camera_distance ?? 3.9) * FULL_SCALE, fov: FULL_FOV, top: modelTop })
+            : { targetY: -0.02, distance: BUST_DISTANCE };
+        camera.position.set(full ? config?.camera_x ?? 0 : 0, fit.targetY, fit.distance);
         camera.fov = full ? FULL_FOV : BUST_FOV;
-        camera.lookAt(0, y, 0);
+        camera.lookAt(0, fit.targetY, 0);
         camera.updateProjectionMatrix();
         invalidate();
-    }, [camera, invalidate, variant, config?.camera_distance, config?.camera_x, config?.camera_target_y]);
+    }, [camera, invalidate, variant, config?.camera_distance, config?.camera_x, config?.camera_target_y, modelTop]);
     return null;
 }
 
@@ -90,6 +95,8 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
     const [failedOffice, setFailedOffice] = useState(null);
     const requestedOffice = variant === "full" ? assetUrls?.environment : null;
     const office = requestedOffice === failedOffice ? null : requestedOffice;
+    // LF-1737: the top of the full-body model, measured once it is in the scene (MidaModel onBounds).
+    const [modelTop, setModelTop] = useState(null);
     useVisualAssetLeases(variant === "full" ? [assetUrls?.full, requestedOffice] : [assetUrls?.bust]);
     return (
         <Canvas
@@ -116,7 +123,7 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
                     : { position: [0, -0.02, BUST_DISTANCE], fov: BUST_FOV }
             }
         >
-            <CameraTarget variant={variant} config={sceneConfig} />
+            <CameraTarget variant={variant} config={sceneConfig} modelTop={variant === "full" ? modelTop : null} />
             <StudioEnvironment intensity={0.32 * light} />
             <ambientLight intensity={0.18 * light} />
             {/* Warm key light, front-top-right. */}
@@ -131,7 +138,7 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
                 </Suspense>
             </EnvironmentBoundary>}
             {requestedOffice && !office && <Html center><p role="alert" className="rounded-lg bg-white/90 p-2 text-xs text-red-700">Escritório 3D indisponível.</p></Html>}
-            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} sceneConfig={variant === "full" ? sceneConfig : null} onReport={onReport} />
+            <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} sceneConfig={variant === "full" ? sceneConfig : null} onReport={onReport} onBounds={variant === "full" ? setModelTop : null} />
             {/* Full body only: without a contact shadow she reads as pasted onto the gradient
                 rather than standing on anything. The bust has no feet, so it needs none. */}
             {variant === "full" && !office && (

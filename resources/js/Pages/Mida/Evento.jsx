@@ -335,6 +335,9 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             /* sem ecrã inteiro (permissão do browser): o palco abre na mesma */
         }
         setStage(true);
+        // LF-1737: on a narrow screen «Começar» is reached by scrolling; the stage opens at the top,
+        // or Mida's head starts above the screen.
+        window.scrollTo?.(0, 0);
         setAnswer(OPENING_LINE);
         if (eventVoice) voiceRef.current?.speak?.(OPENING_LINE);
     }, [eventVoice]);
