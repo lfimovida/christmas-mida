@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { openMicActive, routeTranscript, mayBargeIn, isOwnEcho, showSayMida, openMicFromStorage, saveOpenMic, OPEN_MIC_STORAGE_KEY } from "../../resources/js/Components/Mida/Event/eventChecklist.js";
+import { routeTranscript, mayBargeIn, isOwnEcho, showSayMida, openMicFromStorage, saveOpenMic, OPEN_MIC_STORAGE_KEY } from "../../resources/js/Components/Mida/Event/eventChecklist.js";
 
 const store = (init = {}) => {
     const m = new Map(Object.entries(init));
@@ -56,16 +56,6 @@ test("the toggle: default ON, persisted, survives a broken storage", () => {
     assert.equal(showSayMida({ listening: true, openMic: false }), true);
 });
 
-test("t73: a game that takes only «Mida, …» (Vendam-me isto!) keeps the rule even with the toggle ON", () => {
-    assert.equal(openMicActive({ openMic: true, playing: true, bareAnswers: false }), false);
-    assert.equal(openMicActive({ openMic: true, playing: true, bareAnswers: true }), true, "quiz answers stay open");
-    assert.equal(openMicActive({ openMic: true, playing: false, bareAnswers: false }), true, "game over = open again");
-    assert.equal(openMicActive({ openMic: false, playing: false }), false);
-    const open = openMicActive({ openMic: true, playing: true, bareAnswers: false });
-    assert.equal(routeTranscript("este produto é o melhor do mundo", { openMic: open }).action, "ignore", "an ad line is not answered");
-    assert.equal(mayBargeIn("este produto é o melhor", { openMic: open }), false);
-});
-
 test("Evento.jsx wires the toggle into routing, barge-in and the hint", () => {
     const src = readFileSync(new URL("../../resources/js/Pages/Mida/Evento.jsx", import.meta.url), "utf8");
     assert.match(src, /data-testid="event-open-mic"/);
@@ -74,6 +64,5 @@ test("Evento.jsx wires the toggle into routing, barge-in and the hint", () => {
     assert.match(src, /routeTranscript\(text, \{ playing: gameOpen\(\), \.\.\.micRule\(\) \}\)/);
     assert.match(src, /if \(echo\(text, gameOpen\(\) \? 3 : 1\)\) return;[\s\S]{0,400}routeTranscript/, "the echo check runs before routing");
     assert.match(src, /timerRunning: timerEndRef\.current !== null/);
-    assert.match(src, /openMic: openMicActive\(\{ openMic: openMicRef\.current, playing: playingRef\.current, bareAnswers: playingGameRef\.current\?\.bareAnswers \}\)/);
     assert.match(src, /showSayMida\(\{ listening: voice\.listening, paused, playing, openMic \}\)/);
 });
