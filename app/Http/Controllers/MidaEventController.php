@@ -37,6 +37,7 @@ class MidaEventController extends Controller
             // André 27/11: a reload picks the stage up where it was (MidaEventStage).
             'stageUrl' => route('mida.event.stage'),
             'savedStage' => \App\Support\MidaEventStage::restore($user),
+            'stageBuild' => \App\Support\MidaEventStage::build(),
             // O palco tem a sua Mida; o widget flutuante não monta por cima.
             'suppressMidaMount' => true,
             // Sem aviso de cookies por cima do palco; a página não carrega rastreio.

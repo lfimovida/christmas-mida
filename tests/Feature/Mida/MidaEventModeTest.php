@@ -200,6 +200,31 @@ class MidaEventModeTest extends TestCase
             ->assertOk()->json('stage');
         $this->assertSame([null, null, null], [$saved['conversation_id'], $saved['game'], $saved['timer_end']]);
         $this->actingAs($event)->get('/mida/evento')->assertInertia(fn ($page) => $page->where('savedStage', null));
+
+        // «Recomeçar do zero»: a saved stage is forgotten.
+        $this->actingAs($event)->postJson('/mida/evento/palco', ['conversation_id' => $conversation->id])->assertOk();
+        $this->actingAs($event)->get('/mida/evento')->assertInertia(fn ($page) => $page->where('savedStage.conversation_id', $conversation->id));
+        $this->actingAs($event)->postJson('/mida/evento/palco', ['reset' => true])->assertOk()->assertJson(['stage' => null]);
+        $this->actingAs($event)->get('/mida/evento')->assertInertia(fn ($page) => $page->where('savedStage', null)->has('stageBuild'));
+    }
+
+    public function test_a_new_build_starts_with_a_clean_stage(): void
+    {
+        // t34: tests on the prod account before an update never carry into the dinner.
+        $this->on();
+        $event = $this->eventAccount();
+        $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
+        \App\Support\MidaEventStage::save($event, ['conversation_id' => $conversation->id]);
+        $this->assertNotNull(\App\Support\MidaEventStage::restore($event));
+        $manifest = public_path('build/manifest.json');
+        $before = file_get_contents($manifest);
+        try {
+            file_put_contents($manifest, $before.' ');
+            $this->assertNull(\App\Support\MidaEventStage::restore($event));
+        } finally {
+            file_put_contents($manifest, $before);
+        }
+        $this->assertNotNull(\App\Support\MidaEventStage::restore($event));
     }
 
     public function test_the_stage_route_is_404_for_other_accounts(): void

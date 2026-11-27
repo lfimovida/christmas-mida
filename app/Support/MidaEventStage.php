@@ -18,14 +18,36 @@ final class MidaEventStage
 {
     public const TTL_SECONDS = MidaEventGames::BOARD_TTL_SECONDS;
 
+    /**
+     * t34 27/11: a new build starts clean (tests before an update never carry into the dinner):
+     * the key carries this build's id, the hash of the Vite manifest, which changes on every build.
+     */
+    public static function build(): string
+    {
+        $manifest = public_path('build/manifest.json');
+
+        return is_file($manifest) ? substr((string) md5_file($manifest), 0, 12) : 'nobuild';
+    }
+
     private static function key(User $user): string
     {
-        return 'mida-event-stage:'.$user->id;
+        return 'mida-event-stage:'.self::build().':'.$user->id;
+    }
+
+    /** «Recomeçar do zero» (t73/t75/t34): the next load starts a new conversation. */
+    public static function forget(User $user): void
+    {
+        Cache::forget(self::key($user));
     }
 
     /** @param  array<string, mixed>  $input */
-    public static function save(User $user, array $input): array
+    public static function save(User $user, array $input): ?array
     {
+        if (($input['reset'] ?? false) === true) {
+            self::forget($user);
+
+            return null;
+        }
         $conversationId = (int) ($input['conversation_id'] ?? 0);
         if ($conversationId <= 0 || ! MidaConversation::query()->whereKey($conversationId)->where('user_id', $user->id)->exists()) {
             $conversationId = 0;
@@ -44,7 +66,7 @@ final class MidaEventStage
         }
         $teams = is_string($input['teams'] ?? null) ? mb_substr(trim($input['teams']), 0, 1500) : '';
 
-        $state = ['conversation_id' => $conversationId ?: null, 'game' => $game, 'timer_end' => $timerEnd, 'guests' => $guests, 'teams' => $teams];
+        $state = ['conversation_id' => $conversationId ?: null, 'game' => $game, 'timer_end' => $timerEnd, 'guests' => $guests, 'teams' => $teams, 'saved_at' => $now];
         Cache::put(self::key($user), $state, self::TTL_SECONDS);
 
         return $state;

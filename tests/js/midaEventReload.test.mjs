@@ -26,7 +26,7 @@ test("the browser's copy is the fallback; an expired countdown or an unknown gam
     assert.equal(r.playingGame, null);
     assert.equal(r.timerEnd, null);
     assert.equal(restoredStage({ saved: { conversation_id: 9 }, local: { conversation_id: 7 }, buttons }).conversationId, 9);
-    assert.deepEqual(restoredStage({ buttons }), { conversationId: null, guests: [], scoreboard: null, playingGame: null, timerEnd: null, teams: "" });
+    assert.deepEqual(restoredStage({ buttons }), { conversationId: null, guests: [], scoreboard: null, playingGame: null, timerEnd: null, teams: "", savedAt: null });
 });
 
 test("her teams line is recognised; other lines are not", () => {
@@ -37,11 +37,26 @@ test("her teams line is recognised; other lines are not", () => {
 
 test("the page wiring: restore first, save on change, resume line without «Mida», teams box", () => {
     const page = read("resources/js/Pages/Mida/Evento.jsx");
-    assert.match(page, /restoredStage\(\{ saved: savedStage, local, buttons \}\)/);
+    assert.match(page, /restoredStage\(\{ saved: savedStage, local, buttons, build: stageBuild \}\)/);
     assert.match(page, /const conversationRef = useRef\(restored\.conversationId\);/);
     assert.match(page, /window\.axios\.post\(stageUrl, state\)/);
     assert.match(page, /localStorage\.setItem\(STAGE_STORAGE_KEY/);
     assert.match(page, /const line = resuming \? RESUME_LINE : OPENING_LINE;/);
     assert.match(page, /data-testid="event-teams"/);
     assert.doesNotMatch(RESUME_LINE, /mida/i);
+});
+
+test("t34: the browser's copy from another build never carries over; same build does", () => {
+    assert.equal(restoredStage({ local: { conversation_id: 7, build: "old" }, buttons, build: "new" }).conversationId, null);
+    assert.equal(restoredStage({ local: { conversation_id: 7, build: "new", saved_at: 123 }, buttons, build: "new" }).savedAt, 123);
+});
+
+test("t73/t75/t34: «Recomeçar do zero» forgets server + browser + conversation, with a confirm", () => {
+    const page = read("resources/js/Pages/Mida/Evento.jsx");
+    assert.match(page, /window\.confirm\("Recomeçar do zero\?/);
+    assert.match(page, /localStorage\.removeItem\(STAGE_STORAGE_KEY\)/);
+    assert.match(page, /window\.axios\.post\(stageUrl, \{ reset: true \}\)/);
+    assert.match(page, /conversationRef\.current = null;\s*setGuests\(\[\]\);\s*setScoreboard\(null\);\s*setPlaying\(false\);/);
+    assert.match(page, /data-testid="event-reset" onClick=\{resetStage\}/);
+    assert.match(page, /data-testid="event-resume"/);
 });

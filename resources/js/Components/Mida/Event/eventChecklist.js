@@ -422,9 +422,11 @@ export function formatCountdown(ms) {
  * unreachable). Returns the initial state the page starts from.
  */
 export const STAGE_STORAGE_KEY = "lf-mida-event-stage";
-export function restoredStage({ saved = null, local = null, buttons = [], now = Date.now() } = {}) {
-    const s = saved && saved.conversation_id ? saved : local && local.conversation_id ? local : null;
-    if (!s) return { conversationId: null, guests: [], scoreboard: null, playingGame: null, timerEnd: null, teams: "" };
+export function restoredStage({ saved = null, local = null, buttons = [], now = Date.now(), build = "" } = {}) {
+    // t34: the browser's copy from another build (a test before the update) never carries over.
+    const localOk = local && local.conversation_id && (!build || local.build === build);
+    const s = saved && saved.conversation_id ? saved : localOk ? local : null;
+    if (!s) return { conversationId: null, guests: [], scoreboard: null, playingGame: null, timerEnd: null, teams: "", savedAt: null };
     const game = s.game ? buttons.find((b) => b.key === s.game) || null : null;
     const end = Number(s.timer_end);
     return {
@@ -434,6 +436,7 @@ export function restoredStage({ saved = null, local = null, buttons = [], now = 
         playingGame: game,
         timerEnd: game && Number.isFinite(end) && end > now ? end : null,
         teams: typeof s.teams === "string" ? s.teams : "",
+        savedAt: Number.isFinite(Number(s.saved_at)) && Number(s.saved_at) > 0 ? Number(s.saved_at) : null,
     };
 }
 

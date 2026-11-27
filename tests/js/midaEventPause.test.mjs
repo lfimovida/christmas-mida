@@ -145,7 +145,7 @@ test('Evento.jsx: an ignored phrase lights a dot for 2 s and its words never rea
     // The setup mic test is handled before any wake-word routing.
     assert.ok(page.indexOf('micTestRef.current(text);') < page.indexOf('routeTranscript(text'), 'mic test first');
     assert.equal((page.match(/if \(control\.key === "stop"\) setPlaying\(false\);/g) || []).length, 2, 'button and «b» key');
-    assert.equal((page.match(/setPlaying\(false\);/g) || []).length, 5, 'start, stop, the two «Parar o jogo» paths and the closing line');
+    assert.equal((page.match(/setPlaying\(false\);/g) || []).length, 6, 'start, stop, the two «Parar o jogo» paths, the closing line and «Recomeçar do zero»');
     // prod 27/11: and the closing line ends it too
     assert.match(page, /gameEnded\(answer, playingGame\.closing\)\) setPlaying\(false\)/);
 });

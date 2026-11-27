@@ -41,7 +41,7 @@ const splitSpeakable = (buffer) => {
 const ERROR_TEXT = "Ups, perdi a ligação por um instante. Podem repetir?";
 
 
-export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false, games = null, stageUrl = "", savedStage = null }) {
+export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false, games = null, stageUrl = "", savedStage = null, stageBuild = "" }) {
     const { midaVisualAssets = null } = usePage().props;
     const buttons = useMemo(() => gameButtons(games), [games]);
     // André 27/11: a reload picks up the same conversation, game, scores, names, teams and countdown.
@@ -52,7 +52,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         } catch {
             /* sem armazenamento local: fica só a cópia do servidor */
         }
-        return restoredStage({ saved: savedStage, local, buttons });
+        return restoredStage({ saved: savedStage, local, buttons, build: stageBuild });
     });
 
     const [done, setDone] = useState({ tv: false, net: false, sound: false, mic: false });
@@ -66,6 +66,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     // LF-1737: the game started by button, for the ranking's title before the first point.
     const [playingGame, setPlayingGame] = useState(restored.playingGame);
     const [teams, setTeams] = useState(restored.teams);
+    // t73/t75/t34: the setup screen says a saved dinner will continue, and offers to start fresh.
+    const [resumeAt, setResumeAt] = useState(restored.conversationId ? restored.savedAt || Date.now() : null);
     const playingGameRef = useRef(restored.playingGame);
     playingGameRef.current = playingGame;
     // André 27/11: the stage countdown of a game with a «timer» (end time in ms; null = off).
@@ -414,14 +416,33 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         if (!id) return undefined;
         const state = { conversation_id: id, game: playing ? playingGame?.key || null : null, timer_end: timerEnd, guests, teams };
         try {
-            window.localStorage.setItem(STAGE_STORAGE_KEY, JSON.stringify({ ...state, board: scoreboard }));
+            window.localStorage.setItem(STAGE_STORAGE_KEY, JSON.stringify({ ...state, board: scoreboard, build: stageBuild, saved_at: Date.now() }));
         } catch {
             /* sem armazenamento local */
         }
         if (!stageUrl) return undefined;
         const t = setTimeout(() => window.axios.post(stageUrl, state).catch(() => {}), 400);
         return () => clearTimeout(t);
-    }, [answer, playing, playingGame, timerEnd, guests, teams, scoreboard, stageUrl]);
+    }, [answer, playing, playingGame, timerEnd, guests, teams, scoreboard, stageUrl, stageBuild]);
+
+    // «Recomeçar do zero» (t73/t75/t34): forget the saved stage everywhere; the next turn opens a new conversation.
+    const resetStage = useCallback(() => {
+        if (!window.confirm("Recomeçar do zero? A Mida esquece os nomes, as equipas e os pontos guardados.")) return;
+        try {
+            window.localStorage.removeItem(STAGE_STORAGE_KEY);
+        } catch {
+            /* sem armazenamento local */
+        }
+        if (stageUrl) window.axios.post(stageUrl, { reset: true }).catch(() => {});
+        conversationRef.current = null;
+        setGuests([]);
+        setScoreboard(null);
+        setPlaying(false);
+        setPlayingGame(null);
+        setTimerEnd(null);
+        setTeams("");
+        setResumeAt(null);
+    }, [stageUrl]);
 
     // Prod 27/11: the game ends when she says its closing line (not only on «Parar»).
     useEffect(() => {
@@ -584,6 +605,16 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     fallbackVideoUrl={fallbackVideoUrl}
                     notice={!eventVoice ? "A voz da Mida não está configurada neste ambiente (falta a chave de voz do Azure): sem ela não há teste de som nem de microfone." : ""}
                 />
+                {resumeAt !== null && (
+                    <div data-testid="event-resume" className="mx-auto mt-6 flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-line-subtle bg-surface-raised px-5 py-4">
+                        <p className="text-base">
+                            «Começar» continua o jantar guardado às {new Date(resumeAt).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })} (nomes, equipas e pontos).
+                        </p>
+                        <Button type="button" variant="secondary" data-testid="event-reset" onClick={resetStage}>
+                            Recomeçar do zero
+                        </Button>
+                    </div>
+                )}
                 {status.mic?.state === "checking" && (
                     <div className="fixed lf-lift-above-cookies left-1/2 w-64 -translate-x-1/2 rounded-full bg-surface-raised p-2 shadow-lg" style={{ "--lf-lift-base": "1rem" }} aria-label="Nível do microfone">
                         <div className="h-2 rounded-full bg-status-positive transition-[width] duration-75 motion-reduce:transition-none" style={{ width: `${Math.round(micLevel * 100)}%` }} />
