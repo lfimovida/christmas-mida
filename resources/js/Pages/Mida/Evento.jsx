@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -100,6 +100,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         // t75 MEDIUM: table chatter must not cut her off mid-answer (the phrase would then be ignored
         // and she would just go quiet): only her name, or a game answer, interrupts her.
         shouldBargeIn: (partial) => mayBargeIn(partial, { playing: playingRef.current }),
+        // LF-1737 (t34): bias Azure towards her name, so «Mida» is not heard as «Mídia» / «média».
+        phrases: STAGE_PHRASES,
         onTranscript: (text) => {
             if (micTestRef.current) {
                 micTestRef.current(text);
@@ -558,6 +560,10 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             <button type="button" className="underline" onClick={() => voiceRef.current?.startListening?.()}>Ligar</button>
                         )}
                     </p>
+                    {/* André #43: the room sees the rule while she listens (not paused, not in a game started by button). */}
+                    {showSayMida({ listening: voice.listening, paused, playing }) && (
+                        <p data-testid="event-say-mida" className="mt-1 text-sm text-fg-on-band-secondary">{SAY_MIDA_HINT}</p>
+                    )}
                     {eventVoice && (
                         <button
                             type="button"

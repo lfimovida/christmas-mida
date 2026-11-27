@@ -129,7 +129,7 @@ export const reportSpeechFailure = (stage, detail = null, kind = "event") => {
  * @param {{ onTranscript?: (text: string) => void, onViseme?: (visemeId: number, audioOffsetMs: number) => void, onSpeechEnd?: () => void, shouldBargeIn?: (partial: string) => boolean }} opts
  *   shouldBargeIn (LF-1737, optional): whether an interim phrase may cut her off. Default: any phrase does.
  */
-export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continuous = false, shouldBargeIn } = {}) {
+export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continuous = false, shouldBargeIn, phrases } = {}) {
     const [listening, setListening] = useState(false);
     const [speaking, setSpeaking] = useState(false);
     const [error, setError] = useState(null);
@@ -142,6 +142,9 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     onSpeechEndRef.current = onSpeechEnd;
     const shouldBargeInRef = useRef(shouldBargeIn);
     shouldBargeInRef.current = shouldBargeIn;
+    // LF-1737 (optional): words Azure should expect (a phrase list), e.g. her name on the event stage.
+    const phrasesRef = useRef(phrases);
+    phrasesRef.current = phrases;
 
     // { token, region, voice, expiresAt }. O prazo vem do `expires_at` que o
     // servidor devolve (o `exp` do próprio JWT do Azure), nunca de uma conta
@@ -357,6 +360,14 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
             }
             const recognizer = new sdk.SpeechRecognizer(cfg, audio);
             recognizerRef.current = recognizer;
+            if (phrasesRef.current?.length && sdk.PhraseListGrammar) {
+                try {
+                    const list = sdk.PhraseListGrammar.fromRecognizer(recognizer);
+                    for (const p of phrasesRef.current) list.addPhrase(p);
+                } catch {
+                    // a phrase list is a hint only: recognition works without it
+                }
+            }
             setListening(true);
 
             // Interim results are what make barge-in feel instant: we cut her audio on the first
