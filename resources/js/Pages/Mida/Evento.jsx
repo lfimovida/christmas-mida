@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Head, usePage } from "@inertiajs/react";
-import { FaCompress, FaMicrophone, FaMicrophoneSlash, FaPlay } from "react-icons/fa";
+import { FaCompress, FaMicrophone, FaMicrophoneSlash, FaPause, FaPlay } from "react-icons/fa";
 import { apiUrl } from "@/Utils/apiUrl";
 import { Button } from "@/Components/ui/button";
 import MidaAvatar from "@/Components/Mida/Avatar/MidaAvatar";
@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, isSessionLost, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, isSessionLost, micStatusLabel, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -67,6 +67,10 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const conversationRef = useRef(null);
     const stageRef = useRef(false);
     stageRef.current = stage;
+    // LF-1737 (Natal): «Pausar escuta» — the microphone stays closed until «Retomar escuta».
+    const [paused, setPaused] = useState(false);
+    const pausedRef = useRef(false);
+    pausedRef.current = paused;
     // O que fazer com o próximo texto ouvido / o fim da próxima fala.
     const micTestRef = useRef(null);
     const soundTestRef = useRef(null);
@@ -82,13 +86,15 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     }, []);
 
     const voice = useMidaAzureVoice({
-        continuous: stage,
+        // Paused = not hands-free: the hook does not reopen the recognizer after its session ends.
+        continuous: handsFree({ stage, paused }),
         onTranscript: (text) => {
             if (micTestRef.current) {
                 micTestRef.current(text);
                 return;
             }
-            if (stageRef.current) sendRef.current?.(text);
+            // A phrase already in flight when the pause was pressed is dropped, never answered.
+            if (stageRef.current && !pausedRef.current) sendRef.current?.(text);
         },
         onViseme: (id) => avatarRef.current?.applyViseme?.(id),
         onSpeechEnd: () => {
@@ -96,7 +102,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                 soundTestRef.current();
                 return;
             }
-            if (stageRef.current && !voiceRef.current?.listening) voiceRef.current?.startListening?.();
+            if (stageRef.current && !pausedRef.current && !voiceRef.current?.listening) voiceRef.current?.startListening?.();
         },
     });
     const voiceRef = useRef(voice);
@@ -334,6 +340,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         } catch {
             /* sem ecrã inteiro (permissão do browser): o palco abre na mesma */
         }
+        setPaused(false);
         setStage(true);
         // LF-1737: on a narrow screen «Começar» is reached by scrolling; the stage opens at the top,
         // or Mida's head starts above the screen.
@@ -347,14 +354,33 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         streamRef.current?.abort(new Error("superseded"));
         voiceRef.current?.cancelSpeech?.();
         voiceRef.current?.stopListening?.();
+        setPaused(false);
         setStage(false);
         if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     }, []);
 
     // Mãos-livres: o microfone abre ao entrar no palco e fica aberto (barge-in).
+    // Resuming reopens it the same way; pausing closes it (after the render, so the hook is
+    // already out of hands-free and its session-end restart does not fire).
     useEffect(() => {
-        if (stage && eventVoice && !voice.listening && !voice.speaking) voiceRef.current?.startListening?.();
-    }, [stage, eventVoice]); // eslint-disable-line react-hooks/exhaustive-deps
+        if (!stage || !eventVoice) return;
+        if (paused) voiceRef.current?.stopListening?.();
+        else if (!voice.listening && !voice.speaking) voiceRef.current?.startListening?.();
+    }, [stage, eventVoice, paused]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const togglePause = useCallback(() => setPaused((p) => !p), []);
+
+    // «m» pausa / retoma a escuta, em todo o palco (as teclas dos jogos são →, «p» e «b»).
+    useEffect(() => {
+        if (!stage || !eventVoice) return undefined;
+        const onKey = (event) => {
+            if (!isPauseKey(event)) return;
+            event.preventDefault();
+            togglePause();
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [stage, eventVoice, togglePause]);
 
     // LF-1737: sem ninguém nosso no jantar, o palco recupera sozinho. Com a ligação em baixo,
     // verifica o servidor (2 s, 5 s, 10 s, depois de 15 em 15 s, e já quando o portátil diz que
@@ -403,7 +429,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         if (!stage || !eventVoice) return undefined;
         const id = setInterval(() => {
             const v = voiceRef.current;
-            if (shouldReopenMic({ stage: stageRef.current, eventVoice, listening: v?.listening, speaking: v?.speaking, loading: loadingRef.current,
+            if (shouldReopenMic({ stage: stageRef.current, eventVoice, paused: pausedRef.current, listening: v?.listening, speaking: v?.speaking, loading: loadingRef.current,
                 testing: !!(micTestRef.current || soundTestRef.current), connection: connectionRef.current })) {
                 v?.startListening?.();
             }
@@ -483,12 +509,25 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                 <div>
                     <p className="min-h-[3em] text-xl leading-snug lg:text-3xl" aria-live="polite">{answer}</p>
                     <p className="mt-5 inline-flex items-center gap-2 text-sm text-fg-on-band-secondary">
-                        {voice.listening ? <FaMicrophone className="h-4 w-4 text-status-positive" /> : <FaMicrophoneSlash className="h-4 w-4" />}
-                        {loading ? "A pensar…" : voice.speaking ? "A falar" : voice.listening ? "A ouvir" : "Microfone desligado"}
-                        {eventVoice && !voice.listening && !voice.speaking && (
+                        {voice.listening && !paused ? <FaMicrophone className="h-4 w-4 text-status-positive" /> : <FaMicrophoneSlash className="h-4 w-4" />}
+                        <span data-testid="event-mic-status">{micStatusLabel({ paused, loading, speaking: voice.speaking, listening: voice.listening })}</span>
+                        {eventVoice && !paused && !voice.listening && !voice.speaking && (
                             <button type="button" className="underline" onClick={() => voiceRef.current?.startListening?.()}>Ligar</button>
                         )}
                     </p>
+                    {eventVoice && (
+                        <button
+                            type="button"
+                            data-testid="event-pause"
+                            aria-pressed={paused}
+                            onClick={togglePause}
+                            className={`mt-4 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-base font-semibold ${paused ? "bg-status-caution text-fg-on-band" : "bg-surface-on-band"}`}
+                        >
+                            {paused ? <FaPlay className="h-4 w-4" /> : <FaPause className="h-4 w-4" />}
+                            {paused ? "Retomar escuta" : "Pausar escuta"}
+                            <kbd className="ml-1 rounded-lg border border-current px-1.5 text-xs opacity-70">M</kbd>
+                        </button>
+                    )}
                     {voice.error && <p role="status" className="mt-2 text-sm text-fg-on-band-secondary">{voice.error}</p>}
                     {guests.length > 0 && (
                         <ul className="mt-5 flex flex-wrap gap-2" aria-label="Quem já se apresentou">

@@ -171,8 +171,36 @@ export function reconnectDelay(attempt) {
  * um teste em curso e com a ligação de pé (sem rede o reconhecimento falharia
  * outra vez). Cobre o reconhecimento que parou por erro de rede e não voltou.
  */
-export function shouldReopenMic({ stage, eventVoice, listening, speaking, loading, testing = false, connection = "ok" }) {
-    return !!(stage && eventVoice && !listening && !speaking && !loading && !testing && connection === "ok");
+export function shouldReopenMic({ stage, eventVoice, listening, speaking, loading, testing = false, connection = "ok", paused = false }) {
+    return !!(stage && eventVoice && !paused && !listening && !speaking && !loading && !testing && connection === "ok");
+}
+
+/**
+ * LF-1737 (Natal, André): on stage Mida kept answering the room's own talk. «Pausar escuta» closes
+ * the microphone and nothing reopens it (hands-free, the 4 s watchdog, the end of her speech)
+ * until «Retomar escuta». She still finishes what she is saying; the game buttons still work.
+ */
+export const PAUSE_HOTKEY = "m";
+
+/** The «m» key toggles the pause; never while typing, never with Ctrl/Cmd/Alt (same rules as the game keys). */
+export function isPauseKey(event) {
+    const tag = String(event?.target?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || event?.target?.isContentEditable) return false;
+    if (event?.ctrlKey || event?.metaKey || event?.altKey) return false;
+    return String(event?.key || "").toLowerCase() === PAUSE_HOTKEY;
+}
+
+/** Hands-free (continuous recognition + its own restart after a session ends) only on stage and not paused. */
+export function handsFree({ stage, paused = false }) {
+    return !!(stage && !paused);
+}
+
+/** The line under her answer: what the room sees. */
+export function micStatusLabel({ paused = false, loading = false, speaking = false, listening = false }) {
+    if (loading) return "A pensar…";
+    if (speaking) return paused ? "A falar · escuta em pausa" : "A falar";
+    if (paused) return "Em pausa · não estou a ouvir";
+    return listening ? "A ouvir" : "Microfone desligado";
 }
 
 /** O que dizer na faixa do palco para cada estado da ligação ("ok" = nada). */
