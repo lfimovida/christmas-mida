@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, switchMessage, teamLines, modeFromSpeech, modeFromTyped, modeHint, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, openMicFromStorage, saveOpenMic, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, switchMessage, teamLines, modeFromSpeech, modeFromTyped, modeHint, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -132,23 +132,13 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const speechEndAtRef = useRef(0);
     // Prod 27/11: during a game, a phrase without «Mida» counts only while she waits for an answer.
     const gameOpen = () => gameAwaitsAnswer({ playing: playingRef.current, timerRunning: timerEndRef.current !== null, bareAnswers: playingGameRef.current?.bareAnswers !== false, speaking: Boolean(voiceRef.current?.speaking), answer: answerRef.current, sinceEndMs: Date.now() - speechEndAtRef.current });
-    // André 27/11: «Responder sem dizer Mida» (default ON, kept in this browser).
-    const [openMic, setOpenMic] = useState(() => (typeof window === "undefined" ? true : openMicFromStorage(window.localStorage)));
-    const openMicRef = useRef(openMic);
-    openMicRef.current = openMic;
-    const toggleOpenMic = () => {
-        const next = !openMicRef.current;
-        setOpenMic(next);
-        if (typeof window !== "undefined") saveOpenMic(window.localStorage, next);
-    };
-    const micRule = () => ({ openMic: openMicRef.current, timerRunning: timerEndRef.current !== null });
     const echo = (text, minWords = 1) => isOwnEcho(text, answerRef.current, { speaking: Boolean(voiceRef.current?.speaking), sinceEndMs: Date.now() - speechEndAtRef.current, minWords });
     const voice = useMidaAzureVoice({
         // Paused = not hands-free: the hook does not reopen the recognizer after its session ends.
         continuous: handsFree({ stage, paused }),
         // t75 MEDIUM: table chatter must not cut her off mid-answer (the phrase would then be ignored
         // and she would just go quiet): only her name, or a game answer, interrupts her.
-        shouldBargeIn: (partial) => mayBargeIn(partial, { playing: gameOpen(), ...micRule() }) && !echo(partial),
+        shouldBargeIn: (partial) => mayBargeIn(partial, { playing: gameOpen() }) && !echo(partial),
         // LF-1737 (t34): bias Azure towards her name, so «Mida» is not heard as «Mídia» / «média».
         phrases: STAGE_PHRASES,
         // André 27/11 (prod): «sometimes a non-Portuguese voice»: a multilingual voice (Ava HD) slips out of
@@ -167,7 +157,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             // André 27/11: «Mida, ativa o Quizz de Natal» switches the mode, like its button.
             const mode = modeFromSpeech(text, buttonsRef.current);
             if (switchModeRef.current?.(mode)) return;
-            const routed = routeTranscript(text, { playing: gameOpen(), ...micRule() });
+            const routed = routeTranscript(text, { playing: gameOpen() });
             if (routed.action === "send") {
                 sendRef.current?.(routed.text);
                 return;
@@ -720,23 +710,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                         )}
                     </p>
                     {/* André #43: the room sees the rule while she listens (not paused, not in a game started by button). */}
-                    {showSayMida({ listening: voice.listening, paused, playing, openMic }) && (
+                    {showSayMida({ listening: voice.listening, paused, playing }) && (
                         <p data-testid="event-say-mida" className="mt-1 text-sm text-fg-on-band-secondary">{SAY_MIDA_HINT}</p>
-                    )}
-                    {eventVoice && (
-                        <button
-                            type="button"
-                            role="switch"
-                            data-testid="event-open-mic"
-                            aria-checked={openMic}
-                            onClick={toggleOpenMic}
-                            className="mt-3 flex w-fit items-center gap-3 text-base font-semibold"
-                        >
-                            <span className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${openMic ? "bg-status-positive" : "bg-surface-on-band"}`}>
-                                <span className={`inline-block h-5 w-5 rounded-full bg-surface-raised shadow-sm transition-transform ${openMic ? "translate-x-5" : "translate-x-0.5"}`} />
-                            </span>
-                            Responder sem dizer «Mida»: {openMic ? "ligado" : "desligado"}
-                        </button>
                     )}
                     {eventVoice && (
                         <button

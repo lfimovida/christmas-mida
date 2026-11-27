@@ -66,7 +66,7 @@ test('the room sees the pause', () => {
 // (The page itself needs the Azure hook and Inertia; these pin the wiring in its source.)
 test('Evento.jsx: every path that reopens the microphone or sends a phrase honours the pause', () => {
     assert.match(page, /continuous:\s*handsFree\(\{\s*stage,\s*paused\s*\}\)/, 'hook hands-free follows the pause');
-    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*if \(echo\(text, gameOpen\(\) \? 3 : 1\)\) return;\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*const mode = modeFromSpeech\(text, buttonsRef\.current\);\s*if \(switchModeRef\.current\?\.\(mode\)\) return;\s*const routed = routeTranscript\(text, \{ playing: gameOpen\(\), \.\.\.micRule\(\) \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
+    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*if \(echo\(text, gameOpen\(\) \? 3 : 1\)\) return;\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*const mode = modeFromSpeech\(text, buttonsRef\.current\);\s*if \(switchModeRef\.current\?\.\(mode\)\) return;\s*const routed = routeTranscript\(text, \{ playing: gameOpen\(\) \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
     assert.match(page, /if \(stageRef\.current && !pausedRef\.current && !voiceRef\.current\?\.listening\) voiceRef\.current\?\.startListening/, 'end of her speech does not reopen');
     assert.match(page, /shouldReopenMic\(\{[^}]*paused: pausedRef\.current/, 'watchdog gets the pause');
     assert.match(page, /if \(paused\) voiceRef\.current\?\.stopListening\?\.\(\);\s*else if \(!voice\.listening && !voice\.speaking\) voiceRef\.current\?\.startListening/, 'hands-free effect: pause closes, resume reopens');
@@ -163,7 +163,7 @@ test('room talk does not cut her off; her name or a game answer does', () => {
 test('the hook asks shouldBargeIn before cutting her off, and defaults to the old behaviour', () => {
     assert.match(hook, /shouldBargeIn, phrases(, nativeOnly = false)? \} = \{\}\) \{/);
     assert.match(hook, /if \(partial\.length >= 4 && \(shouldBargeInRef\.current\?\.\(partial\) \?\? true\)\) \{\s*cancelSpeech\(\);/);
-    assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: gameOpen\(\), \.\.\.micRule\(\) \}\)/);
+    assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: gameOpen\(\) \}\)/);
 });
 
 // André #43 (27/11): the rule on stage, and her name as an Azure phrase hint (t34).
@@ -173,7 +173,7 @@ test('«Diga “Mida, …”» shows only while she listens, not paused, not in 
     assert.equal(ck.showSayMida({ listening: true, paused: true }), false);
     assert.equal(ck.showSayMida({ listening: true, playing: true }), false);
     assert.equal(ck.showSayMida({ listening: false }), false);
-    assert.match(page, /showSayMida\(\{ listening: voice\.listening, paused, playing, openMic \}\) && \(\s*<p data-testid="event-say-mida"[^>]*>\{SAY_MIDA_HINT\}<\/p>/);
+    assert.match(page, /showSayMida\(\{ listening: voice\.listening, paused, playing \}\) && \(\s*<p data-testid="event-say-mida"[^>]*>\{SAY_MIDA_HINT\}<\/p>/);
     assert.ok(ck.STAGE_PHRASES.includes('Mida'));
     assert.match(page, /phrases: STAGE_PHRASES,/);
     assert.match(hook, /PhraseListGrammar\.fromRecognizer\(recognizer\);\s*for \(const p of phrasesRef\.current\) list\.addPhrase\(p\);/);

@@ -318,46 +318,18 @@ export function wakeWord(raw) {
     return { addressed: false, text };
 }
 
-/**
- * André 27/11 14:4xZ (prod: «she is very unresponsive»): the stage toggle «Responder sem dizer Mida».
- * ON (the default) = every spoken turn reaches her and any guest may interrupt her; OFF = the
- * «Mida, …» rule. While a game countdown runs (team prep) the «Mida, …» rule holds either way.
- * Her own voice is never a guest (isOwnEcho, at the call site).
- */
-export const OPEN_MIC_STORAGE_KEY = "mida-evento-open-mic";
-export function openMicFromStorage(storage) {
-    try {
-        return storage?.getItem?.(OPEN_MIC_STORAGE_KEY) !== "0";
-    } catch {
-        return true;
-    }
-}
-export function saveOpenMic(storage, on) {
-    try {
-        storage?.setItem?.(OPEN_MIC_STORAGE_KEY, on ? "1" : "0");
-    } catch {
-        // private window / blocked storage: the toggle still works for this page
-    }
-}
-const openFor = ({ openMic = false, timerRunning = false }) => Boolean(openMic) && !timerRunning;
-
 /** What happens to a heard phrase on stage: "send" (with text) or "ignore". */
-export function routeTranscript(raw, { playing = false, openMic = false, timerRunning = false } = {}) {
+export function routeTranscript(raw, { playing = false } = {}) {
     const text = String(raw ?? "").trim();
     if (text === "") return { action: "ignore", text };
     if (playing) return { action: "send", text };
     const w = wakeWord(text);
-    if (w.addressed) return { action: "send", text: w.text };
-    return openFor({ openMic, timerRunning }) ? { action: "send", text } : { action: "ignore", text };
+    return w.addressed ? { action: "send", text: w.text } : { action: "ignore", text };
 }
 
-/** Words of 3+ letters: a cough, «hã» or a clink does not interrupt her. */
-export const BARGE_IN_MIN_WORDS = 2;
-
-/** LF-1737: whether a partial phrase may cut her off (the caller also drops her own echo). */
-export function mayBargeIn(partial, { playing = false, openMic = false, timerRunning = false } = {}) {
-    if (playing || wakeWord(partial).addressed) return true;
-    return openFor({ openMic, timerRunning }) && echoWords(partial).length >= BARGE_IN_MIN_WORDS;
+/** LF-1737: on stage, room talk must not cut her off mid-answer: only a game answer or her name does. */
+export function mayBargeIn(partial, { playing = false } = {}) {
+    return !!playing || wakeWord(partial).addressed;
 }
 
 /** LF-1737: the mic step's failure note, with the voice's own error when there is one. */
@@ -375,8 +347,8 @@ export function micFailNote(error) {
 
 /** André #43 (27/11): the rule, shown under the mic status while she listens. */
 export const SAY_MIDA_HINT = "Diga “Mida, …” para falar comigo";
-export function showSayMida({ listening = false, paused = false, playing = false, openMic = false } = {}) {
-    return Boolean(listening) && !paused && !playing && !openMic;
+export function showSayMida({ listening = false, paused = false, playing = false } = {}) {
+    return Boolean(listening) && !paused && !playing;
 }
 /** Azure phrase list for the stage recogniser (t34): her name, so STT does not write «Mídia». */
 export const STAGE_PHRASES = ["Mida", "Mida,", "Quizz de Natal", "quiz", "Vendam-me isto", "Adivinha quem", "Momento dos presentes", "História de Natal"];

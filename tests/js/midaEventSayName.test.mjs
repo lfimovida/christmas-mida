@@ -51,7 +51,7 @@ test("a guest's real introduction is never taken for her echo", () => {
 
 test("the stage wires the echo guard into both the transcript and the barge-in", () => {
     const page = read("resources/js/Pages/Mida/Evento.jsx");
-    assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: gameOpen\(\), \.\.\.micRule\(\) \}\) && !echo\(partial\)/);
+    assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: gameOpen\(\) \}\) && !echo\(partial\)/);
     assert.match(page, /if \(echo\(text, gameOpen\(\) \? 3 : 1\)\) return;/);
     assert.match(page, /onSpeechEnd: \(\) => \{\s*speechEndAtRef\.current = Date\.now\(\);/);
     assert.match(page, /answerRef\.current = answer;/);
