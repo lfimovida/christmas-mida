@@ -63,7 +63,7 @@ test('the room sees the pause', () => {
 // (The page itself needs the Azure hook and Inertia; these pin the wiring in its source.)
 test('Evento.jsx: every path that reopens the microphone or sends a phrase honours the pause', () => {
     assert.match(page, /continuous:\s*handsFree\(\{\s*stage,\s*paused\s*\}\)/, 'hook hands-free follows the pause');
-    assert.match(page, /if \(stageRef\.current && !pausedRef\.current\) sendRef\.current\?\.\(text\)/, 'a phrase heard while paused is dropped');
+    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*const routed = routeTranscript\(text, \{ playing: playingRef\.current \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
     assert.match(page, /if \(stageRef\.current && !pausedRef\.current && !voiceRef\.current\?\.listening\) voiceRef\.current\?\.startListening/, 'end of her speech does not reopen');
     assert.match(page, /shouldReopenMic\(\{[^}]*paused: pausedRef\.current/, 'watchdog gets the pause');
     assert.match(page, /if \(paused\) voiceRef\.current\?\.stopListening\?\.\(\);\s*else if \(!voice\.listening && !voice\.speaking\) voiceRef\.current\?\.startListening/, 'hands-free effect: pause closes, resume reopens');
@@ -80,4 +80,54 @@ test('Evento.jsx: a visible button and the «m» key, reset by «Começar» and 
     assert.match(page, /paused \? "Retomar escuta" : "Pausar escuta"/);
     assert.match(page, /if \(!isPauseKey\(event\)\) return;/);
     assert.equal((page.match(/setPaused\(false\);/g) || []).length, 2, 'start and stop both clear the pause');
+});
+
+// ---------------------------------------------------------------- wake word --
+
+test('she answers when «Mida» is in the first 4 words, and the name is taken out', () => {
+    assert.deepEqual(ck.wakeWord('Mida, qual é a pontuação?'), { addressed: true, text: 'qual é a pontuação?' });
+    assert.deepEqual(ck.wakeWord('Olá Mida como estás?'), { addressed: true, text: 'Olá como estás?' });
+    assert.deepEqual(ck.wakeWord('Ó Mida, conta uma piada'), { addressed: true, text: 'Ó conta uma piada' });
+    assert.deepEqual(ck.wakeWord('então e tu Mida o que achas'), { addressed: true, text: 'então e tu o que achas' });
+    assert.equal(ck.wakeWord('Mida.').addressed, true);
+    assert.equal(ck.wakeWord('Mida.').text, 'Mida.', 'only the name: the phrase goes as heard');
+});
+
+test('every spelling in WAKE_WORDS wakes her, accents and case aside', () => {
+    assert.deepEqual(ck.WAKE_WORDS, ['mida', 'mída', 'mira', 'nida', 'midas', 'mi da']);
+    for (const w of ['Mida', 'MIDA', 'Mída', 'mída', 'Mira', 'Nida', 'Midas', 'mi da', 'Mi da']) {
+        const r = ck.wakeWord(`${w}, que horas são?`);
+        assert.equal(r.addressed, true, w);
+        assert.equal(r.text, 'que horas são?', w);
+    }
+});
+
+test('room talk without her name, or with it too late, is ignored', () => {
+    assert.equal(ck.wakeWord('passa-me o vinho se faz favor').addressed, false);
+    assert.equal(ck.wakeWord('ontem falei com o Francisco sobre a Mida').addressed, false, 'name past word 4');
+    assert.equal(ck.wakeWord('a medida certa').addressed, false, '«medida» is not «Mida»');
+    assert.equal(ck.wakeWord('amida').addressed, false);
+    assert.equal(ck.wakeWord('mi').addressed, false, '«mi» alone is not «mi da»');
+    assert.equal(ck.wakeWord('').addressed, false);
+    assert.equal(ck.WAKE_WORD_WINDOW, 4);
+    assert.equal(ck.wakeWord('um dois três Mida quatro').addressed, true, 'word 4 counts');
+    assert.equal(ck.wakeWord('um dois três quatro Mida').addressed, false, 'word 5 does not');
+});
+
+test('routeTranscript: wake word on stage, everything passes while a game is playing', () => {
+    assert.deepEqual(ck.routeTranscript('passa o pão'), { action: 'ignore', text: 'passa o pão' });
+    assert.deepEqual(ck.routeTranscript('Mida, passa o pão'), { action: 'send', text: 'passa o pão' });
+    assert.deepEqual(ck.routeTranscript('a resposta é Lisboa', { playing: true }), { action: 'send', text: 'a resposta é Lisboa' });
+    assert.deepEqual(ck.routeTranscript('Mida, Lisboa', { playing: true }), { action: 'send', text: 'Mida, Lisboa' }, 'in a game the phrase goes as said');
+    assert.deepEqual(ck.routeTranscript('   '), { action: 'ignore', text: '' });
+});
+
+test('Evento.jsx: ignored phrases show greyed for 2 s, «Parar o jogo» ends the game exception, the mic test passes through', () => {
+    assert.match(page, /data-testid="event-ignored"/);
+    assert.match(page, /não era para mim/);
+    assert.match(page, /setTimeout\(\(\) => setIgnored\(""\), 2000\)/);
+    // The setup mic test is handled before any wake-word routing.
+    assert.ok(page.indexOf('micTestRef.current(text);') < page.indexOf('routeTranscript(text'), 'mic test first');
+    assert.equal((page.match(/if \(control\.key === "stop"\) setPlaying\(false\);/g) || []).length, 2, 'button and «b» key');
+    assert.equal((page.match(/setPlaying\(false\);/g) || []).length, 4, 'start, stop, and the two «Parar o jogo» paths');
 });

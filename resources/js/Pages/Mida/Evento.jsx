@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, isSessionLost, micStatusLabel, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, isSessionLost, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -52,6 +52,11 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const buttons = useMemo(() => gameButtons(games), [games]);
     // Os comandos do jogo só aparecem (e as teclas só valem) depois de começar um jogo.
     const [playing, setPlaying] = useState(false);
+    const playingRef = useRef(false);
+    playingRef.current = playing;
+    // LF-1737 (Natal): the last phrase not addressed to her, shown greyed for 2 s.
+    const [ignored, setIgnored] = useState("");
+    const ignoredTimerRef = useRef(null);
     const [answer, setAnswer] = useState(OPENING_LINE);
     const [loading, setLoading] = useState(false);
     const [typed, setTyped] = useState("");
@@ -94,7 +99,17 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                 return;
             }
             // A phrase already in flight when the pause was pressed is dropped, never answered.
-            if (stageRef.current && !pausedRef.current) sendRef.current?.(text);
+            if (!stageRef.current || pausedRef.current) return;
+            // She answers only when someone says «Mida» (games: the players answer without it).
+            const routed = routeTranscript(text, { playing: playingRef.current });
+            if (routed.action === "send") {
+                sendRef.current?.(routed.text);
+                return;
+            }
+            if (routed.text === "") return;
+            setIgnored(routed.text);
+            if (ignoredTimerRef.current) clearTimeout(ignoredTimerRef.current);
+            ignoredTimerRef.current = setTimeout(() => setIgnored(""), 2000);
         },
         onViseme: (id) => avatarRef.current?.applyViseme?.(id),
         onSpeechEnd: () => {
@@ -327,6 +342,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             const control = controlForKey(event);
             if (!control || loadingRef.current) return;
             event.preventDefault();
+            // «Parar o jogo» ends the game: from here on she needs her name again.
+            if (control.key === "stop") setPlaying(false);
             send(control.message);
         };
         window.addEventListener("keydown", onKey);
@@ -341,6 +358,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             /* sem ecrã inteiro (permissão do browser): o palco abre na mesma */
         }
         setPaused(false);
+        setPlaying(false);
         setStage(true);
         // LF-1737: on a narrow screen «Começar» is reached by scrolling; the stage opens at the top,
         // or Mida's head starts above the screen.
@@ -355,6 +373,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         voiceRef.current?.cancelSpeech?.();
         voiceRef.current?.stopListening?.();
         setPaused(false);
+        setPlaying(false);
         setStage(false);
         if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     }, []);
@@ -508,6 +527,11 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                 </div>
                 <div>
                     <p className="min-h-[3em] text-xl leading-snug lg:text-3xl" aria-live="polite">{answer}</p>
+                    {ignored && (
+                        <p data-testid="event-ignored" className="mt-2 text-base italic text-fg-on-band-secondary opacity-60">
+                            «{ignored.slice(0, 120)}» · não era para mim
+                        </p>
+                    )}
                     <p className="mt-5 inline-flex items-center gap-2 text-sm text-fg-on-band-secondary">
                         {voice.listening && !paused ? <FaMicrophone className="h-4 w-4 text-status-positive" /> : <FaMicrophoneSlash className="h-4 w-4" />}
                         <span data-testid="event-mic-status">{micStatusLabel({ paused, loading, speaking: voice.speaking, listening: voice.listening })}</span>
@@ -580,7 +604,10 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                     type="button"
                                     variant="ghost"
                                     disabled={loading}
-                                    onClick={() => send(control.message)}
+                                    onClick={() => {
+                                        if (control.key === "stop") setPlaying(false);
+                                        send(control.message);
+                                    }}
                                     className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
                                 >
                                     {control.label}
