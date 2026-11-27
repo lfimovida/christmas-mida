@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Log;
  * volta à do ficheiro e fica um aviso no log.
  *
  * Forma de cada jogo (só «title» é obrigatório):
- *   {"key": "quiz", "title": "Quiz de Natal", "button": "Quiz de Natal",
+ *   {"key": "quiz", "title": "Quizz de Natal", "button": "Quizz de Natal",
  *    "rules": "…", "points": 1, "closing": "…",
  *    "questions": [{"question": "…", "answer": "…", "options": ["…"], "points": 2}]}
  * Um jogo sem perguntas é conduzido pelas regras (ex.: «Adivinha quem»).

@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -94,12 +94,17 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         if (state === "fail") setDone((d) => ({ ...d, [key]: false }));
     }, []);
 
+    // LF-1737: what she is saying and when she last stopped, for the echo guard (isOwnEcho).
+    const answerRef = useRef(OPENING_LINE);
+    answerRef.current = answer;
+    const speechEndAtRef = useRef(0);
+    const echo = (text) => isOwnEcho(text, answerRef.current, { speaking: Boolean(voiceRef.current?.speaking), sinceEndMs: Date.now() - speechEndAtRef.current });
     const voice = useMidaAzureVoice({
         // Paused = not hands-free: the hook does not reopen the recognizer after its session ends.
         continuous: handsFree({ stage, paused }),
         // t75 MEDIUM: table chatter must not cut her off mid-answer (the phrase would then be ignored
         // and she would just go quiet): only her name, or a game answer, interrupts her.
-        shouldBargeIn: (partial) => mayBargeIn(partial, { playing: playingRef.current }),
+        shouldBargeIn: (partial) => mayBargeIn(partial, { playing: playingRef.current }) && !echo(partial),
         // LF-1737 (t34): bias Azure towards her name, so «Mida» is not heard as «Mídia» / «média».
         phrases: STAGE_PHRASES,
         onTranscript: (text) => {
@@ -109,6 +114,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             }
             // A phrase already in flight when the pause was pressed is dropped, never answered.
             if (!stageRef.current || pausedRef.current) return;
+            // Her own voice through the room speaker is not a guest.
+            if (echo(text)) return;
             // She answers only when someone says «Mida» (games: the players answer without it).
             const routed = routeTranscript(text, { playing: playingRef.current });
             if (routed.action === "send") {
@@ -122,6 +129,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         },
         onViseme: (id) => avatarRef.current?.applyViseme?.(id),
         onSpeechEnd: () => {
+            speechEndAtRef.current = Date.now();
             if (soundTestRef.current) {
                 soundTestRef.current();
                 return;
@@ -379,8 +387,9 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         } catch {
             /* sem ecrã inteiro (permissão do browser): o palco abre na mesma */
         }
-        // André (Natal): the stage opens PAUSED; «m» / «Retomar escuta» starts listening.
-        setPaused(true);
+        // André (Natal, 27/11 13Z): the stage opens LISTENING, no click needed (she only answers
+        // «Mida, …», so the room does not trigger her); «m» / «Pausar escuta» still pauses.
+        setPaused(false);
         setPlaying(false);
         setStage(true);
         // LF-1737: on a narrow screen «Começar» is reached by scrolling; the stage opens at the top,

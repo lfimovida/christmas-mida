@@ -3,8 +3,8 @@
     "games": [
         {
             "key": "quiz",
-            "title": "Quiz de Natal",
-            "button": "Quiz de Natal",
+            "title": "Quizz de Natal",
+            "button": "Quizz de Natal",
             "rules": "A Mida faz uma pergunta de cada vez. Quem souber, levanta a mão, pede o microfone e diz o nome e a resposta. Cada resposta certa vale 1 ponto.",
             "points": 1,
             "closing": "Obrigada a todos! Feliz Natal da parte da Mida!",
