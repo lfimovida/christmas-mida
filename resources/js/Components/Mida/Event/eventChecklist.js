@@ -171,8 +171,38 @@ export function reconnectDelay(attempt) {
  * um teste em curso e com a ligação de pé (sem rede o reconhecimento falharia
  * outra vez). Cobre o reconhecimento que parou por erro de rede e não voltou.
  */
-export function shouldReopenMic({ stage, eventVoice, listening, speaking, loading, testing = false, connection = "ok" }) {
-    return !!(stage && eventVoice && !listening && !speaking && !loading && !testing && connection === "ok");
+export function shouldReopenMic({ stage, eventVoice, listening, speaking, loading, testing = false, connection = "ok", paused = false }) {
+    return !!(stage && eventVoice && !paused && !listening && !speaking && !loading && !testing && connection === "ok");
+}
+
+/**
+ * LF-1737 (Natal, André): on stage Mida kept answering the room's own talk. «Pausar escuta» closes
+ * the microphone and nothing reopens it (hands-free, the 4 s watchdog, the end of her speech)
+ * until «Retomar escuta». She still finishes what she is saying; the game buttons still work.
+ */
+export const PAUSE_HOTKEY = "m";
+
+/** The «m» key toggles the pause; never while typing, never with Ctrl/Cmd/Alt (same rules as the game keys), never on a held key. */
+export function isPauseKey(event) {
+    const tag = String(event?.target?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || event?.target?.isContentEditable) return false;
+    if (event?.ctrlKey || event?.metaKey || event?.altKey) return false;
+    // t75 LOW-1: holding «m» repeats the keydown; only the first press toggles.
+    if (event?.repeat) return false;
+    return String(event?.key || "").toLowerCase() === PAUSE_HOTKEY;
+}
+
+/** Hands-free (continuous recognition + its own restart after a session ends) only on stage and not paused. */
+export function handsFree({ stage, paused = false }) {
+    return !!(stage && !paused);
+}
+
+/** The line under her answer: what the room sees. */
+export function micStatusLabel({ paused = false, loading = false, speaking = false, listening = false }) {
+    if (loading) return "A pensar…";
+    if (speaking) return paused ? "A falar · escuta em pausa" : "A falar";
+    if (paused) return "Em pausa · não estou a ouvir";
+    return listening ? "A ouvir" : "Microfone desligado";
 }
 
 /** O que dizer na faixa do palco para cada estado da ligação ("ok" = nada). */
@@ -243,4 +273,50 @@ export async function readEventStream(fetchImpl, url, init, { controller = new A
     } finally {
         clearTimeout(timer);
     }
+}
+
+/**
+ * LF-1737 (Natal, André): on stage she answers ONLY when someone talks to her. A final transcript
+ * goes to Mida when «Mida» is among its first WAKE_WORD_WINDOW words, under any of the spellings
+ * the speech recogniser writes it. The phrase goes as heard; only a name that OPENS it is taken out
+ * («Mida, qual é a pontuação?» → «qual é a pontuação?»). Everything else is ignored, and never shown.
+ * («mira» is not a spelling: «a mira está torta» woke her.) Games and the setup mic test do not need the name.
+ */
+export const WAKE_WORDS = ["mida", "mída", "nida", "midas", "mi da"];
+
+export const WAKE_WORD_WINDOW = 4;
+
+const fold = (w) => String(w).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** @returns {{ addressed: boolean, text: string }} text = what to send (a leading name taken out) */
+export function wakeWord(raw) {
+    const text = String(raw ?? "").trim();
+    const words = text.split(/\s+/).filter(Boolean);
+    const folded = words.map(fold);
+    const forms = WAKE_WORDS.map((w) => w.split(/\s+/).map(fold));
+    for (let i = 0; i < Math.min(words.length, WAKE_WORD_WINDOW); i++) {
+        for (const form of forms) {
+            if (form.every((part, k) => folded[i + k] === part)) {
+                // t70/t34: cutting the name out mid-sentence mangles it («olha a está gira»): only a leading name goes.
+                if (i > 0) return { addressed: true, text };
+                const rest = words.slice(form.length).join(" ").replace(/^[\s,;:.!?¿¡-]+/, "").trim();
+                return { addressed: true, text: rest !== "" && /[\p{L}\p{N}]/u.test(rest) ? rest : text };
+            }
+        }
+    }
+    return { addressed: false, text };
+}
+
+/** What happens to a heard phrase on stage: "send" (with text) or "ignore". */
+export function routeTranscript(raw, { playing = false } = {}) {
+    const text = String(raw ?? "").trim();
+    if (text === "") return { action: "ignore", text };
+    if (playing) return { action: "send", text };
+    const w = wakeWord(text);
+    return w.addressed ? { action: "send", text: w.text } : { action: "ignore", text };
+}
+
+/** LF-1737: on stage, room talk must not cut her off mid-answer: only a game answer or her name does. */
+export function mayBargeIn(partial, { playing = false } = {}) {
+    return !!playing || wakeWord(partial).addressed;
 }
