@@ -152,7 +152,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             // She answers only when someone says «Mida» (games: the players answer without it).
             // André 27/11: «Mida, ativa o Quizz de Natal» switches the mode, like its button.
             const mode = modeFromSpeech(text, buttonsRef.current);
-            if (mode) {
+            // t75 LOW: the game already playing never restarts by voice (its teams/intro stay).
+            if (mode && !(playingRef.current && playingGameRef.current?.key === mode.key)) {
                 startGameRef.current?.(mode);
                 return;
             }

@@ -33,7 +33,7 @@ test("the stage hint lists the modes", () => {
 
 test("the page: voice and button start a mode the same way, before routing; hint on stage", () => {
     const page = read("resources/js/Pages/Mida/Evento.jsx");
-    assert.match(page, /const mode = modeFromSpeech\(text, buttonsRef\.current\);\s*if \(mode\) \{\s*startGameRef\.current\?\.\(mode\);\s*return;\s*\}\s*const routed = routeTranscript/);
+    assert.match(page, /const mode = modeFromSpeech\(text, buttonsRef\.current\);\s*\/\/[^\n]*\n\s*if \(mode && !\(playingRef\.current && playingGameRef\.current\?\.key === mode\.key\)\) \{\s*startGameRef\.current\?\.\(mode\);\s*return;\s*\}\s*const routed = routeTranscript/);
     assert.match(page, /onClick=\{\(\) => startGame\(game\)\}/);
     assert.match(page, /data-testid="event-mode-hint"/);
 });
