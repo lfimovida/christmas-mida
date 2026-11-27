@@ -507,3 +507,11 @@ export function modeHint(buttons = []) {
     if (labels.length === 0) return null;
     return { say: `Diga: «Mida, ativa o ${labels[0]}» — ou toque num botão`, modes: labels };
 }
+
+/** André 27/11: during a game the teams box shows only the «Equipa N: …» lines of her teams line. */
+export function teamLines(text) {
+    const t = String(text ?? "").replace(/\s+/g, " ").trim();
+    const parts = t.split(/(?=\bequipa\s*(?:\d+|um|dois|tr[eê]s|quatro)\b)/i).map((p) => p.trim().replace(/[.;,]\s*$/, ""));
+    const lines = parts.filter((p) => /^equipa\s*(?:\d+|um|dois|tr[eê]s|quatro)\b/i.test(p)).map((p) => p.split(/(?<=[.!?])\s/)[0].replace(/[.;,]\s*$/, ""));
+    return lines.length ? lines.slice(0, 6) : [t];
+}

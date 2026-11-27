@@ -37,3 +37,23 @@ test("the page: voice and button start a mode the same way, before routing; hint
     assert.match(page, /onClick=\{\(\) => startGame\(game\)\}/);
     assert.match(page, /data-testid="event-mode-hint"/);
 });
+
+test("André 27/11: people are tags, actions are buttons; during a game guests collapse, only team lines, countdown first", async () => {
+    const { teamLines } = await import("../../resources/js/Components/Mida/Event/eventChecklist.js");
+    assert.deepEqual(teamLines("Vamos lá! Equipa 1: Ana e Rui — perfume Dior com aroma a bacalhau. Equipa 2: Eva — vela. Têm 3 minutos!"), [
+        "Equipa 1: Ana e Rui — perfume Dior com aroma a bacalhau",
+        "Equipa 2: Eva — vela",
+    ]);
+    const page = read("resources/js/Pages/Mida/Evento.jsx");
+    // guest tags: square, outlined, not clickable-looking; collapsed while playing
+    assert.match(page, /guests\.length > 0 && !playing[\s\S]{0,400}rounded-md border border-line-on-band/);
+    assert.match(page, /guests\.length > 0 && playing[\s\S]{0,120}data-testid="event-guests-collapsed"/);
+    assert.doesNotMatch(page, /rounded-full bg-surface-on-band px-4 py-1\.5/);
+    // action buttons: filled accent with an icon
+    assert.match(page, /variant="primary"\s*size="lg"\s*disabled=\{loading\}\s*onClick=\{\(\) => startGame\(game\)\}/);
+    assert.match(page, /<FaPlay className="h-3\.5 w-3\.5" aria-hidden="true" \/>\s*\{game\.label\}/);
+    // the countdown renders before the guests/teams/ranking
+    assert.ok(page.indexOf('data-testid="event-timer"') < page.indexOf('data-testid="event-guests-collapsed"'));
+    assert.ok(page.indexOf('data-testid="event-timer"') < page.indexOf('data-testid="event-scoreboard"'));
+    assert.match(page, /teamLines\(teams\)\.map/);
+});

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Head, usePage } from "@inertiajs/react";
-import { FaCompress, FaMicrophone, FaMicrophoneSlash, FaPause, FaPlay } from "react-icons/fa";
+import { FaCompress, FaMicrophone, FaMicrophoneSlash, FaPause, FaPlay, FaStopwatch, FaUser, FaUsers } from "react-icons/fa";
 import { apiUrl } from "@/Utils/apiUrl";
 import { Button } from "@/Components/ui/button";
 import MidaAvatar from "@/Components/Mida/Avatar/MidaAvatar";
@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, modeFromSpeech, modeHint, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, teamLines, modeFromSpeech, modeHint, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -720,19 +720,38 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                         </button>
                     )}
                     {voice.error && <p role="status" className="mt-2 text-sm text-fg-on-band-secondary">{voice.error}</p>}
-                    {guests.length > 0 && (
-                        <ul className="mt-5 flex flex-wrap gap-2" aria-label="Quem já se apresentou">
+                    {/* t70 1440x900: the countdown first, so it never falls below the fold during a game. */}
+                    {timerEnd !== null && (
+                        <p data-testid="event-timer" aria-live="off" className="mt-4 text-6xl font-semibold tabular-nums lg:text-7xl">
+                            {formatCountdown(timerEnd - now)}
+                        </p>
+                    )}
+                    {/* André 27/11: people are plain tags (square, outlined, small, no hover), never like the action buttons;
+                        during a game they collapse to one line. */}
+                    {guests.length > 0 && playing && (
+                        <p data-testid="event-guests-collapsed" className="mt-4 inline-flex items-center gap-2 text-sm text-fg-on-band-secondary">
+                            <FaUsers className="h-4 w-4" aria-hidden="true" />
+                            {guests.length === 1 ? "1 pessoa apresentada" : `${guests.length} pessoas apresentadas`}
+                        </p>
+                    )}
+                    {guests.length > 0 && !playing && (
+                        <ul className="mt-5 flex flex-wrap gap-1.5" aria-label="Quem já se apresentou" data-testid="event-guests">
                             {guests.map((g) => (
-                                <li key={g.name} className="rounded-full bg-surface-on-band px-4 py-1.5 text-base">
+                                <li key={g.name} className="inline-flex cursor-default select-none items-center gap-1.5 rounded-md border border-line-on-band px-2.5 py-1 text-sm text-fg-on-band-secondary">
+                                    <FaUser className="h-3 w-3" aria-hidden="true" />
                                     {g.name}{g.area ? ` · ${g.area}` : ""}
                                 </li>
                             ))}
                         </ul>
                     )}
                     {playing && teams && (
-                        <div className="mt-5 rounded-2xl bg-surface-on-band px-5 py-4" data-testid="event-teams">
-                            <p className="text-base font-semibold uppercase tracking-wide text-fg-on-band-secondary lg:text-lg">Equipas</p>
-                            <p className="mt-2 max-h-[12rem] overflow-hidden text-lg leading-snug lg:text-xl">{teams}</p>
+                        <div className="mt-4 rounded-md border border-line-on-band px-4 py-3" data-testid="event-teams">
+                            <p className="text-sm font-semibold uppercase tracking-wide text-fg-on-band-secondary">Equipas</p>
+                            <ul className="mt-1 space-y-0.5 text-lg leading-snug lg:text-xl">
+                                {teamLines(teams).map((line) => (
+                                    <li key={line} className="break-words">{line}</li>
+                                ))}
+                            </ul>
                         </div>
                     )}
                     {(() => {
@@ -764,7 +783,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     {modeHint(buttons) && (
                         <div data-testid="event-mode-hint" className="mt-6 rounded-2xl bg-surface-on-band px-5 py-3">
                             <p className="text-base font-semibold lg:text-xl">{modeHint(buttons).say}</p>
-                            <p className="mt-1 text-sm text-fg-on-band-secondary lg:text-base">Modos: {modeHint(buttons).modes.join(" · ")}</p>
+                            {!playing && <p className="mt-1 text-sm text-fg-on-band-secondary lg:text-base">Modos: {modeHint(buttons).modes.join(" · ")}</p>}
                         </div>
                     )}
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -772,11 +791,13 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             <Button
                                 key={game.key}
                                 type="button"
-                                variant="ghost"
+                                variant="primary"
+                                size="lg"
                                 disabled={loading}
                                 onClick={() => startGame(game)}
-                                className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
+                                className="shadow-md"
                             >
+                                <FaPlay className="h-3.5 w-3.5" aria-hidden="true" />
                                 {game.label}
                             </Button>
                         ))}
@@ -787,13 +808,13 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                 <Button
                                     key={control.key}
                                     type="button"
-                                    variant="ghost"
+                                    variant="primary"
                                     disabled={loading}
                                     onClick={() => {
                                         if (control.key === "stop") setPlaying(false);
                                         send(control.message);
                                     }}
-                                    className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
+                                    className="shadow-md"
                                 >
                                     {control.label}
                                 </Button>
@@ -801,23 +822,19 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             {playingGame?.timer > 0 && timerEnd === null && (
                                 <Button
                                     type="button"
-                                    variant="ghost"
+                                    variant="primary"
                                     data-testid="event-timer-start"
                                     onClick={() => {
                                         setNow(Date.now());
                                         setTimerEnd(Date.now() + playingGame.timer * 1000);
                                     }}
-                                    className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
+                                    className="shadow-md"
                                 >
+                                    <FaStopwatch className="h-3.5 w-3.5" aria-hidden="true" />
                                     Cronómetro {formatCountdown(playingGame.timer * 1000)}
                                 </Button>
                             )}
                         </div>
-                    )}
-                    {timerEnd !== null && (
-                        <p data-testid="event-timer" aria-live="off" className="mt-4 text-6xl font-semibold tabular-nums lg:text-8xl">
-                            {formatCountdown(timerEnd - now)}
-                        </p>
                     )}
                     <form
                         className="mt-6 flex gap-2"
