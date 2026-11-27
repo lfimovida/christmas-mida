@@ -539,3 +539,14 @@ export function modeFromTyped(raw, buttons = []) {
     if (!text) return null;
     return modeFromSpeech(wakeWord(text).addressed ? text : `Mida, ${text}`, buttons);
 }
+
+/**
+ * t70 1440 (27/11): a game started from the stage (button, typed or «Mida, ativa…») must win over her
+ * «play the games in list order» rule, or the screen shows a game she refuses to play. The message says
+ * the switch is done and the previous game is over.
+ */
+export function switchMessage(game) {
+    const label = String(game?.label ?? "").trim();
+    const base = String(game?.message ?? "").trim();
+    return `[Quem conduz a festa mudou o jogo no ecrã para «${label}»: o jogo anterior acabou agora. Comece já este, sem pedir para acabar o anterior nem confirmar.] ${base}`.trim();
+}

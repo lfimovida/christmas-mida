@@ -83,3 +83,14 @@ test("t70: typed «ativa o Quizz» (with or without «Mida,») switches like the
     assert.equal(modeFromTyped("quem ganhou o quiz no ano passado na festa?", buttons), null);
     assert.equal(modeFromTyped("", buttons), null);
 });
+
+test("t70 1440: a game switched on screen tells her the previous one is over (she must not refuse)", async () => {
+    const { switchMessage } = await import("../../resources/js/Components/Mida/Event/eventChecklist.js");
+    const m = switchMessage({ label: "Vendam-me isto!", message: "Vamos jogar «Vendam-me isto!»! Apresenta o jogo, explica as regras e começa." });
+    assert.match(m, /mudou o jogo no ecrã para «Vendam-me isto!»: o jogo anterior acabou agora\. Comece já este, sem pedir para acabar o anterior/);
+    assert.match(m, /Vamos jogar «Vendam-me isto!»!/);
+    const page = read("resources/js/Pages/Mida/Evento.jsx");
+    // button, typed and voice all go through startGame → switchMessage
+    assert.match(page, /setTeams\(""\);\s*send\(switchMessage\(game\)\);/);
+    assert.match(page, /onClick=\{\(\) => startGame\(game\)\}/);
+});
