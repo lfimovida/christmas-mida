@@ -157,7 +157,20 @@ test('room talk does not cut her off; her name or a game answer does', () => {
 });
 
 test('the hook asks shouldBargeIn before cutting her off, and defaults to the old behaviour', () => {
-    assert.match(hook, /shouldBargeIn \} = \{\}\) \{/);
+    assert.match(hook, /shouldBargeIn, phrases \} = \{\}\) \{/);
     assert.match(hook, /if \(partial\.length >= 4 && \(shouldBargeInRef\.current\?\.\(partial\) \?\? true\)\) \{\s*cancelSpeech\(\);/);
     assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: playingRef\.current \}\)/);
+});
+
+// André #43 (27/11): the rule on stage, and her name as an Azure phrase hint (t34).
+test('«Diga “Mida, …”» shows only while she listens, not paused, not in a game; the recogniser expects her name', () => {
+    assert.equal(ck.SAY_MIDA_HINT, 'Diga “Mida, …” para falar comigo');
+    assert.equal(ck.showSayMida({ listening: true }), true);
+    assert.equal(ck.showSayMida({ listening: true, paused: true }), false);
+    assert.equal(ck.showSayMida({ listening: true, playing: true }), false);
+    assert.equal(ck.showSayMida({ listening: false }), false);
+    assert.match(page, /showSayMida\(\{ listening: voice\.listening, paused, playing \}\) && \(\s*<p data-testid="event-say-mida"[^>]*>\{SAY_MIDA_HINT\}<\/p>/);
+    assert.ok(ck.STAGE_PHRASES.includes('Mida'));
+    assert.match(page, /phrases: STAGE_PHRASES,/);
+    assert.match(hook, /PhraseListGrammar\.fromRecognizer\(recognizer\);\s*for \(const p of phrasesRef\.current\) list\.addPhrase\(p\);/);
 });

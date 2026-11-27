@@ -333,3 +333,11 @@ export function micFailNote(error) {
     }
     return `O reconhecimento de voz falhou: ${detail}. Tente outra vez; se repetir, use o «Vídeo da Mida».`;
 }
+
+/** André #43 (27/11): the rule, shown under the mic status while she listens. */
+export const SAY_MIDA_HINT = "Diga “Mida, …” para falar comigo";
+export function showSayMida({ listening = false, paused = false, playing = false } = {}) {
+    return Boolean(listening) && !paused && !playing;
+}
+/** Azure phrase list for the stage recogniser (t34): her name, so STT does not write «Mídia». */
+export const STAGE_PHRASES = ["Mida", "Mida,"];
