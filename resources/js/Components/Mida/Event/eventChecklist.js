@@ -320,3 +320,10 @@ export function routeTranscript(raw, { playing = false } = {}) {
 export function mayBargeIn(partial, { playing = false } = {}) {
     return !!playing || wakeWord(partial).addressed;
 }
+
+/** LF-1737: the mic step's failure note, with the voice's own error when there is one. */
+export function micFailNote(error) {
+    const base = "Não ouvi nada. Aproxime o microfone, confirme que está ligado e tente outra vez.";
+    const detail = String(error ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+    return detail ? `O reconhecimento de voz falhou: ${detail}. Tente outra vez; se repetir, use o «Vídeo da Mida».` : base;
+}

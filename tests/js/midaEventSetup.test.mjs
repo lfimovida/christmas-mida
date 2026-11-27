@@ -163,3 +163,17 @@ test('check() can refuse the response (session lost) before anything is read', a
         idleMs: 1000, onText: () => assert.fail('nothing read'), check: () => { throw new Error('session'); },
     }), /session/);
 });
+
+// LF-1737 (27/11): «teste» was not picked up and the setup page said nothing for 15 s: the voice's
+// error was never shown before the stage. The mic step now ends at once with that error.
+test('the mic step says what the voice error was, or the old sentence when there is none', async () => {
+    const { micFailNote } = await loadModule('Components/Mida/Event/eventChecklist.js');
+    assert.match(micFailNote(null), /^Não ouvi nada/);
+    assert.match(micFailNote(''), /^Não ouvi nada/);
+    assert.equal(micFailNote('WebSocket error 1006'), 'O reconhecimento de voz falhou: WebSocket error 1006. Tente outra vez; se repetir, use o «Vídeo da Mida».');
+    assert.ok(micFailNote('x'.repeat(500)).length < 300, 'capped');
+    const { readFileSync } = await import('node:fs');
+    const page = readFileSync(new URL('../../resources/js/Pages/Mida/Evento.jsx', import.meta.url), 'utf8');
+    assert.match(page, /if \(voice\.error && micTestFailRef\.current\) micTestFailRef\.current\(micFailNote\(voice\.error\)\);/);
+    assert.match(page, /fail\(micFailNote\(voiceRef\.current\?\.error\)\);/);
+});
