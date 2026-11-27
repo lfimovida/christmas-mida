@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, RESUME_LINE, STAGE_STORAGE_KEY, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -41,7 +41,7 @@ const splitSpeakable = (buffer) => {
 const ERROR_TEXT = "Ups, perdi a ligação por um instante. Podem repetir?";
 
 
-export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false, games = null, stageUrl = "", savedStage = null, stageBuild = "" }) {
+export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false, games = null }) {
     const { midaVisualAssets = null } = usePage().props;
     const buttons = useMemo(() => gameButtons(games), [games]);
     // André 27/11: a reload picks up the same conversation, game, scores, names, teams and countdown.
@@ -52,7 +52,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         } catch {
             /* sem armazenamento local: fica só a cópia do servidor */
         }
-        return restoredStage({ saved: savedStage, local, buttons, build: stageBuild });
+        return restoredStage({ local, buttons, build: STAGE_BUILD });
     });
 
     const [done, setDone] = useState({ tv: false, net: false, sound: false, mic: false });
@@ -61,11 +61,15 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const [guests, setGuests] = useState(restored.guests);
     // LF-1737 jogos: o último quadro que o árbitro dos jogos mandou mostrar.
     const [scoreboard, setScoreboard] = useState(restored.scoreboard);
+    const scoreboardRef = useRef(restored.scoreboard);
+    scoreboardRef.current = scoreboard;
     // Os comandos do jogo só aparecem (e as teclas só valem) depois de começar um jogo.
     const [playing, setPlaying] = useState(Boolean(restored.playingGame));
     // LF-1737: the game started by button, for the ranking's title before the first point.
     const [playingGame, setPlayingGame] = useState(restored.playingGame);
     const [teams, setTeams] = useState(restored.teams);
+    const teamsRef = useRef(restored.teams);
+    teamsRef.current = teams;
     // t73/t75/t34: the setup screen says a saved dinner will continue, and offers to start fresh.
     const [resumeAt, setResumeAt] = useState(restored.conversationId ? restored.savedAt || Date.now() : null);
     const playingGameRef = useRef(restored.playingGame);
@@ -94,6 +98,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
 
     const avatarRef = useRef(null);
     const conversationRef = useRef(restored.conversationId);
+    // André 27/11: if the saved conversation is gone, the new one starts with the teams + scores as context.
+    const contextRef = useRef("");
     const stageRef = useRef(false);
     stageRef.current = stage;
     // LF-1737 (Natal): «Pausar escuta» — the microphone stays closed until «Retomar escuta».
@@ -303,7 +309,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         return conversationRef.current;
     }, []);
 
-    const send = useCallback(async (raw) => {
+    const send = useCallback(async (raw, retried = false) => {
         const text = String(raw ?? "").trim();
         if (!text) return;
         const turn = ++turnRef.current;
@@ -357,7 +363,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     "X-Requested-With": "XMLHttpRequest",
                     "X-XSRF-TOKEN": xsrf(),
                 },
-                body: JSON.stringify({ message: text, voice: true }),
+                body: JSON.stringify({ message: contextRef.current ? `${contextRef.current}\n\n${text}` : text, voice: true }),
             }, {
                 controller,
                 check: (response) => {
@@ -365,6 +371,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                         setConnection("session");
                         throw new Error("session");
                     }
+                    // A saved conversation that no longer opens (deleted, another account): start a new one.
+                    if (response.status === 403 || response.status === 404) throw new Error("gone");
                     if (!response.ok || !response.body || !/text\/event-stream/.test(response.headers.get("content-type") || "")) {
                         throw new Error(`Mida stream ${response.status}`);
                     }
@@ -376,8 +384,14 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     parsed.events.forEach(handle);
                 },
             });
+            contextRef.current = "";
             setConnection("ok");
         } catch (e) {
+            if (e?.message === "gone" && conversationRef.current && !retried) {
+                conversationRef.current = null;
+                contextRef.current = resumeContext({ teams: teamsRef.current, scoreboard: scoreboardRef.current, game: playingGameRef.current?.label || "" });
+                return sendRef.current?.(text, true);
+            }
             // A turn replaced by a newer one (or by «Sair») is not a lost connection.
             if (e?.message === "superseded") return;
             if (turn === turnRef.current) setAnswer(ERROR_TEXT);
@@ -416,14 +430,12 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         if (!id) return undefined;
         const state = { conversation_id: id, game: playing ? playingGame?.key || null : null, timer_end: timerEnd, guests, teams };
         try {
-            window.localStorage.setItem(STAGE_STORAGE_KEY, JSON.stringify({ ...state, board: scoreboard, build: stageBuild, saved_at: Date.now() }));
+            window.localStorage.setItem(STAGE_STORAGE_KEY, JSON.stringify({ ...state, board: scoreboard, build: STAGE_BUILD, saved_at: Date.now() }));
         } catch {
             /* sem armazenamento local */
         }
-        if (!stageUrl) return undefined;
-        const t = setTimeout(() => window.axios.post(stageUrl, state).catch(() => {}), 400);
-        return () => clearTimeout(t);
-    }, [answer, playing, playingGame, timerEnd, guests, teams, scoreboard, stageUrl, stageBuild]);
+        return undefined;
+    }, [answer, playing, playingGame, timerEnd, guests, teams, scoreboard]);
 
     // «Recomeçar do zero» (t73/t75/t34): forget the saved stage everywhere; the next turn opens a new conversation.
     const resetStage = useCallback(() => {
@@ -433,7 +445,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         } catch {
             /* sem armazenamento local */
         }
-        if (stageUrl) window.axios.post(stageUrl, { reset: true }).catch(() => {});
+        contextRef.current = "";
         conversationRef.current = null;
         setGuests([]);
         setScoreboard(null);
@@ -442,7 +454,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         setTimerEnd(null);
         setTeams("");
         setResumeAt(null);
-    }, [stageUrl]);
+    }, []);
 
     // Prod 27/11: the game ends when she says its closing line (not only on «Parar»).
     useEffect(() => {

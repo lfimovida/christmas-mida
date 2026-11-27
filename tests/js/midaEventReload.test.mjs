@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { RESUME_LINE, restoredStage, teamsLine } from "../../resources/js/Components/Mida/Event/eventChecklist.js";
+import { RESUME_LINE, restoredStage, resumeContext, teamsLine } from "../../resources/js/Components/Mida/Event/eventChecklist.js";
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 const buttons = [{ key: "quiz", label: "Quizz de Natal" }, { key: "vendam-me-isto", label: "Vendam-me isto!", timer: 180 }];
@@ -37,9 +37,10 @@ test("her teams line is recognised; other lines are not", () => {
 
 test("the page wiring: restore first, save on change, resume line without «Mida», teams box", () => {
     const page = read("resources/js/Pages/Mida/Evento.jsx");
-    assert.match(page, /restoredStage\(\{ saved: savedStage, local, buttons, build: stageBuild \}\)/);
+    assert.match(page, /restoredStage\(\{ local, buttons, build: STAGE_BUILD \}\)/);
     assert.match(page, /const conversationRef = useRef\(restored\.conversationId\);/);
-    assert.match(page, /window\.axios\.post\(stageUrl, state\)/);
+    // André 27/11: browser only, no server copy.
+    assert.doesNotMatch(page, /stageUrl|savedStage|mida\/evento\/palco/);
     assert.match(page, /localStorage\.setItem\(STAGE_STORAGE_KEY/);
     assert.match(page, /const line = resuming \? RESUME_LINE : OPENING_LINE;/);
     assert.match(page, /data-testid="event-teams"/);
@@ -55,8 +56,19 @@ test("t73/t75/t34: «Recomeçar do zero» forgets server + browser + conversatio
     const page = read("resources/js/Pages/Mida/Evento.jsx");
     assert.match(page, /window\.confirm\("Recomeçar do zero\?/);
     assert.match(page, /localStorage\.removeItem\(STAGE_STORAGE_KEY\)/);
-    assert.match(page, /window\.axios\.post\(stageUrl, \{ reset: true \}\)/);
     assert.match(page, /conversationRef\.current = null;\s*setGuests\(\[\]\);\s*setScoreboard\(null\);\s*setPlaying\(false\);/);
     assert.match(page, /data-testid="event-reset" onClick=\{resetStage\}/);
     assert.match(page, /data-testid="event-resume"/);
+});
+
+test("a saved conversation that no longer opens: a new one starts with the teams + scores as context, once", () => {
+    const ctx = resumeContext({ teams: "Equipa 1: Ana. Equipa 2: Rui.", scoreboard: { scores: [{ name: "Equipa 2", points: 3 }] }, game: "Vendam-me isto!" });
+    assert.match(ctx, /«Vendam-me isto!»/);
+    assert.match(ctx, /Equipa 1: Ana\. Equipa 2: Rui\./);
+    assert.match(ctx, /Equipa 2 3/);
+    assert.equal(resumeContext({}), "");
+    const page = read("resources/js/Pages/Mida/Evento.jsx");
+    assert.match(page, /response\.status === 403 \|\| response\.status === 404\) throw new Error\("gone"\)/);
+    assert.match(page, /e\?\.message === "gone" && conversationRef\.current && !retried/);
+    assert.match(page, /return sendRef\.current\?\.\(text, true\);/);
 });

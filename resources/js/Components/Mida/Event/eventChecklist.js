@@ -422,6 +422,24 @@ export function formatCountdown(ms) {
  * unreachable). Returns the initial state the page starts from.
  */
 export const STAGE_STORAGE_KEY = "lf-mida-event-stage";
+/** This build's id: the URL of this hashed chunk changes on every build (a new deploy starts clean). */
+export const STAGE_BUILD = (() => {
+    try {
+        return String(import.meta.url || "");
+    } catch {
+        return "";
+    }
+})();
+
+/** André 27/11: what a NEW conversation is told when the saved one no longer opens. */
+export function resumeContext({ teams = "", scoreboard = null, game = "" } = {}) {
+    const parts = [];
+    if (game) parts.push(`Estamos a meio do jogo «${game}».`);
+    if (teams) parts.push(`As equipas, como as anunciou: ${teams}`);
+    const rows = Array.isArray(scoreboard?.scores) ? scoreboard.scores : [];
+    if (rows.length) parts.push(`Pontuação até agora: ${rows.map((r) => `${r.name} ${r.points}`).join(", ")}.`);
+    return parts.length ? `[A página recarregou; continue de onde ficou. ${parts.join(" ")}]` : "";
+}
 export function restoredStage({ saved = null, local = null, buttons = [], now = Date.now(), build = "" } = {}) {
     // t34: the browser's copy from another build (a test before the update) never carries over.
     const localOk = local && local.conversation_id && (!build || local.build === build);

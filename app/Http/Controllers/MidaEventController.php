@@ -34,10 +34,6 @@ class MidaEventController extends Controller
             // LF-1737 — um botão por jogo da lista (MidaEventGames).
             'games' => \App\Support\MidaEventGames::buttons(),
             'healthUrl' => route('mida.event.health'),
-            // André 27/11: a reload picks the stage up where it was (MidaEventStage).
-            'stageUrl' => route('mida.event.stage'),
-            'savedStage' => \App\Support\MidaEventStage::restore($user),
-            'stageBuild' => \App\Support\MidaEventStage::build(),
             // O palco tem a sua Mida; o widget flutuante não monta por cima.
             'suppressMidaMount' => true,
             // Sem aviso de cookies por cima do palco; a página não carrega rastreio.
@@ -47,12 +43,6 @@ class MidaEventController extends Controller
             'eventVoice' => MidaAccess::voiceForUser($user, request()) && (bool) config('services.mida.speech.key'),
             'eventAvatar' => MidaAccess::avatarForUser($user, request()),
         ]);
-    }
-
-    /** André 27/11: the stage's state, saved as it changes, for a reload. */
-    public function saveStage(\Illuminate\Http\Request $request): JsonResponse
-    {
-        return response()->json(['stage' => \App\Support\MidaEventStage::save($request->user(), $request->all())]);
     }
 
     /** O passo «internet» da lista: um GET pequeno ao nosso servidor. */
