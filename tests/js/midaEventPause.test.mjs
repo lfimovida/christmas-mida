@@ -66,7 +66,7 @@ test('the room sees the pause', () => {
 // (The page itself needs the Azure hook and Inertia; these pin the wiring in its source.)
 test('Evento.jsx: every path that reopens the microphone or sends a phrase honours the pause', () => {
     assert.match(page, /continuous:\s*handsFree\(\{\s*stage,\s*paused\s*\}\)/, 'hook hands-free follows the pause');
-    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*if \(echo\(text, gameOpen\(\) \? 3 : 1\)\) return;\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*const mode = modeFromSpeech\(text, buttonsRef\.current\);[\s\S]{0,260}?return;\s*\}\s*const routed = routeTranscript\(text, \{ playing: gameOpen\(\) \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
+    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*if \(echo\(text, gameOpen\(\) \? 3 : 1\)\) return;\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*const mode = modeFromSpeech\(text, buttonsRef\.current\);\s*if \(switchModeRef\.current\?\.\(mode\)\) return;\s*const routed = routeTranscript\(text, \{ playing: gameOpen\(\) \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
     assert.match(page, /if \(stageRef\.current && !pausedRef\.current && !voiceRef\.current\?\.listening\) voiceRef\.current\?\.startListening/, 'end of her speech does not reopen');
     assert.match(page, /shouldReopenMic\(\{[^}]*paused: pausedRef\.current/, 'watchdog gets the pause');
     assert.match(page, /if \(paused\) voiceRef\.current\?\.stopListening\?\.\(\);\s*else if \(!voice\.listening && !voice\.speaking\) voiceRef\.current\?\.startListening/, 'hands-free effect: pause closes, resume reopens');

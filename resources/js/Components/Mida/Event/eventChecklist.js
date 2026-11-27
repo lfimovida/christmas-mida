@@ -532,3 +532,10 @@ export function teamLines(text) {
     }
     return lines.length ? lines.slice(0, 6) : [t];
 }
+
+/** t70: typed in the stage box, the same switch as by voice («ativa o Quizz» works without «Mida,»). */
+export function modeFromTyped(raw, buttons = []) {
+    const text = String(raw ?? "").trim();
+    if (!text) return null;
+    return modeFromSpeech(wakeWord(text).addressed ? text : `Mida, ${text}`, buttons);
+}

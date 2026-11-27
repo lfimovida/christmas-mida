@@ -33,7 +33,10 @@ test("the stage hint lists the modes", () => {
 
 test("the page: voice and button start a mode the same way, before routing; hint on stage", () => {
     const page = read("resources/js/Pages/Mida/Evento.jsx");
-    assert.match(page, /const mode = modeFromSpeech\(text, buttonsRef\.current\);\s*\/\/[^\n]*\n\s*if \(mode && !\(playingRef\.current && playingGameRef\.current\?\.key === mode\.key\)\) \{\s*startGameRef\.current\?\.\(mode\);\s*return;\s*\}\s*const routed = routeTranscript/);
+    assert.match(page, /const mode = modeFromSpeech\(text, buttonsRef\.current\);\s*if \(switchModeRef\.current\?\.\(mode\)\) return;\s*const routed = routeTranscript/);
+    assert.match(page, /if \(!mode \|\| \(playingRef\.current && playingGameRef\.current\?\.key === mode\.key\)\) return false;\s*startGame\(mode\);/);
+    // t70: typed text goes through the same switch
+    assert.match(page, /if \(!switchMode\(modeFromTyped\(typed, buttons\)\)\) send\(typed\);/);
     assert.match(page, /onClick=\{\(\) => startGame\(game\)\}/);
     assert.match(page, /data-testid="event-mode-hint"/);
 });
@@ -70,4 +73,13 @@ test("t70 Chrome 1920: Azure's «Kiss de Natal» still switches to the quiz; the
     assert.deepEqual(teamLines("Equipa 1: Ana e Rui. Equipa 2: Eva. Equipa 1 vende o perfume!"), ["Equipa 1: Ana e Rui", "Equipa 2: Eva"]);
     assert.deepEqual(teamLines("A Equipa um tem a Ana e o Rui, a Equipa dois tem a Eva"), ["Equipa um tem a Ana e o Rui", "Equipa dois tem a Eva"]);
     assert.deepEqual(teamLines("Equipa 1: Ana, Rita, e, Equipa 2: Eva"), ["Equipa 1: Ana, Rita", "Equipa 2: Eva"]);
+});
+
+test("t70: typed «ativa o Quizz» (with or without «Mida,») switches like the voice", async () => {
+    const { modeFromTyped } = await import("../../resources/js/Components/Mida/Event/eventChecklist.js");
+    assert.equal(modeFromTyped("ativa o Quizz", buttons)?.key, "quiz");
+    assert.equal(modeFromTyped("Mida, ativa o Quizz de Natal", buttons)?.key, "quiz");
+    assert.equal(modeFromTyped("vamos jogar vendam-me isto", buttons)?.key, "vendam-me-isto");
+    assert.equal(modeFromTyped("quem ganhou o quiz no ano passado na festa?", buttons), null);
+    assert.equal(modeFromTyped("", buttons), null);
 });

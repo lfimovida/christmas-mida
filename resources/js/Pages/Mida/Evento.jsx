@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, teamLines, modeFromSpeech, modeHint, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, teamLines, modeFromSpeech, modeFromTyped, modeHint, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -47,6 +47,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const buttonsRef = useRef(buttons);
     buttonsRef.current = buttons;
     const startGameRef = useRef(null);
+    const switchModeRef = useRef(null);
     // André 27/11: a reload picks up the same conversation, game, scores, names, teams and countdown.
     const [restored] = useState(() => {
         let local = null;
@@ -152,11 +153,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             // She answers only when someone says «Mida» (games: the players answer without it).
             // André 27/11: «Mida, ativa o Quizz de Natal» switches the mode, like its button.
             const mode = modeFromSpeech(text, buttonsRef.current);
-            // t75 LOW: the game already playing never restarts by voice (its teams/intro stay).
-            if (mode && !(playingRef.current && playingGameRef.current?.key === mode.key)) {
-                startGameRef.current?.(mode);
-                return;
-            }
+            if (switchModeRef.current?.(mode)) return;
             const routed = routeTranscript(text, { playing: gameOpen() });
             if (routed.action === "send") {
                 sendRef.current?.(routed.text);
@@ -437,6 +434,13 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         send(game.message);
     }, [send]);
     startGameRef.current = startGame;
+    // Voice or typed: a mode switch starts that game, unless it is already playing (t75 LOW: its teams/intro stay).
+    const switchMode = useCallback((mode) => {
+        if (!mode || (playingRef.current && playingGameRef.current?.key === mode.key)) return false;
+        startGame(mode);
+        return true;
+    }, [startGame]);
+    switchModeRef.current = switchMode;
 
     // André 27/11: her line with the teams stays on screen during the game (and survives a reload).
     useEffect(() => {
@@ -840,7 +844,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                         className="mt-6 flex gap-2"
                         onSubmit={(e) => {
                             e.preventDefault();
-                            send(typed);
+                            // t70: typed «ativa o Quizz» switches the stage the same way as by voice.
+                            if (!switchMode(modeFromTyped(typed, buttons))) send(typed);
                             setTyped("");
                         }}
                     >
