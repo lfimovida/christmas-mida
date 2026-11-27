@@ -66,7 +66,7 @@ test('the room sees the pause', () => {
 // (The page itself needs the Azure hook and Inertia; these pin the wiring in its source.)
 test('Evento.jsx: every path that reopens the microphone or sends a phrase honours the pause', () => {
     assert.match(page, /continuous:\s*handsFree\(\{\s*stage,\s*paused\s*\}\)/, 'hook hands-free follows the pause');
-    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*const routed = routeTranscript\(text, \{ playing: playingRef\.current \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
+    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*if \(echo\(text\)\) return;\s*\/\/[^\n]*\n\s*const routed = routeTranscript\(text, \{ playing: playingRef\.current \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
     assert.match(page, /if \(stageRef\.current && !pausedRef\.current && !voiceRef\.current\?\.listening\) voiceRef\.current\?\.startListening/, 'end of her speech does not reopen');
     assert.match(page, /shouldReopenMic\(\{[^}]*paused: pausedRef\.current/, 'watchdog gets the pause');
     assert.match(page, /if \(paused\) voiceRef\.current\?\.stopListening\?\.\(\);\s*else if \(!voice\.listening && !voice\.speaking\) voiceRef\.current\?\.startListening/, 'hands-free effect: pause closes, resume reopens');
@@ -84,8 +84,9 @@ test('Evento.jsx: a visible button and the «m» key, reset by «Começar» and 
     assert.match(page, /onClick=\{togglePause\}\s*className=\{`mt-4 flex w-fit items-center/);
     assert.match(page, /paused \? "Retomar escuta" : "Pausar escuta"/);
     assert.match(page, /if \(!isPauseKey\(event\)\) return;/);
-    // André (Natal): «Começar» opens the stage PAUSED; «Sair» clears it.
-    assert.match(page, /setPaused\(true\);\s*setPlaying\(false\);\s*setStage\(true\);/, 'start opens paused');
+    // André (Natal, 27/11 13Z): «Começar» opens the stage LISTENING (no click); «Sair» clears it.
+    assert.match(page, /setPaused\(false\);\s*setPlaying\(false\);\s*setStage\(true\);/, 'start opens listening');
+    assert.doesNotMatch(page, /setPaused\(true\);\s*setPlaying\(false\);\s*setStage\(true\);/, 'never opens paused again');
     assert.match(page, /setPaused\(false\);\s*setPlaying\(false\);\s*setStage\(false\);/, 'stop clears the pause');
     // t75 LOW-2: dark text on the orange paused button (projector contrast).
     assert.match(page, /paused \? "bg-status-caution text-fg-primary"/);

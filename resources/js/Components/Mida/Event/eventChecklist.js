@@ -128,7 +128,7 @@ export const GAMES = [
 
 /** A primeira frase do palco, dita ao começar. */
 export const OPENING_LINE =
-    "Olá a todos! Eu sou a Mida. Hoje quero conhecer quem me criou. Passem o microfone e digam: «Eu sou… e trabalho em…».";
+    "Olá a todos! Eu sou a Mida. Hoje quero conhecer quem me criou. Passem o microfone e digam: «Mida, eu sou… e trabalho em…».";
 
 /** Lê um corpo SSE já completo em blocos {event, data} (o mesmo contrato do widget). */
 export function parseSseBlocks(raw) {
@@ -341,3 +341,22 @@ export function showSayMida({ listening = false, paused = false, playing = false
 }
 /** Azure phrase list for the stage recogniser (t34): her name, so STT does not write «Mídia». */
 export const STAGE_PHRASES = ["Mida", "Mida,"];
+
+/**
+ * LF-1737 (27/11 13Z): she now says «Mida, eu sou…» out loud through the room speaker, and the
+ * stage listens while she talks. Her own words, picked up again by the microphone, must neither
+ * wake her nor cut her off. A phrase is her echo when, while she speaks or up to ECHO_WINDOW_MS
+ * after, at least 80% of its words (3+ letters) are words of what she is saying. A guest's
+ * introduction carries their own name and area, so it stays below that.
+ */
+export const ECHO_WINDOW_MS = 2500;
+
+const echoWords = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+
+export function isOwnEcho(heard, spoken, { speaking = false, sinceEndMs = Infinity } = {}) {
+    if (!speaking && !(sinceEndMs <= ECHO_WINDOW_MS)) return false;
+    const words = echoWords(heard);
+    if (words.length === 0) return false;
+    const mine = new Set(echoWords(spoken));
+    return words.filter((w) => mine.has(w)).length / words.length >= 0.8;
+}

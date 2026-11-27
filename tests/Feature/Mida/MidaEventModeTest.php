@@ -204,7 +204,7 @@ class MidaEventModeTest extends TestCase
 
         $prompt = $this->prompt($event);
         $this->assertStringContainsString(MidaEventMode::PROMPT_MARKER, $prompt);
-        $this->assertStringContainsString('Eu sou', $prompt);
+        $this->assertStringContainsString('«Mida, eu sou… e trabalho em…»', $prompt);
         $this->assertStringNotContainsString('MEMÓRIA DE LONGO PRAZO', $prompt);
         $this->assertStringNotContainsString('list_processes', $prompt);
         $this->assertStringNotContainsString('search_product_docs', $prompt);
