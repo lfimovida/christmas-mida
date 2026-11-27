@@ -66,15 +66,16 @@ test('the room sees the pause', () => {
 // (The page itself needs the Azure hook and Inertia; these pin the wiring in its source.)
 test('Evento.jsx: every path that reopens the microphone or sends a phrase honours the pause', () => {
     assert.match(page, /continuous:\s*handsFree\(\{\s*stage,\s*paused\s*\}\)/, 'hook hands-free follows the pause');
-    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*if \(echo\(text, gameOpen\(\) \? 3 : 1\)\) return;\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*const mode = modeFromSpeech\(text, buttonsRef\.current\);\s*if \(switchModeRef\.current\?\.\(mode\)\) return;\s*const routed = routeTranscript\(text, \{ playing: gameOpen\(\) \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
+    assert.match(page, /if \(!stageRef\.current \|\| pausedRef\.current\) return;\s*\/\/[^\n]*\n\s*if \(hearingSelf\([^\n]*\n\s*\/\/[^\n]*\n\s*if \(echo\(text, gameOpen\(\) \? 3 : 1\)\) return;\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*const mode = modeFromSpeech\(text, buttonsRef\.current\);\s*if \(switchModeRef\.current\?\.\(mode\)\) return;\s*const routed = routeTranscript\(text, \{ playing: gameOpen\(\) \}\);/, 'a phrase heard while paused is dropped, else routed by the wake word');
     assert.match(page, /if \(stageRef\.current && !pausedRef\.current && !voiceRef\.current\?\.listening\) voiceRef\.current\?\.startListening/, 'end of her speech does not reopen');
     assert.match(page, /shouldReopenMic\(\{[^}]*paused: pausedRef\.current/, 'watchdog gets the pause');
     assert.match(page, /if \(paused\) voiceRef\.current\?\.stopListening\?\.\(\);\s*else if \(!voice\.listening && !voice\.speaking\) voiceRef\.current\?\.startListening/, 'hands-free effect: pause closes, resume reopens');
     assert.match(page, /\}, \[stage, eventVoice, paused\]\);/, 'the hands-free effect re-runs on the pause');
     assert.match(page, /eventVoice && !paused && !voice\.listening && !voice\.speaking && \(/, '«Ligar» is hidden while paused');
     // Every startListening call on the stage is one of the guarded ones above (+ the mic test of the setup list).
+    assert.match(page, /const stopTalking = \(\) => \{[\s\S]{0,250}if \(stageRef\.current && !pausedRef\.current && !voiceRef\.current\?\.listening\) voiceRef\.current\?\.startListening/, '«Parar de falar» reopens only when not paused');
     const starts = page.match(/startListening\?\.\(\)/g) || [];
-    assert.equal(starts.length, 5, `startListening calls: ${starts.length}`);
+    assert.equal(starts.length, 6, `startListening calls: ${starts.length}`);
 });
 
 test('Evento.jsx: a visible button and the «m» key, reset by «Começar» and «Sair»', () => {
@@ -95,38 +96,73 @@ test('Evento.jsx: a visible button and the «m» key, reset by «Começar» and 
 
 // ---------------------------------------------------------------- wake word --
 
-test('she answers when «Mida» is in the first 4 words; only a LEADING name is taken out', () => {
-    assert.deepEqual(ck.wakeWord('Mida, qual é a pontuação?'), { addressed: true, text: 'qual é a pontuação?' });
-    assert.deepEqual(ck.wakeWord('mi da, conta uma piada'), { addressed: true, text: 'conta uma piada' });
-    // t70/t34: mid-sentence the phrase goes as heard (cutting the name out mangled it).
-    assert.deepEqual(ck.wakeWord('Olá Mida como estás?'), { addressed: true, text: 'Olá Mida como estás?' });
-    assert.deepEqual(ck.wakeWord('Ó Mida!'), { addressed: true, text: 'Ó Mida!' });
-    assert.deepEqual(ck.wakeWord('olha Mida a casa está gira'), { addressed: true, text: 'olha Mida a casa está gira' });
-    assert.deepEqual(ck.wakeWord('então e tu Mida o que achas'), { addressed: true, text: 'então e tu Mida o que achas' });
-    assert.equal(ck.wakeWord('Mida.').addressed, true);
-    assert.equal(ck.wakeWord('Mida.').text, 'Mida.', 'only the name: the phrase goes as heard');
+// André 27/11 15:3xZ: «mida, olá mida and variations»; greetings go out with the name; window 3.
+test('she answers when «Mida» is in the first 3 words; a LEADING name (with its greeting) is taken out', () => {
+    assert.deepEqual(ck.wakeWord('Mida, qual é a pontuação?'), { addressed: true, text: 'qual é a pontuação?', nameOnly: false });
+    assert.deepEqual(ck.wakeWord('mi da, conta uma piada'), { addressed: true, text: 'conta uma piada', nameOnly: false });
+    assert.deepEqual(ck.wakeWord('Olá Mida como estás?'), { addressed: true, text: 'como estás?', nameOnly: false });
+    assert.deepEqual(ck.wakeWord('Boa noite Mida, conta uma piada'), { addressed: true, text: 'conta uma piada', nameOnly: false });
+    // t70/t34: mid-sentence (after a word that is not a greeting) the phrase goes as heard.
+    assert.deepEqual(ck.wakeWord('olha Mida a casa está gira'), { addressed: true, text: 'olha Mida a casa está gira', nameOnly: false });
+    assert.equal(ck.wakeWord('Mida.').nameOnly, true, 'only the name');
+    assert.equal(ck.wakeWord('Ó Mida!').nameOnly, true);
+    assert.equal(ck.wakeWord('Olá Mida').nameOnly, true);
 });
 
-test('every spelling in WAKE_WORDS wakes her, accents and case aside', () => {
-    assert.deepEqual(ck.WAKE_WORDS, ['mida', 'mída', 'nida', 'midas', 'mi da']);
-    for (const w of ['Mida', 'MIDA', 'Mída', 'mída', 'Nida', 'Midas', 'mi da', 'Mi da']) {
+test('every spelling and greeting wakes her, accents, case and punctuation aside; «vida» does not', () => {
+    assert.deepEqual(ck.WAKE_WORDS, ['mida', 'mída', 'nida', 'midas', 'mi da', 'mina', 'minda', 'meda', 'media', 'média', 'midia', 'mídia']);
+    for (const w of ['Mida', 'MIDA', 'Mída', 'mída', 'Nida', 'Midas', 'mi da', 'Mi da', 'Mina', 'Minda', 'Meda', 'Media', 'Média', 'Mídia', 'Midia']) {
         const r = ck.wakeWord(`${w}, que horas são?`);
         assert.equal(r.addressed, true, w);
         assert.equal(r.text, 'que horas são?', w);
+    }
+    for (const g of ['Olá', 'Ola', 'Ó', 'Oh', 'Oi', 'Ei', 'Hey', 'Hei']) {
+        for (const p of [`${g} Mida, que horas são?`, `${g}, Mida! que horas são?`, `${g.toLowerCase()} mida que horas são`]) {
+            const r = ck.wakeWord(p);
+            assert.equal(r.addressed, true, p);
+            assert.match(r.text, /^que horas são\??$/, p);
+        }
+    }
+    for (const p of ['Vida, que horas são?', 'Olá vida', 'a vida é bela', 'ó vida minha']) {
+        assert.equal(ck.wakeWord(p).addressed, false, `«vida» is not her name: ${p}`);
     }
 });
 
 test('room talk without her name, or with it too late, is ignored', () => {
     assert.equal(ck.wakeWord('passa-me o vinho se faz favor').addressed, false);
-    assert.equal(ck.wakeWord('ontem falei com o Francisco sobre a Mida').addressed, false, 'name past word 4');
+    assert.equal(ck.wakeWord('ontem falei com o Francisco sobre a Mida').addressed, false, 'name past word 3');
     assert.equal(ck.wakeWord('a medida certa').addressed, false, '«medida» is not «Mida»');
     assert.equal(ck.wakeWord('amida').addressed, false);
     assert.equal(ck.wakeWord('mi').addressed, false, '«mi» alone is not «mi da»');
     assert.equal(ck.wakeWord('a mira está torta').addressed, false, 't75/t34: «mira» is not her name');
     assert.equal(ck.wakeWord('').addressed, false);
-    assert.equal(ck.WAKE_WORD_WINDOW, 4);
-    assert.equal(ck.wakeWord('um dois três Mida quatro').addressed, true, 'word 4 counts');
-    assert.equal(ck.wakeWord('um dois três quatro Mida').addressed, false, 'word 5 does not');
+    assert.equal(ck.WAKE_WORD_WINDOW, 3);
+    assert.equal(ck.wakeWord('um dois Mida quatro').addressed, true, 'word 3 counts');
+    assert.equal(ck.wakeWord('um dois três Mida').addressed, false, 'word 4 does not');
+});
+
+test('only her name → a short fixed line, never a model turn', () => {
+    assert.equal(ck.NAME_ONLY_LINE, 'Sim? Diga.');
+    assert.deepEqual(ck.routeTranscript('Olá Mida!'), { action: 'prompt', text: 'Sim? Diga.' });
+    assert.deepEqual(ck.routeTranscript('Mida'), { action: 'prompt', text: 'Sim? Diga.' });
+    assert.equal(ck.routeTranscript('Mida', { playing: true }).action, 'send', 'in a game the phrase goes as heard');
+});
+
+test('self-hearing: nothing counts while she speaks and for 400 ms after', () => {
+    assert.equal(ck.SELF_HEARING_TAIL_MS, 400);
+    assert.equal(ck.hearingSelf({ speaking: true }), true);
+    assert.equal(ck.hearingSelf({ speaking: false, sinceEndMs: 100 }), true);
+    assert.equal(ck.hearingSelf({ speaking: false, sinceEndMs: 399 }), true);
+    assert.equal(ck.hearingSelf({ speaking: false, sinceEndMs: 400 }), false);
+    assert.equal(ck.hearingSelf({}), false);
+    assert.match(page, /if \(hearingSelf\(\{ speaking: Boolean\(voiceRef\.current\?\.speaking\), sinceEndMs: Date\.now\(\) - speechEndAtRef\.current \}\)\) return;/);
+    assert.match(page, /routed\.action === "prompt"\) \{\s*setAnswer\(routed\.text\);\s*voiceRef\.current\?\.speak\?\.\(routed\.text\);/);
+});
+
+test('no voice barge-in on stage: the «Parar de falar» button interrupts her', () => {
+    assert.match(page, /shouldBargeIn: \(\) => false,/);
+    assert.match(page, /\{eventVoice && voice\.speaking && \(\s*<button[^>]*data-testid="event-stop-talking"[^>]*onClick=\{stopTalking\}/);
+    assert.match(page, /const stopTalking = \(\) => \{\s*voiceRef\.current\?\.cancelSpeech\?\.\(\);/);
 });
 
 test('routeTranscript: wake word on stage, everything passes while a game is playing', () => {
@@ -163,7 +199,6 @@ test('room talk does not cut her off; her name or a game answer does', () => {
 test('the hook asks shouldBargeIn before cutting her off, and defaults to the old behaviour', () => {
     assert.match(hook, /shouldBargeIn, phrases(, nativeOnly = false)? \} = \{\}\) \{/);
     assert.match(hook, /if \(partial\.length >= 4 && \(shouldBargeInRef\.current\?\.\(partial\) \?\? true\)\) \{\s*cancelSpeech\(\);/);
-    assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: gameOpen\(\) \}\)/);
 });
 
 // André #43 (27/11): the rule on stage, and her name as an Azure phrase hint (t34).

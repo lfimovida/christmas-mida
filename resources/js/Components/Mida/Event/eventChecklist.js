@@ -293,9 +293,18 @@ export async function readEventStream(fetchImpl, url, init, { controller = new A
  * («Mida, qual é a pontuação?» → «qual é a pontuação?»). Everything else is ignored, and never shown.
  * («mira» is not a spelling: «a mira está torta» woke her.) Games and the setup mic test do not need the name.
  */
-export const WAKE_WORDS = ["mida", "mída", "nida", "midas", "mi da"];
+export const WAKE_WORDS = ["mida", "mída", "nida", "midas", "mi da", "mina", "minda", "meda", "media", "média", "midia", "mídia"];
 
-export const WAKE_WORD_WINDOW = 4;
+/**
+ * André 27/11 15:3xZ: «mida, olá mida and variations». A greeting before her name goes out with it
+ * («Olá Mida, …», «Ó Mida», «Ei Mida», «Hey Mida»). «vida» is NOT a spelling («a vida é bela»).
+ */
+export const WAKE_GREETINGS = ["ola", "o", "oh", "oi", "ei", "eh", "hey", "hei", "boa", "bom", "noite", "dia", "tarde"];
+
+export const WAKE_WORD_WINDOW = 3;
+
+/** What she says when only her name was heard (André 27/11): short, so the guest just goes on. */
+export const NAME_ONLY_LINE = "Sim? Diga.";
 
 const fold = (w) => String(w).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -308,14 +317,16 @@ export function wakeWord(raw) {
     for (let i = 0; i < Math.min(words.length, WAKE_WORD_WINDOW); i++) {
         for (const form of forms) {
             if (form.every((part, k) => folded[i + k] === part)) {
-                // t70/t34: cutting the name out mid-sentence mangles it («olha a está gira»): only a leading name goes.
-                if (i > 0) return { addressed: true, text };
-                const rest = words.slice(form.length).join(" ").replace(/^[\s,;:.!?¿¡-]+/, "").trim();
-                return { addressed: true, text: rest !== "" && /[\p{L}\p{N}]/u.test(rest) ? rest : text };
+                // t70/t34: cutting the name out mid-sentence mangles it («olha a está gira»): only a name that
+                // opens the phrase goes, with the greetings before it («Olá Mida, …»).
+                if (!folded.slice(0, i).every((w) => WAKE_GREETINGS.includes(w))) return { addressed: true, text, nameOnly: false };
+                const rest = words.slice(i + form.length).join(" ").replace(/^[\s,;:.!?¿¡-]+/, "").trim();
+                const said = rest !== "" && /[\p{L}\p{N}]/u.test(rest);
+                return { addressed: true, text: said ? rest : text, nameOnly: !said };
             }
         }
     }
-    return { addressed: false, text };
+    return { addressed: false, text, nameOnly: false };
 }
 
 /** What happens to a heard phrase on stage: "send" (with text) or "ignore". */
@@ -324,7 +335,18 @@ export function routeTranscript(raw, { playing = false } = {}) {
     if (text === "") return { action: "ignore", text };
     if (playing) return { action: "send", text };
     const w = wakeWord(text);
+    if (w.nameOnly) return { action: "prompt", text: NAME_ONLY_LINE };
     return w.addressed ? { action: "send", text: w.text } : { action: "ignore", text };
+}
+
+/**
+ * André 27/11 15:3xZ («on speakers she hears herself and loops»): while she speaks, and for
+ * SELF_HEARING_TAIL_MS after, nothing the microphone hears is a guest. Interrupting her is the
+ * «Parar de falar» button, never the voice.
+ */
+export const SELF_HEARING_TAIL_MS = 400;
+export function hearingSelf({ speaking = false, sinceEndMs = Infinity } = {}) {
+    return Boolean(speaking) || sinceEndMs < SELF_HEARING_TAIL_MS;
 }
 
 /** LF-1737: on stage, room talk must not cut her off mid-answer: only a game answer or her name does. */
@@ -351,7 +373,7 @@ export function showSayMida({ listening = false, paused = false, playing = false
     return Boolean(listening) && !paused && !playing;
 }
 /** Azure phrase list for the stage recogniser (t34): her name, so STT does not write «Mídia». */
-export const STAGE_PHRASES = ["Mida", "Mida,", "Quizz de Natal", "quiz", "Vendam-me isto", "Adivinha quem", "Momento dos presentes", "História de Natal"];
+export const STAGE_PHRASES = ["Mida", "Mida,", "Olá Mida", "Ó Mida", "Quizz de Natal", "quiz", "Vendam-me isto", "Adivinha quem", "Momento dos presentes", "História de Natal"];
 
 /**
  * LF-1737 (27/11 13Z): she now says «Mida, eu sou…» out loud through the room speaker, and the

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Head, usePage } from "@inertiajs/react";
-import { FaCompress, FaMicrophone, FaMicrophoneSlash, FaPause, FaPlay, FaStopwatch, FaUser, FaUsers } from "react-icons/fa";
+import { FaCompress, FaMicrophone, FaMicrophoneSlash, FaPause, FaPlay, FaStop, FaStopwatch, FaUser, FaUsers } from "react-icons/fa";
 import { apiUrl } from "@/Utils/apiUrl";
 import { Button } from "@/Components/ui/button";
 import MidaAvatar from "@/Components/Mida/Avatar/MidaAvatar";
@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, switchMessage, teamLines, modeFromSpeech, modeFromTyped, modeHint, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, switchMessage, teamLines, modeFromSpeech, modeFromTyped, modeHint, RESUME_LINE, STAGE_BUILD, STAGE_STORAGE_KEY, resumeContext, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, hearingSelf, STAGE_PHRASES, isSessionLost, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -138,7 +138,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         continuous: handsFree({ stage, paused }),
         // t75 MEDIUM: table chatter must not cut her off mid-answer (the phrase would then be ignored
         // and she would just go quiet): only her name, or a game answer, interrupts her.
-        shouldBargeIn: (partial) => mayBargeIn(partial, { playing: gameOpen() }) && !echo(partial),
+        // André 27/11 15:3xZ: no voice barge-in (on speakers she heard herself and looped): the button does it.
+        shouldBargeIn: () => false,
         // LF-1737 (t34): bias Azure towards her name, so «Mida» is not heard as «Mídia» / «média».
         phrases: STAGE_PHRASES,
         // André 27/11 (prod): «sometimes a non-Portuguese voice»: a multilingual voice (Ava HD) slips out of
@@ -151,6 +152,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             }
             // A phrase already in flight when the pause was pressed is dropped, never answered.
             if (!stageRef.current || pausedRef.current) return;
+            // André 27/11: while she speaks (+400 ms) the microphone hears only her.
+            if (hearingSelf({ speaking: Boolean(voiceRef.current?.speaking), sinceEndMs: Date.now() - speechEndAtRef.current })) return;
             // Her own voice through the room speaker is not a guest.
             if (echo(text, gameOpen() ? 3 : 1)) return;
             // She answers only when someone says «Mida» (games: the players answer without it).
@@ -160,6 +163,11 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
             const routed = routeTranscript(text, { playing: gameOpen() });
             if (routed.action === "send") {
                 sendRef.current?.(routed.text);
+                return;
+            }
+            if (routed.action === "prompt") {
+                setAnswer(routed.text);
+                voiceRef.current?.speak?.(routed.text);
                 return;
             }
             if (routed.text === "") return;
@@ -529,6 +537,14 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         if (eventVoice) voiceRef.current?.speak?.(line);
     }, [eventVoice]);
 
+    // André 27/11: interrupting her is this button (no voice barge-in); the mic reopens for the guest.
+    const stopTalking = () => {
+        voiceRef.current?.cancelSpeech?.();
+        avatarRef.current?.applyViseme?.(0);
+        speechEndAtRef.current = Date.now();
+        if (stageRef.current && !pausedRef.current && !voiceRef.current?.listening) voiceRef.current?.startListening?.();
+    };
+
     const stop = useCallback(() => {
         turnRef.current += 1;
         streamRef.current?.abort(new Error("superseded"));
@@ -712,6 +728,17 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                     {/* André #43: the room sees the rule while she listens (not paused, not in a game started by button). */}
                     {showSayMida({ listening: voice.listening, paused, playing }) && (
                         <p data-testid="event-say-mida" className="mt-1 text-sm text-fg-on-band-secondary">{SAY_MIDA_HINT}</p>
+                    )}
+                    {eventVoice && voice.speaking && (
+                        <button
+                            type="button"
+                            data-testid="event-stop-talking"
+                            onClick={stopTalking}
+                            className="mt-3 flex w-fit items-center gap-2 rounded-full bg-surface-on-band px-5 py-2.5 text-base font-semibold"
+                        >
+                            <FaStop className="h-4 w-4" />
+                            Parar de falar
+                        </button>
                     )}
                     {eventVoice && (
                         <button
