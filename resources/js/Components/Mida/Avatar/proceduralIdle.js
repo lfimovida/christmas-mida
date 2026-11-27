@@ -101,3 +101,28 @@ export function applyIdleOffset(entry, offset) {
     q.copy(entry.base).multiply(offset);
     entry.written.copy(q);
 }
+
+/**
+ * Plays `next` for a state change (LF-1737, Christmas dinner 27/11). V03 has ONE clip («Idle», a pose)
+ * for every state: fading that action out and back in from weight 0 let the bind A-pose show through
+ * for the length of the fade (arms out, the tablet floating at the chest). So the action already
+ * playing is kept as it is, other running actions fade out, and a pose-only model starts at full
+ * weight instead of fading in from the bind pose. Returns the action now playing.
+ */
+export function switchClip(actions, next, current, { procedural = false, once = false, LoopOnce, LoopRepeat, fade = 0.4 } = {}) {
+    if (!next) return current;
+    if (next === current && next.isRunning()) return current;
+    Object.values(actions).forEach((action) => {
+        if (action && action !== next && action.isRunning()) action.fadeOut(fade);
+    });
+    if (once) {
+        next.setLoop(LoopOnce, 1);
+        next.clampWhenFinished = false;
+    } else {
+        next.setLoop(LoopRepeat, Infinity);
+    }
+    next.reset();
+    if (procedural) next.setEffectiveWeight(1).play();
+    else next.fadeIn(fade).play();
+    return next;
+}

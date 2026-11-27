@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { useAnimations, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { useVisualAssetLease } from "./visualAssetCache";
-import { applyIdleOffset, findBoneRoles, idleEntry, idleOffsets, motionClipNames, nextSaccade } from "./proceduralIdle";
+import { applyIdleOffset, findBoneRoles, idleEntry, idleOffsets, motionClipNames, nextSaccade, switchClip } from "./proceduralIdle";
 import { applyHairCutout } from "./hairCutout";
 import { modelTop } from "./avatarFraming";
 import { EXPECTED_CLIPS, reportForView, tolerantGlbLoader } from "./glbReport";
@@ -180,6 +180,11 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
     // Crossfade to the clip matching `state`, falling back to `idle` when the
     // specific clip is missing. No-op (procedural idle takes over in
     // useFrame) when the GLB has no clips at all.
+    // LF-1737 (Christmas dinner, André 27/11): V03 has ONE clip («Idle», a pose) for every state, so the
+    // old code faded that same action out and back in from weight 0 on each state change, and the bind
+    // A-pose showed through for 0.4 s. The action already playing is kept as it is, and a pose-only
+    // model starts at full weight (no fade from the bind pose).
+    const currentAction = useRef(null);
     useEffect(() => {
         if (!names.length) return undefined;
 
@@ -193,24 +198,14 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
                     : names[0];
         const nextAction = actions[targetName];
         if (!nextAction) return undefined;
-
-        Object.values(actions).forEach((action) => {
-            if (action && action !== nextAction && action.isRunning()) {
-                action.fadeOut(0.4);
-            }
+        currentAction.current = switchClip(actions, nextAction, currentAction.current, {
+            procedural,
+            once: targetName === "greet" || targetName === "wave" || targetName === "walk_in",
+            LoopOnce: THREE.LoopOnce,
+            LoopRepeat: THREE.LoopRepeat,
         });
-        if (targetName === "greet" || targetName === "wave" || targetName === "walk_in") {
-            nextAction.setLoop(THREE.LoopOnce, 1);
-            nextAction.clampWhenFinished = false;
-        } else {
-            nextAction.setLoop(THREE.LoopRepeat, Infinity);
-        }
-        nextAction.reset().fadeIn(0.4).play();
-
-        return () => {
-            nextAction.fadeOut(0.4);
-        };
-    }, [state, actions, names, clipMap]);
+        return undefined;
+    }, [state, actions, names, clipMap, procedural]);
 
     // Clip time scale: idle/thinking run at authored speed, speaking a little faster.
     useEffect(() => {
