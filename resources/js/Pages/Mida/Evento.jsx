@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -53,6 +53,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const buttons = useMemo(() => gameButtons(games), [games]);
     // Os comandos do jogo só aparecem (e as teclas só valem) depois de começar um jogo.
     const [playing, setPlaying] = useState(false);
+    // LF-1737: the game started by button, for the ranking's title before the first point.
+    const [playingGame, setPlayingGame] = useState("");
     const playingRef = useRef(false);
     playingRef.current = playing;
     // LF-1737 (Natal): a phrase not addressed to her lights a small dot for 2 s. Its words are
@@ -596,23 +598,32 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             ))}
                         </ul>
                     )}
-                    {scoreboard && (
-                        <div className="mt-5 rounded-2xl bg-surface-on-band px-5 py-4" data-testid="event-scoreboard">
-                            <p className="text-sm font-semibold uppercase tracking-wide text-fg-on-band-secondary">{scoreboard.game || "Pontuação"}</p>
-                            {/* Nunca empurra os comandos: no máximo SCOREBOARD_ROWS linhas, altura limitada. */}
-                            <ol className="mt-2 max-h-[17rem] space-y-1 overflow-hidden" aria-label="Pontuação">
-                                {visibleScores(scoreboard.scores).shown.map((row, i) => (
-                                    <li key={row.name} className="flex min-w-0 items-baseline justify-between gap-4 text-lg lg:text-xl">
-                                        <span className="min-w-0 truncate">{i + 1}. {row.name}</span>
-                                        <span className="shrink-0 font-semibold tabular-nums">{row.points}</span>
-                                    </li>
-                                ))}
-                            </ol>
-                            {visibleScores(scoreboard.scores).more > 0 && (
-                                <p className="mt-1 text-sm text-fg-on-band-secondary">e mais {visibleScores(scoreboard.scores).more}</p>
-                            )}
-                        </div>
-                    )}
+                    {(() => {
+                        // LF-1737 (André 27/11): the live ranking, always on screen during a game.
+                        const ranking = rankingView({ scoreboard, playing, gameLabel: playingGame });
+                        if (!ranking) return null;
+                        return (
+                            <div className="mt-5 rounded-2xl bg-surface-on-band px-5 py-4" data-testid="event-scoreboard">
+                                <p className="text-base font-semibold uppercase tracking-wide text-fg-on-band-secondary lg:text-lg">{ranking.title}</p>
+                                {ranking.empty ? (
+                                    <p data-testid="event-ranking-empty" className="mt-2 text-lg lg:text-2xl">Ainda sem pontos</p>
+                                ) : (
+                                    /* Nunca empurra os comandos: no máximo SCOREBOARD_ROWS linhas, altura limitada. */
+                                    <ol className="mt-2 max-h-[20rem] space-y-1 overflow-hidden" aria-label="Pontuação">
+                                        {ranking.rows.map((row, i) => (
+                                            <li key={row.name} className={`flex min-w-0 items-baseline justify-between gap-4 text-xl lg:text-2xl ${i === 0 ? "font-semibold" : ""}`}>
+                                                <span className="min-w-0 truncate">{i + 1}. {row.name}</span>
+                                                <span className="shrink-0 font-semibold tabular-nums">{row.points}</span>
+                                            </li>
+                                        ))}
+                                    </ol>
+                                )}
+                                {ranking.more > 0 && (
+                                    <p className="mt-1 text-sm text-fg-on-band-secondary">e mais {ranking.more}</p>
+                                )}
+                            </div>
+                        );
+                    })()}
                     <div className="mt-6 flex flex-wrap gap-2">
                         {buttons.map((game) => (
                             <Button
@@ -622,6 +633,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                 disabled={loading}
                                 onClick={() => {
                                     setPlaying(true);
+                                    setPlayingGame(game.label);
                                     send(game.message);
                                 }}
                                 className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"

@@ -360,3 +360,15 @@ export function isOwnEcho(heard, spoken, { speaking = false, sinceEndMs = Infini
     const mine = new Set(echoWords(spoken));
     return words.filter((w) => mine.has(w)).length / words.length >= 0.8;
 }
+
+/**
+ * LF-1737 (André 27/11): during a game the ranking is ALWAYS on screen, from the first question
+ * (empty: «Ainda sem pontos»), top first, updated by every score event. Outside a game it shows
+ * only once someone has points (as before).
+ */
+export function rankingView({ scoreboard = null, playing = false, gameLabel = "" } = {}) {
+    if (!scoreboard && !playing) return null;
+    const { shown, more } = visibleScores(scoreboard?.scores);
+    const game = scoreboard?.game || gameLabel || "";
+    return { title: game ? `Ranking · ${game}` : "Ranking", rows: shown, more, empty: shown.length === 0 };
+}
