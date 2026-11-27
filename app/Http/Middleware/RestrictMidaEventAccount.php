@@ -39,6 +39,7 @@ class RestrictMidaEventAccount
     public const EVENT_ROUTES = [
         'mida.event.show',
         'mida.event.health',
+        'mida.event.stage',
         'mida.conversations.store',
         'mida.conversations.messages',
         'mida.conversations.messages.stream',

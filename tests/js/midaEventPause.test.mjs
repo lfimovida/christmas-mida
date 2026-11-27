@@ -85,7 +85,8 @@ test('Evento.jsx: a visible button and the «m» key, reset by «Começar» and 
     assert.match(page, /paused \? "Retomar escuta" : "Pausar escuta"/);
     assert.match(page, /if \(!isPauseKey\(event\)\) return;/);
     // André (Natal, 27/11 13Z): «Começar» opens the stage LISTENING (no click); «Sair» clears it.
-    assert.match(page, /setPaused\(false\);\s*setPlaying\(false\);\s*setStage\(true\);/, 'start opens listening');
+    // André 27/11 (reload): a resumed stage keeps its game; a fresh one starts clean.
+    assert.match(page, /setPaused\(false\);\s*\/\/[^\n]*\n\s*const resuming = Boolean\(conversationRef\.current\);\s*if \(!resuming\) setPlaying\(false\);\s*setStage\(true\);/, 'start opens listening');
     assert.doesNotMatch(page, /setPaused\(true\);\s*setPlaying\(false\);\s*setStage\(true\);/, 'never opens paused again');
     assert.match(page, /setPaused\(false\);\s*setPlaying\(false\);\s*setStage\(false\);/, 'stop clears the pause');
     // t75 LOW-2: dark text on the orange paused button (projector contrast).

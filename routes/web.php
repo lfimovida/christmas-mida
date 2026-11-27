@@ -483,6 +483,8 @@ Route::middleware('auth')->group(function () {
     // MIDA_EVENT_MODE_ENABLED; para o resto, 404 (MidaEventController).
     Route::get('/mida/evento', [\App\Http\Controllers\MidaEventController::class, 'show'])->name('mida.event.show');
     Route::get('/mida/evento/ligacao', [\App\Http\Controllers\MidaEventController::class, 'health'])->name('mida.event.health');
+    // André 27/11: the stage survives a reload (MidaEventStage).
+    Route::post('/mida/evento/palco', [\App\Http\Controllers\MidaEventController::class, 'saveStage'])->middleware('throttle:120,1')->name('mida.event.stage');
     // LF-1737 item 3 — a fotografia da «História da Mida», a quem usa a Mida.
     Route::get('/mida/historia/foto', [\App\Http\Controllers\Admin\MidaHistoryController::class, 'photo'])->name('mida.history.photo');
     Route::middleware('role:CEO|SuperAdmin')->prefix('admin/mida/historia')->name('admin.mida.history.')->group(function () {

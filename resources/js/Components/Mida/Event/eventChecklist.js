@@ -413,3 +413,33 @@ export function formatCountdown(ms) {
     const total = Math.max(0, Math.ceil(Number(ms) / 1000) || 0);
     return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
+
+/**
+ * André 27/11 («if we refresh we lose the team»): the stage after a reload. The server's copy
+ * (MidaEventStage) wins; the browser's copy is the fallback when the server has none (or is
+ * unreachable). Returns the initial state the page starts from.
+ */
+export const STAGE_STORAGE_KEY = "lf-mida-event-stage";
+export function restoredStage({ saved = null, local = null, buttons = [], now = Date.now() } = {}) {
+    const s = saved && saved.conversation_id ? saved : local && local.conversation_id ? local : null;
+    if (!s) return { conversationId: null, guests: [], scoreboard: null, playingGame: null, timerEnd: null, teams: "" };
+    const game = s.game ? buttons.find((b) => b.key === s.game) || null : null;
+    const end = Number(s.timer_end);
+    return {
+        conversationId: Number(s.conversation_id) || null,
+        guests: Array.isArray(s.guests) ? s.guests.filter((g) => g && typeof g.name === "string" && g.name.trim()) : [],
+        scoreboard: s.board && Array.isArray(s.board.scores) ? s.board : null,
+        playingGame: game,
+        timerEnd: game && Number.isFinite(end) && end > now ? end : null,
+        teams: typeof s.teams === "string" ? s.teams : "",
+    };
+}
+
+/** Her line that says the teams («Equipa 1 … Equipa 2 …»), kept on screen during the game. */
+export function teamsLine(text) {
+    const t = String(text ?? "");
+    return /equipa\s*(1|um)\b/i.test(t) && /equipa\s*(2|dois)\b/i.test(t) ? t : "";
+}
+
+/** What she says when the stage reopens after a reload (no «Mida» in it: no echo). */
+export const RESUME_LINE = "Já voltei! Continuamos de onde ficámos.";

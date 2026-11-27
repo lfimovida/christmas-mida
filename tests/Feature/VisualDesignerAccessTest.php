@@ -189,6 +189,7 @@ class VisualDesignerAccessTest extends TestCase
             'mida.event.enter',
             'mida.event.health',
             'mida.event.show',
+            'mida.event.stage',
             'mida.history.photo',
             'mida.realtime.report',
             'mida.realtime.session',

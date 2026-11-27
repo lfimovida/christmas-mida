@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, isOwnEcho, RESUME_LINE, STAGE_STORAGE_KEY, restoredStage, teamsLine, formatCountdown, gameAwaitsAnswer, gameEnded, rankingView, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, micFailNote, showSayMida, SAY_MIDA_HINT, STAGE_PHRASES, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -41,22 +41,33 @@ const splitSpeakable = (buffer) => {
 const ERROR_TEXT = "Ups, perdi a ligação por um instante. Podem repetir?";
 
 
-export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false, games = null }) {
+export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = false, eventAvatar = false, games = null, stageUrl = "", savedStage = null }) {
     const { midaVisualAssets = null } = usePage().props;
+    const buttons = useMemo(() => gameButtons(games), [games]);
+    // André 27/11: a reload picks up the same conversation, game, scores, names, teams and countdown.
+    const [restored] = useState(() => {
+        let local = null;
+        try {
+            local = JSON.parse(window.localStorage.getItem(STAGE_STORAGE_KEY) || "null");
+        } catch {
+            /* sem armazenamento local: fica só a cópia do servidor */
+        }
+        return restoredStage({ saved: savedStage, local, buttons });
+    });
 
     const [done, setDone] = useState({ tv: false, net: false, sound: false, mic: false });
     const [status, setStatus] = useState({});
     const [stage, setStage] = useState(false);
-    const [guests, setGuests] = useState([]);
+    const [guests, setGuests] = useState(restored.guests);
     // LF-1737 jogos: o último quadro que o árbitro dos jogos mandou mostrar.
-    const [scoreboard, setScoreboard] = useState(null);
-    const buttons = useMemo(() => gameButtons(games), [games]);
+    const [scoreboard, setScoreboard] = useState(restored.scoreboard);
     // Os comandos do jogo só aparecem (e as teclas só valem) depois de começar um jogo.
-    const [playing, setPlaying] = useState(false);
+    const [playing, setPlaying] = useState(Boolean(restored.playingGame));
     // LF-1737: the game started by button, for the ranking's title before the first point.
-    const [playingGame, setPlayingGame] = useState(null);
+    const [playingGame, setPlayingGame] = useState(restored.playingGame);
+    const [teams, setTeams] = useState(restored.teams);
     // André 27/11: the stage countdown of a game with a «timer» (end time in ms; null = off).
-    const [timerEnd, setTimerEnd] = useState(null);
+    const [timerEnd, setTimerEnd] = useState(restored.timerEnd);
     const [now, setNow] = useState(() => Date.now());
     const playingRef = useRef(false);
     playingRef.current = playing;
@@ -76,7 +87,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     loadingRef.current = loading;
 
     const avatarRef = useRef(null);
-    const conversationRef = useRef(null);
+    const conversationRef = useRef(restored.conversationId);
     const stageRef = useRef(false);
     stageRef.current = stage;
     // LF-1737 (Natal): «Pausar escuta» — the microphone stays closed until «Retomar escuta».
@@ -388,6 +399,26 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     }, [playing, send]);
     sendRef.current = send;
 
+    // André 27/11: her line with the teams stays on screen during the game (and survives a reload).
+    useEffect(() => {
+        const line = playing ? teamsLine(answer) : "";
+        if (line) setTeams(line);
+    }, [answer, playing]);
+    // André 27/11: save the stage on the server (and in the browser) as it changes.
+    useEffect(() => {
+        const id = conversationRef.current;
+        if (!id) return undefined;
+        const state = { conversation_id: id, game: playing ? playingGame?.key || null : null, timer_end: timerEnd, guests, teams };
+        try {
+            window.localStorage.setItem(STAGE_STORAGE_KEY, JSON.stringify({ ...state, board: scoreboard }));
+        } catch {
+            /* sem armazenamento local */
+        }
+        if (!stageUrl) return undefined;
+        const t = setTimeout(() => window.axios.post(stageUrl, state).catch(() => {}), 400);
+        return () => clearTimeout(t);
+    }, [answer, playing, playingGame, timerEnd, guests, teams, scoreboard, stageUrl]);
+
     // Prod 27/11: the game ends when she says its closing line (not only on «Parar»).
     useEffect(() => {
         if (playing && playingGame?.closing && gameEnded(answer, playingGame.closing)) setPlaying(false);
@@ -422,13 +453,16 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         // André (Natal, 27/11 13Z): the stage opens LISTENING, no click needed (she only answers
         // «Mida, …», so the room does not trigger her); «m» / «Pausar escuta» still pauses.
         setPaused(false);
-        setPlaying(false);
+        // André 27/11: after a reload the game (and its teams) carry on; a fresh stage starts clean.
+        const resuming = Boolean(conversationRef.current);
+        if (!resuming) setPlaying(false);
         setStage(true);
         // LF-1737: on a narrow screen «Começar» is reached by scrolling; the stage opens at the top,
         // or Mida's head starts above the screen.
         window.scrollTo?.(0, 0);
-        setAnswer(OPENING_LINE);
-        if (eventVoice) voiceRef.current?.speak?.(OPENING_LINE);
+        const line = resuming ? RESUME_LINE : OPENING_LINE;
+        setAnswer(line);
+        if (eventVoice) voiceRef.current?.speak?.(line);
     }, [eventVoice]);
 
     const stop = useCallback(() => {
@@ -628,6 +662,12 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             ))}
                         </ul>
                     )}
+                    {playing && teams && (
+                        <div className="mt-5 rounded-2xl bg-surface-on-band px-5 py-4" data-testid="event-teams">
+                            <p className="text-base font-semibold uppercase tracking-wide text-fg-on-band-secondary lg:text-lg">Equipas</p>
+                            <p className="mt-2 max-h-[12rem] overflow-hidden text-lg leading-snug lg:text-xl">{teams}</p>
+                        </div>
+                    )}
                     {(() => {
                         // LF-1737 (André 27/11): the live ranking, always on screen during a game.
                         const ranking = rankingView({ scoreboard, playing: playing && playingGame?.scored !== false, gameLabel: playingGame?.label || "" });
@@ -664,6 +704,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                                 onClick={() => {
                                     setPlaying(true);
                                     setPlayingGame(game);
+                                    setTeams("");
                                     send(game.message);
                                 }}
                                 className="border-line-on-band bg-surface-on-band text-fg-on-band [&:not(:disabled)]:hover:bg-surface-on-band-hover"
