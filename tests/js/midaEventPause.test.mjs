@@ -25,6 +25,7 @@ test('«m» toggles the pause, in either case, never while typing or with a modi
         assert.equal(ck.isPauseKey(key('m', { [mod]: true })), false, mod);
     }
     assert.equal(ck.isPauseKey(key('n')), false);
+    assert.equal(ck.isPauseKey(key('m', { repeat: true })), false, 'a held key does not toggle again');
 });
 
 test('the pause key is not a game key, and no game key pauses', () => {
@@ -79,7 +80,11 @@ test('Evento.jsx: a visible button and the «m» key, reset by «Começar» and 
     assert.match(page, /aria-pressed=\{paused\}/);
     assert.match(page, /paused \? "Retomar escuta" : "Pausar escuta"/);
     assert.match(page, /if \(!isPauseKey\(event\)\) return;/);
-    assert.equal((page.match(/setPaused\(false\);/g) || []).length, 2, 'start and stop both clear the pause');
+    // André (Natal): «Começar» opens the stage PAUSED; «Sair» clears it.
+    assert.match(page, /setPaused\(true\);\s*setPlaying\(false\);\s*setStage\(true\);/, 'start opens paused');
+    assert.match(page, /setPaused\(false\);\s*setPlaying\(false\);\s*setStage\(false\);/, 'stop clears the pause');
+    // t75 LOW-2: dark text on the orange paused button (projector contrast).
+    assert.match(page, /paused \? "bg-status-caution text-fg-primary"/);
 });
 
 // ---------------------------------------------------------------- wake word --

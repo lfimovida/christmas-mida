@@ -357,7 +357,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
         } catch {
             /* sem ecrã inteiro (permissão do browser): o palco abre na mesma */
         }
-        setPaused(false);
+        // André (Natal): the stage opens PAUSED; «m» / «Retomar escuta» starts listening.
+        setPaused(true);
         setPlaying(false);
         setStage(true);
         // LF-1737: on a narrow screen «Começar» is reached by scrolling; the stage opens at the top,
@@ -545,7 +546,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                             data-testid="event-pause"
                             aria-pressed={paused}
                             onClick={togglePause}
-                            className={`mt-4 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-base font-semibold ${paused ? "bg-status-caution text-fg-on-band" : "bg-surface-on-band"}`}
+                            className={`mt-4 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-base font-semibold ${paused ? "bg-status-caution text-fg-primary" : "bg-surface-on-band"}`}
                         >
                             {paused ? <FaPlay className="h-4 w-4" /> : <FaPause className="h-4 w-4" />}
                             {paused ? "Retomar escuta" : "Pausar escuta"}

@@ -182,11 +182,13 @@ export function shouldReopenMic({ stage, eventVoice, listening, speaking, loadin
  */
 export const PAUSE_HOTKEY = "m";
 
-/** The «m» key toggles the pause; never while typing, never with Ctrl/Cmd/Alt (same rules as the game keys). */
+/** The «m» key toggles the pause; never while typing, never with Ctrl/Cmd/Alt (same rules as the game keys), never on a held key. */
 export function isPauseKey(event) {
     const tag = String(event?.target?.tagName || "").toUpperCase();
     if (tag === "INPUT" || tag === "TEXTAREA" || event?.target?.isContentEditable) return false;
     if (event?.ctrlKey || event?.metaKey || event?.altKey) return false;
+    // t75 LOW-1: holding «m» repeats the keydown; only the first press toggles.
+    if (event?.repeat) return false;
     return String(event?.key || "").toLowerCase() === PAUSE_HOTKEY;
 }
 
