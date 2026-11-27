@@ -126,9 +126,10 @@ export const reportSpeechFailure = (stage, detail = null, kind = "event") => {
 };
 
 /**
- * @param {{ onTranscript?: (text: string) => void, onViseme?: (visemeId: number, audioOffsetMs: number) => void, onSpeechEnd?: () => void }} opts
+ * @param {{ onTranscript?: (text: string) => void, onViseme?: (visemeId: number, audioOffsetMs: number) => void, onSpeechEnd?: () => void, shouldBargeIn?: (partial: string) => boolean }} opts
+ *   shouldBargeIn (LF-1737, optional): whether an interim phrase may cut her off. Default: any phrase does.
  */
-export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continuous = false } = {}) {
+export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continuous = false, shouldBargeIn } = {}) {
     const [listening, setListening] = useState(false);
     const [speaking, setSpeaking] = useState(false);
     const [error, setError] = useState(null);
@@ -139,6 +140,8 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
     onVisemeRef.current = onViseme;
     const onSpeechEndRef = useRef(onSpeechEnd);
     onSpeechEndRef.current = onSpeechEnd;
+    const shouldBargeInRef = useRef(shouldBargeIn);
+    shouldBargeInRef.current = shouldBargeIn;
 
     // { token, region, voice, expiresAt }. O prazo vem do `expires_at` que o
     // servidor devolve (o `exp` do próprio JWT do Azure), nunca de uma conta
@@ -363,7 +366,8 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
             recognizer.recognizing = (_s, e) => {
                 if (!continuousRef.current || !speakingRef.current) return;
                 const partial = (e.result?.text || "").trim();
-                if (partial.length >= 4) {
+                // LF-1737: the event stage only lets a phrase addressed to her cut her off.
+                if (partial.length >= 4 && (shouldBargeInRef.current?.(partial) ?? true)) {
                     cancelSpeech();
                     onVisemeRef.current?.(0, 0);
                 }

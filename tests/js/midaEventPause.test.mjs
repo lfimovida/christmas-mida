@@ -12,6 +12,8 @@ import { loadModule } from './renderPage.mjs';
 const ck = await loadModule('Components/Mida/Event/eventChecklist.js');
 const page = readFileSync(new URL('../../resources/js/Pages/Mida/Evento.jsx', import.meta.url), 'utf8');
 
+const hook = readFileSync(new URL('../../resources/js/Components/Mida/useMidaAzureVoice.js', import.meta.url), 'utf8');
+
 const key = (k, extra = {}) => ({ key: k, target: { tagName: 'BODY' }, ...extra });
 
 test('«m» toggles the pause, in either case, never while typing or with a modifier', () => {
@@ -135,4 +137,19 @@ test('Evento.jsx: ignored phrases show greyed for 2 s, «Parar o jogo» ends the
     assert.ok(page.indexOf('micTestRef.current(text);') < page.indexOf('routeTranscript(text'), 'mic test first');
     assert.equal((page.match(/if \(control\.key === "stop"\) setPlaying\(false\);/g) || []).length, 2, 'button and «b» key');
     assert.equal((page.match(/setPlaying\(false\);/g) || []).length, 4, 'start, stop, and the two «Parar o jogo» paths');
+});
+
+// ------------------------------------------------------- barge-in (t75 MEDIUM) --
+
+test('room talk does not cut her off; her name or a game answer does', () => {
+    assert.equal(ck.mayBargeIn('passa-me o vinho'), false);
+    assert.equal(ck.mayBargeIn('Mida, espera'), true);
+    assert.equal(ck.mayBargeIn('olha Mída para'), true);
+    assert.equal(ck.mayBargeIn('Lisboa', { playing: true }), true);
+});
+
+test('the hook asks shouldBargeIn before cutting her off, and defaults to the old behaviour', () => {
+    assert.match(hook, /shouldBargeIn \} = \{\}\) \{/);
+    assert.match(hook, /if \(partial\.length >= 4 && \(shouldBargeInRef\.current\?\.\(partial\) \?\? true\)\) \{\s*cancelSpeech\(\);/);
+    assert.match(page, /shouldBargeIn: \(partial\) => mayBargeIn\(partial, \{ playing: playingRef\.current \}\)/);
 });

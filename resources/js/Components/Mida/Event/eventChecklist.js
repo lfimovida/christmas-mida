@@ -313,3 +313,8 @@ export function routeTranscript(raw, { playing = false } = {}) {
     const w = wakeWord(text);
     return w.addressed ? { action: "send", text: w.text } : { action: "ignore", text };
 }
+
+/** LF-1737: on stage, room talk must not cut her off mid-answer: only a game answer or her name does. */
+export function mayBargeIn(partial, { playing = false } = {}) {
+    return !!playing || wakeWord(partial).addressed;
+}

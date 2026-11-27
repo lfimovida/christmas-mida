@@ -9,7 +9,7 @@ import { stripMarkdownForSpeech } from "@/Components/Mida/speechText";
 import { logOut } from "@/lib/logout";
 import EventSetup from "@/Components/Mida/Event/EventSetup";
 import {
-    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, isSessionLost, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
+    BACK_LINE, GAME_CONTROLS, OPENING_LINE, visibleScores, connectionBanner, controlForKey, gameButtons, handsFree, isPauseKey, isSessionLost, mayBargeIn, micStatusLabel, routeTranscript, nextGuests, nextScoreboard, parseSseBlocks, readEventStream, reconnectDelay, safeVideoUrl, shouldReopenMic,
 } from "@/Components/Mida/Event/eventChecklist.js";
 
 /**
@@ -93,6 +93,9 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const voice = useMidaAzureVoice({
         // Paused = not hands-free: the hook does not reopen the recognizer after its session ends.
         continuous: handsFree({ stage, paused }),
+        // t75 MEDIUM: table chatter must not cut her off mid-answer (the phrase would then be ignored
+        // and she would just go quiet): only her name, or a game answer, interrupts her.
+        shouldBargeIn: (partial) => mayBargeIn(partial, { playing: playingRef.current }),
         onTranscript: (text) => {
             if (micTestRef.current) {
                 micTestRef.current(text);
