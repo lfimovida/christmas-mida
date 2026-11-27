@@ -12,8 +12,15 @@ test("the opening line and the prompt tell guests to start with «Mida»", () =>
     assert.doesNotMatch(OPENING_LINE, /«Eu sou…/);
     const prompt = read("app/Support/MidaEventMode.php");
     assert.match(prompt, /apresentar-se com «Mida, eu sou… e trabalho em…»/);
-    assert.match(prompt, /sempre que convidar a pessoa seguinte, ou pedir uma resposta à sala, diga para começar por «Mida»/);
+    assert.match(prompt, /sempre que convidar a pessoa seguinte, ou pedir uma resposta à sala, peça para começarem pelo seu nome, SEM o dizer em voz alta/);
     assert.doesNotMatch(prompt, /com «Eu sou…/);
+});
+
+test("quizz: the button and what she says read «Quizz»", () => {
+    const games = JSON.parse(read("resources/mida/event-games.json"));
+    const quiz = games.games ? games.games.find((g) => g.key === "quiz") : games.find((g) => g.key === "quiz");
+    assert.equal(quiz.title, "Quizz de Natal");
+    assert.equal(quiz.button, "Quizz de Natal");
 });
 
 test("her own invitation, heard back while she speaks or just after, is an echo", () => {

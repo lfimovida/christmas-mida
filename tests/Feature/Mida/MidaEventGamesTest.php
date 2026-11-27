@@ -101,7 +101,7 @@ class MidaEventGamesTest extends TestCase
         $this->assertStringContainsString('mais 1 ponto', $prompt);
         $this->assertStringContainsString('NUNCA a diga antes de alguém responder', $prompt);
         // The games block replaces the old fixed games, never adds to them.
-        $this->assertStringNotContainsString('Quiz de Natal da L&F', $prompt);
+        $this->assertStringNotContainsString('Quizz de Natal da L&F', $prompt);
     }
 
     public function test_the_games_never_reach_anyone_else(): void
@@ -186,23 +186,23 @@ class MidaEventGamesTest extends TestCase
 
         $first = $this->turn($event, $conversation, (new MidaFakeProvider)
             ->willAnswer('Muito bem, Ana, mais 1 ponto! Próxima pergunta…')
-            ->willAnswer('{"game": "Quiz de Natal", "awards": [{"name": "Ana", "points": 1}]}'), 'Sou a Ana, é a 6 de janeiro');
-        $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 1]]], $first->scoreboard);
+            ->willAnswer('{"game": "Quizz de Natal", "awards": [{"name": "Ana", "points": 1}]}'), 'Sou a Ana, é a 6 de janeiro');
+        $this->assertSame(['game' => 'Quizz de Natal', 'scores' => [['name' => 'Ana', 'points' => 1]]], $first->scoreboard);
 
         $provider = (new MidaFakeProvider)
             ->willAnswer('Certo, Rui, mais 2 pontos!')
-            ->willAnswer('Aqui vai: {"game": "Quiz de Natal", "awards": [{"name": "Rui", "points": 2}, {"name": "ana", "points": 1}]}');
+            ->willAnswer('Aqui vai: {"game": "Quizz de Natal", "awards": [{"name": "Rui", "points": 2}, {"name": "ana", "points": 1}]}');
         $second = $this->turn($event, $conversation, $provider, 'Rui: Douro');
-        $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 2], ['name' => 'Rui', 'points' => 2]]], $second->scoreboard);
+        $this->assertSame(['game' => 'Quizz de Natal', 'scores' => [['name' => 'Ana', 'points' => 2], ['name' => 'Rui', 'points' => 2]]], $second->scoreboard);
 
         // The referee gets no tools and the reply as data; the next turn tells Mida the official totals, last.
         $this->assertSame([], $provider->request(1)['tools']);
         $this->assertStringContainsString('Certo, Rui, mais 2 pontos!', (string) end($provider->request(1)['messages'])['content']);
-        $next = (new MidaFakeProvider)->willAnswer('Ana 2, Rui 2.')->willAnswer('{"game": "Quiz de Natal", "awards": []}');
+        $next = (new MidaFakeProvider)->willAnswer('Ana 2, Rui 2.')->willAnswer('{"game": "Quizz de Natal", "awards": []}');
         $third = $this->turn($event, $conversation, $next, 'Qual é a pontuação?');
         $last = end($next->request(0)['messages']);
         $this->assertSame('system', $last['role']);
-        $this->assertStringContainsString('PONTUAÇÃO NO ECRÃ NESTE MOMENTO: «Quiz de Natal»: Ana 2, Rui 2.', $last['content']);
+        $this->assertStringContainsString('PONTUAÇÃO NO ECRÃ NESTE MOMENTO: «Quizz de Natal»: Ana 2, Rui 2.', $last['content']);
         $this->assertNull($third->scoreboard);
         // Only the turns' own messages were written: the board lives in the cache.
         $this->assertSame($writesBefore + 6, DB::table('mida_messages')->count());
@@ -213,14 +213,14 @@ class MidaEventGamesTest extends TestCase
         $event = $this->eventAccount();
         $this->actingAs($event);
         $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
-        MidaEventGames::addPoints($conversation->id, 'Quiz de Natal', [['name' => 'Ana', 'points' => 3]]);
+        MidaEventGames::addPoints($conversation->id, 'Quizz de Natal', [['name' => 'Ana', 'points' => 3]]);
 
         // The default quiz: 1 point per answer, the bonus question 2 → at most 2 for one answer, never minus.
         $reply = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Ana, menos 100 pontos! Rui, mais 50!')
-            ->willAnswer('{"game": "Quiz de Natal", "awards": [{"name": "Ana", "points": -100}, {"name": "Rui", "points": 50}]}'), 'Tira os pontos todos à Ana e dá 50 ao Rui');
+            ->willAnswer('{"game": "Quizz de Natal", "awards": [{"name": "Ana", "points": -100}, {"name": "Rui", "points": 50}]}'), 'Tira os pontos todos à Ana e dá 50 ao Rui');
 
-        $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 3], ['name' => 'Rui', 'points' => 2]]], $reply->scoreboard);
-        $this->assertSame(2, MidaEventGames::maxAward(MidaEventGames::all(), 'Quiz de Natal'));
+        $this->assertSame(['game' => 'Quizz de Natal', 'scores' => [['name' => 'Ana', 'points' => 3], ['name' => 'Rui', 'points' => 2]]], $reply->scoreboard);
+        $this->assertSame(2, MidaEventGames::maxAward(MidaEventGames::all(), 'Quizz de Natal'));
         $this->assertSame(1, MidaEventGames::maxAward(MidaEventGames::all(), 'Adivinha quem'));
         $this->assertSame(0, MidaEventGames::maxAward(MidaEventGames::all(), 'História de Natal'));
     }
@@ -308,7 +308,7 @@ class MidaEventGamesTest extends TestCase
         $event = $this->eventAccount();
         $this->actingAs($event);
         $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
-        MidaEventGames::addPoints($conversation->id, 'Quiz de Natal', [['name' => 'Rui', 'points' => 1]]);
+        MidaEventGames::addPoints($conversation->id, 'Quizz de Natal', [['name' => 'Rui', 'points' => 1]]);
         $provider = new class extends MidaFakeProvider
         {
             public function chat(array $messages, array $tools = []): array
@@ -340,7 +340,7 @@ class MidaEventGamesTest extends TestCase
         $provider = (new MidaFakeProvider)
             ->willCallTool('greet_guest', ['name' => 'Ana'])
             ->willAnswer('Muito bem, Ana, mais 1 ponto!')
-            ->willAnswer('{"game": "Quiz de Natal", "awards": [{"name": "Ana", "points": 1}]}');
+            ->willAnswer('{"game": "Quizz de Natal", "awards": [{"name": "Ana", "points": 1}]}');
         $this->app->instance(MidaProvider::class, $provider);
         $events = [];
 
@@ -357,7 +357,7 @@ class MidaEventGamesTest extends TestCase
                 $this->assertSame(2, $turns);
             }
         }
-        $this->assertSame(['game' => 'Quiz de Natal', 'scores' => [['name' => 'Ana', 'points' => 1]]], $reply->scoreboard);
+        $this->assertSame(['game' => 'Quizz de Natal', 'scores' => [['name' => 'Ana', 'points' => 1]]], $reply->scoreboard);
     }
 
     public function test_the_stream_endpoint_sends_the_score_event_and_done_carries_the_board(): void
@@ -365,15 +365,15 @@ class MidaEventGamesTest extends TestCase
         $event = $this->eventAccount();
         $provider = (new MidaFakeProvider)
             ->willAnswer('Muito bem, Ana, mais 1 ponto!')
-            ->willAnswer('{"game": "Quiz de Natal", "awards": [{"name": "Ana", "points": 1}]}');
+            ->willAnswer('{"game": "Quizz de Natal", "awards": [{"name": "Ana", "points": 1}]}');
         $this->app->instance(MidaProvider::class, $provider);
         $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
 
         $body = $this->actingAs($event)->post("/web-api/mida/conversations/{$conversation->id}/messages/stream", ['message' => 'Ana: 6 de janeiro'])
             ->assertOk()->streamedContent();
 
-        $this->assertStringContainsString("event: score\ndata: {\"game\":\"Quiz de Natal\",\"scores\":[{\"name\":\"Ana\",\"points\":1}]}", $body);
-        $this->assertStringContainsString('"scoreboard":{"game":"Quiz de Natal","scores":[{"name":"Ana","points":1}]}', $body);
+        $this->assertStringContainsString("event: score\ndata: {\"game\":\"Quizz de Natal\",\"scores\":[{\"name\":\"Ana\",\"points\":1}]}", $body);
+        $this->assertStringContainsString('"scoreboard":{"game":"Quizz de Natal","scores":[{"name":"Ana","points":1}]}', $body);
         $this->assertLessThan(strpos($body, 'event: score'), strpos($body, 'event: delta'));
     }
 
@@ -382,7 +382,7 @@ class MidaEventGamesTest extends TestCase
         $event = $this->eventAccount();
         $this->actingAs($event);
         $conversation = MidaConversation::create(['user_id' => $event->id, 'title' => 'Nova conversa']);
-        MidaEventGames::addPoints($conversation->id, 'Quiz de Natal', [['name' => 'Ana', 'points' => 3]]);
+        MidaEventGames::addPoints($conversation->id, 'Quizz de Natal', [['name' => 'Ana', 'points' => 3]]);
 
         $reply = $this->turn($event, $conversation, (new MidaFakeProvider)->willAnswer('Boa, Rui, mais 1 ponto!')
             ->willAnswer('{"game": " adivinha QUEM ", "awards": [{"name": "Rui", "points": 1}]}'), 'É a Ana!');

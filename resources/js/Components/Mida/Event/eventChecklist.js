@@ -121,7 +121,7 @@ export function controlForKey(event) {
 
 /** O que os botões dos jogos dizem à Mida (uma mensagem pré-definida). */
 export const GAMES = [
-    { key: "quiz", label: "Quiz de Natal", message: "Vamos jogar o Quiz de Natal da L&F! Faz-nos a primeira pergunta." },
+    { key: "quiz", label: "Quizz de Natal", message: "Vamos jogar o Quizz de Natal da L&F! Faz-nos a primeira pergunta." },
     { key: "who", label: "Adivinha quem", message: "Vamos jogar ao «Adivinha quem» com as pessoas que já se apresentaram." },
     { key: "story", label: "História de Natal", message: "Conta-nos uma história de Natal curta com os nomes de quem já se apresentou." },
 ];
