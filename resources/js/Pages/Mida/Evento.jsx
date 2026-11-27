@@ -748,8 +748,8 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                         <div className="mt-4 rounded-md border border-line-on-band px-4 py-3" data-testid="event-teams">
                             <p className="text-sm font-semibold uppercase tracking-wide text-fg-on-band-secondary">Equipas</p>
                             <ul className="mt-1 space-y-0.5 text-lg leading-snug lg:text-xl">
-                                {teamLines(teams).map((line) => (
-                                    <li key={line} className="break-words">{line}</li>
+                                {teamLines(teams).map((line, i) => (
+                                    <li key={i} className="break-words">{line}</li>
                                 ))}
                             </ul>
                         </div>

@@ -351,7 +351,7 @@ export function showSayMida({ listening = false, paused = false, playing = false
     return Boolean(listening) && !paused && !playing;
 }
 /** Azure phrase list for the stage recogniser (t34): her name, so STT does not write «Mídia». */
-export const STAGE_PHRASES = ["Mida", "Mida,"];
+export const STAGE_PHRASES = ["Mida", "Mida,", "Quizz de Natal", "quiz", "Vendam-me isto", "Adivinha quem", "Momento dos presentes", "História de Natal"];
 
 /**
  * LF-1737 (27/11 13Z): she now says «Mida, eu sou…» out loud through the room speaker, and the
@@ -480,7 +480,8 @@ const modeNorm = (t) =>
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .toLocaleLowerCase("pt-PT")
-        .replace(/quizz?e?s?\b/g, "quiz")
+        // t70 Chrome 1920: Azure writes «Quizz» as «Kiss» (8/8).
+        .replace(/\b(quizz?e?s?|kiss?|kis|quis|kuizz?|cuizz?|qwiz)\b/g, "quiz")
         .replace(/[^a-z0-9]+/g, " ")
         .trim();
 export function modeFromSpeech(raw, buttons = []) {
@@ -512,6 +513,17 @@ export function modeHint(buttons = []) {
 export function teamLines(text) {
     const t = String(text ?? "").replace(/\s+/g, " ").trim();
     const parts = t.split(/(?=\bequipa\s*(?:\d+|um|dois|tr[eê]s|quatro)\b)/i).map((p) => p.trim().replace(/[.;,]\s*$/, ""));
-    const lines = parts.filter((p) => /^equipa\s*(?:\d+|um|dois|tr[eê]s|quatro)\b/i.test(p)).map((p) => p.split(/(?<=[.!?])\s/)[0].replace(/[.;,]\s*$/, ""));
+    const seen = new Set();
+    const lines = [];
+    for (const p of parts) {
+        const m = p.match(/^equipa\s*(\d+|um|dois|tr[eê]s|quatro)\b/i);
+        if (!m) continue;
+        // t75 LOW: one row per team (a later «Equipa 1 vende…» is not a 4th row)
+        const n = m[1].toLocaleLowerCase("pt-PT");
+        if (seen.has(n)) continue;
+        seen.add(n);
+        // t75 LOW: drop the joining word left before the next team («…Rui, a» / «…Rui e»)
+        lines.push(p.split(/(?<=[.!?])\s/)[0].replace(/[\s,;]+(a|e|na|para a)$/i, "").replace(/[.;,]\s*$/, ""));
+    }
     return lines.length ? lines.slice(0, 6) : [t];
 }
