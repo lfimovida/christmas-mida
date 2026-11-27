@@ -91,18 +91,21 @@ test('Evento.jsx: a visible button and the «m» key, reset by «Começar» and 
 
 // ---------------------------------------------------------------- wake word --
 
-test('she answers when «Mida» is in the first 4 words, and the name is taken out', () => {
+test('she answers when «Mida» is in the first 4 words; only a LEADING name is taken out', () => {
     assert.deepEqual(ck.wakeWord('Mida, qual é a pontuação?'), { addressed: true, text: 'qual é a pontuação?' });
-    assert.deepEqual(ck.wakeWord('Olá Mida como estás?'), { addressed: true, text: 'Olá como estás?' });
-    assert.deepEqual(ck.wakeWord('Ó Mida, conta uma piada'), { addressed: true, text: 'Ó conta uma piada' });
-    assert.deepEqual(ck.wakeWord('então e tu Mida o que achas'), { addressed: true, text: 'então e tu o que achas' });
+    assert.deepEqual(ck.wakeWord('mi da, conta uma piada'), { addressed: true, text: 'conta uma piada' });
+    // t70/t34: mid-sentence the phrase goes as heard (cutting the name out mangled it).
+    assert.deepEqual(ck.wakeWord('Olá Mida como estás?'), { addressed: true, text: 'Olá Mida como estás?' });
+    assert.deepEqual(ck.wakeWord('Ó Mida!'), { addressed: true, text: 'Ó Mida!' });
+    assert.deepEqual(ck.wakeWord('olha Mida a casa está gira'), { addressed: true, text: 'olha Mida a casa está gira' });
+    assert.deepEqual(ck.wakeWord('então e tu Mida o que achas'), { addressed: true, text: 'então e tu Mida o que achas' });
     assert.equal(ck.wakeWord('Mida.').addressed, true);
     assert.equal(ck.wakeWord('Mida.').text, 'Mida.', 'only the name: the phrase goes as heard');
 });
 
 test('every spelling in WAKE_WORDS wakes her, accents and case aside', () => {
-    assert.deepEqual(ck.WAKE_WORDS, ['mida', 'mída', 'mira', 'nida', 'midas', 'mi da']);
-    for (const w of ['Mida', 'MIDA', 'Mída', 'mída', 'Mira', 'Nida', 'Midas', 'mi da', 'Mi da']) {
+    assert.deepEqual(ck.WAKE_WORDS, ['mida', 'mída', 'nida', 'midas', 'mi da']);
+    for (const w of ['Mida', 'MIDA', 'Mída', 'mída', 'Nida', 'Midas', 'mi da', 'Mi da']) {
         const r = ck.wakeWord(`${w}, que horas são?`);
         assert.equal(r.addressed, true, w);
         assert.equal(r.text, 'que horas são?', w);
@@ -115,6 +118,7 @@ test('room talk without her name, or with it too late, is ignored', () => {
     assert.equal(ck.wakeWord('a medida certa').addressed, false, '«medida» is not «Mida»');
     assert.equal(ck.wakeWord('amida').addressed, false);
     assert.equal(ck.wakeWord('mi').addressed, false, '«mi» alone is not «mi da»');
+    assert.equal(ck.wakeWord('a mira está torta').addressed, false, 't75/t34: «mira» is not her name');
     assert.equal(ck.wakeWord('').addressed, false);
     assert.equal(ck.WAKE_WORD_WINDOW, 4);
     assert.equal(ck.wakeWord('um dois três Mida quatro').addressed, true, 'word 4 counts');
@@ -129,10 +133,11 @@ test('routeTranscript: wake word on stage, everything passes while a game is pla
     assert.deepEqual(ck.routeTranscript('   '), { action: 'ignore', text: '' });
 });
 
-test('Evento.jsx: ignored phrases show greyed for 2 s, «Parar o jogo» ends the game exception, the mic test passes through', () => {
-    assert.match(page, /data-testid="event-ignored"/);
-    assert.match(page, /não era para mim/);
-    assert.match(page, /setTimeout\(\(\) => setIgnored\(""\), 2000\)/);
+test('Evento.jsx: an ignored phrase lights a dot for 2 s and its words never reach the TV; «Parar o jogo» ends the game exception; the mic test passes through', () => {
+    assert.match(page, /data-testid="event-ignored" aria-hidden="true"/);
+    assert.match(page, /setIgnored\(true\);/);
+    assert.match(page, /setTimeout\(\(\) => setIgnored\(false\), 2000\)/);
+    assert.doesNotMatch(page, /setIgnored\(routed\.text\)|\{ignored\.|não era para mim/, 'no chatter text on screen');
     // The setup mic test is handled before any wake-word routing.
     assert.ok(page.indexOf('micTestRef.current(text);') < page.indexOf('routeTranscript(text'), 'mic test first');
     assert.equal((page.match(/if \(control\.key === "stop"\) setPlaying\(false\);/g) || []).length, 2, 'button and «b» key');
@@ -145,6 +150,7 @@ test('room talk does not cut her off; her name or a game answer does', () => {
     assert.equal(ck.mayBargeIn('passa-me o vinho'), false);
     assert.equal(ck.mayBargeIn('Mida, espera'), true);
     assert.equal(ck.mayBargeIn('olha Mída para'), true);
+    assert.equal(ck.mayBargeIn('a mira está torta'), false);
     assert.equal(ck.mayBargeIn('Lisboa', { playing: true }), true);
 });
 

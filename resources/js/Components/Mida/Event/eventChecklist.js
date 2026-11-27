@@ -278,16 +278,17 @@ export async function readEventStream(fetchImpl, url, init, { controller = new A
 /**
  * LF-1737 (Natal, André): on stage she answers ONLY when someone talks to her. A final transcript
  * goes to Mida when «Mida» is among its first WAKE_WORD_WINDOW words, under any of the spellings
- * the speech recogniser writes it; the name is taken out of what is sent. Everything else is
- * ignored («não era para mim»). Games and the setup mic test do not need the name.
+ * the speech recogniser writes it. The phrase goes as heard; only a name that OPENS it is taken out
+ * («Mida, qual é a pontuação?» → «qual é a pontuação?»). Everything else is ignored, and never shown.
+ * («mira» is not a spelling: «a mira está torta» woke her.) Games and the setup mic test do not need the name.
  */
-export const WAKE_WORDS = ["mida", "mída", "mira", "nida", "midas", "mi da"];
+export const WAKE_WORDS = ["mida", "mída", "nida", "midas", "mi da"];
 
 export const WAKE_WORD_WINDOW = 4;
 
 const fold = (w) => String(w).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
-/** @returns {{ addressed: boolean, text: string }} text = what to send (the name taken out) */
+/** @returns {{ addressed: boolean, text: string }} text = what to send (a leading name taken out) */
 export function wakeWord(raw) {
     const text = String(raw ?? "").trim();
     const words = text.split(/\s+/).filter(Boolean);
@@ -296,8 +297,9 @@ export function wakeWord(raw) {
     for (let i = 0; i < Math.min(words.length, WAKE_WORD_WINDOW); i++) {
         for (const form of forms) {
             if (form.every((part, k) => folded[i + k] === part)) {
-                const rest = [...words.slice(0, i), ...words.slice(i + form.length)].join(" ")
-                    .replace(/^[\s,;:.!?¿¡-]+/, "").replace(/\s+([,;:.!?])/g, "$1").replace(/,\s*,/g, ",").trim();
+                // t70/t34: cutting the name out mid-sentence mangles it («olha a está gira»): only a leading name goes.
+                if (i > 0) return { addressed: true, text };
+                const rest = words.slice(form.length).join(" ").replace(/^[\s,;:.!?¿¡-]+/, "").trim();
                 return { addressed: true, text: rest !== "" && /[\p{L}\p{N}]/u.test(rest) ? rest : text };
             }
         }

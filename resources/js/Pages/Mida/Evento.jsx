@@ -54,8 +54,9 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
     const [playing, setPlaying] = useState(false);
     const playingRef = useRef(false);
     playingRef.current = playing;
-    // LF-1737 (Natal): the last phrase not addressed to her, shown greyed for 2 s.
-    const [ignored, setIgnored] = useState("");
+    // LF-1737 (Natal): a phrase not addressed to her lights a small dot for 2 s. Its words are
+    // never shown: the screen is the dinner's TV, and the room's talk is not for projecting (t70/t34).
+    const [ignored, setIgnored] = useState(false);
     const ignoredTimerRef = useRef(null);
     const [answer, setAnswer] = useState(OPENING_LINE);
     const [loading, setLoading] = useState(false);
@@ -110,9 +111,9 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                 return;
             }
             if (routed.text === "") return;
-            setIgnored(routed.text);
+            setIgnored(true);
             if (ignoredTimerRef.current) clearTimeout(ignoredTimerRef.current);
-            ignoredTimerRef.current = setTimeout(() => setIgnored(""), 2000);
+            ignoredTimerRef.current = setTimeout(() => setIgnored(false), 2000);
         },
         onViseme: (id) => avatarRef.current?.applyViseme?.(id),
         onSpeechEnd: () => {
@@ -532,9 +533,7 @@ export default function Evento({ fallbackVideoUrl = "", healthUrl, eventVoice = 
                 <div>
                     <p className="min-h-[3em] text-xl leading-snug lg:text-3xl" aria-live="polite">{answer}</p>
                     {ignored && (
-                        <p data-testid="event-ignored" className="mt-2 text-base italic text-fg-on-band-secondary opacity-60">
-                            «{ignored.slice(0, 120)}» · não era para mim
-                        </p>
+                        <span data-testid="event-ignored" aria-hidden="true" className="mt-2 inline-block h-2.5 w-2.5 rounded-full bg-status-neutral opacity-70" />
                     )}
                     <p className="mt-5 inline-flex items-center gap-2 text-sm text-fg-on-band-secondary">
                         {voice.listening && !paused ? <FaMicrophone className="h-4 w-4 text-status-positive" /> : <FaMicrophoneSlash className="h-4 w-4" />}
