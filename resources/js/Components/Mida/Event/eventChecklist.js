@@ -356,7 +356,8 @@ const echoWords = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036
 export function isOwnEcho(heard, spoken, { speaking = false, sinceEndMs = Infinity } = {}) {
     if (!speaking && !(sinceEndMs <= ECHO_WINDOW_MS)) return false;
     const words = echoWords(heard);
-    if (words.length === 0) return false;
+    // t75 LOW: a short answer («Alemanha», one of the options she just read out) is a guest, not her echo.
+    if (words.length < 3) return false;
     const mine = new Set(echoWords(spoken));
     return words.filter((w) => mine.has(w)).length / words.length >= 0.8;
 }

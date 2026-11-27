@@ -39,6 +39,10 @@ test("a guest's real introduction is never taken for her echo", () => {
     // outside the window nothing is an echo
     assert.equal(isOwnEcho("Mida, eu sou e trabalho em", spoken, { sinceEndMs: ECHO_WINDOW_MS + 1 }), false);
     assert.equal(isOwnEcho("", spoken, { speaking: true }), false);
+    // t75 LOW: a one- or two-word answer she just listed is a guest answering, never her echo
+    const options = "Em que país nasceu a árvore de Natal? Opções: Alemanha, Itália ou Portugal.";
+    assert.equal(isOwnEcho("Alemanha", options, { speaking: true }), false);
+    assert.equal(isOwnEcho("Sou a Ana, Alemanha", options, { sinceEndMs: 500 }), false);
 });
 
 test("the stage wires the echo guard into both the transcript and the barge-in", () => {
